@@ -834,6 +834,31 @@ void main() {
       PluginCatalog.computeAvailableUpdates([back], [entry('2.0.0')]),
       isNotEmpty,
     );
+    // A withdrawn plugin with pending permissions still gets replacement updates,
+    // while a non-withdrawn plugin with pending permissions waits for review.
+    final pendingNormal = _info(
+      id: 'serverbox.gpu',
+      version: '1.0.0',
+      permissions: const ['status', 'metrics'],
+      approvedPermissions: const ['status'],
+      pendingPermissions: const ['metrics'],
+    );
+    final pendingRevoked = _info(
+      id: 'serverbox.gpu',
+      version: '1.0.0',
+      permissions: const ['status', 'metrics'],
+      approvedPermissions: const ['status'],
+      pendingPermissions: const ['metrics'],
+      revoked: 'Leaks keys',
+    );
+    expect(
+      PluginCatalog.computeAvailableUpdates([pendingNormal], [entry('2.0.0')]),
+      isEmpty,
+    );
+    expect(
+      PluginCatalog.computeAvailableUpdates([pendingRevoked], [entry('2.0.0')]),
+      isNotEmpty,
+    );
 
     const def = BundledPluginDef(
       id: 'serverbox.gpu',

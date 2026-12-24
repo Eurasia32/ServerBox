@@ -799,6 +799,7 @@ type RollbackOutcome = (Installed, Option<String>, Option<String>);
 async fn roll_back(
     state: &AppState,
     id: &str,
+    expected_version: Option<&str>,
 ) -> Result<Option<RollbackOutcome>, PutError> {
     let db = &state.db;
     let apps = &state.apps;
@@ -808,14 +809,21 @@ async fn roll_back(
         // Pre-compile `backend.wasm` before acquiring `blobs.writing()` /
         // `revoking` / `BEGIN IMMEDIATE` so an incompatible Wasm component or
         // missing blob never mutates the DB.
-        let pre_checked: Option<(String, String)> = sqlx::query_as(
-            "SELECT p.manifest, f.sha256 FROM desk_app_previous p \
+        let pre_row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT p.version, p.manifest, f.sha256 FROM desk_app_previous p \
              JOIN desk_app_previous_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' \
              WHERE p.app_id = ?",
         )
         .bind(id)
         .fetch_optional(db)
         .await?;
+        let pre_checked = match pre_row {
+            Some((ver, _, _)) if expected_version.is_some_and(|want| ver != want) => {
+                return Err(PutError::VersionChanged);
+            }
+            Some((_, manifest_json, wasm_sha)) => Some((manifest_json, wasm_sha)),
+            None => None,
+        };
         let mut pre_compiled_sha: Option<String> = None;
         if let Some((ref manifest_json, ref wasm_sha)) = pre_checked {
             let asked: Manifest = serde_json::from_str(manifest_json)?;
@@ -853,6 +861,9 @@ async fn roll_back(
             let Some((version, manifest, sha256, approved, installed_at, approved_at, signed_by, publisher_key)) = previous else {
                 return Ok(None);
             };
+            if expected_version.is_some_and(|want| version != want) {
+                return Err(Some(PutError::VersionChanged));
+            }
             let files: Vec<(String, String, i64)> = sqlx::query_as("SELECT path, sha256, size FROM desk_app_previous_file WHERE app_id = ?")
                 .bind(id)
                 .fetch_all(&mut *tx)
@@ -873,10 +884,20 @@ async fn roll_back(
             // The agent may have been updated since: a manifest says which it is for.
             check_manifest(&asked, signed_by.as_deref().is_some_and(crate::apps::sign::is_first_party_key))
                 .map_err(|e| Some(PutError::Manifest(e)))?;
-            for (path, sha, _) in &files {
-                if !blobs.path(sha).is_some_and(|p| p.is_file()) {
-                    return Err(Some(PutError::Internal(format!("rollback blob missing for {id}/{path}"))));
-                }
+            let blob_checks: Vec<(String, Option<std::path::PathBuf>)> = files
+                .iter()
+                .map(|(path, sha, _)| (path.clone(), blobs.path(sha)))
+                .collect();
+            let missing_path = tokio::task::spawn_blocking(move || {
+                blob_checks
+                    .into_iter()
+                    .find(|(_, p)| !p.as_ref().is_some_and(|path| path.is_file()))
+                    .map(|(path, _)| path)
+            })
+            .await
+            .map_err(|e| Some(PutError::Internal(e.to_string())))?;
+            if let Some(path) = missing_path {
+                return Err(Some(PutError::Internal(format!("rollback blob missing for {id}/{path}"))));
             }
             let before_backend: Option<String> =
                 sqlx::query_scalar("SELECT sha256 FROM desk_app_file WHERE app_id = ? AND path = 'backend.wasm'")
@@ -1031,6 +1052,8 @@ enum PutError {
     PublisherKeyChanged,
     /// ServerBox withdrew this version.
     Revoked,
+    /// Retained rollback version changed since the caller confirmed.
+    VersionChanged,
     /// Its manifest is not for this agent (one kept from before an update of
     /// the agent, put back).
     Manifest(Refusal),
@@ -1055,6 +1078,7 @@ fn put_refused(e: PutError) -> HttpResponse {
         PutError::PublisherChanged => HttpResponse::Conflict().json(&refused("publisherChanged")),
         PutError::PublisherKeyChanged => HttpResponse::Conflict().json(&refused("publisherKeyChanged")),
         PutError::Revoked => HttpResponse::Forbidden().json(&refused("appRevoked")),
+        PutError::VersionChanged => HttpResponse::Conflict().json(&refused("versionChanged")),
         PutError::Manifest(refusal) => HttpResponse::Conflict().json(&refusal),
         PutError::InvalidBackend(e) => {
             tracing::info!("app backend refused: {e}");
@@ -1430,7 +1454,14 @@ pub async fn keep_first_party(state: &Arc<AppState>) {
                     .await;
             }
             // Uninstalled by the admin.
-            Ok(None) | Err(PutError::PublisherChanged | PutError::PublisherKeyChanged | PutError::Revoked | PutError::Manifest(_)) => {}
+            Ok(None)
+            | Err(
+                PutError::PublisherChanged
+                | PutError::PublisherKeyChanged
+                | PutError::Revoked
+                | PutError::VersionChanged
+                | PutError::Manifest(_),
+            ) => {}
             Err(PutError::InvalidBackend(e) | PutError::Internal(e)) => tracing::error!("desk app {id}: {e}"),
         }
     }
@@ -1800,16 +1831,26 @@ pub async fn approve(
     }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackRequest {
+    current_password: Option<String>,
+    /// The `previous_version` shown to the admin; when provided, rollback
+    /// returns `409 versionChanged` if another update changed it meanwhile.
+    #[serde(default)]
+    expected_version: Option<String>,
+}
+
 /// Puts back the version an app's last update replaced (`roll_back`).
 pub async fn rollback(
     req: HttpRequest,
     id: web::types::Path<String>,
-    body: web::types::Json<Reauth>,
+    body: web::types::Json<RollbackRequest>,
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     require!(reauth(&req, &state, body.current_password.as_deref()).await);
-    let (app, before, now) = match roll_back(&state, &id).await {
+    let (app, before, now) = match roll_back(&state, &id, body.expected_version.as_deref()).await {
         Ok(Some(res)) => res,
         Ok(None) => return Ok(not_found()),
         Err(e) => return Ok(put_refused(e)),

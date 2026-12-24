@@ -731,7 +731,9 @@ final class PluginCatalog {
   static const hostVersion = '1.0.${BuildData.build}';
 
   /// Returns catalog entries with strictly newer SemVer versions for eligible
-  /// installed plugins (non-dev, no pending permissions) that run on this app.
+  /// installed plugins (non-dev, and either approved or withdrawn so a
+  /// withdrawn plugin with pending permissions can still be replaced) that run
+  /// on this app.
   static Map<String, PluginCatalogEntry> computeAvailableUpdates(
     List<ffi.PluginInfo> installed,
     List<PluginCatalogEntry> catalog, {
@@ -744,7 +746,9 @@ final class PluginCatalog {
     }
     final out = <String, PluginCatalogEntry>{};
     for (final p in installed) {
-      if (p.isDev || p.pendingPermissions.isNotEmpty) continue;
+      if (p.isDev || (p.pendingPermissions.isNotEmpty && p.revoked == null)) {
+        continue;
+      }
       final entry = catalogById[p.id];
       if (entry == null) continue;
       if (entry.updates(p.version, appVersion: appVersion)) {

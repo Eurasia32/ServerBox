@@ -1984,7 +1984,7 @@
   "pluginErrBadSignature": "Firma del pacchetto non valida",
   "pluginErrReservedPublisher": "Editore riservato: è richiesta una firma ufficiale",
   "pluginErrPublisherChanged": "Un plugin firmato non può essere sostituito da un editore diverso",
-  "pluginErrPublisherKeyChanged": "Non è firmato con la chiave degli altri plugin di {publisher}. Se {publisher} ha davvero cambiato chiave, rimuovi prima quei plugin.",
+  "pluginErrPublisherKeyChanged": "Non è firmato con la chiave dei plugin installati di {publisher}. Se {publisher} ha davvero cambiato chiave, rimuovi prima quei plugin installati.",
   "pluginPublisherKey": "Chiave dell’editore {key}",
   "pluginErrIdMismatch": "L’ID del manifest `{actual}` non corrisponde a `{expected}`",
   "pluginErrCompileFailed": "Compilazione non riuscita: {detail}",

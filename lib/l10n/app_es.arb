@@ -1984,7 +1984,7 @@
   "pluginErrBadSignature": "Firma del paquete inválida",
   "pluginErrReservedPublisher": "El editor reservado requiere firma oficial",
   "pluginErrPublisherChanged": "Un complemento firmado no puede reemplazarse por otro editor",
-  "pluginErrPublisherKeyChanged": "No está firmado con la clave de los demás plugins de {publisher}. Si {publisher} realmente cambió de clave, elimina primero esos plugins.",
+  "pluginErrPublisherKeyChanged": "No está firmado con la clave de los plugins instalados de {publisher}. Si {publisher} realmente cambió de clave, elimina primero esos plugins instalados.",
   "pluginPublisherKey": "Clave del editor {key}",
   "pluginErrIdMismatch": "El ID del manifiesto `{actual}` no coincide con `{expected}`",
   "pluginErrCompileFailed": "Error de compilación: {detail}",

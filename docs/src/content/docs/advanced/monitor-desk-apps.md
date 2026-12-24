@@ -79,7 +79,8 @@ row is stopped: the desk is notified, and none of its calls, probes, hooks or
 schedules run. **Resume** under **Installed** starts it again; so does approving
 an update or restarting the Monitor.
 
-An update keeps the approved version it replaced. **Go back to …** under
+An update keeps the approved version it replaced when it is still eligible and
+not withdrawn. **Go back to …** under
 **Installed** puts it back with the permissions approved for it, and asks for the
 Monitor's password; the Monitor does not install the version you left again on its
 own.

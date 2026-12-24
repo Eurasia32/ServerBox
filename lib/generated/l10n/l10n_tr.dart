@@ -7051,7 +7051,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return '$publisher yayıncısının diğer eklentilerinin anahtarıyla imzalanmamış. $publisher anahtarını gerçekten değiştirdiyse önce o eklentileri kaldırın.';
+    return '$publisher yayıncısının yüklü eklentilerinin anahtarıyla imzalanmamış. $publisher anahtarını gerçekten değiştirdiyse önce o yüklü eklentileri kaldırın.';
   }
 
   @override

@@ -7108,7 +7108,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return 'Niet ondertekend met de sleutel van de andere plug-ins van $publisher. Als $publisher echt een andere sleutel gebruikt, verwijder dan eerst die plug-ins.';
+    return 'Niet ondertekend met de sleutel van de geïnstalleerde plug-ins van $publisher. Als $publisher echt een andere sleutel gebruikt, verwijder dan eerst die geïnstalleerde plug-ins.';
   }
 
   @override

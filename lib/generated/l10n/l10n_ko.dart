@@ -6798,7 +6798,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return '$publisher의 다른 플러그인과 같은 키로 서명되지 않았습니다. $publisher이(가) 실제로 키를 변경했다면 먼저 해당 플러그인을 제거하세요.';
+    return '$publisher의 설치된 플러그인과 같은 키로 서명되지 않았습니다. $publisher이(가) 실제로 키를 변경했다면 먼저 설치된 해당 플러그인을 제거하세요.';
   }
 
   @override
