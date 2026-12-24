@@ -14,6 +14,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/private_key/edit.dart';
 import 'package:server_box/view/page/private_key/generate.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
@@ -86,6 +87,13 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
       _editorKey = GlobalKey();
     }
     return _editorKey;
+  }
+
+  /// Opens [target] in the editor's place, asked first when that has unsaved
+  /// edits.
+  Future<void> _openEditor(Object target) async {
+    if (target == _editorTarget || !await EditGuard.mayReplace(_editorKey.currentContext)) return;
+    if (mounted) _selectTarget(target);
   }
 
   void _selectTarget(Object? target) {
@@ -404,7 +412,7 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
       selected: selected,
       useSidebarTheme: true,
       outerPadding: const EdgeInsets.symmetric(vertical: 1.5),
-      onTap: () => _selectTarget(item.id),
+      onTap: () => _openEditor(item.id),
       title: item.name,
       inlineBadge: (alg != null && alg.isNotEmpty) || digest.isEncrypted
           ? Row(
@@ -561,13 +569,13 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
         .keys
         .firstWhereOrNull((k) => !beforeIds.contains(k.id));
     if (added != null) {
-      _selectTarget(added.id);
+      await _openEditor(added.id);
     }
   }
 
   void _openImport({required bool wide}) {
     if (wide) {
-      _selectTarget(_newKey);
+      unawaited(_openEditor(_newKey));
     } else {
       unawaited(PrivateKeyEditPage.route.go(context));
     }

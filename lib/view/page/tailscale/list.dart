@@ -14,6 +14,7 @@ import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/tailscale/edit.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
@@ -89,6 +90,13 @@ class _TailscaleAccountsListPageState
       _editorKey = GlobalKey();
     }
     return _editorKey;
+  }
+
+  /// Opens [target] in the editor's place, asked first when that has unsaved
+  /// edits.
+  Future<void> _openEditor(Object target) async {
+    if (target == _editorTarget || !await EditGuard.mayReplace(_editorKey.currentContext)) return;
+    if (mounted) _selectTarget(target);
   }
 
   void _selectTarget(Object? target) {
@@ -302,7 +310,7 @@ class _TailscaleAccountsListPageState
                             outerPadding: const EdgeInsets.symmetric(
                               vertical: 1.5,
                             ),
-                            onTap: () => _selectTarget(account.id),
+                            onTap: () => _openEditor(account.id),
                             title: account.name,
                             inlineBadge: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -545,7 +553,7 @@ class _TailscaleAccountsListPageState
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      _selectTarget(_newTailscaleAccount);
+      unawaited(_openEditor(_newTailscaleAccount));
     } else {
       unawaited(
         TailscaleAccountEditPage.route.go(

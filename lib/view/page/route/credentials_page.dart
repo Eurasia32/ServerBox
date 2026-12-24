@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -15,6 +18,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 
@@ -157,11 +161,7 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
               icon: Icons.key_outlined,
               title: l10n.sharedCredentials,
               action: FilledButton.icon(
-                onPressed: () => setState(() {
-                  _creating = true;
-                  _selectedId = null;
-                  _detailKey = GlobalKey();
-                }),
+                onPressed: () => _onAdd(true),
                 icon: const Icon(Icons.add),
                 label: Text(libL10n.add),
               ),
@@ -253,13 +253,7 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
                         trailing: count > 0
                             ? Text('$count', style: UIs.text12Grey)
                             : null,
-                        onTap: () => setState(() {
-                          if (_creating || _selectedId != cred.id) {
-                            _detailKey = GlobalKey();
-                          }
-                          _creating = false;
-                          _selectedId = cred.id;
-                        }),
+                        onTap: () => _open(cred.id),
                       );
                     }
                     return CardTile(
@@ -278,13 +272,21 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
     );
   }
 
+  /// Shows [id], a new one for null, in the editor's place, asked first when
+  /// that has unsaved edits.
+  Future<void> _open(String? id) async {
+    if (id == null ? _creating : !_creating && _selectedId == id) return;
+    if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) return;
+    setState(() {
+      _detailKey = GlobalKey();
+      _creating = id == null;
+      _selectedId = id;
+    });
+  }
+
   void _onAdd(bool wide) {
     if (wide) {
-      setState(() {
-        if (!_creating) _detailKey = GlobalKey();
-        _creating = true;
-        _selectedId = null;
-      });
+      unawaited(_open(null));
       return;
     }
     SharedCredentialEditPage.route.go(
@@ -345,6 +347,18 @@ class _SharedCredentialEditPageState
   rc.Credential? get _existing => _loaded;
   bool get _embedded => widget.args?.embedded ?? false;
 
+  /// What the form holds, to compare with what it held when last stored. Not
+  /// the kind of a new one: picking it enters nothing.
+  List<Object?> get _entered => [
+    _nameCtrl.text,
+    _userCtrl.text,
+    _pwdCtrl.text,
+    _agentCtrl.text,
+    _forwardAgent,
+    ..._keyIds,
+  ];
+  late List<Object?> _stored;
+
   @override
   void initState() {
     super.initState();
@@ -371,6 +385,7 @@ class _SharedCredentialEditPageState
     } else if (_kind == rc.CredentialKind.ssh) {
       _userCtrl.text = 'root';
     }
+    _stored = _entered;
   }
 
   @override
@@ -382,8 +397,16 @@ class _SharedCredentialEditPageState
     super.dispose();
   }
 
+  late final _fields = Listenable.merge([_nameCtrl, _userCtrl, _pwdCtrl, _agentCtrl]);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => EditGuard(
+    listenable: _fields,
+    isDirty: () => !listEquals(_entered, _stored),
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final existing = _existing;
     final pkis = ref.watch(privateKeyProvider).keys;
     ref.watch(serversProvider);
@@ -415,11 +438,13 @@ class _SharedCredentialEditPageState
                   expand: true,
                   selected: _kind,
                   onSelected: (v) => setState(() {
+                    final untouched = listEquals(_entered, _stored);
                     _kind = v;
                     if (v == rc.CredentialKind.ssh &&
                         _userCtrl.text.trim().isEmpty) {
                       _userCtrl.text = 'root';
                     }
+                    if (untouched) _stored = _entered;
                   }),
                   segments: [
                     for (final k in rc.CredentialKind.values)
@@ -712,6 +737,7 @@ class _SharedCredentialEditPageState
       return;
     }
     _loaded = built;
+    _stored = _entered;
     if (_embedded) {
       widget.args?.onSaved?.call(built);
       Toast.success(libL10n.success);

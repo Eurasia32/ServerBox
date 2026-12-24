@@ -22,6 +22,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 
@@ -240,8 +241,16 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
 
   bool get _embedded => widget.args?.embedded ?? false;
 
+  late final _fields = Listenable.merge([_nameController, _keyController, _commentController]);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => EditGuard(
+    listenable: _fields,
+    isDirty: () => _hasUnsavedEdits,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final content = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () => FocusScope.of(context).unfocus(),

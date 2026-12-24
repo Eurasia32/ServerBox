@@ -188,16 +188,26 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.tap(find.text('cleanup'));
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
+    Future<void> openOther(String answer) async {
+      await tester.tap(find.text('cleanup'));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text(l10n.discardUnsaved), findsOneWidget);
+      await tester.tap(find.text(answer));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
     }
-    expect(
-      tester
-          .widgetList<EditableText>(find.byType(EditableText))
-          .any((e) => e.controller.text == 'rm -rf /tmp/x'),
-      isTrue,
-    );
+
+    bool editing(String script) => tester
+        .widgetList<EditableText>(find.byType(EditableText))
+        .any((e) => e.controller.text == script);
+    // The token above is not saved: kept, then let go of.
+    await openOther(libL10n.cancel);
+    expect(editing(r'echo ${ctrl+c}'), isTrue);
+    await openOther(libL10n.ok);
+    expect(editing('rm -rf /tmp/x'), isTrue);
   });
 
   testWidgets('narrow mode keeps an empty registered tag filter selected', (

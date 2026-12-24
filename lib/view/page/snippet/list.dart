@@ -15,6 +15,7 @@ import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/page/snippet/edit.dart';
 import 'package:server_box/view/widget/app_link.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/search_pill.dart';
@@ -450,12 +451,15 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
 
   /// Opens [snippet] — or a new one when null — beside the list, or over it
   /// when there is no room for a second column.
-  void _edit(Snippet? snippet, bool split) {
+  Future<void> _edit(Snippet? snippet, bool split) async {
     if (split) {
-      _editingNotifier.edit(snippet?.id ?? _newSnippet);
+      final target = snippet?.id ?? _newSnippet;
+      if (target == ref.read(_snippetEditingProvider(_stateKey))) return;
+      if (!await EditGuard.mayReplace(context) || !mounted) return;
+      _editingNotifier.edit(target);
       return;
     }
-    SnippetEditPage.route.go(
+    await SnippetEditPage.route.go(
       context,
       args: snippet == null ? null : SnippetEditPageArgs(snippet: snippet),
     );

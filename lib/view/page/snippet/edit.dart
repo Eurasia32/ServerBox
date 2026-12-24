@@ -14,6 +14,7 @@ import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/widget/app_link.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
@@ -191,7 +192,13 @@ class _SnippetEditPageState extends ConsumerState<SnippetEditPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => EditGuard(
+    listenable: _headerListenable,
+    isDirty: () => _isDirty,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     ref.listen(tagRegistryProvider(TagScope.snippet), _onTagRegistryChanged);
     return Scaffold(
       appBar: CustomAppBar(

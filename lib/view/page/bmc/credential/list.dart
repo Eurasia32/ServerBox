@@ -11,6 +11,7 @@ import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
@@ -80,6 +81,13 @@ class _BmcCredentialsListPageState
       _editorKey = GlobalKey();
     }
     return _editorKey;
+  }
+
+  /// Opens [target] in the editor's place, asked first when that has unsaved
+  /// edits.
+  Future<void> _openEditor(Object target) async {
+    if (target == _editorTarget || !await EditGuard.mayReplace(_editorKey.currentContext)) return;
+    if (mounted) _selectTarget(target);
   }
 
   void _selectTarget(Object? target) {
@@ -271,7 +279,7 @@ class _BmcCredentialsListPageState
                             outerPadding: const EdgeInsets.symmetric(
                               vertical: 1.5,
                             ),
-                            onTap: () => _selectTarget(cred.id),
+                            onTap: () => _openEditor(cred.id),
                             title: cred.name,
                             subtitle: cred.user,
                             monoSubtitle: true,
@@ -450,7 +458,7 @@ class _BmcCredentialsListPageState
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      _selectTarget(_newCred);
+      unawaited(_openEditor(_newCred));
     } else {
       unawaited(BmcCredentialEditPage.route.go(context));
     }
