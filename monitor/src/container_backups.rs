@@ -111,6 +111,8 @@ pub struct ContainerBackups {
     /// Removed with this value: the directory made for an in-memory database.
     owned: bool,
     job: Mutex<Option<Arc<Job>>>,
+    /// Held while [`STOPPED`] is rewritten.
+    stopped: Mutex<()>,
 }
 
 impl Drop for ContainerBackups {
@@ -121,8 +123,61 @@ impl Drop for ContainerBackups {
     }
 }
 
+/// Beside the database: the ids of the containers a job has stopped, until it
+/// has started them again. What a job left behind that ended with the agent.
+const STOPPED: &str = ".stopped.json";
+
+/// How often containers left stopped are started again, a minute apart, before
+/// they are given up: the runtime may start after the agent does.
+const RESTART_TRIES: u32 = 10;
+
 /// The folder a destination gets for this agent's backups.
 const BACKUP_DIR: &str = "serverbox-container-backups";
+
+/// Whether [dir] holds nothing but archives as [`back_up`] names them.
+fn only_archives(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| {
+        entries.all(|e| {
+            e.is_ok_and(|e| {
+                let name = e.file_name();
+                let number = name.to_str().and_then(|n| n.strip_prefix('m')?.strip_suffix(".tar.gz"));
+                number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+        })
+    })
+}
+
+/// Containers a job has down while its steps run.
+struct Down {
+    ids: Vec<String>,
+    stop: String,
+    start: String,
+}
+
+impl Down {
+    /// [ids], none when there are none to stop.
+    fn of(runtime: ContainerType, ids: Vec<String>) -> Option<Self> {
+        (!ids.is_empty()).then(|| Self {
+            stop: cb::lifecycle_command(runtime, &ids, false),
+            start: cb::lifecycle_command(runtime, &ids, true),
+            ids,
+        })
+    }
+}
+
+/// Runs [steps] of [job] while [down] is stopped. Started again whatever became
+/// of the steps: they failed, the job was cancelled, or the agent ended, which
+/// [`start_left`] makes up for.
+async fn run_while_down(backups: &ContainerBackups, job: &Job, down: Option<Down>, steps: &[String]) -> Result<(), String> {
+    let Some(down) = down else { return job.run_steps(steps).await };
+    backups.note_stopped(&down.ids).map_err(|e| format!("keeping what is stopped: {e}"))?;
+    let result = job.run_steps(&[&[down.stop], steps].concat()).await;
+    let started = job.run_after(&[down.start]).await;
+    if started.is_ok() {
+        backups.forget_stopped(&down.ids);
+    }
+    result.and(started)
+}
 
 fn refusal(status: u16, error: &'static str) -> Refusal {
     Refusal { status, error, field: None }
@@ -134,11 +189,11 @@ impl ContainerBackups {
             Some(f) => {
                 let dir = Self::dir_beside(f);
                 let dir = std::path::absolute(&dir).unwrap_or(dir);
-                Self { root: RwLock::new(dir.clone()), default_root: dir, owned: false, job: Mutex::default() }
+                Self { root: RwLock::new(dir.clone()), default_root: dir, owned: false, job: Mutex::default(), stopped: Mutex::default() }
             }
             None => {
                 let dir = std::env::temp_dir().join(format!("sbm-container-backups-{}-{}", std::process::id(), rand_suffix()));
-                Self { root: RwLock::new(dir.clone()), default_root: dir, owned: true, job: Mutex::default() }
+                Self { root: RwLock::new(dir.clone()), default_root: dir, owned: true, job: Mutex::default(), stopped: Mutex::default() }
             }
         }
     }
@@ -184,6 +239,63 @@ impl ContainerBackups {
 
     fn dir(&self, id: &str) -> PathBuf {
         self.root().join(id)
+    }
+
+    /// Keeps [ids] as stopped by a job.
+    fn note_stopped(&self, ids: &[String]) -> std::io::Result<()> {
+        self.change_stopped(|kept| kept.extend(ids.iter().cloned()))
+    }
+
+    /// Forgets [ids]: they run again, or are given up.
+    fn forget_stopped(&self, ids: &[String]) {
+        if let Err(e) = self.change_stopped(|kept| kept.retain(|id| !ids.contains(id))) {
+            tracing::warn!("container backups: {STOPPED}: {e}");
+        }
+    }
+
+    fn change_stopped(&self, change: impl FnOnce(&mut Vec<String>)) -> std::io::Result<()> {
+        let _held = self.stopped.locked();
+        let mut ids = self.left_stopped();
+        change(&mut ids);
+        ids.sort();
+        ids.dedup();
+        let file = self.default_root.join(STOPPED);
+        if ids.is_empty() {
+            return match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        std::fs::create_dir_all(&self.default_root)?;
+        let part = self.default_root.join(format!("{STOPPED}.part"));
+        std::fs::write(&part, serde_json::to_vec(&ids)?)?;
+        std::fs::rename(part, file)
+    }
+
+    /// The containers a job stopped and nobody has started again.
+    fn left_stopped(&self) -> Vec<String> {
+        std::fs::read(self.default_root.join(STOPPED)).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+    }
+
+    /// Removes the backups that were cut short with the agent: a folder named as
+    /// one, of archives alone, whose `meta.json` was never written. Nothing else
+    /// lists or prunes those.
+    fn remove_unfinished(&self) {
+        // Held: a job that begins now makes such a folder.
+        let job = self.job.locked();
+        if job.is_some() {
+            return;
+        }
+        for entry in std::fs::read_dir(self.root()).into_iter().flatten().flatten() {
+            let named = entry.file_name().to_str().is_some_and(valid_id);
+            if !named || !entry.file_type().is_ok_and(|t| t.is_dir()) || !only_archives(&entry.path()) {
+                continue;
+            }
+            match std::fs::remove_dir_all(entry.path()) {
+                Ok(()) => tracing::info!("container backup {}: removed, it was never finished", entry.file_name().display()),
+                Err(e) => tracing::warn!("container backup {}: removing what was not finished: {e}", entry.file_name().display()),
+            }
+        }
     }
 
     /// Every finished backup, newest first.
@@ -401,17 +513,14 @@ pub async fn back_up(
         .unzip();
     let running: Vec<String> = containers.iter().filter(|c| c.running).map(|c| c.id.clone()).collect();
     let dir_text = dir.to_string_lossy().into_owned();
-    let mut steps = Vec::new();
-    if stop && !running.is_empty() {
-        steps.push(cb::lifecycle_command(runtime, &running, false));
-    }
-    steps.extend(archives.iter().zip(&sources).map(|(a, from)| cb::archive_command(runtime, from, &dir_text, &a.file)));
-    let restart = (stop && !running.is_empty()).then(|| cb::lifecycle_command(runtime, &running, true));
+    let steps: Vec<String> =
+        archives.iter().zip(&sources).map(|(a, from)| cb::archive_command(runtime, from, &dir_text, &a.file)).collect();
+    let down = if stop { Down::of(runtime, running) } else { None };
     let mut meta = Meta {
         id: id.clone(),
         label: label.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
-        stopped: stop && !running.is_empty(),
+        stopped: down.is_some(),
         containers: containers.iter().map(|c| Saved { name: c.name.clone(), image: c.image.clone(), project: c.project.clone() }).collect(),
         archives,
         skipped,
@@ -419,14 +528,7 @@ pub async fn back_up(
     audit(state, Outcome::Ok, format!("container backup {id} started")).await;
     let (state, job2) = (state.clone(), job.clone());
     tokio::spawn(async move {
-        let mut result = job2.run_steps(&steps).await;
-        // Started again whatever happened to the archives.
-        if let Some(restart) = restart {
-            let started = job2.run_steps(&[restart]).await;
-            if result.is_ok() {
-                result = started;
-            }
-        }
+        let mut result = run_while_down(&state.container_backups, &job2, down, &steps).await;
         if result.is_ok() {
             for a in &mut meta.archives {
                 a.bytes = std::fs::metadata(dir.join(&a.file)).map(|m| m.len()).unwrap_or(0);
@@ -498,26 +600,13 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     .ok_or_else(|| refusal(500, "internal"))??;
     let job = backups.begin(JobKind::Restore)?;
     let dir = backups.dir(id).to_string_lossy().into_owned();
-    let mut steps = Vec::new();
-    if !running.is_empty() {
-        steps.push(cb::lifecycle_command(runtime, &running, false));
-    }
-    steps.extend(
-        restore_archives
-            .iter()
-            .map(|(mount, file)| cb::restore_command(runtime, mount, &dir, file)),
-    );
-    let restart = (!running.is_empty()).then(|| cb::lifecycle_command(runtime, &running, true));
+    let steps: Vec<String> =
+        restore_archives.iter().map(|(mount, file)| cb::restore_command(runtime, mount, &dir, file)).collect();
+    let down = Down::of(runtime, running);
     audit(state, Outcome::Ok, format!("container backup {id} restore started")).await;
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
-        let mut result = job2.run_steps(&steps).await;
-        if let Some(restart) = restart {
-            let started = job2.run_steps(&[restart]).await;
-            if result.is_ok() {
-                result = started;
-            }
-        }
+        let result = run_while_down(&state.container_backups, &job2, down, &steps).await;
         finish(&state, &job2, &format!("container backup {id} restore"), result).await;
     });
     Ok(job)
@@ -579,6 +668,8 @@ pub struct Schedule {
     pub keep: Option<u32>,
     pub last_run: Option<String>,
     pub last_error: Option<String>,
+    #[serde(skip)]
+    created_at: String,
 }
 
 pub async fn settings(db: &sqlx::SqlitePool) -> Settings {
@@ -787,15 +878,15 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 pub async fn schedules(db: &sqlx::SqlitePool) -> Vec<Schedule> {
-    type Row = (String, String, String, bool, bool, String, String, Option<i64>, Option<i64>, Option<String>, Option<String>);
+    type Row = (String, String, String, bool, bool, String, String, Option<i64>, Option<i64>, Option<String>, Option<String>, String);
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, label, containers, project, stop, every, at, weekday, keep, last_run, last_error FROM container_backup_schedule ORDER BY created_at",
+        "SELECT id, label, containers, project, stop, every, at, weekday, keep, last_run, last_error, created_at FROM container_backup_schedule ORDER BY created_at",
     )
     .fetch_all(db)
     .await
     .unwrap_or_default();
     rows.into_iter()
-        .map(|(id, label, containers, project, stop, every, at, weekday, keep, last_run, last_error)| Schedule {
+        .map(|(id, label, containers, project, stop, every, at, weekday, keep, last_run, last_error, created_at)| Schedule {
             id,
             label,
             containers: serde_json::from_str(&containers).unwrap_or_default(),
@@ -807,6 +898,7 @@ pub async fn schedules(db: &sqlx::SqlitePool) -> Vec<Schedule> {
             keep: keep.map(|k| k.max(0) as u32),
             last_run,
             last_error,
+            created_at,
         })
         .collect()
 }
@@ -895,6 +987,13 @@ fn due_since(s: &Schedule, now: chrono::DateTime<chrono::Local>) -> Option<chron
     None
 }
 
+/// Whether [s] has a slot to make up for at [now]: one since it last ran, or
+/// since it was made, so that a new one waits for its time.
+fn is_due(s: &Schedule, now: chrono::DateTime<chrono::Local>) -> bool {
+    let since = chrono::DateTime::parse_from_rfc3339(s.last_run.as_ref().unwrap_or(&s.created_at)).ok();
+    due_since(s, now).is_some_and(|slot| since.is_none_or(|since| since < slot))
+}
+
 /// Removes the oldest backups of [label] past [keep] (0 keeps all).
 fn prune(backups: &ContainerBackups, label: &str, keep: u32) {
     if keep == 0 {
@@ -913,24 +1012,59 @@ fn prune(backups: &ContainerBackups, label: &str, keep: u32) {
     }
 }
 
-/// At start: the destination set, and the schedule watched until the agent
-/// stops.
+/// At start: the destination set, what a job cut short left behind put right,
+/// and the schedule watched until the agent stops.
 pub async fn start(state: Arc<AppState>) {
     let s = settings(&state.db).await;
     state.container_backups.use_destination(s.destination.as_deref().map(Path::new));
+    let unfinished = state.clone();
+    blocking(move || unfinished.container_backups.remove_unfinished()).await;
+    let mut tries = 0;
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
     loop {
         tick.tick().await;
+        start_left(&state, &mut tries).await;
         run_due(&state).await;
+    }
+}
+
+/// Starts the containers again that a job stopped and did not start: it ended
+/// with the agent, or starting them failed. [tries] counts what failed in a row.
+async fn start_left(state: &AppState, tries: &mut u32) {
+    let backups = &state.container_backups;
+    if backups.job().is_some_and(|j| j.running()) {
+        return;
+    }
+    let mut left = backups.left_stopped();
+    if left.is_empty() {
+        *tries = 0;
+        return;
+    }
+    if let Ok(runtime) = runtime(state).await {
+        // One by one: one removed since fails, and keeps no other from starting.
+        let mut failed = Vec::new();
+        for id in left {
+            match run(state, &cb::lifecycle_command(runtime, std::slice::from_ref(&id), true)).await {
+                Ok(_) => {
+                    tracing::info!("container {id} started again after a backup was cut short");
+                    backups.forget_stopped(&[id]);
+                }
+                Err(_) => failed.push(id),
+            }
+        }
+        left = failed;
+    }
+    *tries += 1;
+    if *tries >= RESTART_TRIES && !left.is_empty() {
+        tracing::error!("containers stopped for a backup do not start again: {}", left.join(" "));
+        backups.forget_stopped(&left);
     }
 }
 
 async fn run_due(state: &Arc<AppState>) {
     let now = chrono::Local::now();
     for s in schedules(&state.db).await {
-        let Some(slot) = due_since(&s, now) else { continue };
-        let ran = s.last_run.as_deref().and_then(|r| chrono::DateTime::parse_from_rfc3339(r).ok());
-        if ran.is_some_and(|r| r >= slot) {
+        if !is_due(&s, now) {
             continue;
         }
         if state.container_backups.job().is_some_and(|j| j.running()) {
@@ -1028,6 +1162,7 @@ mod tests {
             keep: None,
             last_run: None,
             last_error: None,
+            created_at: at(2026, 10, 1, 0, 0).to_rfc3339(),
         };
         // 2026-10-11 is a Sunday.
         assert_eq!(due_since(&s, at(2026, 10, 11, 9, 0)), Some(at(2026, 10, 11, 3, 30)));
@@ -1037,6 +1172,87 @@ mod tests {
         s.weekday = Some(0);
         assert_eq!(due_since(&s, at(2026, 10, 14, 12, 0)), Some(at(2026, 10, 12, 3, 30)));
         assert!(time_ok("00:00") && time_ok("23:59") && !time_ok("24:00") && !time_ok("3:30"));
+    }
+
+    #[test]
+    fn a_new_schedule_waits_for_its_time() {
+        use chrono::TimeZone;
+        let at = |d, h, mi| chrono::Local.with_ymd_and_hms(2026, 10, d, h, mi, 0).unwrap();
+        let mut s = Schedule {
+            id: "x".into(),
+            label: "x".into(),
+            containers: vec!["web".into()],
+            project: false,
+            stop: true,
+            every: "daily".into(),
+            at: "03:30".into(),
+            weekday: None,
+            keep: None,
+            last_run: None,
+            last_error: None,
+            created_at: at(11, 14, 0).to_rfc3339(),
+        };
+        assert!(!is_due(&s, at(11, 14, 1)), "today's slot was before it was made");
+        assert!(!is_due(&s, at(12, 3, 29)));
+        assert!(is_due(&s, at(12, 3, 30)));
+        // One missed while the agent was off is made up for.
+        s.last_run = Some(at(12, 3, 30).to_rfc3339());
+        assert!(!is_due(&s, at(12, 9, 0)));
+        assert!(is_due(&s, at(14, 9, 0)));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn containers_are_started_again_when_the_job_is_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = Arc::new(ContainerBackups::new(Some(&tmp.path().join("sbm.db"))));
+        let said = tmp.path().join("said");
+        let down = Down {
+            ids: vec!["web".into()],
+            stop: format!("echo stop >> {}", said.display()),
+            start: format!("echo start >> {}", said.display()),
+        };
+        let job = backups.begin(JobKind::Backup).unwrap();
+        let (b, j) = (backups.clone(), job.clone());
+        let run = tokio::spawn(async move { run_while_down(&b, &j, Some(down), &["sleep 30".into()]).await });
+        while std::fs::read_to_string(&said).unwrap_or_default() != "stop\n" {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(backups.left_stopped(), ["web"], "for a start of the agent to find");
+        job.cancel();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), run).await.unwrap().unwrap();
+        assert_eq!(result.unwrap_err(), "cancelled");
+        assert_eq!(std::fs::read_to_string(&said).unwrap(), "stop\nstart\n");
+        assert!(backups.left_stopped().is_empty());
+    }
+
+    #[test]
+    fn only_a_backup_that_was_never_finished_is_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = ContainerBackups::new(Some(&tmp.path().join("sbm.db")));
+        let make = |id: &str, files: &[&str]| {
+            let dir = backups.dir(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            for file in files {
+                std::fs::write(dir.join(file), b"x").unwrap();
+            }
+            dir
+        };
+        let cut_short = make("20261011-013000-web", &["m1.tar.gz", "m12.tar.gz"]);
+        let kept = [
+            make("20261012-013000-web", &["m1.tar.gz", META]),
+            make("20261013-013000-web", &["m1.tar.gz", "notes.txt"]),
+            make("photos", &["m1.tar.gz"]),
+        ];
+        let job = backups.begin(JobKind::Backup).unwrap();
+        backups.remove_unfinished();
+        assert!(cut_short.exists(), "it may be the one being made");
+        job.finish(JobState::Succeeded, None);
+        *backups.job.locked() = None;
+
+        backups.remove_unfinished();
+        assert!(!cut_short.exists());
+        assert!(kept.iter().all(|dir| dir.exists()));
     }
 
     #[test]

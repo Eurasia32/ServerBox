@@ -233,13 +233,23 @@ impl Job {
     /// Runs [steps] in order, each a shell command; stops at the first that
     /// fails. `Err` carries the summary kept as the stack's `last_error`.
     pub async fn run_steps(&self, steps: &[String]) -> Result<(), String> {
+        self.run_until(steps, &self.cancel).await
+    }
+
+    /// [`Job::run_steps`] for what has to be put back however the job ends:
+    /// cancelling the job does not keep these from running.
+    pub async fn run_after(&self, steps: &[String]) -> Result<(), String> {
+        self.run_until(steps, &Cancel::new()).await
+    }
+
+    async fn run_until(&self, steps: &[String], cancel: &Cancel) -> Result<(), String> {
         for (i, step) in steps.iter().enumerate() {
-            if self.cancel.is_cancelled() {
+            if cancel.is_cancelled() {
                 return Err("cancelled".into());
             }
             self.push(format!("$ {step}"));
             let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
-            let run = command::run(Spec { command: step, sudo_password: None, stdin: None, timeout: STEP_TIMEOUT }, tx, &self.cancel);
+            let run = command::run(Spec { command: step, sudo_password: None, stdin: None, timeout: STEP_TIMEOUT }, tx, cancel);
             let drain = async {
                 while let Some((_, line)) = rx.recv().await {
                     self.push(line);
