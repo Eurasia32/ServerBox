@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "執行背景工作與排程",
   "pluginPermEvents": "得知終端機的開啟與關閉、其中指令與檔案傳輸的結束，以及容器的變更（不含內容）",
   "pluginSettingRequired": "必填",
+  "pluginAgentCommands": "允許 Agent 使用的指令",
   "pluginSettingNumber": "請輸入數字",
   "pluginSettingWhole": "請輸入整數",
   "pluginSettingMin": "不小於 {min}",

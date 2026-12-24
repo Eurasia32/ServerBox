@@ -6558,6 +6558,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pluginSettingRequired => '必須';
 
   @override
+  String get pluginAgentCommands => 'エージェント向けコマンド';
+
+  @override
   String get pluginSettingNumber => '数値を入力してください';
 
   @override

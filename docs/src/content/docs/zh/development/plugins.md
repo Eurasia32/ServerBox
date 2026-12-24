@@ -182,6 +182,13 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - `shortcut` 可用于 `global` 或 `server` 命令，由 `Mod`（Control，Apple 键盘为 `⌘`）加上 `Shift`、`Alt` 或两者，再加一个字母或数字组成。宿主自身的快捷键优先；两个插件声明相同按键时，仅其中一个生效。终端获得键盘焦点时不响应；在 Monitor 中，浏览器可能占用部分按键。
 - 声明了命令但未导出 `sbm:app/commands` 的软件包会被拒绝。
 
+`"agent": true` 表示该命令适合由 Agent 调用。用户需要逐个允许：App 中为插件菜单的**允许 Agent 使用的命令**，仅对当前设备生效；Monitor 中为**设置 → 应用**的 **Agent…**，需要输入账户密码。允许后，命令会成为工具：
+
+- 在 App 的 Agent 与 Monitor 的 Agent 模式中，调用时与其他变更操作一样请求确认。
+- 对 App 与 Monitor 的 MCP 客户端，要求其 token 具有 `exec` scope。
+
+工具名为 `app_<publisher>__<name>__<command>`，`title`、`description` 和 `args` 构成其描述与输入 schema，Monitor 中使用英文。Agent 以插件的权限运行命令，不提供 sudo 密码。插件更新后保留已允许的命令，新增的命令需要重新允许。带有 `secret` 参数的命令不能开放给 Agent。
+
 ## 兼容性
 
 包含 `hosts` 或 `cardSlot` 的包需要 **Monitor >= 0.6.0**（旧版本会拒绝未知 manifest 字段）。App 数据库 schema 已升至 **v56**（不支持降级打开），原原生页面（进程、服务、用户、防火墙、存储/S.M.A.R.T.、传感器、GPU、电池、共享、计划任务、`iperf`、跑分）均已迁为 `serverbox.*` 插件，并移除了 Crisp 状态布局样式。

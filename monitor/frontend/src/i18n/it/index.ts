@@ -1195,6 +1195,7 @@ const it = {
 	settingsPermNetwork: 'inviare richieste web da questo server e scaricare file nella propria cartella',
 	settingsPermEvents: 'sapere quando cambiano i container e le app web di questo server e quando scattano le regole di avviso',
 	settingsAppSettings: 'Impostazioni…',
+	settingsAppAgent: 'Agenti…',
 	settingsAppSettingSet: 'Impostato',
 	settingsAppSettingRequired: 'Obbligatorio',
 	settingsAppSettingNumber: 'Inserisci un numero',

@@ -6803,6 +6803,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pluginSettingRequired => 'Zorunlu';
 
   @override
+  String get pluginAgentCommands => 'Aracılar için komutlar';
+
+  @override
   String get pluginSettingNumber => 'Bir sayı girin';
 
   @override

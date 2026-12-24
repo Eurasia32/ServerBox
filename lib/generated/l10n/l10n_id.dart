@@ -6804,6 +6804,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get pluginSettingRequired => 'Wajib diisi';
 
   @override
+  String get pluginAgentCommands => 'Perintah untuk agen';
+
+  @override
   String get pluginSettingNumber => 'Masukkan angka';
 
   @override

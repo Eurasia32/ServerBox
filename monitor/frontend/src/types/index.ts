@@ -1849,6 +1849,8 @@ export interface AppCommand {
   args?: (AppSettingDef & { default?: string | number | boolean })[]
   /// `Mod+Shift+K`.
   shortcut?: string
+  /// Fit for an agent, which has it once it is allowed.
+  agent?: boolean
 }
 
 /// Where a command is offered.
@@ -1880,6 +1882,8 @@ export interface InstalledApp {
   manifest: PackageManifest
   /// Null while waiting for approval.
   approved_permissions: string[] | null
+  /// Its commands agents may run.
+  agent_commands?: string[]
   installed_at: string
   approved_at: string | null
   /// The first-party key that signed the package; null for an unknown

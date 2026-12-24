@@ -1078,6 +1078,8 @@ pub struct Ctx {
     expected_epoch: u64,
     /// A lifecycle hook: the agent's own doing, with nobody waiting for it.
     hook: bool,
+    /// Whether a person is there for what is theirs to change.
+    attended: bool,
     /// The job's private files, removed automatically when `Ctx` drops.
     #[cfg(unix)]
     private: Mutex<Vec<crate::api::machine::PrivateScript>>,
@@ -1098,6 +1100,7 @@ impl Ctx {
             app_job,
             expected_epoch,
             hook: false,
+            attended: true,
             #[cfg(unix)]
             private: Mutex::new(Vec::new()),
         }
@@ -1106,7 +1109,12 @@ impl Ctx {
     /// For a lifecycle hook: as a call with no sudo password, its scripts
     /// bounded by the hook's own time.
     pub fn for_hook(grant: Grant, expected_epoch: u64) -> Self {
-        Self { hook: true, ..Self::new(grant, None, None, expected_epoch) }
+        Self { hook: true, attended: false, ..Self::new(grant, None, None, expected_epoch) }
+    }
+
+    /// For an agent's run of a command: as a call with no sudo password.
+    pub fn for_agent(grant: Grant, expected_epoch: u64) -> Self {
+        Self { attended: false, ..Self::new(grant, None, None, expected_epoch) }
     }
 
     /// The same, for [app_job]: its lines, output tracking, and cancel.
@@ -1126,10 +1134,10 @@ impl Ctx {
         Ok(())
     }
 
-    /// The schedule is the person's to change: a hook only reads it, as a
-    /// watch or task does ([`BackgroundHost`]).
+    /// The schedule is the person's to change: a hook or an agent only reads it,
+    /// as a watch or task does ([`BackgroundHost`]).
     fn attended(&self) -> Result<(), AppError> {
-        if self.hook { Err(AppError::PermissionDenied("unattended".into())) } else { Ok(()) }
+        if !self.attended { Err(AppError::PermissionDenied("unattended".into())) } else { Ok(()) }
     }
 
     pub fn expected_epoch(&self) -> u64 {

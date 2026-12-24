@@ -1307,6 +1307,7 @@ const en = {
 	settingsPermNetwork: 'make web requests from this server and download files into its own folder',
 	settingsPermEvents: 'be told when containers and web apps on this server change, and when alert rules fire',
 	settingsAppSettings: 'Settings…',
+	settingsAppAgent: 'Agents…',
 	settingsAppSettingSet: 'Set',
 	settingsAppSettingRequired: 'Required',
 	settingsAppSettingNumber: 'Enter a number',

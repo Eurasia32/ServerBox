@@ -1195,6 +1195,7 @@ const ko = {
 	settingsPermNetwork: '이 서버에서 웹 요청을 보내고 자체 폴더에 파일 다운로드',
 	settingsPermEvents: '이 서버의 컨테이너와 웹 앱이 변경될 때, 경고 규칙이 발동할 때 알림 받기',
 	settingsAppSettings: '설정…',
+	settingsAppAgent: '에이전트…',
 	settingsAppSettingSet: '설정됨',
 	settingsAppSettingRequired: '필수',
 	settingsAppSettingNumber: '숫자를 입력하세요',

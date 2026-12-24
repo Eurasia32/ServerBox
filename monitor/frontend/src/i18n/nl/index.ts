@@ -1195,6 +1195,7 @@ const nl = {
 	settingsPermNetwork: 'webverzoeken vanaf deze server te doen en bestanden naar de eigen map te downloaden',
 	settingsPermEvents: 'horen wanneer containers en webapps op deze server veranderen en wanneer waarschuwingsregels afgaan',
 	settingsAppSettings: 'Instellingen…',
+	settingsAppAgent: 'Agents…',
 	settingsAppSettingSet: 'Ingesteld',
 	settingsAppSettingRequired: 'Verplicht',
 	settingsAppSettingNumber: 'Voer een getal in',

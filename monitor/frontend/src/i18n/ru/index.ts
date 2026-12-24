@@ -1195,6 +1195,7 @@ const ru = {
 	settingsPermNetwork: 'отправлять веб-запросы с этого сервера и скачивать файлы в собственную папку',
 	settingsPermEvents: 'узнавать, когда на этом сервере меняются контейнеры и веб-приложения и срабатывают правила оповещений',
 	settingsAppSettings: 'Настройки…',
+	settingsAppAgent: 'Агенты…',
 	settingsAppSettingSet: 'Задано',
 	settingsAppSettingRequired: 'Обязательно',
 	settingsAppSettingNumber: 'Введите число',

@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Hintergrundaufgaben und Zeitpläne ausführen",
   "pluginPermEvents": "Erfahren, wann Terminals geöffnet und geschlossen werden, ihre Befehle und Dateiübertragungen enden und Container sich ändern, ohne die Inhalte",
   "pluginSettingRequired": "Erforderlich",
+  "pluginAgentCommands": "Befehle für Agenten",
   "pluginSettingNumber": "Eine Zahl eingeben",
   "pluginSettingWhole": "Eine ganze Zahl eingeben",
   "pluginSettingMin": "Mindestens {min}",

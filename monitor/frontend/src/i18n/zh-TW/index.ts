@@ -1195,6 +1195,7 @@ const zh_TW = {
 	settingsPermNetwork: '從此伺服器發出網路請求，並將檔案下載到自己的資料夾',
 	settingsPermEvents: '得知這台伺服器上容器與 Web 應用的變更，以及警示規則的觸發',
 	settingsAppSettings: '設定…',
+	settingsAppAgent: 'Agent…',
 	settingsAppSettingSet: '已設定',
 	settingsAppSettingRequired: '必填',
 	settingsAppSettingNumber: '請輸入數字',

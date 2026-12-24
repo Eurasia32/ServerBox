@@ -1916,6 +1916,7 @@
   "pluginPermBackground": "اجرای وظایف و زمان‌بندی‌های پس‌زمینه",
   "pluginPermEvents": "آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها",
   "pluginSettingRequired": "الزامی",
+  "pluginAgentCommands": "دستورها برای عامل‌ها",
   "pluginSettingNumber": "یک عدد وارد کنید",
   "pluginSettingWhole": "یک عدد صحیح وارد کنید",
   "pluginSettingMin": "حداقل {min}",

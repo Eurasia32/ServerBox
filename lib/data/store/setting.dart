@@ -705,6 +705,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'pluginAutoUpdate',
     'pluginCatalogLastCheckedAtMs',
     'pluginAllowedServers',
+    'pluginAgentCommands',
     'pluginSettings',
     'pluginStateUpdatedAtMs',
   };
@@ -1129,6 +1130,22 @@ class SettingStore extends SqliteStore with ThemeSettings {
         };
       }
       return <String, List<String>>{};
+    },
+  );
+
+  /// The commands of each plugin that agents may run (the Agent, clients of the
+  /// app's MCP server), by plugin ID. Device-local, as [pluginAllowedServers].
+  late final pluginAgentCommands = propertyDefault<Map<String, List<String>>>(
+    'pluginAgentCommands',
+    const {},
+    fromObj: (raw) => {
+      if (raw is Map)
+        for (final MapEntry(:key, :value) in raw.entries)
+          if (key is String && value is List)
+            key: [
+              for (final id in value)
+                if (id is String) id,
+            ],
     },
   );
 

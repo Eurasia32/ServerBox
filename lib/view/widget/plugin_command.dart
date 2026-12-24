@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -236,6 +237,59 @@ void _say(
       ),
     );
   }
+}
+
+/// Which of [plugin]'s commands agents may run, of those it calls fit for one.
+Future<void> showPluginAgentSheet(
+  BuildContext context, {
+  required ffi.PluginInfo plugin,
+}) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final service = container.read(pluginServiceProvider);
+  final fit = plugin.commands.where((c) => c.tool != null).toList();
+  final allowed = service.agentCommandsFor(plugin.id).vn;
+  final saved = await context.showSheet<bool>(
+    title: l10n.pluginAgentCommands,
+    child: DisposeWith(
+      notifiers: [allowed],
+      child: SingleChildScrollView(
+        child: allowed.listenVal(
+          (ids) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final command in fit)
+                ListTile(
+                  leading: Icon(
+                    pluginCommandIcon((plugin: plugin, command: command)),
+                  ),
+                  title: Text(command.title),
+                  subtitle: switch (command.description) {
+                    final description? => Text(
+                      description,
+                      style: UIs.text12Grey,
+                    ),
+                    null => null,
+                  },
+                  trailing: SwitchX(
+                    value: ids.contains(command.id),
+                    onChanged: (on) => allowed.value = {
+                      ...ids.where((id) => id != command.id),
+                      if (on) command.id,
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: Btnx.cancelOk,
+  );
+  if (saved != true) return;
+  service.setAgentCommands(plugin.id, {
+    for (final command in fit)
+      if (allowed.value.contains(command.id)) command.id,
+  });
 }
 
 /// [work] behind a sheet that can cancel it, gone once it is done.

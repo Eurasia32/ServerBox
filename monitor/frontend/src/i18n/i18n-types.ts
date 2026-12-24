@@ -5392,6 +5392,10 @@ type RootTranslation = {
 	 */
 	settingsAppSettings: string
 	/**
+	 * A​g​e​n​t​s​…
+	 */
+	settingsAppAgent: string
+	/**
 	 * S​e​t
 	 */
 	settingsAppSettingSet: string
@@ -13763,6 +13767,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Settings…
 	 */
 	settingsAppSettings: () => LocalizedString
+	/**
+	 * Agents…
+	 */
+	settingsAppAgent: () => LocalizedString
 	/**
 	 * Set
 	 */

@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Achtergrondtaken en planningen uitvoeren",
   "pluginPermEvents": "Horen wanneer terminals openen en sluiten, hun opdrachten en bestandsoverdrachten eindigen en containers veranderen, zonder de inhoud",
   "pluginSettingRequired": "Verplicht",
+  "pluginAgentCommands": "Opdrachten voor agents",
   "pluginSettingNumber": "Voer een getal in",
   "pluginSettingWhole": "Voer een geheel getal in",
   "pluginSettingMin": "Minstens {min}",

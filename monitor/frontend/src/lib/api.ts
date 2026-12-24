@@ -1217,6 +1217,12 @@ export const api = {
       `/apps/${encodeURIComponent(id)}/rollback`,
       { method: 'POST', body: JSON.stringify({ current_password: currentPassword }) },
     ),
+  /// Lets agents run [commands] of the app, and no other.
+  allowAppAgent: (id: string, commands: string[], currentPassword: string) =>
+    request<InstalledApp>(
+      `/apps/${encodeURIComponent(id)}/agent`,
+      { method: 'PUT', body: JSON.stringify({ commands, current_password: currentPassword }) },
+    ),
   appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),
   /// All of [values] or none: `422` names what is wrong with each. Null is a
   /// setting's default, and leaves a secret as it is.

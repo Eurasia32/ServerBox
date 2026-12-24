@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `field_of`, `get_manager`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `field_of`, `get_manager`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -172,6 +172,20 @@ Future<String> pluginInvokeCancellable({
   req: req,
   cancel: cancel,
   hostCall: hostCall,
+);
+
+/// What an agent's [arguments] ask [command] of plugin [id] for, as
+/// [`plugin_run_command`] takes it.
+Future<PluginToolCall> pluginToolCall({
+  required String id,
+  required String command,
+  String? serverId,
+  required String arguments,
+}) => RustLib.instance.api.crateApiPluginPluginToolCall(
+  id: id,
+  command: command,
+  serverId: serverId,
+  arguments: arguments,
 );
 
 /// Runs [command] of plugin [id] on [target], of server [target_id] when it has
@@ -513,6 +527,9 @@ class PluginCommand {
   /// `Mod+Shift+K`: `Mod` is Command on Apple's keyboards, else Control.
   final String? shortcut;
 
+  /// How an agent has it, when it is fit for one.
+  final PluginCommandTool? tool;
+
   const PluginCommand({
     required this.id,
     required this.title,
@@ -522,6 +539,7 @@ class PluginCommand {
     required this.destructive,
     required this.args,
     this.shortcut,
+    this.tool,
   });
 
   @override
@@ -533,7 +551,8 @@ class PluginCommand {
       contexts.hashCode ^
       destructive.hashCode ^
       args.hashCode ^
-      shortcut.hashCode;
+      shortcut.hashCode ^
+      tool.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -547,7 +566,8 @@ class PluginCommand {
           contexts == other.contexts &&
           destructive == other.destructive &&
           args == other.args &&
-          shortcut == other.shortcut;
+          shortcut == other.shortcut &&
+          tool == other.tool;
 }
 
 @freezed
@@ -558,9 +578,10 @@ sealed class PluginCommandAnswer with _$PluginCommandAnswer {
   const factory PluginCommandAnswer.done({String? text}) =
       PluginCommandAnswer_Done;
 
-  /// Not run: what is wrong with its arguments.
+  /// Not run: what is wrong with its arguments; [detail] is for an agent.
   const factory PluginCommandAnswer.refused({
     required List<PluginSettingProblem> problems,
+    required String detail,
   }) = PluginCommandAnswer_Refused;
 }
 
@@ -585,6 +606,33 @@ sealed class PluginCommandTarget with _$PluginCommandTarget {
     required int pid,
     required String name,
   }) = PluginCommandTarget_Process;
+}
+
+/// A command as an agent's tool, in the language of its plugin's title.
+class PluginCommandTool {
+  final String name;
+  final String description;
+
+  /// A JSON schema: what [`plugin_tool_call`] reads.
+  final String schema;
+
+  const PluginCommandTool({
+    required this.name,
+    required this.description,
+    required this.schema,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ description.hashCode ^ schema.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginCommandTool &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          description == other.description &&
+          schema == other.schema;
 }
 
 /// Why a server that was answering no longer is.
@@ -1496,6 +1544,27 @@ class PluginTargetRevisions {
           runtimeType == other.runtimeType &&
           revision == other.revision &&
           byPlugin == other.byPlugin;
+}
+
+/// What a tool call asks a command to run on.
+class PluginToolCall {
+  final PluginCommandTarget target;
+
+  /// A JSON object.
+  final String args;
+
+  const PluginToolCall({required this.target, required this.args});
+
+  @override
+  int get hashCode => target.hashCode ^ args.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginToolCall &&
+          runtimeType == other.runtimeType &&
+          target == other.target &&
+          args == other.args;
 }
 
 /// Why a plugin was turned off by the app: until it is turned on again,

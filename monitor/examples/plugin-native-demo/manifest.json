@@ -24,6 +24,7 @@
       "icon": "edit_note",
       "contexts": ["server"],
       "shortcut": "Mod+Shift+N",
+      "agent": true,
       "args": [
         { "key": "text", "type": "string", "title": { "en": "Note", "zh-CN": "备注" }, "required": true, "maxLength": 200 }
       ]

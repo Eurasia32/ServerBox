@@ -26,7 +26,7 @@ Authoritative sources inside the repository:
 | `os` | No | Target OS filter (`"linux"`, `"macos"`, `"darwin"`, `"windows"`, `"freebsd"`, `"bsd"`, `"other"`), max 16 entries. Empty = all OSes. |
 | `hosts` | No | Target host runtimes (`"app"`, `"monitor"`). Requires Monitor >= 0.6.0 (older strict parsers reject unknown fields). Empty or omitted keeps backward compatibility. |
 | `minHostVersion`, `maxHostVersion` | No | Optional per-host range, both ends included: `{"app": "1.0.2206", "monitor": "0.7.0"}` (`major.minor.patch`). Checked before install and update |
-| `commands` | No | Up to 32 commands (`id`, `title`, `contexts`: `global`/`server`/`file`/`container`/`process`, `args`, `destructive`, `shortcut`), run by `sbm:app/commands.run`. Format: `docs/src/content/docs/development/plugins.md` ("Commands"). |
+| `commands` | No | Up to 32 commands (`id`, `title`, `contexts`: `global`/`server`/`file`/`container`/`process`, `args`, `destructive`, `shortcut`, `agent` for one an agent may have as a tool), run by `sbm:app/commands.run`. Format: `docs/src/content/docs/development/plugins.md` ("Commands"). |
 | `settings` | No | Up to 32 user settings (`string`, `number`, `bool`, `select`, `secret`), drawn and kept by the host and read through `sbm:app/settings`. Format: `docs/src/content/docs/development/plugins.md` ("Settings"). |
 | `cardSlot` | No | One of `"card"`, `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`. Controls default `ServerDetailPage` placement (`"card"` or omitted = standalone card; named slots = inline inside that native card). Requires Monitor >= 0.6.0. |
 

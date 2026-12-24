@@ -1195,6 +1195,7 @@ const pt = {
 	settingsPermNetwork: 'faça solicitações web a partir deste servidor e baixe arquivos para a própria pasta',
 	settingsPermEvents: 'saber quando contêineres e aplicativos web deste servidor mudam e quando regras de alerta disparam',
 	settingsAppSettings: 'Configurações…',
+	settingsAppAgent: 'Agentes…',
 	settingsAppSettingSet: 'Definido',
 	settingsAppSettingRequired: 'Obrigatório',
 	settingsAppSettingNumber: 'Digite um número',

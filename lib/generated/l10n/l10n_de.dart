@@ -6889,6 +6889,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pluginSettingRequired => 'Erforderlich';
 
   @override
+  String get pluginAgentCommands => 'Befehle für Agenten';
+
+  @override
   String get pluginSettingNumber => 'Eine Zahl eingeben';
 
   @override

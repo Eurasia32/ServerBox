@@ -440,6 +440,16 @@ final class PluginsState {
             (plugin: p, command: command),
   ];
 
+  /// The commands an agent may run: fit for one, and allowed by the user.
+  List<OfferedCommand> agentCommands(PluginService service) => [
+    for (final p in plugins)
+      if (p.enabled)
+        for (final command in p.commands)
+          if (command.tool != null &&
+              service.agentCommandsFor(p.id).contains(command.id))
+            (plugin: p, command: command),
+  ];
+
   ffi.PluginInfo? byId(String id) {
     for (final p in plugins) {
       if (p.id == id) return p;

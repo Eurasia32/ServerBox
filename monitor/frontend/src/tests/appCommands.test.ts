@@ -3,11 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { get } from 'svelte/store'
 import { commandsOn, shortcutText } from '../desk/commands'
 import { deskApi } from '../desk/deskApi'
+import AppAgentDialog from '../desk/apps/settings/AppAgentDialog.svelte'
 import CommandDialog from '../desk/shell/CommandDialog.svelte'
 import { matches, parseShortcut } from '../desk/shortcuts'
 import { LL, setLocale } from '../i18n/i18n-svelte'
 import { loadLocale } from '../i18n/i18n-util.sync'
-import { ApiError } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import type { AppCommand, InstalledApp } from '../types'
 
 const desk = vi.hoisted(() => ({ entry: { id: 'local' }, command: null as unknown }))
@@ -95,5 +96,24 @@ describe('CommandDialog', () => {
     await confirm()
     await waitFor(() => expect(desk.command).toBeNull())
     expect(run.mock.calls.map((c) => c[5])).toEqual([undefined, { password: 'pw', remember: false }])
+  })
+})
+
+describe('AppAgentDialog', () => {
+  it('allows what is ticked, of what the manifest calls fit for an agent', async () => {
+    cleanup()
+    vi.restoreAllMocks()
+    const allow = vi.spyOn(api, 'allowAppAgent').mockResolvedValue({} as InstalledApp)
+    const [onsaved, onclose] = [vi.fn(async () => {}), vi.fn()]
+    const fit = (id: string): AppCommand => ({ id, title: id, contexts: ['server'], agent: true })
+    render(AppAgentDialog, { app: app({ agent_commands: ['one'] }, [fit('one'), fit('two'), CLEAN]), onsaved, onclose })
+    expect(screen.queryByRole('switch', { name: 'Clean' })).toBeNull()
+    await fireEvent.click(screen.getByRole('switch', { name: 'one' }))
+    await fireEvent.click(screen.getByRole('switch', { name: 'two' }))
+    await fireEvent.input(screen.getByLabelText(get(LL).currentPassword()), { target: { value: 'pw' } })
+    await fireEvent.click(screen.getByRole('button', { name: get(LL).save() }))
+    await waitFor(() => expect(onclose).toHaveBeenCalled())
+    expect(allow).toHaveBeenCalledWith('acme.notes', ['two'], 'pw')
+    expect(onsaved).toHaveBeenCalled()
   })
 })

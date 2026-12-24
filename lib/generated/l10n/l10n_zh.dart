@@ -6457,6 +6457,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginSettingRequired => '必填';
 
   @override
+  String get pluginAgentCommands => '允许 Agent 使用的命令';
+
+  @override
   String get pluginSettingNumber => '请输入数字';
 
   @override
@@ -13767,6 +13770,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginSettingRequired => '必填';
+
+  @override
+  String get pluginAgentCommands => '允許 Agent 使用的指令';
 
   @override
   String get pluginSettingNumber => '請輸入數字';

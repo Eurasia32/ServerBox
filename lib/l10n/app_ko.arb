@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "백그라운드 작업 및 일정 실행",
   "pluginPermEvents": "터미널이 열리고 닫힐 때, 명령과 파일 전송이 끝날 때, 컨테이너가 변경될 때 알림 받기(내용 제외)",
   "pluginSettingRequired": "필수",
+  "pluginAgentCommands": "에이전트용 명령",
   "pluginSettingNumber": "숫자를 입력하세요",
   "pluginSettingWhole": "정수를 입력하세요",
   "pluginSettingMin": "{min} 이상",

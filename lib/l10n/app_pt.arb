@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Executar tarefas e agendamentos em segundo plano",
   "pluginPermEvents": "Saber quando terminais abrem e fecham, quando seus comandos e transferências de arquivos terminam e quando contêineres mudam, sem o conteúdo",
   "pluginSettingRequired": "Obrigatório",
+  "pluginAgentCommands": "Comandos para agentes",
   "pluginSettingNumber": "Digite um número",
   "pluginSettingWhole": "Digite um número inteiro",
   "pluginSettingMin": "No mínimo {min}",

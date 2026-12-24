@@ -223,6 +223,14 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }) async => const ffi.PluginCommandAnswer.done();
 
   @override
+  Future<ffi.PluginToolCall> toolCall(
+    String id,
+    String command,
+    String arguments, {
+    String? serverId,
+  }) => throw UnimplementedError();
+
+  @override
   Future<List<ffi.PluginSetting>> settings(
     String id,
     String stored,

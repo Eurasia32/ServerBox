@@ -2444,6 +2444,13 @@ impl PluginManager {
         Ok(entry.manifest.settings.clone())
     }
 
+    /// The commands [id]'s installed version declares.
+    pub fn commands(&self, id: &str) -> Result<Vec<CommandDef>, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok(entry.manifest.commands.clone())
+    }
+
     /// Runs [call]'s command of [id] on the host [make_host] makes; what it has
     /// to say.
     pub async fn run_command<F>(
@@ -2456,12 +2463,7 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let commands = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
-            entry.manifest.commands.clone()
-        };
-        let params = params_of(&commands, call)?;
+        let params = params_of(&self.commands(id)?, call)?;
         let (said, _) = self
             .invoke_cancellable_with_host(id, ExportKind::Command, "run", &params, make_host, caller_cancel)
             .await?;

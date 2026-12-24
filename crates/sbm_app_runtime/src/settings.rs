@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::package::{localized_text, valid_localized};
 
@@ -183,6 +183,37 @@ impl SettingDef {
         stored.and_then(|v| self.check(v).ok().flatten()).or_else(|| self.default_value())
     }
 
+    /// What it takes, as a JSON schema's property: for an agent, in English.
+    pub fn schema(&self) -> Value {
+        let mut schema = match &self.kind {
+            SettingKind::String { max_length, .. } | SettingKind::Secret { max_length } => {
+                json!({ "type": "string", "maxLength": max_length.unwrap_or(MAX_TEXT_CHARS) })
+            }
+            SettingKind::Number { min, max, integer, .. } => {
+                let mut schema = json!({ "type": if *integer { "integer" } else { "number" } });
+                for (key, bound) in [("minimum", min), ("maximum", max)] {
+                    if let Some(bound) = bound {
+                        schema[key] = json!(bound);
+                    }
+                }
+                schema
+            }
+            SettingKind::Bool { .. } => json!({ "type": "boolean" }),
+            SettingKind::Select { options, .. } => {
+                json!({ "type": "string", "enum": options.iter().map(|o| &o.value).collect::<Vec<_>>() })
+            }
+        };
+        let title = self.title_for("en");
+        schema["description"] = json!(match self.description_for("en") {
+            Some(description) => format!("{title}. {description}"),
+            None => title,
+        });
+        if let Some(default) = self.default_value() {
+            schema["default"] = json!(default);
+        }
+        schema
+    }
+
     fn validate(&self) -> Result<(), String> {
         let key = self.key.as_bytes();
         let valid_key = key.first().is_some_and(u8::is_ascii_lowercase)
@@ -252,7 +283,6 @@ pub fn validate_settings(settings: &[SettingDef]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn def(v: Value) -> SettingDef {
         let mut v = v;

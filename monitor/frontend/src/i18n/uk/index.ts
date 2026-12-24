@@ -1195,6 +1195,7 @@ const uk = {
 	settingsPermNetwork: 'надсилати веб-запити з цього сервера й завантажувати файли до власної папки',
 	settingsPermEvents: 'дізнаватися, коли на цьому сервері змінюються контейнери та вебзастосунки й спрацьовують правила сповіщень',
 	settingsAppSettings: 'Налаштування…',
+	settingsAppAgent: 'Агенти…',
 	settingsAppSettingSet: 'Задано',
 	settingsAppSettingRequired: 'Обов’язково',
 	settingsAppSettingNumber: 'Введіть число',

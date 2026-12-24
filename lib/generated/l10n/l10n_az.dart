@@ -6803,6 +6803,9 @@ class AppLocalizationsAz extends AppLocalizations {
   String get pluginSettingRequired => 'Tələb olunur';
 
   @override
+  String get pluginAgentCommands => 'Agentlər üçün əmrlər';
+
+  @override
   String get pluginSettingNumber => 'Rəqəm daxil edin';
 
   @override

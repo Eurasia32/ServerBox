@@ -2208,11 +2208,11 @@ return refused(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String? text)?  done,TResult Function( List<PluginSettingProblem> problems)?  refused,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String? text)?  done,TResult Function( List<PluginSettingProblem> problems,  String detail)?  refused,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PluginCommandAnswer_Done() when done != null:
 return done(_that.text);case PluginCommandAnswer_Refused() when refused != null:
-return refused(_that.problems);case _:
+return refused(_that.problems,_that.detail);case _:
   return orElse();
 
 }
@@ -2230,11 +2230,11 @@ return refused(_that.problems);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String? text)  done,required TResult Function( List<PluginSettingProblem> problems)  refused,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String? text)  done,required TResult Function( List<PluginSettingProblem> problems,  String detail)  refused,}) {final _that = this;
 switch (_that) {
 case PluginCommandAnswer_Done():
 return done(_that.text);case PluginCommandAnswer_Refused():
-return refused(_that.problems);}
+return refused(_that.problems,_that.detail);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -2248,11 +2248,11 @@ return refused(_that.problems);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String? text)?  done,TResult? Function( List<PluginSettingProblem> problems)?  refused,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String? text)?  done,TResult? Function( List<PluginSettingProblem> problems,  String detail)?  refused,}) {final _that = this;
 switch (_that) {
 case PluginCommandAnswer_Done() when done != null:
 return done(_that.text);case PluginCommandAnswer_Refused() when refused != null:
-return refused(_that.problems);case _:
+return refused(_that.problems,_that.detail);case _:
   return null;
 
 }
@@ -2332,7 +2332,7 @@ as String?,
 
 
 class PluginCommandAnswer_Refused extends PluginCommandAnswer {
-  const PluginCommandAnswer_Refused({required  List<PluginSettingProblem> problems}): _problems = problems,super._();
+  const PluginCommandAnswer_Refused({required  List<PluginSettingProblem> problems, required this.detail}): _problems = problems,super._();
   
 
  final  List<PluginSettingProblem> _problems;
@@ -2342,6 +2342,7 @@ class PluginCommandAnswer_Refused extends PluginCommandAnswer {
   return EqualUnmodifiableListView(_problems);
 }
 
+ final  String detail;
 
 /// Create a copy of PluginCommandAnswer
 /// with the given fields replaced by the non-null parameter values.
@@ -2353,18 +2354,18 @@ $PluginCommandAnswer_RefusedCopyWith<PluginCommandAnswer_Refused> get copyWith =
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer_Refused&&const DeepCollectionEquality().equals(other.problems, _problems));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer_Refused&&const DeepCollectionEquality().equals(other.problems, _problems)&&(identical(other.detail, detail) || other.detail == detail));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_problems));
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_problems),detail);
 }
 
 @override
 String toString() {
-    return 'PluginCommandAnswer.refused(problems: $problems)';
+    return 'PluginCommandAnswer.refused(problems: $problems, detail: $detail)';
 }
 
 
@@ -2375,7 +2376,7 @@ abstract mixin class $PluginCommandAnswer_RefusedCopyWith<$Res> implements $Plug
   factory $PluginCommandAnswer_RefusedCopyWith(PluginCommandAnswer_Refused value, $Res Function(PluginCommandAnswer_Refused) _then) = _$PluginCommandAnswer_RefusedCopyWithImpl;
 @useResult
 $Res call({
- List<PluginSettingProblem> problems
+ List<PluginSettingProblem> problems, String detail
 });
 
 
@@ -2392,10 +2393,11 @@ class _$PluginCommandAnswer_RefusedCopyWithImpl<$Res>
 
 /// Create a copy of PluginCommandAnswer
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? problems = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? problems = null,Object? detail = null,}) {
   return _then(PluginCommandAnswer_Refused(
 problems: null == problems ? _self._problems : problems // ignore: cast_nullable_to_non_nullable
-as List<PluginSettingProblem>,
+as List<PluginSettingProblem>,detail: null == detail ? _self.detail : detail // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 

@@ -6861,6 +6861,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pluginSettingRequired => 'Обязательно';
 
   @override
+  String get pluginAgentCommands => 'Команды для агентов';
+
+  @override
   String get pluginSettingNumber => 'Введите число';
 
   @override

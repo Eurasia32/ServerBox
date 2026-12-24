@@ -1195,6 +1195,7 @@ const de = {
 	settingsPermNetwork: 'Webanfragen von diesem Server aus zu stellen und Dateien in den eigenen Ordner herunterzuladen',
 	settingsPermEvents: 'zu erfahren, wann sich Container und Web-Apps auf diesem Server ändern und wann Alarmregeln auslösen',
 	settingsAppSettings: 'Einstellungen …',
+	settingsAppAgent: 'Agenten …',
 	settingsAppSettingSet: 'Gesetzt',
 	settingsAppSettingRequired: 'Erforderlich',
 	settingsAppSettingNumber: 'Eine Zahl eingeben',

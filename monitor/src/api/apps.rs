@@ -432,6 +432,9 @@ pub struct Installed {
     pub manifest: Manifest,
     /// Null while waiting for approval.
     pub approved_permissions: Option<Vec<String>>,
+    /// Its commands agents may run (`PUT /apps/{id}/agent`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub agent_commands: Vec<String>,
     pub installed_at: String,
     pub approved_at: Option<String>,
     /// The first-party key that signed the package; null for an unknown
@@ -475,10 +478,11 @@ type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 fn installed(row: Row) -> Option<Installed> {
-    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from, publisher_key) = row;
+    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from, publisher_key, agent_commands) = row;
     let manifest = match serde_json::from_str(&manifest) {
         Ok(m) => m,
         Err(e) => {
@@ -502,6 +506,7 @@ fn installed(row: Row) -> Option<Installed> {
         sha256,
         manifest,
         approved_permissions,
+        agent_commands: agent_commands.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default(),
         installed_at,
         approved_at,
         signed_by,
@@ -519,7 +524,7 @@ macro_rules! select {
         concat!(
             "SELECT app_id, version, sha256, manifest, approved_permissions, installed_at, approved_at, signed_by, \
              NOT EXISTS (SELECT 1 FROM desk_app_file f WHERE f.app_id = desk_app_package.app_id AND f.path = 'ui/index.html'), \
-             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from, publisher_key \
+             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from, publisher_key, agent_commands \
              FROM desk_app_package ",
             $tail
         )
@@ -617,6 +622,7 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
         if !same_publisher {
             // What was set, a secret among it, was given to the other one.
             settings::forget(&mut tx, &id).await?;
+            sqlx::query("UPDATE desk_app_package SET agent_commands = NULL WHERE app_id = ?").bind(&id).execute(&mut *tx).await?;
         } else if old.approved_permissions.is_some() && old.sha256 != package.sha256 {
             keep_previous(&mut tx, &id).await?;
         }
@@ -1537,6 +1543,57 @@ pub async fn resume(
     Ok(HttpResponse::NoContent().build())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentCommands {
+    /// All it may run from now on.
+    commands: Vec<String>,
+    current_password: Option<String>,
+}
+
+/// `PUT /apps/{id}/agent`: which of the app's commands agents may run, of those
+/// its manifest calls fit for one.
+pub async fn allow_agent(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    body: web::types::Json<AgentCommands>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    let AgentCommands { commands, current_password } = body.into_inner();
+    require!(reauth(&req, &state, current_password.as_deref()).await);
+    let app = match load(&state.db, &id).await {
+        Ok(Some(app)) => app,
+        Ok(None) => return Ok(not_found()),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let fit = |id: &String| app.manifest.commands.iter().any(|c| c.agent && c.id == *id);
+    let allowed: BTreeSet<&String> = commands.iter().collect();
+    if !commands.iter().all(fit) || allowed.len() != commands.len() {
+        return Ok(HttpResponse::BadRequest().json(&refused("invalidCommands")));
+    }
+    let stored = (!allowed.is_empty()).then(|| serde_json::json!(allowed).to_string());
+    // Of the package looked at: one put in its place meanwhile asks for its own.
+    let done = sqlx::query("UPDATE desk_app_package SET agent_commands = ? WHERE app_id = ? AND sha256 = ?")
+        .bind(stored)
+        .bind(&app.id)
+        .bind(&app.sha256)
+        .execute(&state.db)
+        .await;
+    match done {
+        Ok(r) if r.rows_affected() == 0 => return Ok(HttpResponse::Conflict().json(&refused("permissionsChanged"))),
+        Ok(_) => {}
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
+    audit(&req, &state, Action::Write, format!("app agent commands {} [{}]", app.id, commands.join(" "))).await;
+    state.desk.send(DeskEvent::Apps);
+    match load(&state.db, &app.id).await {
+        Ok(Some(app)) => Ok(HttpResponse::Ok().json(&app)),
+        Ok(None) => Ok(not_found()),
+        Err(e) => Ok(super::respond::internal(&e)),
+    }
+}
+
 pub async fn remove(
     req: HttpRequest,
     id: web::types::Path<String>,
@@ -1973,6 +2030,7 @@ mod tests {
             sha256: "a".repeat(64),
             signed_by: signed_by.map(str::to_string),
             approved_permissions: approved.then(Vec::new),
+            agent_commands: Vec::new(),
             installed_at: String::new(),
             approved_at: None,
             publisher_key: None,

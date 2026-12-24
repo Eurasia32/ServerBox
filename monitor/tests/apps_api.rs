@@ -14,7 +14,7 @@ use serde_json::json;
 use server_box_monitor::api::{app_backend, app_settings, apps};
 use server_box_monitor::api::auth::generate_token;
 use server_box_monitor::agent_mode::config;
-use server_box_monitor::apps::hooks;
+use server_box_monitor::apps::{agent, hooks};
 use server_box_monitor::api::server::{Agent, AppState};
 use server_box_monitor::core::config::Config;
 use server_box_monitor::utils::http::install_crypto;
@@ -61,6 +61,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
                     .service(web::resource("/apps/{id}/rollback").route(web::post().to(apps::rollback)))
+                    .service(web::resource("/apps/{id}/agent").route(web::put().to(apps::allow_agent)))
                     .service(web::resource("/apps/{id}/commands/{command}").route(web::post().to(app_backend::command)))
                     .service(
                         web::resource("/apps/{id}/settings")
@@ -802,6 +803,56 @@ async fn a_command_of_the_manifest_runs_on_this_machine_and_is_audited() {
     assert_eq!(run("silent", json!({ "target": { "tag": "server" } })).await.json["error"], "unknownCommand");
     let audited: Vec<String> = sqlx::query_scalar("SELECT detail FROM access_log WHERE detail LIKE '%command%'").fetch_all(&state.db).await.unwrap();
     assert_eq!(audited, ["app acme.notes command clean"]);
+}
+
+#[ntex::test]
+async fn an_agent_runs_the_commands_the_owner_allows() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str, commands: serde_json::Value| {
+        let mut m = manifest(PROBE_REQUIRED_PERMS);
+        (m["kind"], m["api"], m["version"], m["commands"]) = (json!("wasm"), json!(2), json!(v), commands);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    let clean = json!({ "id": "clean", "title": "Clean", "contexts": ["server", "file"], "agent": true,
+                        "args": [{ "key": "days", "title": "Days", "type": "number", "default": 7, "min": 1 }] });
+    let mine = json!({ "id": "mine", "title": "Mine", "contexts": ["server"] });
+    let allow = async |commands: &[&str], password: &str| {
+        let body = json!({ "commands": commands, "current_password": password }).to_string().into_bytes();
+        call(&srv, true, Method::PUT, "/api/v1/apps/acme.notes/agent", Some((body, "application/json"))).await
+    };
+    let offered = async || agent::offered(&state).await.into_iter().map(|c| c.tool).collect::<Vec<_>>();
+
+    install(&srv, version("1.0.0", json!([clean, mine]))).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    // Approving the app does not allow an agent anything.
+    assert_eq!(offered().await, Vec::<String>::new());
+    assert_eq!(allow(&["clean"], "wrong").await.status, 403);
+    // One the manifest does not call fit for an agent is the person's.
+    assert_eq!(allow(&["mine"], common::PASSWORD).await.json["error"], "invalidCommands");
+    assert_eq!(allow(&["clean"], common::PASSWORD).await.json["agent_commands"], json!(["clean"]));
+    assert_eq!(offered().await, ["app_acme__notes__clean"]);
+
+    let command = agent::offered(&state).await.remove(0);
+    let run = async |arguments: serde_json::Value| agent::run(&state, &command, &arguments).await;
+    assert_eq!(run(json!({})).await.unwrap().as_deref(), Some(r#"clean local server {"days":7.0}"#));
+    assert_eq!(
+        run(json!({ "target": { "kind": "file", "path": "/a" }, "args": { "days": 2 } })).await.unwrap().as_deref(),
+        Some(r#"clean local file /a {"days":2.0}"#)
+    );
+    assert_eq!(run(json!({ "args": { "days": 0 } })).await.unwrap_err(), "args.days: the value is out of range");
+    assert_eq!(run(json!({ "target": { "kind": "container", "id": "c" } })).await.unwrap_err(), "the command does not apply here");
+
+    // An update keeps what was allowed, waits for its approval, and asks again
+    // for what it adds.
+    let more = json!({ "id": "more", "title": "More", "contexts": ["server"], "agent": true });
+    install(&srv, version("2.0.0", json!([clean, more]))).await;
+    assert_eq!(offered().await, Vec::<String>::new());
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    assert_eq!(offered().await, ["app_acme__notes__clean"]);
+
+    allow(&[], common::PASSWORD).await;
+    assert_eq!(offered().await, Vec::<String>::new());
+    assert!(run(json!({})).await.is_err());
 }
 
 #[ntex::test]

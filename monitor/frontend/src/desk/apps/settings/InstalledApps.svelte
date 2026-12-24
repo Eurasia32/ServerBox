@@ -17,6 +17,7 @@
   import { capabilitiesStore } from '../../../lib/capabilities.svelte'
   import { servers } from '../../../lib/servers.svelte'
   import ReauthDialog from '../../../components/ReauthDialog.svelte'
+  import AppAgentDialog from './AppAgentDialog.svelte'
   import AppSettingsDialog from './AppSettingsDialog.svelte'
 
   interface Props {
@@ -41,6 +42,8 @@
   let fileInput = $state<HTMLInputElement | null>(null)
   /// The app whose settings are open.
   let configuring = $state<InstalledApp | null>(null)
+  /// The app whose commands for agents are open.
+  let allowing = $state<InstalledApp | null>(null)
   let asking = $state<
     | { kind: 'approve'; app: InstalledApp }
     | { kind: 'remove'; app: InstalledApp }
@@ -226,6 +229,9 @@
       {#if app.manifest.settings?.length}
         <Button size="sm" variant="ghost" onclick={() => (configuring = app)}>{$LL.settingsAppSettings()}</Button>
       {/if}
+      {#if app.approved_permissions && app.manifest.commands?.some((c) => c.agent)}
+        <Button size="sm" variant="ghost" onclick={() => (allowing = app)}>{$LL.settingsAppAgent()}</Button>
+      {/if}
       {#if app.previous_version}
         <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'rollback', app })}>{$LL.settingsAppRollback({ version: app.previous_version })}</Button>
       {/if}
@@ -259,6 +265,10 @@
 
 {#if configuring}
   <AppSettingsDialog appId={configuring.id} title={titleOf(configuring)} onclose={() => (configuring = null)} />
+{/if}
+
+{#if allowing}
+  <AppAgentDialog app={allowing} onsaved={loadApps} onclose={() => (allowing = null)} />
 {/if}
 
 <ReauthDialog open={asking !== null} {message} onconfirm={confirm} onclose={() => (asking = null)} />

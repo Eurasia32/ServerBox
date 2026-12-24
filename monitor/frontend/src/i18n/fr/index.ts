@@ -1195,6 +1195,7 @@ const fr = {
 	settingsPermNetwork: 'effectuer des requêtes web depuis ce serveur et télécharger des fichiers dans son propre dossier',
 	settingsPermEvents: 'savoir quand les conteneurs et les applications web de ce serveur changent et quand des règles d’alerte se déclenchent',
 	settingsAppSettings: 'Réglages…',
+	settingsAppAgent: 'Agents…',
 	settingsAppSettingSet: 'Défini',
 	settingsAppSettingRequired: 'Obligatoire',
 	settingsAppSettingNumber: 'Saisissez un nombre',

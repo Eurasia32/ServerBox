@@ -10,7 +10,7 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
-use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget};
+use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, tool_name};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
 };
@@ -528,6 +528,7 @@ pub struct PluginInfo {
 
 impl From<PluginSnapshot> for PluginInfo {
     fn from(s: PluginSnapshot) -> Self {
+        let commands = s.commands.into_iter().map(|c| PluginCommand::of(&s.id, &s.title, c)).collect();
         Self {
             id: s.id,
             version: s.version,
@@ -560,7 +561,7 @@ impl From<PluginSnapshot> for PluginInfo {
             subscribed_hooks: s.subscribed_hooks.into_iter().map(Into::into).collect(),
             has_web_ui: s.has_web_ui,
             has_settings: s.has_settings,
-            commands: s.commands.into_iter().map(Into::into).collect(),
+            commands,
             methods: s.methods.into_iter().map(Into::into).collect(),
             source_path: s.source_path,
         }
@@ -1668,12 +1669,28 @@ pub struct PluginCommand {
     pub args: Vec<PluginSetting>,
     /// `Mod+Shift+K`: `Mod` is Command on Apple's keyboards, else Control.
     pub shortcut: Option<String>,
+    /// How an agent has it, when it is fit for one.
+    pub tool: Option<PluginCommandTool>,
 }
 
-impl From<CommandDef> for PluginCommand {
+/// A command as an agent's tool, in the language of its plugin's title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommandTool {
+    pub name: String,
+    pub description: String,
+    /// A JSON schema: what [`plugin_tool_call`] reads.
+    pub schema: String,
+}
+
+impl PluginCommand {
     /// [def] is in one language already ([`CommandDef::localized`]).
-    fn from(def: CommandDef) -> Self {
+    fn of(plugin_id: &str, plugin_title: &str, def: CommandDef) -> Self {
         Self {
+            tool: def.agent.then(|| PluginCommandTool {
+                name: tool_name(plugin_id, &def.id),
+                description: def.tool_description(plugin_title),
+                schema: def.tool_schema().to_string(),
+            }),
             title: def.title_for(""),
             description: def.description_for(""),
             id: def.id,
@@ -1696,6 +1713,18 @@ pub enum PluginCommandTarget {
     Process { pid: u32, name: String },
 }
 
+impl From<CommandTarget> for PluginCommandTarget {
+    fn from(t: CommandTarget) -> Self {
+        match t {
+            CommandTarget::Global => Self::Global,
+            CommandTarget::Server => Self::Server,
+            CommandTarget::File { path, directory } => Self::File { path, directory },
+            CommandTarget::Container { id, name } => Self::Container { id, name },
+            CommandTarget::Process { pid, name } => Self::Process { pid, name },
+        }
+    }
+}
+
 impl From<PluginCommandTarget> for CommandTarget {
     fn from(t: PluginCommandTarget) -> Self {
         match t {
@@ -1713,8 +1742,32 @@ impl From<PluginCommandTarget> for CommandTarget {
 pub enum PluginCommandAnswer {
     /// What it has to say, when it has something.
     Done { text: Option<String> },
-    /// Not run: what is wrong with its arguments.
-    Refused { problems: Vec<PluginSettingProblem> },
+    /// Not run: what is wrong with its arguments; [detail] is for an agent.
+    Refused { problems: Vec<PluginSettingProblem>, detail: String },
+}
+
+/// What a tool call asks a command to run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginToolCall {
+    pub target: PluginCommandTarget,
+    /// A JSON object.
+    pub args: String,
+}
+
+/// What an agent's [arguments] ask [command] of plugin [id] for, as
+/// [`plugin_run_command`] takes it.
+pub async fn plugin_tool_call(
+    id: String,
+    command: String,
+    server_id: Option<String>,
+    arguments: String,
+) -> Result<PluginToolCall, PluginBridgeError> {
+    let commands = get_manager().await?.commands(&id)?;
+    let def = commands.iter().find(|c| c.id == command).ok_or(PluginBridgeError::UnknownMethod { method: command })?;
+    let invalid = |detail: String| PluginBridgeError::InvalidArguments { detail };
+    let arguments = serde_json::from_str(&arguments).map_err(|e| invalid(e.to_string()))?;
+    let call = def.tool_call(server_id, &arguments).map_err(invalid)?;
+    Ok(PluginToolCall { target: call.target.into(), args: serde_json::Value::Object(call.args).to_string() })
 }
 
 /// Runs [command] of plugin [id] on [target], of server [target_id] when it has
@@ -1759,8 +1812,12 @@ pub async fn plugin_run_command(
         .await;
     match ran {
         Ok(text) => Ok(PluginCommandAnswer::Done { text }),
-        Err(CommandFailure::Refused(CommandError::Arguments(refused))) => Ok(PluginCommandAnswer::Refused {
-            problems: refused
+        Err(CommandFailure::Refused(e @ CommandError::Arguments(_))) => Ok(PluginCommandAnswer::Refused {
+            detail: e.explain(),
+            problems: match e {
+                CommandError::Arguments(refused) => refused,
+                CommandError::Unknown | CommandError::WrongContext => Default::default(),
+            }
                 .into_iter()
                 .map(|(key, e)| PluginSettingProblem { key, error: e.map_or(PluginSettingError::Unknown, Into::into) })
                 .collect(),

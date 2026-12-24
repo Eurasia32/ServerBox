@@ -1914,6 +1914,7 @@
   "pluginPermBackground": "运行后台任务和定时计划",
   "pluginPermEvents": "得知终端的打开与关闭、其中命令和文件传输的结束，以及容器的变更（不含内容）",
   "pluginSettingRequired": "必填",
+  "pluginAgentCommands": "允许 Agent 使用的命令",
   "pluginSettingNumber": "请输入数字",
   "pluginSettingWhole": "请输入整数",
   "pluginSettingMin": "不小于 {min}",

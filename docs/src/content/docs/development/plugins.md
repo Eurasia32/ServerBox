@@ -182,6 +182,13 @@ A plugin declares commands in `manifest.json` and runs them in `sbm:app/commands
 - `shortcut`, on a `global` or `server` command, is `Mod` (Control, `⌘` on Apple's keyboards) with `Shift`, `Alt` or both and a letter or digit. The host's own shortcuts come first, and of two plugins that name the same keys one has them. It does not answer while a terminal has the keyboard, and in Monitor the browser may keep a key for itself.
 - A package that declares commands and does not export `sbm:app/commands` is refused.
 
+`"agent": true` marks a command as fit for an agent. The user then allows each one: **Commands for agents** in the plugin's menu in the App, for that device, and **Agents…** under **Settings → Apps** in Monitor, with the account's password. An allowed command becomes a tool:
+
+- In the App's Agent and Monitor's Agent mode, where a call asks as any other change does.
+- To MCP clients of the App and of Monitor whose token has the `exec` scope.
+
+The tool is named `app_<publisher>__<name>__<command>`. `title`, `description` and `args` are its description and input schema, in English in Monitor. An agent runs it with the plugin's permissions and no sudo password. An update keeps what was allowed and asks again for commands it adds. A command with a `secret` argument cannot be an agent's.
+
 ## Compatibility
 
 Packages containing `hosts` or `cardSlot` require **Monitor >= 0.6.0** (older releases reject unknown manifest fields). The App's database schema is upgraded to **v56** (non-downgradeable), legacy native pages (processes, services, users, firewall, storage/S.M.A.R.T., sensors, GPU, battery, file shares, cron tasks, `iperf`, benchmarks) are served by `serverbox.*` plugins, and the Crisp status layout style has been removed.

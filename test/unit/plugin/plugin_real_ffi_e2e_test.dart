@@ -338,6 +338,7 @@ void main() {
               error: ffi.PluginSettingError.required_,
             ),
           ],
+          detail: 'args.text: a value is required',
         ),
       );
       expect(
@@ -364,6 +365,45 @@ void main() {
       await expectLater(
         run('clear', const ffi.PluginCommandTarget.container(id: 'c', name: 'c')),
         throwsA(isA<ffi.PluginBridgeError_UnknownMethod>()),
+      );
+
+      // The same as an agent asks for one, once the user allows it.
+      final tool = info1.commands.first.tool!;
+      expect(tool.name, 'app_example__native_demo__note');
+      expect(
+        (jsonDecode(tool.schema) as Map)['properties']['args']['required'],
+        ['text'],
+      );
+      expect(info1.commands.last.tool, isNull);
+      Future<String> asAgent(String arguments) async {
+        final cancel = svc.createCancelHandle();
+        try {
+          return await svc.runAgentCommand(
+            container: container,
+            pluginId: 'example.native_demo',
+            command: 'note',
+            arguments: arguments,
+            serverId: 'local-e2e',
+            cancel: cancel,
+          );
+        } finally {
+          cancel.dispose();
+        }
+      }
+
+      await expectLater(
+        asAgent('{"args":{"text":"hi"}}'),
+        throwsA(isA<ffi.PluginBridgeError_PermissionDenied>()),
+      );
+      svc.setAgentCommands('example.native_demo', {'note'});
+      expect(await asAgent('{"args":{"text":"hi"}}'), 'Noted: hi');
+      await expectLater(
+        asAgent('{}'),
+        throwsA(
+          const ffi.PluginBridgeError.invalidArguments(
+            detail: 'args.text: a value is required',
+          ),
+        ),
       );
 
       // Another plugin's own affair is not this one's, and neither is what

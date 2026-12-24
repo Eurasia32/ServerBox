@@ -1,6 +1,7 @@
 //! Desk apps' backends run by the agent (`docs/src/content/docs/development/desk-app-reference.md`): the
 //! compiled components by package, and each app's job.
 
+pub mod agent;
 pub mod background;
 pub mod catalog;
 pub mod hooks;

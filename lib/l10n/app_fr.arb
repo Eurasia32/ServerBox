@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Exécuter des tâches et planifications en arrière-plan",
   "pluginPermEvents": "Savoir quand des terminaux s’ouvrent et se ferment, quand leurs commandes et les transferts de fichiers se terminent et quand des conteneurs changent, sans leur contenu",
   "pluginSettingRequired": "Obligatoire",
+  "pluginAgentCommands": "Commandes pour les agents",
   "pluginSettingNumber": "Saisissez un nombre",
   "pluginSettingWhole": "Saisissez un nombre entier",
   "pluginSettingMin": "Au moins {min}",

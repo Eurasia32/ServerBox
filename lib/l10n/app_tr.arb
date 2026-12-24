@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Arka plan görevlerini ve zamanlamalarını çalıştır",
   "pluginPermEvents": "Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)",
   "pluginSettingRequired": "Zorunlu",
+  "pluginAgentCommands": "Aracılar için komutlar",
   "pluginSettingNumber": "Bir sayı girin",
   "pluginSettingWhole": "Bir tam sayı girin",
   "pluginSettingMin": "En az {min}",

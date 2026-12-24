@@ -6560,6 +6560,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pluginSettingRequired => '필수';
 
   @override
+  String get pluginAgentCommands => '에이전트용 명령';
+
+  @override
   String get pluginSettingNumber => '숫자를 입력하세요';
 
   @override

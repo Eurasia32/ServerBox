@@ -1307,6 +1307,7 @@ const zh_CN = {
 	settingsPermNetwork: '从这台服务器发起网络请求，并把文件下载到它自己的文件夹',
 	settingsPermEvents: '得知这台服务器上容器和 Web 应用的变更，以及告警规则的触发',
 	settingsAppSettings: '设置…',
+	settingsAppAgent: 'Agent…',
 	settingsAppSettingSet: '已设置',
 	settingsAppSettingRequired: '必填',
 	settingsAppSettingNumber: '请输入数字',

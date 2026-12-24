@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "バックグラウンドタスクとスケジュールを実行",
   "pluginPermEvents": "ターミナルの開閉、そのコマンドやファイル転送の終了、コンテナの変化を知る（内容は含まない）",
   "pluginSettingRequired": "必須",
+  "pluginAgentCommands": "エージェント向けコマンド",
   "pluginSettingNumber": "数値を入力してください",
   "pluginSettingWhole": "整数を入力してください",
   "pluginSettingMin": "{min} 以上",

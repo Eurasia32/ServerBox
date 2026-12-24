@@ -1195,6 +1195,7 @@ const ja = {
 	settingsPermNetwork: 'このサーバーからウェブリクエストを送信し、専用フォルダーにファイルをダウンロードする',
 	settingsPermEvents: 'このサーバーのコンテナと Web アプリの変化、アラートルールの発報を知る',
 	settingsAppSettings: '設定…',
+	settingsAppAgent: 'エージェント…',
 	settingsAppSettingSet: '設定済み',
 	settingsAppSettingRequired: '必須',
 	settingsAppSettingNumber: '数値を入力してください',

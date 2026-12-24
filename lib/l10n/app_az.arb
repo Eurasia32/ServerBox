@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Arxa plan tapşırıqlarını və cədvəllərini icra et",
   "pluginPermEvents": "Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)",
   "pluginSettingRequired": "Tələb olunur",
+  "pluginAgentCommands": "Agentlər üçün əmrlər",
   "pluginSettingNumber": "Rəqəm daxil edin",
   "pluginSettingWhole": "Tam ədəd daxil edin",
   "pluginSettingMin": "Ən azı {min}",

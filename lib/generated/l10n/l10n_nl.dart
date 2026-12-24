@@ -6859,6 +6859,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pluginSettingRequired => 'Verplicht';
 
   @override
+  String get pluginAgentCommands => 'Opdrachten voor agents';
+
+  @override
   String get pluginSettingNumber => 'Voer een getal in';
 
   @override

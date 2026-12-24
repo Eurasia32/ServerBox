@@ -11621,6 +11621,12 @@ abstract class AppLocalizations {
   /// **'Required'**
   String get pluginSettingRequired;
 
+  /// No description provided for @pluginAgentCommands.
+  ///
+  /// In en, this message translates to:
+  /// **'Commands for agents'**
+  String get pluginAgentCommands;
+
   /// No description provided for @pluginSettingNumber.
   ///
   /// In en, this message translates to:

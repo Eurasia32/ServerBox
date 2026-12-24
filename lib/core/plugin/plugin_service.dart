@@ -260,6 +260,14 @@ abstract interface class PluginFfiAdapter {
     String? locale,
   });
 
+  /// What an agent's [arguments] ask [command] of plugin [id] for.
+  Future<ffi.PluginToolCall> toolCall(
+    String id,
+    String command,
+    String arguments, {
+    String? serverId,
+  });
+
   /// [id]'s settings form, filled in from [stored], a JSON object.
   Future<List<ffi.PluginSetting>> settings(
     String id,
@@ -490,6 +498,19 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
       ffiCancel.releaseFromFfi();
     }
   }
+
+  @override
+  Future<ffi.PluginToolCall> toolCall(
+    String id,
+    String command,
+    String arguments, {
+    String? serverId,
+  }) => ffi.pluginToolCall(
+    id: id,
+    command: command,
+    serverId: serverId,
+    arguments: arguments,
+  );
 
   @override
   Future<List<ffi.PluginSetting>> settings(
@@ -1072,6 +1093,7 @@ final class PluginService {
     }
     await _store?.deletePlugin(id);
     await PluginSettings.remove(id);
+    if (agentCommandsFor(id).isNotEmpty) setAgentCommands(id, const {});
     PluginBackup.touchUpdatedAt();
   }
 
@@ -1267,6 +1289,57 @@ final class PluginService {
       locale: _resolveHostLocale(locale),
     ),
   );
+
+  /// Runs [command] of [pluginId] as an agent's [arguments], a JSON object, ask;
+  /// what it answers.
+  Future<String> runAgentCommand({
+    required ProviderContainer container,
+    required String pluginId,
+    required String command,
+    required String arguments,
+    required PluginCancelHandle cancel,
+    String? serverId,
+  }) async {
+    // Asked again: what was allowed when the tools were listed may not be now.
+    if (!agentCommandsFor(pluginId).contains(command)) {
+      throw const ffi.PluginBridgeError.permissionDenied(permission: 'agent');
+    }
+    final call = await _ffi.toolCall(
+      pluginId,
+      command,
+      arguments,
+      serverId: serverId,
+    );
+    final answer = await runCommand(
+      container: container,
+      pluginId: pluginId,
+      command: command,
+      target: call.target,
+      args: (jsonDecode(call.args) as Map).cast(),
+      serverId: serverId,
+      cancel: cancel,
+    );
+    return switch (answer) {
+      ffi.PluginCommandAnswer_Done(:final text) => text ?? 'Done.',
+      ffi.PluginCommandAnswer_Refused(:final detail) =>
+        throw ffi.PluginBridgeError.invalidArguments(detail: detail),
+    };
+  }
+
+  /// The commands of [pluginId] the user lets agents run, on this device.
+  Set<String> agentCommandsFor(String pluginId) {
+    if (!getIt.isRegistered<SettingStore>()) return const {};
+    return {...?Stores.setting.pluginAgentCommands.fetch()[pluginId]};
+  }
+
+  void setAgentCommands(String pluginId, Set<String> commands) {
+    final prop = Stores.setting.pluginAgentCommands;
+    prop.put({
+      for (final e in prop.fetch().entries)
+        if (e.key != pluginId) e.key: e.value,
+      if (commands.isNotEmpty) pluginId: commands.toList()..sort(),
+    });
+  }
 
   /// Makes [call], refused for a server [pluginId] is kept from, and records
   /// how it went.

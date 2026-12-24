@@ -1905,6 +1905,7 @@
   "pluginPermBackground": "Виконувати фонові завдання та розклади",
   "pluginPermEvents": "Дізнаватися, коли відкриваються й закриваються термінали, завершуються їхні команди та передавання файлів і змінюються контейнери, без вмісту",
   "pluginSettingRequired": "Обов’язково",
+  "pluginAgentCommands": "Команди для агентів",
   "pluginSettingNumber": "Введіть число",
   "pluginSettingWhole": "Введіть ціле число",
   "pluginSettingMin": "Не менше {min}",

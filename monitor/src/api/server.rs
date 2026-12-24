@@ -347,6 +347,7 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
                     .route(web::get().to(crate::api::app_settings::get))
                     .route(web::put().to(crate::api::app_settings::put)),
             )
+            .service(web::resource("/apps/{id}/agent").route(web::put().to(crate::api::apps::allow_agent)))
             .service(web::resource("/apps/{id}/rollback").route(web::post().to(crate::api::apps::rollback)))
             .service(web::resource("/apps/{id}/resume").route(web::post().to(crate::api::apps::resume)))
             .service(web::resource("/apps/{id}/launch").route(web::get().to(crate::api::apps::launch)))
