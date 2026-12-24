@@ -1439,6 +1439,31 @@ void main() {
       expect(out.volumeKept, isTrue);
     });
 
+    test('a volume another guest has is not deleted with the disk', () async {
+      // cirros-run's vda, as this guest's too.
+      String shared(String name) =>
+          _fixture(name).replaceAll('run1.qcow2', 'sbhw-root.qcow2');
+      final exec = _Exec((call) {
+        if (call.script.contains('nodeinfo')) return _ok(_fixture('script_hardware_running.txt'));
+        if (call.script.contains('pool-list')) return _ok(shared('script_storage.txt'));
+        if (call.script.contains("vol-dumpxml --pool 'images'")) {
+          return _ok(shared('script_volumes_images.txt'));
+        }
+        return _storageAnswer(call) ?? _fail('unexpected ${call.script}');
+      });
+      final virt = LibvirtBackend(serverId: 's', exec: () async => exec);
+      final hw = await virt.hardware(guest);
+      final err = await _err(
+        virt.changeHardware(
+          guest,
+          hw,
+          const VirtHwRemoveDisk(key: 'vda', deleteVolume: true),
+        ),
+      );
+      expect(err.type, VirtErrType.unsupported);
+      expect(exec.calls.where((c) => c.script.contains('detach-disk')), isEmpty);
+    });
+
     test('discarding the pending changes: a refusal reaches the caller', () async {
       // The host answers the revert with a conflict (the definition, or the
       // running domain, is not the one read): an error, never a success.

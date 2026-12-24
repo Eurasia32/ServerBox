@@ -125,6 +125,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(await emptyFuture, (confirmed: true, deleteStorage: true));
 
+    // A volume group would be destroyed with all that is on it.
+    final groupFuture = showVirtPoolDeleteSheet(
+      ctx,
+      const VirtStoragePool(id: 'vg', name: 'vg', type: 'logical', path: '/dev/vg'),
+      const [],
+      const VirtCapabilities(poolDeleteStorage: true),
+      pve: false,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('pool:delete:storage')), findsNothing);
+    await tester.tap(find.text(libL10n.cancel));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(await groupFuture, (confirmed: false, deleteStorage: false));
+
     // Non-empty pool: hides deleteStorage checkbox and shows volume count warning
     final nonEmptyFuture = showVirtPoolDeleteSheet(
       ctx,

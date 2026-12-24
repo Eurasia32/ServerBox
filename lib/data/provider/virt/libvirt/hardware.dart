@@ -18,10 +18,11 @@ mixin _Hardware on _LibvirtCore, _Storage {
     return hw.virtLibvirtHardware(info: info, name: guest.name).virt;
   }
 
-  /// What [change] is checked against and made with: the host's pools, its
-  /// networks where a NIC is named, and the volume it names as its pool
-  /// lists it now.
+  /// What [change] to [base] is checked against and made with: the host's
+  /// pools, its networks where a NIC is named, and the volume it names, or
+  /// deletes, as its pool lists it now.
   Future<(List<VirtStoragePool>, List<VirtNetwork>, List<VirtVolume>)> _hwListing(
+    VirtHardware base,
     VirtHwChange change,
   ) async {
     final pools = await storagePools();
@@ -35,6 +36,17 @@ mixin _Hardware on _LibvirtCore, _Storage {
       _ => (null, null),
     };
     final volumes = <VirtVolume>[];
+    if (change case VirtHwRemoveDisk(:final key, deleteVolume: true)) {
+      final path = base.disks.firstWhereOrNull((d) => d.key == key)?.source;
+      final holds = (_storage ?? await _listStorage()).pools
+          .firstWhereOrNull((p) => p.volumes?.any((v) => v.path == path) ?? false);
+      final pool = pools.firstWhereOrNull((p) => p.id == holds?.name);
+      // With whoever else has it, in any pool: one that cannot be read may hold
+      // it, and refuses the change.
+      if (path != null && pool != null) {
+        volumes.addAll(await _volumesWithPolicy(pool, strictPeers: true));
+      }
+    }
     if (named case (final p?, final v?)) {
       final pool = pools.firstWhereOrNull((x) => x.id == p.id);
       if (pool != null) {
@@ -57,7 +69,7 @@ mixin _Hardware on _LibvirtCore, _Storage {
     VirtHwChange change,
   ) async {
     final info = await _hardwareRead(guest);
-    final (pools, networks, volumes) = await _hwListing(change);
+    final (pools, networks, volumes) = await _hwListing(base, change);
     final made = _rule(
       () => hw.virtLibvirtHwChange(
         info: info,

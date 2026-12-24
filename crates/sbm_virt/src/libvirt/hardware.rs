@@ -321,6 +321,30 @@ fn media_path(media: &Option<VolumeRef>, list: Listing<'_>) -> Result<Option<Str
     path_of(media.as_ref().and_then(|r| list.volume(r)))
 }
 
+/// The file of the disk that `change` removes with its volume, where it is one
+/// to delete: a CD-ROM's image, or a read-only disk, is somebody's media, and
+/// stays whatever was asked.
+pub fn volume_deleted(info: &VirtHardwareInfo, change: &Change) -> Option<String> {
+    let Change::RemoveDisk { key, delete_volume: true } = change else { return None };
+    let disk_in = |c: &VirtHwConfig| c.disks.iter().find(|d| &d.target == key).cloned();
+    disk_in(&info.config)
+        .or_else(|| info.live.as_ref().and_then(disk_in))
+        .filter(|d| d.device == "disk" && !d.readonly && d.source_type.as_deref() == Some("file"))
+        .and_then(|d| d.source)
+}
+
+/// Whether anything but disk `key` of this domain needs the file at `path`:
+/// another domain, another disk of this one, or a volume made on it.
+fn is_shared(info: &VirtHardwareInfo, name: &str, key: &str, path: &str, volumes: &[crate::resource::Volume]) -> bool {
+    let uuid = roxmltree::Document::parse(&info.config_xml).ok().and_then(|doc| {
+        doc.root_element().children().find(|n| n.has_tag_name("uuid")).and_then(|n| n.text()).map(|t| t.trim().to_owned())
+    });
+    let ours = |id: Option<&str>| id.is_some() && (id == Some(name) || id == uuid.as_deref());
+    volumes.iter().filter(|v| v.path.as_deref() == Some(path)).any(|v| {
+        !v.backs.is_empty() || v.users.iter().any(|u| !ours(u.guest_id.as_deref()) || u.device.as_deref() != Some(key))
+    })
+}
+
 /// `change` as what makes it on the domain read as `info` (named `name`),
 /// checked first: made from the read whose [`revision_of`] is `revision`
 /// ([`hardware::conflict`] otherwise), against the rules
@@ -383,14 +407,14 @@ pub fn change_of(info: &VirtHardwareInfo, name: &str, revision: Option<&str>, ch
                 bus,
             }
         }
-        Change::RemoveDisk { key, delete_volume } => {
-            let disk = disk_in(Some(config), key).or_else(|| disk_in(live, key));
-            // A CD-ROM's image, or a read-only disk, is somebody's media: not
-            // deleted here whatever was asked.
-            let deletable = disk.filter(|d| *delete_volume && d.device == "disk" && !d.readonly && d.source_type.as_deref() == Some("file"));
+        Change::RemoveDisk { key, .. } => {
+            let delete_path = volume_deleted(info, change);
+            if delete_path.as_deref().is_some_and(|path| is_shared(info, name, key, path, list.volumes)) {
+                return Err(hardware::refusal(hardware::Issue::VolumeInUse));
+            }
             VirtHwChange::RemoveDisk {
                 target: key.clone(),
-                delete_path: deletable.and_then(|d| d.source),
+                delete_path,
                 config: disk_in(Some(config), key).is_some(),
                 live: disk_in(live, key).is_some(),
             }
@@ -419,20 +443,16 @@ pub fn change_of(info: &VirtHardwareInfo, name: &str, revision: Option<&str>, ch
             live_kind: nic_in(live, key).map(|n| n.kind),
         },
         Change::UpdateNic { key, network, link_up, .. } => {
-            let c = nic_in(Some(config), key);
-            let l = nic_in(live, key);
-            let current = c.clone().or_else(|| l.clone()).unwrap_or_default();
-            let net = network.as_ref().map(|n| list.network(n).expect("checked").name.clone());
+            let network = network.as_ref().map(|n| list.network(n).expect("checked").name.as_str());
+            // Each from its own definition: they may differ in what waits for
+            // the next start.
+            let edited = |has: bool, xml: &str| {
+                has.then(|| super::edit_nic_xml(xml, key, network, *link_up)).transpose().map_err(|e| super::host::error_of(&e, true))
+            };
             VirtHwChange::UpdateNic {
                 mac: key.clone(),
-                kind: if net.is_some() { "network".to_owned() } else { current.kind.clone() },
-                source: net.or(current.source.clone()).unwrap_or_default(),
-                model: current.model.clone(),
-                link_up: *link_up,
-                boot_order: c.as_ref().and_then(|n| n.boot_order),
-                live_boot_order: l.as_ref().and_then(|n| n.boot_order),
-                config: c.is_some(),
-                live: l.is_some(),
+                config: edited(nic_in(Some(config), key).is_some(), &info.config_xml)?,
+                live: edited(nic_in(live, key).is_some(), &info.live_xml)?,
             }
         }
         Change::SetBoot { order } => VirtHwChange::Boot { order: order.clone() },

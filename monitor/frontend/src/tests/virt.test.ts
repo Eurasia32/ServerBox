@@ -491,6 +491,29 @@ describe('the virtualization page: storage and networks', () => {
     loadVirt.mockResolvedValue(withResources())
   })
 
+  it('offers to delete what a pool is on only where that is an empty directory', async () => {
+    const view = withResources()
+    view.host = 'libvirt'
+    Object.assign(view.view!.host, { kind: 'libvirt' })
+    Object.assign(view.view!.capabilities, { pool_delete_storage: true })
+    loadVirt.mockResolvedValue(view)
+    virtVolumes.mockResolvedValue({ volumes: [], error: null })
+    const rule = (directory: boolean) => ({ formats: ['raw'], resizable: false, directory })
+    for (const [type, directory, volume_count, offered] of [
+      ['dir', true, 0, true],
+      ['dir', true, 2, false],
+      ['logical', false, 0, false],
+    ] as const) {
+      virtStorage.mockResolvedValue({ pools: [pool({ id: 'p', name: 'p', node: null, type, volume_count })], rules: { p: rule(directory) }, error: null })
+      const { unmount } = render(Virt)
+      await fireEvent.click(await screen.findByRole('button', { name: (name) => name.startsWith(ll.virtSectionStorage()) }))
+      await fireEvent.click(await screen.findByRole('button', { name: ll.virtPoolDelete() }))
+      const dialog = await screen.findByRole('dialog', { name: ll.virtPoolDelete() })
+      expect(within(dialog).queryByRole('checkbox') !== null, `${type} ${volume_count}`).toBe(offered)
+      unmount()
+    }
+  })
+
   it('lists the pools and a pool\'s volumes with who uses them, and says why a delete is refused', async () => {
     virtStorage.mockResolvedValue({ pools: [pool({})], rules: { 'pve/local': { formats: ['qcow2', 'raw'], resizable: false } }, error: null })
     virtVolumes.mockResolvedValue({
