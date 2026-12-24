@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": "Встановити .fsba",
   "pluginMountDevDir": "Підключити папку розробки",
   "pluginReload": "Перезавантажити",
+  "pluginRollback": "Повернутися до v{version}",
   "pluginPermissions": "Дозволи",
   "pluginPermissionsPending": "Потрібні дозволи",
   "pluginGrant": "Надати",

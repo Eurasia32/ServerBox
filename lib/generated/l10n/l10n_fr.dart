@@ -6850,6 +6850,11 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pluginReload => 'Recharger';
 
   @override
+  String pluginRollback(String version) {
+    return 'Revenir à la v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Autorisations';
 
   @override

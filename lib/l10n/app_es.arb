@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": "Instalar .fsba",
   "pluginMountDevDir": "Montar carpeta dev",
   "pluginReload": "Recargar",
+  "pluginRollback": "Volver a v{version}",
   "pluginPermissions": "Permisos",
   "pluginPermissionsPending": "Permisos requeridos",
   "pluginGrant": "Conceder",

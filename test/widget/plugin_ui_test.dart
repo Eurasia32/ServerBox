@@ -111,6 +111,10 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
       throw UnimplementedError();
 
   @override
+  Future<ffi.PluginInfo> rollback(String id, String locale) =>
+      throw UnimplementedError();
+
+  @override
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
@@ -442,6 +446,14 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       ),
     );
     return next;
+  }
+
+  final List<String> rolledBackIds = [];
+
+  @override
+  Future<ffi.PluginInfo> rollback(String id) async {
+    rolledBackIds.add(id);
+    return state.asData!.value.byId(id)!;
   }
 
   @override
@@ -887,6 +899,7 @@ void main() {
               entry: ffi.PluginExportKind.probe,
               fault: ffi.PluginFaultKind.timeout,
             ),
+            previousVersion: '0.9.0',
             isDev: false,
             hasNativeUi: true,
             hasServerCard: false,
@@ -919,6 +932,9 @@ void main() {
     await tester.pumpAndSettle();
     final en = AppLocalizationsEn();
     expect(find.text(en.pluginTripped(en.pluginFaultTimeout)), findsOneWidget);
+    await tester.tap(find.text(en.pluginRollback('0.9.0')));
+    await tester.pumpAndSettle();
+    expect(notifier.rolledBackIds, ['example.native_demo']);
     await tester.tap(find.text(en.enable));
     await tester.pumpAndSettle();
     expect(notifier.setEnabledCalls, [('example.native_demo', true)]);

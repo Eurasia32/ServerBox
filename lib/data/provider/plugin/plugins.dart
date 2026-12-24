@@ -716,6 +716,15 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     return info;
   }
 
+  /// Puts back the version the last update of [id] replaced.
+  Future<ffi.PluginInfo> rollback(String id) async {
+    final svc = ref.read(pluginServiceProvider);
+    final info = await svc.rollback(id, locale: _locale);
+    PluginImageCache.evictPlugin(id);
+    if (!_disposed) await _reloadList(svc, clearReloadError: true);
+    return info;
+  }
+
   Future<ffi.PluginInfo> approvePermissions(
     String id, {
     List<String>? expectedPermissions,

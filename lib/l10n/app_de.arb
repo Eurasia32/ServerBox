@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": ".fsba installieren",
   "pluginMountDevDir": "Entwicklungsordner einbinden",
   "pluginReload": "Neu laden",
+  "pluginRollback": "Zurück zu v{version}",
   "pluginPermissions": "Berechtigungen",
   "pluginPermissionsPending": "Berechtigungen erforderlich",
   "pluginGrant": "Erteilen",

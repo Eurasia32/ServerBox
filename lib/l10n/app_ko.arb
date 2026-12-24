@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": ".fsba 설치",
   "pluginMountDevDir": "개발 폴더 마운트",
   "pluginReload": "다시 로드",
+  "pluginRollback": "v{version}(으)로 되돌리기",
   "pluginPermissions": "권한",
   "pluginPermissionsPending": "권한이 필요합니다",
   "pluginGrant": "허용",

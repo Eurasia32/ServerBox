@@ -6510,6 +6510,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pluginReload => 'リロード';
 
   @override
+  String pluginRollback(String version) {
+    return 'v$version に戻す';
+  }
+
+  @override
   String get pluginPermissions => '権限';
 
   @override

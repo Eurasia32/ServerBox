@@ -1167,6 +1167,8 @@ const ru = {
 	settingsCatalogRemoveMessage: 'Удалить источник {url}?',	settingsAppWaiting: 'Ожидает одобрения',
 	settingsAppStopped: 'Остановлено',
 	settingsAppResume: 'Возобновить',
+	settingsAppRollback: 'Вернуться к {version}',
+	settingsAppRollbackMessage: 'Заменить {name} {current} на {version} с разрешениями, одобренными тогда?',
 	appFaultTrap: 'Несколько раз подряд завершилось аварийно.',
 	appFaultCpu: 'Несколько раз подряд слишком сильно нагрузило процессор.',
 	appFaultTimeout: 'Несколько раз подряд превысило время ожидания.',

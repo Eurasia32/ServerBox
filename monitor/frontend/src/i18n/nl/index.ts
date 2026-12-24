@@ -1167,6 +1167,8 @@ const nl = {
 	settingsCatalogRemoveMessage: 'Bron {url} verwijderen?',	settingsAppWaiting: 'Wacht op goedkeuring',
 	settingsAppStopped: 'Gestopt',
 	settingsAppResume: 'Hervatten',
+	settingsAppRollback: 'Terug naar {version}',
+	settingsAppRollbackMessage: '{name} {current} vervangen door {version}, met de toen goedgekeurde rechten?',
 	appFaultTrap: 'De app is meerdere keren achter elkaar gecrasht.',
 	appFaultCpu: 'De app gebruikte meerdere keren achter elkaar te veel CPU.',
 	appFaultTimeout: 'De app overschreed meerdere keren achter elkaar de tijdslimiet.',

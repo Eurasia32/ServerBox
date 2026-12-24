@@ -6798,6 +6798,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pluginReload => 'بارگذاری مجدد';
 
   @override
+  String pluginRollback(String version) {
+    return 'بازگشت به v$version';
+  }
+
+  @override
   String get pluginPermissions => 'مجوزها';
 
   @override

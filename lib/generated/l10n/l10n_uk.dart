@@ -6809,6 +6809,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pluginReload => 'Перезавантажити';
 
   @override
+  String pluginRollback(String version) {
+    return 'Повернутися до v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Дозволи';
 
   @override

@@ -6813,6 +6813,11 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pluginReload => 'Recarregar';
 
   @override
+  String pluginRollback(String version) {
+    return 'Voltar para a v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Permissões';
 
   @override

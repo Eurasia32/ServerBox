@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
@@ -97,6 +97,12 @@ Future<PluginInfo> pluginMountDevDir({
 /// compilation or validation fails and never silently grants new permissions.
 Future<PluginInfo> pluginReload({required String id, required String locale}) =>
     RustLib.instance.api.crateApiPluginPluginReload(id: id, locale: locale);
+
+/// Puts back the version the last update replaced, with what was approved for it.
+Future<PluginInfo> pluginRollback({
+  required String id,
+  required String locale,
+}) => RustLib.instance.api.crateApiPluginPluginRollback(id: id, locale: locale);
 
 /// Explicitly approves permissions for [id], rejecting if the manifest changed
 /// since [expected_permissions] was reviewed by the user.
@@ -649,6 +655,12 @@ class PluginInfo {
   final BigInt generation;
   final bool enabled;
   final PluginTripped? tripped;
+
+  /// The version the last update replaced, which [`plugin_rollback`] puts back.
+  final String? previousVersion;
+
+  /// The version it was rolled back from: not installed again unless asked.
+  final String? rolledBackFrom;
   final bool isDev;
   final bool hasNativeUi;
   final bool hasServerCard;
@@ -679,6 +691,8 @@ class PluginInfo {
     required this.generation,
     required this.enabled,
     this.tripped,
+    this.previousVersion,
+    this.rolledBackFrom,
     required this.isDev,
     required this.hasNativeUi,
     required this.hasServerCard,
@@ -711,6 +725,8 @@ class PluginInfo {
       generation.hashCode ^
       enabled.hashCode ^
       tripped.hashCode ^
+      previousVersion.hashCode ^
+      rolledBackFrom.hashCode ^
       isDev.hashCode ^
       hasNativeUi.hashCode ^
       hasServerCard.hashCode ^
@@ -745,6 +761,8 @@ class PluginInfo {
           generation == other.generation &&
           enabled == other.enabled &&
           tripped == other.tripped &&
+          previousVersion == other.previousVersion &&
+          rolledBackFrom == other.rolledBackFrom &&
           isDev == other.isDev &&
           hasNativeUi == other.hasNativeUi &&
           hasServerCard == other.hasServerCard &&

@@ -1167,6 +1167,8 @@ const de = {
 	settingsCatalogRemoveMessage: 'Quelle {url} entfernen?',	settingsAppWaiting: 'Wartet auf Freigabe',
 	settingsAppStopped: 'Gestoppt',
 	settingsAppResume: 'Fortsetzen',
+	settingsAppRollback: 'Zurück zu {version}',
+	settingsAppRollbackMessage: '{name} {current} durch {version} ersetzen, mit den damals freigegebenen Berechtigungen?',
 	appFaultTrap: 'Sie ist mehrmals hintereinander abgestürzt.',
 	appFaultCpu: 'Sie hat mehrmals hintereinander zu viel CPU verbraucht.',
 	appFaultTimeout: 'Sie hat mehrmals hintereinander das Zeitlimit überschritten.',

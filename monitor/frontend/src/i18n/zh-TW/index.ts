@@ -1167,6 +1167,8 @@ const zh_TW = {
 	settingsCatalogRemoveMessage: '移除目錄來源 {url}？',	settingsAppWaiting: '等待核准',
 	settingsAppStopped: '已停止',
 	settingsAppResume: '恢復執行',
+	settingsAppRollback: '退回到 {version}',
+	settingsAppRollbackMessage: '將 {name} {current} 替換為 {version}，並恢復當時核准的權限？',
 	appFaultTrap: '連續多次執行崩潰。',
 	appFaultCpu: '連續多次佔用過多 CPU。',
 	appFaultTimeout: '連續多次執行逾時。',

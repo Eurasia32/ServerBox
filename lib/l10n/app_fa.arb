@@ -1901,6 +1901,7 @@
   "pluginInstallPackage": "نصب .fsba",
   "pluginMountDevDir": "اتصال پوشه توسعه",
   "pluginReload": "بارگذاری مجدد",
+  "pluginRollback": "بازگشت به v{version}",
   "pluginPermissions": "مجوزها",
   "pluginPermissionsPending": "مجوزها لازم است",
   "pluginGrant": "اعطا",

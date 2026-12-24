@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
+import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
@@ -28,6 +29,7 @@ ffi.PluginInfo _info({
   List<String> pendingPermissions = const [],
   List<String> execAllow = const [],
   List<String> httpAllow = const [],
+  String? rolledBackFrom,
 }) => ffi.PluginInfo(
   id: id,
   version: version,
@@ -44,6 +46,7 @@ ffi.PluginInfo _info({
   generation: BigInt.one,
   enabled: true,
   isDev: isDev,
+  rolledBackFrom: rolledBackFrom,
   hasNativeUi: false,
   hasServerCard: false,
   hasProbes: false,
@@ -780,6 +783,47 @@ void main() {
     expect(updates(ranged, '1.0.2300'), ['acme.notes']);
     expect(updates(ranged, '1.0.2301'), isEmpty);
     expect(updates(entry(const {}), '1.0.1'), ['acme.notes']);
+  });
+
+  test('a version someone went back from is offered, not installed unasked', () {
+    const signer = 'serverbox-plugin-mldsa87-2026';
+    PluginCatalogEntry entry(String version) => PluginCatalogEntry(
+      id: 'serverbox.gpu',
+      version: version,
+      title: 'GPU',
+      downloadUrl: 'https://official.example/gpu.fsba',
+      sha256: '0' * 64,
+      signedBy: signer,
+      isOfficial: true,
+    );
+    final back = _info(
+      id: 'serverbox.gpu',
+      version: '1.0.0',
+      rolledBackFrom: '2.0.0',
+    );
+    expect(PluginCatalog.canAutoUpdate(back, entry('2.0.0')), isFalse);
+    expect(PluginCatalog.canAutoUpdate(back, entry('2.0.1')), isTrue);
+    expect(
+      PluginCatalog.computeAvailableUpdates([back], [entry('2.0.0')]),
+      isNotEmpty,
+    );
+
+    const def = BundledPluginDef(
+      id: 'serverbox.gpu',
+      version: '2.0.0',
+      assetPath: 'gpu.fsba',
+    );
+    bool seeds(String? rolledBackFrom) => BundledPluginTracker.shouldSeed(
+      def: def,
+      dismissed: const {},
+      installedVersion: '1.0.0',
+      installedIsDev: false,
+      installedSigner: signer,
+      bundledSigner: signer,
+      rolledBackFrom: rolledBackFrom,
+    );
+    expect(seeds('2.0.0'), isFalse);
+    expect(seeds(null), isTrue);
   });
 
   test('this app names the version pubspec.yaml does', () {

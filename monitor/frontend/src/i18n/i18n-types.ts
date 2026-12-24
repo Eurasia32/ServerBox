@@ -5268,6 +5268,18 @@ type RootTranslation = {
 	 */
 	settingsAppResume: string
 	/**
+	 * G​o​ ​b​a​c​k​ ​t​o​ ​{​v​e​r​s​i​o​n​}
+	 * @param {string} version
+	 */
+	settingsAppRollback: RequiredParams<'version'>
+	/**
+	 * R​e​p​l​a​c​e​ ​{​n​a​m​e​}​ ​{​c​u​r​r​e​n​t​}​ ​w​i​t​h​ ​{​v​e​r​s​i​o​n​}​,​ ​w​i​t​h​ ​t​h​e​ ​p​e​r​m​i​s​s​i​o​n​s​ ​a​p​p​r​o​v​e​d​ ​f​o​r​ ​i​t​ ​t​h​e​n​?
+	 * @param {string} current
+	 * @param {string} name
+	 * @param {string} version
+	 */
+	settingsAppRollbackMessage: RequiredParams<'current' | 'name' | 'version'>
+	/**
 	 * I​t​ ​c​r​a​s​h​e​d​ ​s​e​v​e​r​a​l​ ​t​i​m​e​s​ ​i​n​ ​a​ ​r​o​w​.
 	 */
 	appFaultTrap: string
@@ -13563,6 +13575,14 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Resume
 	 */
 	settingsAppResume: () => LocalizedString
+	/**
+	 * Go back to {version}
+	 */
+	settingsAppRollback: (arg: { version: string }) => LocalizedString
+	/**
+	 * Replace {name} {current} with {version}, with the permissions approved for it then?
+	 */
+	settingsAppRollbackMessage: (arg: { current: string, name: string, version: string }) => LocalizedString
 	/**
 	 * It crashed several times in a row.
 	 */

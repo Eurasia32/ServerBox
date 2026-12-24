@@ -1167,6 +1167,8 @@ const tr = {
 	settingsCatalogRemoveMessage: '{url} kaynağı kaldırılsın mı?',	settingsAppWaiting: 'Onay bekliyor',
 	settingsAppStopped: 'Durduruldu',
 	settingsAppResume: 'Sürdür',
+	settingsAppRollback: '{version} sürümüne dön',
+	settingsAppRollbackMessage: '{name} {current}, o zaman onaylanan izinlerle {version} ile değiştirilsin mi?',
 	appFaultTrap: 'Art arda birkaç kez çöktü.',
 	appFaultCpu: 'Art arda birkaç kez aşırı CPU kullandı.',
 	appFaultTimeout: 'Art arda birkaç kez zaman aşımına uğradı.',

@@ -1279,6 +1279,8 @@ const zh_CN = {
 	settingsCatalogRemoveMessage: '移除目录来源 {url}？',	settingsAppWaiting: '待批准',
 	settingsAppStopped: '已停止',
 	settingsAppResume: '恢复运行',
+	settingsAppRollback: '退回到 {version}',
+	settingsAppRollbackMessage: '将 {name} {current} 替换为 {version}，并恢复当时批准的权限？',
 	appFaultTrap: '连续多次运行崩溃。',
 	appFaultCpu: '连续多次占用 CPU 过多。',
 	appFaultTimeout: '连续多次运行超时。',

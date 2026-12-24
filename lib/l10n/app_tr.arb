@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": ".fsba yükle",
   "pluginMountDevDir": "Geliştirme klasörünü bağla",
   "pluginReload": "Yeniden yükle",
+  "pluginRollback": "v{version} sürümüne dön",
   "pluginPermissions": "İzinler",
   "pluginPermissionsPending": "İzinler gerekli",
   "pluginGrant": "İzin ver",

@@ -1167,6 +1167,8 @@ const uk = {
 	settingsCatalogRemoveMessage: 'Видалити джерело {url}?',	settingsAppWaiting: 'Очікує на схвалення',
 	settingsAppStopped: 'Зупинено',
 	settingsAppResume: 'Відновити',
+	settingsAppRollback: 'Повернутися до {version}',
+	settingsAppRollbackMessage: 'Замінити {name} {current} на {version} з дозволами, схваленими тоді?',
 	appFaultTrap: 'Кілька разів поспіль завершилося аварійно.',
 	appFaultCpu: 'Кілька разів поспіль надмірно навантажило процесор.',
 	appFaultTimeout: 'Кілька разів поспіль перевищило час очікування.',

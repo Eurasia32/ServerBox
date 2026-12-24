@@ -689,6 +689,8 @@ final class PluginCatalog {
       return false;
     }
     if (installed.id != entry.id) return false;
+    // Someone went back from it: offered, not installed unasked.
+    if (installed.rolledBackFrom == entry.version) return false;
     return isUpdateAvailable(entry.version, installed.version);
   }
 

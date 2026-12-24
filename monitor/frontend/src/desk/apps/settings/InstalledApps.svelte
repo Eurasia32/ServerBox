@@ -40,6 +40,7 @@
   let asking = $state<
     | { kind: 'approve'; app: InstalledApp }
     | { kind: 'remove'; app: InstalledApp }
+    | { kind: 'rollback'; app: InstalledApp }
     | { kind: 'addSource'; url: string }
     | { kind: 'removeSource'; url: string }
     | null
@@ -160,6 +161,7 @@
     }
     const { kind, app } = current
     if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
+    else if (kind === 'rollback') await api.rollbackApp(app.id, password)
     else await api.removeApp(app.id, password)
     await loadApps()
     await onchange()
@@ -179,6 +181,9 @@
     const { app } = current
     const name = titleOf(app)
     if (current.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
+    if (current.kind === 'rollback') {
+      return $LL.settingsAppRollbackMessage({ name, current: app.version, version: app.previous_version ?? '' })
+    }
     const asks = app.manifest.permissions.map((p) => permissionText(app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
     return `${what} ${$LL.settingsAppApproveRisk()}`
@@ -197,6 +202,9 @@
       {:else if app.stopped}
         <Badge tone="danger" dot>{$LL.settingsAppStopped()}</Badge>
         <Button size="sm" variant="tinted" disabled={busy} onclick={() => resume(app)}>{$LL.settingsAppResume()}</Button>
+      {/if}
+      {#if app.previous_version}
+        <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'rollback', app })}>{$LL.settingsAppRollback({ version: app.previous_version })}</Button>
       {/if}
       <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'remove', app })}>{$LL.settingsAppRemove()}</Button>
     </Row>

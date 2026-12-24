@@ -771,6 +771,17 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     );
   }
 
+  Future<void> _rollback(String id) async {
+    try {
+      final info = await ref.read(pluginsProvider.notifier).rollback(id);
+      if (mounted) Toast.success('v${info.version}');
+    } on ffi.PluginBridgeError catch (e) {
+      Toast.error(formatPluginBridgeError(e));
+    } catch (e) {
+      Toast.error(e.toString());
+    }
+  }
+
   Future<void> _showPluginActionsSheet(
     ffi.PluginInfo plugin, {
     List<PluginUiHeaderAction> overflowHeaderActions = const [],
@@ -851,6 +862,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           ),
           onTap: () => sheetCtx.popSheet('reload'),
         ),
+        if (plugin.previousVersion case final version?)
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: Text(l10n.pluginRollback(version)),
+            onTap: () => sheetCtx.popSheet('rollback'),
+          ),
         if (apiCount > 0)
           ListTile(
             leading: const Icon(Icons.terminal_rounded),
@@ -925,6 +942,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         } catch (e) {
           Toast.error(e.toString());
         }
+      case 'rollback':
+        await _rollback(plugin.id);
       case 'api':
         await _showApiConsoleSheet(plugin);
       case 'jobs':
@@ -1448,6 +1467,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                   },
                   child: Text(l10n.enable),
                 ),
+                if (plugin.previousVersion case final version?
+                    when plugin.tripped != null)
+                  TextButton(
+                    onPressed: () => _rollback(plugin.id),
+                    child: Text(l10n.pluginRollback(version)),
+                  ),
               ],
             ),
           )

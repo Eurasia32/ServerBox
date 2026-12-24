@@ -423,6 +423,10 @@ pub struct PluginInfo {
     pub generation: u64,
     pub enabled: bool,
     pub tripped: Option<PluginTripped>,
+    /// The version the last update replaced, which [`plugin_rollback`] puts back.
+    pub previous_version: Option<String>,
+    /// The version it was rolled back from: not installed again unless asked.
+    pub rolled_back_from: Option<String>,
     pub is_dev: bool,
     pub has_native_ui: bool,
     pub has_server_card: bool,
@@ -456,6 +460,8 @@ impl From<PluginSnapshot> for PluginInfo {
             generation: s.generation,
             enabled: s.enabled,
             tripped: s.tripped.map(Into::into),
+            previous_version: s.previous_version,
+            rolled_back_from: s.rolled_back_from,
             is_dev: s.is_dev,
             has_native_ui: s.has_native_ui,
             has_server_card: s.has_server_card,
@@ -1292,10 +1298,23 @@ pub async fn plugin_mount_dev_dir(
 /// Atomically reloads [id] from disk; keeps the previous generation active if
 /// compilation or validation fails and never silently grants new permissions.
 pub async fn plugin_reload(id: String, locale: String) -> Result<PluginInfo, PluginBridgeError> {
+    replace_with(locale, move |mgr, locale| mgr.reload(&id, locale)).await
+}
+
+/// Puts back the version the last update replaced, with what was approved for it.
+pub async fn plugin_rollback(id: String, locale: String) -> Result<PluginInfo, PluginBridgeError> {
+    replace_with(locale, move |mgr, locale| mgr.rollback(&id, locale)).await
+}
+
+/// Runs [replace] off the executor and answers the plugin, its hooks known.
+async fn replace_with(
+    locale: String,
+    replace: impl FnOnce(&PluginManager, &str) -> Result<PluginSnapshot, ManagerError> + Send + 'static,
+) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
-    let mgr_reload = mgr.clone();
+    let mgr_replace = mgr.clone();
     let loc = locale.clone();
-    let snap = tokio::task::spawn_blocking(move || mgr_reload.reload(&id, &loc))
+    let snap = tokio::task::spawn_blocking(move || replace(&mgr_replace, &loc))
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
     if snap.has_hooks {

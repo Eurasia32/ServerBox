@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": "Pasang .fsba",
   "pluginMountDevDir": "Kaitkan folder dev",
   "pluginReload": "Muat ulang",
+  "pluginRollback": "Kembali ke v{version}",
   "pluginPermissions": "Izin",
   "pluginPermissionsPending": "Izin diperlukan",
   "pluginGrant": "Izinkan",

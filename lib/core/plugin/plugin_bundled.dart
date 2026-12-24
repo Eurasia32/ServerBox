@@ -220,11 +220,13 @@ final class BundledPluginTracker {
     required Set<String> dismissed,
     required String? installedVersion,
     required bool installedIsDev,
+    String? rolledBackFrom,
     String? installedSigner,
     String? bundledSigner,
   }) {
     if (dismissed.contains(def.id)) return false;
     if (installedIsDev) return false;
+    if (rolledBackFrom == def.version) return false;
     if (installedSigner != null && installedSigner != bundledSigner) {
       return false;
     }

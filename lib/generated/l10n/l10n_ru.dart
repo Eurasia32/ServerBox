@@ -6810,6 +6810,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pluginReload => 'Перезагрузить';
 
   @override
+  String pluginRollback(String version) {
+    return 'Вернуться к v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Разрешения';
 
   @override

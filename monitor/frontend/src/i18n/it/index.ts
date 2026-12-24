@@ -1167,6 +1167,8 @@ const it = {
 	settingsCatalogRemoveMessage: 'Rimuovere la fonte {url}?',	settingsAppWaiting: 'In attesa di approvazione',
 	settingsAppStopped: 'Fermata',
 	settingsAppResume: 'Riprendi',
+	settingsAppRollback: 'Torna a {version}',
+	settingsAppRollbackMessage: 'Sostituire {name} {current} con {version}, con le autorizzazioni approvate allora?',
 	appFaultTrap: 'Si è arrestata in modo anomalo più volte di seguito.',
 	appFaultCpu: 'Ha usato troppa CPU più volte di seguito.',
 	appFaultTimeout: 'Ha superato il tempo limite più volte di seguito.',

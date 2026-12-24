@@ -1167,6 +1167,8 @@ const es = {
 	settingsCatalogRemoveMessage: '¿Eliminar el origen {url}?',	settingsAppWaiting: 'Pendiente de aprobación',
 	settingsAppStopped: 'Detenida',
 	settingsAppResume: 'Reanudar',
+	settingsAppRollback: 'Volver a {version}',
+	settingsAppRollbackMessage: '¿Reemplazar {name} {current} por {version}, con los permisos aprobados entonces?',
 	appFaultTrap: 'Falló varias veces seguidas.',
 	appFaultCpu: 'Usó demasiada CPU varias veces seguidas.',
 	appFaultTimeout: 'Agotó el tiempo de espera varias veces seguidas.',

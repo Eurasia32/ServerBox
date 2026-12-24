@@ -1167,6 +1167,8 @@ const ko = {
 	settingsCatalogRemoveMessage: '{url} 소스를 제거할까요?',	settingsAppWaiting: '승인 대기',
 	settingsAppStopped: '중지됨',
 	settingsAppResume: '재개',
+	settingsAppRollback: '{version}(으)로 되돌리기',
+	settingsAppRollbackMessage: '{name} {current}을(를) {version}(으)로 바꾸고 당시 승인한 권한을 복원할까요?',
 	appFaultTrap: '연속으로 여러 번 비정상 종료되었습니다.',
 	appFaultCpu: '연속으로 여러 번 CPU를 과다 사용했습니다.',
 	appFaultTimeout: '연속으로 여러 번 시간이 초과되었습니다.',

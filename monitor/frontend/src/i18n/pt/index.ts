@@ -1167,6 +1167,8 @@ const pt = {
 	settingsCatalogRemoveMessage: 'Remover a fonte {url}?',	settingsAppWaiting: 'Aguardando aprovação',
 	settingsAppStopped: 'Parado',
 	settingsAppResume: 'Retomar',
+	settingsAppRollback: 'Voltar para {version}',
+	settingsAppRollbackMessage: 'Substituir {name} {current} por {version}, com as permissões aprovadas na época?',
 	appFaultTrap: 'Falhou várias vezes seguidas.',
 	appFaultCpu: 'Usou CPU demais várias vezes seguidas.',
 	appFaultTimeout: 'Excedeu o tempo limite várias vezes seguidas.',

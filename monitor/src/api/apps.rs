@@ -426,12 +426,31 @@ pub struct Installed {
     /// (`POST /apps/{id}/resume`), replaced or approved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Tripped>,
+    /// The version `POST /apps/{id}/rollback` puts back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_version: Option<String>,
+    /// The version it was rolled back from, which the agent does not install
+    /// again on its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rolled_back_from: Option<String>,
 }
 
-type Row = (String, String, String, String, Option<String>, String, Option<String>, Option<String>, bool);
+type Row = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
 fn installed(row: Row) -> Option<Installed> {
-    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui) = row;
+    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from) = row;
     let manifest = match serde_json::from_str(&manifest) {
         Ok(m) => m,
         Err(e) => {
@@ -460,6 +479,8 @@ fn installed(row: Row) -> Option<Installed> {
         signed_by,
         native_ui,
         stopped: None,
+        previous_version,
+        rolled_back_from,
     })
 }
 
@@ -467,7 +488,8 @@ macro_rules! select {
     ($tail:literal) => {
         concat!(
             "SELECT app_id, version, sha256, manifest, approved_permissions, installed_at, approved_at, signed_by, \
-             NOT EXISTS (SELECT 1 FROM desk_app_file f WHERE f.app_id = desk_app_package.app_id AND f.path = 'ui/index.html') \
+             NOT EXISTS (SELECT 1 FROM desk_app_file f WHERE f.app_id = desk_app_package.app_id AND f.path = 'ui/index.html'), \
+             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from \
              FROM desk_app_package ",
             $tail
         )
@@ -532,8 +554,8 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     // transaction upgrading to write beside another writer fails busy at once
     // (an agent starting, installing its own apps while it writes elsewhere).
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let previous: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT sha256, approved_permissions FROM desk_app_package WHERE app_id = ?")
+    let previous: Option<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT sha256, approved_permissions, signed_by FROM desk_app_package WHERE app_id = ?")
             .bind(&id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -548,8 +570,16 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     if how != Install::Agent {
         sqlx::query("DELETE FROM desk_app_declined WHERE app_id = ?").bind(&id).execute(&mut *tx).await?;
     }
+    // What ran until now is kept to go back to, unless this package's publisher
+    // is another. One that never was approved replaces nothing worth keeping.
+    if let Some((sha, Some(_), signed_by)) = &previous
+        && *sha != package.sha256
+        && replaces(package.signed_by, signed_by.as_deref())
+    {
+        keep_previous(&mut tx, &id).await?;
+    }
     let kept = match how {
-        Install::Upload => previous.and_then(|(sha, approved)| approved.filter(|_| sha == package.sha256)),
+        Install::Upload => previous.and_then(|(sha, approved, _)| approved.filter(|_| sha == package.sha256)),
         Install::Approved | Install::Agent => Some(serde_json::to_string(&m.permissions)?),
     };
     let manifest_json = serde_json::to_string(m)?;
@@ -558,6 +588,7 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     sqlx::query(
         "INSERT INTO desk_app_package (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(app_id) DO UPDATE SET version = excluded.version, signed_by = excluded.signed_by, \
+         rolled_back_from = CASE WHEN sha256 = excluded.sha256 THEN rolled_back_from END, \
          manifest = excluded.manifest, sha256 = excluded.sha256, approved_permissions = excluded.approved_permissions, \
          installed_at = excluded.installed_at, \
          approved_at = CASE WHEN excluded.approved_permissions IS NULL THEN NULL WHEN ? THEN excluded.approved_at ELSE desk_app_package.approved_at END",
@@ -592,6 +623,80 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
             .await?
             .ok_or_else(|| anyhow::anyhow!("stored app {id} could not be reloaded"))?,
     ))
+}
+
+/// Copies [id]'s package as it is into `desk_app_previous`, in place of the one
+/// there.
+async fn keep_previous(tx: &mut sqlx::SqliteConnection, id: &str) -> sqlx::Result<()> {
+    for sql in [
+        "DELETE FROM desk_app_previous WHERE app_id = ?",
+        "INSERT INTO desk_app_previous (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by) \
+         SELECT app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by \
+         FROM desk_app_package WHERE app_id = ?",
+        "INSERT INTO desk_app_previous_file (app_id, path, sha256, size) \
+         SELECT app_id, path, sha256, size FROM desk_app_file WHERE app_id = ?",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+    }
+    Ok(())
+}
+
+/// Puts [id]'s previous package back with what was approved for it, and keeps
+/// the one it replaces in its place, when that was approved; none when there is
+/// no previous package.
+async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Installed>> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    type Previous = (String, String, String, String, String, Option<String>, Option<String>);
+    let previous: Option<Previous> = sqlx::query_as(
+        "SELECT version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by FROM desk_app_previous WHERE app_id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((version, manifest, sha256, approved, installed_at, approved_at, signed_by)) = previous else {
+        return Ok(None);
+    };
+    let files: Vec<(String, String, i64)> = sqlx::query_as("SELECT path, sha256, size FROM desk_app_previous_file WHERE app_id = ?")
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+    let (current, was_approved): (String, bool) =
+        sqlx::query_as("SELECT version, approved_permissions IS NOT NULL FROM desk_app_package WHERE app_id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if was_approved {
+        keep_previous(&mut tx, id).await?;
+    } else {
+        sqlx::query("DELETE FROM desk_app_previous WHERE app_id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    sqlx::query("DELETE FROM desk_app_file WHERE app_id = ?").bind(id).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE desk_app_package SET version = ?, manifest = ?, sha256 = ?, approved_permissions = ?, installed_at = ?, \
+         approved_at = ?, signed_by = ?, rolled_back_from = ? WHERE app_id = ?",
+    )
+    .bind(version)
+    .bind(manifest)
+    .bind(sha256)
+    .bind(approved)
+    .bind(installed_at)
+    .bind(approved_at)
+    .bind(signed_by)
+    .bind(current)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    for (path, sha, size) in files {
+        sqlx::query("INSERT INTO desk_app_file (app_id, path, sha256, size) VALUES (?, ?, ?, ?)")
+            .bind(id)
+            .bind(path)
+            .bind(sha)
+            .bind(size)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    load(db, id).await
 }
 
 // -----------------------------------------------------------------------------
@@ -659,6 +764,33 @@ enum PutError {
     Internal(String),
 }
 
+/// [app]'s code or grant is another than before: what the old one published
+/// without the permission it now lacks, and what it had running, goes. [backend]
+/// is the old backend's digest, when it is another.
+async fn replaced(state: &AppState, app: &Installed, backend: Option<String>) {
+    if let Some(sha) = backend {
+        forget_if_unused(state, &sha).await;
+    }
+    if !app.approved_permissions.as_deref().is_some_and(|p| p.iter().any(|x| x == "metrics")) {
+        state.apps.remove_plugin_metrics(&app.id);
+        if let Err(e) = state.apps.stores.delete_metric_series(&app.id).await {
+            tracing::warn!(app = %app.id, "purge revoked metric series failed: {e:?}");
+        }
+    }
+    state.apps.remove_plugin_probes(&app.id);
+    // Stop any running job from the replaced package version so an
+    // unapproved or downgraded package never leaves old root/shell jobs
+    // running or blocking the single per-app job slot.
+    if let Some(job) = state.apps.end_jobs(&app.id) {
+        for _ in 0..20 {
+            if !job.job.running() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
 /// Stores [package] as [how] says (`store`); none when the agent's own
 /// install finds the app declined.
 async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option<Installed>, PutError> {
@@ -704,27 +836,7 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
                 // fresh install under the same id always starts clean.
                 state.apps.remove_plugin_store(&app.id).await;
             }
-            if let Some(sha) = before.filter(|sha| backend_sha_of(package).as_deref() != Some(sha)) {
-                forget_if_unused(state, &sha).await;
-            }
-            if !app.approved_permissions.as_deref().is_some_and(|p| p.iter().any(|x| x == "metrics")) {
-                state.apps.remove_plugin_metrics(&app.id);
-                if let Err(e) = state.apps.stores.delete_metric_series(&app.id).await {
-                    tracing::warn!(app = %app.id, "purge revoked metric series failed: {e:?}");
-                }
-            }
-            state.apps.remove_plugin_probes(&app.id);
-            // Stop any running job from the replaced package version so an
-            // unapproved or downgraded package never leaves old root/shell jobs
-            // running or blocking the single per-app job slot.
-            if let Some(job) = state.apps.end_jobs(&app.id) {
-                for _ in 0..20 {
-                    if !job.job.running() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                }
-            }
+            replaced(state, &app, before.filter(|sha| backend_sha_of(package).as_deref() != Some(sha))).await;
             Ok(Some(app))
         }
         Ok(None) => {
@@ -803,7 +915,7 @@ fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     if !crate::apps::catalog::replaces(installed.signed_by.as_deref(), package.signed_by) {
         return false;
     }
-    if installed.sha256 == package.sha256 {
+    if installed.sha256 == package.sha256 || installed.rolled_back_from.as_deref() == Some(package.manifest.version.as_str()) {
         return false;
     }
     let trust_upgrade = installed.signed_by.is_none() && package.signed_by.is_some();
@@ -1244,6 +1356,29 @@ pub async fn approve(
     }
 }
 
+/// Puts back the version an app's last update replaced (`roll_back`).
+pub async fn rollback(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    body: web::types::Json<Reauth>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    let before = backend_sha(&state.db, &id).await;
+    let app = match roll_back(&state.db, &id).await {
+        Ok(Some(app)) => app,
+        Ok(None) => return Ok(not_found()),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let now = backend_sha(&state.db, &id).await;
+    replaced(&state, &app, before.filter(|sha| now.as_ref() != Some(sha))).await;
+    state.blobs.collect_soon(&state.db);
+    audit(&req, &state, Action::Write, format!("app rollback {} {} {}", app.id, app.version, app.sha256)).await;
+    state.desk.send(DeskEvent::Apps);
+    Ok(HttpResponse::Ok().json(&app))
+}
+
 /// Lets an app that was stopped for failing over and over run again.
 pub async fn resume(
     req: HttpRequest,
@@ -1679,6 +1814,8 @@ mod tests {
             approved_at: None,
             native_ui: true,
             stopped: None,
+            previous_version: None,
+            rolled_back_from: None,
         };
         let make_pkg = |version: &str, signed_by: Option<&'static str>| {
             let mut m = manifest();

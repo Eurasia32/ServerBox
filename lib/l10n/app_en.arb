@@ -8153,6 +8153,14 @@
   "pluginInstallPackage": "Install .fsba",
   "pluginMountDevDir": "Mount Dev Folder",
   "pluginReload": "Reload",
+  "pluginRollback": "Go back to v{version}",
+  "@pluginRollback": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "pluginPermissions": "Permissions",
   "pluginPermissionsPending": "Permissions required",
   "pluginGrant": "Grant",

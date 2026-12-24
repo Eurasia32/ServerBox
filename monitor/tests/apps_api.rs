@@ -60,6 +60,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/catalog/{id}/install").route(web::post().to(apps::install_offered)))
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
+                    .service(web::resource("/apps/{id}/rollback").route(web::post().to(apps::rollback)))
                     .service(web::resource("/apps/{id}/resume").route(web::post().to(apps::resume)))
                     .service(web::resource("/apps/{id}/launch").route(web::get().to(apps::launch)))
                     .service(web::resource("/apps/{id}/call").route(web::post().to(app_backend::call)))
@@ -433,6 +434,55 @@ async fn a_backend_is_stopped_by_its_bounds() {
     assert_eq!((r.status, r.json["error"].as_str()), (422, Some("trap")), "{}", r.json);
     // The agent is still here.
     assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
+}
+
+#[ntex::test]
+async fn an_update_can_be_rolled_back_with_what_was_approved_then() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str, page: &str, permissions: &[&str]| {
+        let mut m = manifest(permissions);
+        m["version"] = json!(v);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", page.as_bytes().to_vec())])
+    };
+    let app = async || call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0].clone();
+    let rollback = async |password: &str| {
+        let body = json!({ "current_password": password }).to_string().into_bytes();
+        call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await
+    };
+    let page = async || -> Vec<u8> {
+        let sha: String = sqlx::query_scalar("SELECT sha256 FROM desk_app_file WHERE path = 'ui/index.html'").fetch_one(&state.db).await.unwrap();
+        state.blobs.read(&sha).await.unwrap().expect("the page is still there")
+    };
+
+    install(&srv, version("1.0.0", "one", &["notifications"])).await;
+    approve(&srv, &["notifications"], common::PASSWORD).await;
+    assert_eq!(rollback(common::PASSWORD).await.status, 404);
+
+    // Not approved: the version that ran is what is kept, whatever comes after.
+    install(&srv, version("2.0.0", "two", &["background"])).await;
+    install(&srv, version("3.0.0", "three", &["background"])).await;
+    assert_eq!(app().await["previous_version"], "1.0.0");
+    approve(&srv, &["background"], common::PASSWORD).await;
+    state.blobs.collect(&state.db).await.unwrap();
+
+    assert_eq!(rollback("not the password").await.status, 403);
+    let r = rollback(common::PASSWORD).await;
+    assert_eq!(r.status, 200, "{}", r.json);
+    let a = app().await;
+    assert_eq!(
+        (a["version"].as_str(), a["previous_version"].as_str(), a["rolled_back_from"].as_str()),
+        (Some("1.0.0"), Some("3.0.0"), Some("3.0.0"))
+    );
+    assert_eq!(a["approved_permissions"], json!(["notifications"]));
+    assert_eq!(page().await, b"one");
+
+    // Forward again, and an install by hand forgets it.
+    state.blobs.collect(&state.db).await.unwrap();
+    assert_eq!(rollback(common::PASSWORD).await.json["version"], "3.0.0");
+    assert_eq!(page().await, b"three");
+    install(&srv, version("4.0.0", "four", &["background"])).await;
+    let a = app().await;
+    assert_eq!((a["previous_version"].as_str(), &a["rolled_back_from"]), (Some("3.0.0"), &json!(null)));
 }
 
 #[ntex::test]

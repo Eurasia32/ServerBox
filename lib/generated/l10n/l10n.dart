@@ -11531,6 +11531,12 @@ abstract class AppLocalizations {
   /// **'Reload'**
   String get pluginReload;
 
+  /// No description provided for @pluginRollback.
+  ///
+  /// In en, this message translates to:
+  /// **'Go back to v{version}'**
+  String pluginRollback(String version);
+
   /// No description provided for @pluginPermissions.
   ///
   /// In en, this message translates to:

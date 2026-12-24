@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": ".fsba installeren",
   "pluginMountDevDir": "Ontwikkelmap koppelen",
   "pluginReload": "Herladen",
+  "pluginRollback": "Terug naar v{version}",
   "pluginPermissions": "Machtigingen",
   "pluginPermissionsPending": "Machtigingen vereist",
   "pluginGrant": "Toestaan",

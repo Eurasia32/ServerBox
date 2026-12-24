@@ -187,6 +187,15 @@ where
     Ok(raw.and_then(|v| serde_json::from_value::<CachedPluginMeta>(v).ok()))
 }
 
+/// The version an update replaced, kept so it can be rolled back to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PreviousPackage {
+    version: String,
+    file: PathBuf,
+    /// What was approved for that very package.
+    approved_permissions: Vec<String>,
+}
+
 /// Persisted index entry so installed plugins, dev mounts, and approved
 /// permissions restore across restarts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +206,10 @@ struct RegistryRecord {
     /// Why it was turned off, when it was not a person who did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tripped: Option<Tripped>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous: Option<PreviousPackage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rolled_back_from: Option<String>,
     #[serde(default)]
     approved_permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,6 +285,10 @@ pub struct PluginSnapshot {
     /// Set when it was turned off for failing over and over, until it is turned
     /// on again or replaced.
     pub tripped: Option<Tripped>,
+    /// The version [`PluginManager::rollback`] goes back to.
+    pub previous_version: Option<String>,
+    /// The version it was rolled back from, not to be installed again unasked.
+    pub rolled_back_from: Option<String>,
     pub is_dev: bool,
     pub has_native_ui: bool,
     pub has_server_card: bool,
@@ -481,6 +498,8 @@ struct LivePlugin {
     enabled: bool,
     breaker: Breaker,
     tripped: Option<Tripped>,
+    previous: Option<PreviousPackage>,
+    rolled_back_from: Option<String>,
     approved_permissions: Vec<String>,
     generation: u64,
     backend: Arc<LazyBackend>,
@@ -526,6 +545,8 @@ impl LivePlugin {
             source: self.source.clone(),
             enabled: self.enabled,
             tripped: self.tripped,
+            previous: self.previous.clone(),
+            rolled_back_from: self.rolled_back_from.clone(),
             approved_permissions: self.approved_permissions.clone(),
             signer: self.signer.clone(),
             cached_meta: self.cached_meta(),
@@ -576,6 +597,8 @@ impl LivePlugin {
             generation: self.generation,
             enabled: self.enabled,
             tripped: self.tripped,
+            previous_version: self.previous.as_ref().map(|p| p.version.clone()),
+            rolled_back_from: self.rolled_back_from.clone(),
             is_dev,
             has_native_ui: self.has_native_ui,
             has_server_card: self.has_server_card,
@@ -822,6 +845,8 @@ impl PluginManager {
                         enabled: rec.enabled,
                         breaker: Breaker::default(),
                         tripped: rec.tripped,
+                        previous: rec.previous,
+                        rolled_back_from: rec.rolled_back_from,
                         approved_permissions: rec.approved_permissions,
                         generation: 1,
                         backend: lazy,
@@ -1006,6 +1031,8 @@ impl PluginManager {
                                 enabled: rec.enabled,
                                 breaker: Breaker::default(),
                                 tripped: rec.tripped,
+                                previous: rec.previous,
+                                rolled_back_from: rec.rolled_back_from,
                                 approved_permissions: rec.approved_permissions,
                                 generation: 1,
                                 backend: lazy,
@@ -1263,6 +1290,57 @@ impl PluginManager {
                 return Err(ManagerError::PermissionsChanged);
             }
         }
+        self.install_loaded(
+            pkg,
+            bytes,
+            locale,
+            approve_permissions,
+            pre_approved_permissions,
+            initial_enabled,
+            expected_state,
+            None,
+        )
+    }
+
+    /// Puts back the version the last update replaced, with the permissions
+    /// approved for it then; the version it replaces can be gone back to the
+    /// same way. [`ManagerError::NotFound`] when there is none.
+    pub fn rollback(&self, id: &str, locale: &str) -> Result<PluginSnapshot, ManagerError> {
+        let not_found = || ManagerError::NotFound(id.to_string());
+        let (previous, expected) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st.plugins.get(id).ok_or_else(not_found)?;
+            let expected = ExpectedInstallState {
+                generation: entry.generation,
+                version: entry.manifest.version.clone(),
+                wasm_digest: entry.wasm_digest.clone(),
+            };
+            (entry.previous.clone().ok_or_else(not_found)?, expected)
+        };
+        let bytes = read_bounded(&previous.file, MAX_PACKAGE_BYTES, true)?;
+        let pkg = load_fsba(&bytes)?;
+        if pkg.manifest.id() != id {
+            return Err(ManagerError::IdMismatch { expected: id.to_string(), actual: pkg.manifest.id() });
+        }
+        Self::check_host(self.host, &pkg)?;
+        let approved = &previous.approved_permissions;
+        self.install_loaded(pkg, &bytes, locale, false, None, None, Some(&expected), Some(approved))
+    }
+
+    /// Installs a checked [pkg] of [bytes]. [rollback] is what was approved for
+    /// it before, when it is put back rather than installed.
+    #[allow(clippy::too_many_arguments)]
+    fn install_loaded(
+        &self,
+        pkg: LoadedPackage,
+        bytes: &[u8],
+        locale: &str,
+        approve_permissions: bool,
+        pre_approved_permissions: Option<&[String]>,
+        initial_enabled: Option<bool>,
+        expected_state: Option<&ExpectedInstallState>,
+        rollback: Option<&[String]>,
+    ) -> Result<PluginSnapshot, ManagerError> {
         let id = pkg.manifest.id();
         // Fast pre-check before compiling Wasm.
         {
@@ -1296,6 +1374,7 @@ impl PluginManager {
             pre_approved_permissions,
             initial_enabled,
             expected_state,
+            rollback,
         ) {
             Ok((snapshot, was_existing)) => {
                 drop(_commit_guard);
@@ -1561,6 +1640,7 @@ impl PluginManager {
             pre_approved_permissions,
             initial_enabled,
             None,
+            None,
         )
     }
 
@@ -1576,13 +1656,31 @@ impl PluginManager {
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
         expected_state: Option<&ExpectedInstallState>,
+        rollback: Option<&[String]>,
     ) -> Result<(PluginSnapshot, bool), ManagerError> {
         let id = pkg.manifest.id();
-        let (records, generation, enabled, approved_permissions) = {
+        let (records, generation, enabled, approved_permissions, previous, rolled_back_from) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
+            let previous = prev.and_then(|p| match (&p.source, &source) {
+                (PluginSource::Installed { file: old }, PluginSource::Installed { file: new }) if old == new => {
+                    p.previous.clone()
+                }
+                // One it could not go back to (its publisher changed) is not kept.
+                (PluginSource::Installed { file }, PluginSource::Installed { .. })
+                    if crate::sign::replaces(pkg.signer.as_deref(), p.signer.as_deref()) =>
+                {
+                    Some(PreviousPackage {
+                        version: p.manifest.version.clone(),
+                        file: file.clone(),
+                        approved_permissions: p.effective_permissions(),
+                    })
+                }
+                _ => None,
+            });
+            let rolled_back_from = rollback.and_then(|_| prev.map(|p| p.manifest.version.clone()));
             let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow) = match prev {
                 Some(p) => (
                     p.generation + 1,
@@ -1628,6 +1726,9 @@ impl PluginManager {
             };
             let approved_permissions = if approve_permissions {
                 pkg.manifest.permissions.clone()
+            } else if let Some(approved) = rollback {
+                let declared = &pkg.manifest.permissions;
+                approved.iter().filter(|p| declared.contains(p)).cloned().collect()
             } else {
                 filter_retained_permissions(
                     prev_approved,
@@ -1676,19 +1777,35 @@ impl PluginManager {
                     source: source.clone(),
                     enabled,
                     tripped: None,
+                    previous: previous.clone(),
+                    rolled_back_from: rolled_back_from.clone(),
                     approved_permissions: approved_permissions.clone(),
                     signer: pkg.signer.clone(),
                     cached_meta,
                 },
             );
-            (by_id.into_values().collect(), generation, enabled, approved_permissions)
+            (
+                by_id.into_values().collect(),
+                generation,
+                enabled,
+                approved_permissions,
+                previous,
+                rolled_back_from,
+            )
         };
 
         // Persist registry BEFORE committing live state so failures leave the
         // previous registration and archive completely untouched.
         self.write_registry_records(records)?;
 
-        let mut stale_fsba: Option<PathBuf> = None;
+        let kept_fsba: Vec<PathBuf> = match &source {
+            PluginSource::Installed { file } => Some(file.clone()),
+            PluginSource::DevDir { .. } => None,
+        }
+        .into_iter()
+        .chain(previous.as_ref().map(|p| p.file.clone()))
+        .collect();
+        let mut stale_fsba: Vec<PathBuf> = Vec::new();
         let mut evict_digest: Option<String> = None;
         let old_cancel: Option<watch::Sender<bool>>;
         let old_backend: Option<Arc<ComponentBackend>>;
@@ -1702,29 +1819,20 @@ impl PluginManager {
             was_existing = prev.is_some();
             let old_digest = match prev {
                 Some(p) => {
-                    if let PluginSource::Installed { file } = p.source
-                        && Some(&file)
-                            != match &source {
-                                PluginSource::Installed { file: f } => Some(f),
-                                PluginSource::DevDir { .. } => None,
-                            }
-                    {
-                        stale_fsba = Some(file);
+                    if let PluginSource::Installed { file } = p.source {
+                        stale_fsba.push(file);
                     }
+                    stale_fsba.extend(p.previous.map(|p| p.file));
                     old_cancel = Some(p.scope_cancel);
                     old_backend = p.backend.get_loaded();
                     Some(p.wasm_digest)
                 }
                 None => {
-                    if let Some(u) = prev_unresolved
-                        && let PluginSource::Installed { file } = u.record.source
-                        && Some(&file)
-                            != match &source {
-                                PluginSource::Installed { file: f } => Some(f),
-                                PluginSource::DevDir { .. } => None,
-                            }
-                    {
-                        stale_fsba = Some(file);
+                    if let Some(u) = prev_unresolved {
+                        if let PluginSource::Installed { file } = u.record.source {
+                            stale_fsba.push(file);
+                        }
+                        stale_fsba.extend(u.record.previous.map(|p| p.file));
                     }
                     old_cancel = None;
                     old_backend = None;
@@ -1767,6 +1875,8 @@ impl PluginManager {
                 enabled,
                 breaker: Breaker::default(),
                 tripped: None,
+                previous,
+                rolled_back_from,
                 approved_permissions,
                 generation,
                 backend: lazy,
@@ -1802,7 +1912,7 @@ impl PluginManager {
         if let Some(old) = evict_digest {
             remove_cached_component(&old, &self.cache_dir());
         }
-        if let Some(path) = stale_fsba {
+        for path in stale_fsba.iter().filter(|path| !kept_fsba.contains(path)) {
             let _ = std::fs::remove_file(path);
         }
         Ok((snapshot, was_existing))
@@ -1930,6 +2040,8 @@ impl PluginManager {
                 enabled: prev.enabled || prev.tripped.is_some(),
                 breaker: Breaker::default(),
                 tripped: None,
+                previous: prev.previous,
+                rolled_back_from: prev.rolled_back_from,
                 approved_permissions,
                 generation: prev.generation + 1,
                 backend: lazy,
@@ -2082,10 +2194,13 @@ impl PluginManager {
                 if let Some(digest) = evict {
                     remove_cached_component(&digest, &self.cache_dir());
                 }
-                if let Some(u) = unresolved
-                    && let PluginSource::Installed { file } = u.record.source
-                {
-                    let _ = std::fs::remove_file(file);
+                if let Some(u) = unresolved {
+                    if let PluginSource::Installed { file } = u.record.source {
+                        let _ = std::fs::remove_file(file);
+                    }
+                    if let Some(previous) = u.record.previous {
+                        let _ = std::fs::remove_file(previous.file);
+                    }
                 }
                 let _ = self.events.send(PluginEvent::Removed { id: id.to_string() });
                 return Ok(());
@@ -2120,6 +2235,9 @@ impl PluginManager {
         }
         if let PluginSource::Installed { file } = removed.source {
             let _ = std::fs::remove_file(file);
+        }
+        if let Some(previous) = removed.previous {
+            let _ = std::fs::remove_file(previous.file);
         }
         let _ = self.events.send(PluginEvent::Removed { id: id.to_string() });
         Ok(())
@@ -2976,6 +3094,8 @@ mod archive_safety_tests {
                     enabled: true,
                     breaker: Breaker::default(),
                     tripped: None,
+                    previous: None,
+                    rolled_back_from: None,
                     approved_permissions: Vec::new(),
                     generation: 1,
                     backend: lazy,
@@ -3092,6 +3212,8 @@ mod archive_safety_tests {
             source: PluginSource::Installed { file: pkg_path },
             enabled: true,
             tripped: None,
+            previous: None,
+            rolled_back_from: None,
             approved_permissions: vec!["status".into()],
             signer: Some("unknown-legacy-key".into()),
             cached_meta: Some(CachedPluginMeta {

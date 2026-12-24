@@ -112,6 +112,10 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
       throw UnimplementedError();
 
   @override
+  Future<ffi.PluginInfo> rollback(String id, String locale) =>
+      throw UnimplementedError();
+
+  @override
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {

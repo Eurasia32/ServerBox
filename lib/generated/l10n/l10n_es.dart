@@ -6843,6 +6843,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pluginReload => 'Recargar';
 
   @override
+  String pluginRollback(String version) {
+    return 'Volver a v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Permisos';
 
   @override

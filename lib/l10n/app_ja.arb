@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": ".fsba をインストール",
   "pluginMountDevDir": "開発フォルダをマウント",
   "pluginReload": "リロード",
+  "pluginRollback": "v{version} に戻す",
   "pluginPermissions": "権限",
   "pluginPermissionsPending": "権限が必要です",
   "pluginGrant": "許可",

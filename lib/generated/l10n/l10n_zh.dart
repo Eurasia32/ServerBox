@@ -6410,6 +6410,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginReload => '热重载';
 
   @override
+  String pluginRollback(String version) {
+    return '退回到 v$version';
+  }
+
+  @override
   String get pluginPermissions => '权限';
 
   @override
@@ -13667,6 +13672,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginReload => '熱重載';
+
+  @override
+  String pluginRollback(String version) {
+    return '退回到 v$version';
+  }
 
   @override
   String get pluginPermissions => '權限';

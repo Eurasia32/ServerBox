@@ -6810,6 +6810,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pluginReload => 'Herladen';
 
   @override
+  String pluginRollback(String version) {
+    return 'Terug naar v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Machtigingen';
 
   @override

@@ -1167,6 +1167,8 @@ const ja = {
 	settingsCatalogRemoveMessage: 'ソース {url} を削除しますか？',	settingsAppWaiting: '承認待ち',
 	settingsAppStopped: '停止中',
 	settingsAppResume: '再開',
+	settingsAppRollback: '{version} に戻す',
+	settingsAppRollbackMessage: '{name} {current} を {version} に置き換え、当時承認した権限に戻しますか？',
 	appFaultTrap: '続けて何度もクラッシュしました。',
 	appFaultCpu: '続けて何度も CPU を使いすぎました。',
 	appFaultTimeout: '続けて何度もタイムアウトしました。',

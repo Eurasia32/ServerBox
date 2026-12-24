@@ -1167,6 +1167,8 @@ const fr = {
 	settingsCatalogRemoveMessage: 'Supprimer la source {url} ?',	settingsAppWaiting: 'En attente d’autorisation',
 	settingsAppStopped: 'Arrêtée',
 	settingsAppResume: 'Reprendre',
+	settingsAppRollback: 'Revenir à {version}',
+	settingsAppRollbackMessage: 'Remplacer {name} {current} par {version}, avec les autorisations accordées à l’époque ?',
 	appFaultTrap: 'Elle a planté plusieurs fois de suite.',
 	appFaultCpu: 'Elle a trop sollicité le processeur plusieurs fois de suite.',
 	appFaultTimeout: 'Elle a dépassé le délai plusieurs fois de suite.',

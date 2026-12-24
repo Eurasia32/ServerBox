@@ -6752,6 +6752,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get pluginReload => 'Muat ulang';
 
   @override
+  String pluginRollback(String version) {
+    return 'Kembali ke v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Izin';
 
   @override

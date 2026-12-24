@@ -6751,6 +6751,11 @@ class AppLocalizationsAz extends AppLocalizations {
   String get pluginReload => 'Yenidən yüklə';
 
   @override
+  String pluginRollback(String version) {
+    return 'v$version versiyasına qayıt';
+  }
+
+  @override
   String get pluginPermissions => 'İcazələr';
 
   @override

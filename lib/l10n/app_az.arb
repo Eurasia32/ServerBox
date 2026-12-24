@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": ".fsba quraşdır",
   "pluginMountDevDir": "İnkişaf qovluğunu qoş",
   "pluginReload": "Yenidən yüklə",
+  "pluginRollback": "v{version} versiyasına qayıt",
   "pluginPermissions": "İcazələr",
   "pluginPermissionsPending": "İcazələr tələb olunur",
   "pluginGrant": "Ver",

@@ -6751,6 +6751,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pluginReload => 'Yeniden yükle';
 
   @override
+  String pluginRollback(String version) {
+    return 'v$version sürümüne dön';
+  }
+
+  @override
   String get pluginPermissions => 'İzinler';
 
   @override

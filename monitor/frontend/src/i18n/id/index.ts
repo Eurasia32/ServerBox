@@ -1167,6 +1167,8 @@ const id = {
 	settingsCatalogRemoveMessage: 'Hapus sumber {url}?',	settingsAppWaiting: 'Menunggu persetujuan',
 	settingsAppStopped: 'Dihentikan',
 	settingsAppResume: 'Lanjutkan',
+	settingsAppRollback: 'Kembali ke {version}',
+	settingsAppRollbackMessage: 'Ganti {name} {current} dengan {version}, beserta izin yang disetujui saat itu?',
 	appFaultTrap: 'Aplikasi ini mengalami crash beberapa kali berturut-turut.',
 	appFaultCpu: 'Aplikasi ini memakai CPU terlalu banyak beberapa kali berturut-turut.',
 	appFaultTimeout: 'Aplikasi ini kehabisan waktu beberapa kali berturut-turut.',

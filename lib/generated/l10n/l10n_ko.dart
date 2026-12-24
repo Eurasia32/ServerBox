@@ -6512,6 +6512,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pluginReload => '다시 로드';
 
   @override
+  String pluginRollback(String version) {
+    return 'v$version(으)로 되돌리기';
+  }
+
+  @override
   String get pluginPermissions => '권한';
 
   @override

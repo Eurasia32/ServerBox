@@ -1211,6 +1211,11 @@ export const api = {
       `/apps/${encodeURIComponent(id)}/approval`,
       { method: 'PUT', body: JSON.stringify({ sha256, permissions, current_password: currentPassword }) },
     ),
+  rollbackApp: (id: string, currentPassword: string) =>
+    request<InstalledApp>(
+      `/apps/${encodeURIComponent(id)}/rollback`,
+      { method: 'POST', body: JSON.stringify({ current_password: currentPassword }) },
+    ),
   resumeApp: (id: string) => request<void>(`/apps/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   removeApp: (id: string, currentPassword: string) =>
     request<void>(

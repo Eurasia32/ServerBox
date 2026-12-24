@@ -1890,6 +1890,7 @@
   "pluginInstallPackage": "安裝 .fsba",
   "pluginMountDevDir": "掛載開發目錄",
   "pluginReload": "熱重載",
+  "pluginRollback": "退回到 v{version}",
   "pluginPermissions": "權限",
   "pluginPermissionsPending": "需要授權",
   "pluginGrant": "授權",
