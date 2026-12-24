@@ -1192,6 +1192,7 @@ const fr = {
 	settingsPermProviders: 'utiliser les fournisseurs de modèles du mode Agent, clés comprises',
 	settingsPermExecArgv: 'exécuter directement les commandes autorisées sans shell',
 	settingsPermNetwork: 'effectuer des requêtes web depuis ce serveur et télécharger des fichiers dans son propre dossier',
+	settingsPermEvents: 'savoir quand les conteneurs et les applications web de ce serveur changent et quand des règles d’alerte se déclenchent',
 	settingsAppNoPermissions: 'Aucune autorisation',
 	settingsAppRefused: 'Le paquet a été refusé : {reason}',
 	settingsAppApproveRisk: 'Elle s’exécute avec le compte de la personne qui l’ouvre et peut envoyer ailleurs les données qu’elle lit sur le serveur.',

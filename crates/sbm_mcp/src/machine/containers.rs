@@ -205,8 +205,18 @@ pub async fn apply(m: &dyn Machine, action: ContainerAction) -> Result<Value, Co
         (Ok(output), None) if output.exit_code != Some(0) => Some(format!("exit {:?}", output.exit_code)),
         _ => None,
     };
-    if let Some(why) = failed {
-        change(m, Stage::Failed, &what, Some(&why)).await;
+    if let Some(why) = &failed {
+        change(m, Stage::Failed, &what, Some(why)).await;
+    }
+    let changed = match &action {
+        ContainerAction::Start { id } => Some((id, "start")),
+        ContainerAction::Stop { id } => Some((id, "stop")),
+        ContainerAction::Restart { id } => Some((id, "restart")),
+        ContainerAction::Remove { id, .. } => Some((id, "remove")),
+        _ => None,
+    };
+    if let Some((target, action)) = changed {
+        m.container_changed(target, action, failed.is_none()).await;
     }
 
     // The refreshed listing comes back with the answer, in one round trip:

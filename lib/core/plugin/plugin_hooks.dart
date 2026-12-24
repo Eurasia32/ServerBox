@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -16,6 +17,9 @@ import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 final class PluginHookDispatcher {
   static const _statusMinInterval = Duration(seconds: 10);
   static const _maxTrackedServers = 512;
+
+  /// How long a plugin being turned off has for `pluginDisabling`.
+  static const lastCall = Duration(seconds: 3);
   static final _log = Logger('PluginHooks');
 
   final Map<String, DateTime> _lastStatusAt = {};
@@ -27,6 +31,11 @@ final class PluginHookDispatcher {
   /// on failing the same way say nothing.
   final Map<String, ffi.PluginServerErrorKind> _failing = {};
   final Set<String> _inFlight = {};
+
+  /// The version each plugin last ran as, and the ones turned on.
+  final Map<String, String> _versions = {};
+  final Set<String> _enabled = {};
+  bool _foreground = true;
   bool _disposed = false;
 
   /// Dispatches typed `serverConnected` (on state transition into `finished`)
@@ -51,7 +60,6 @@ final class PluginHookDispatcher {
         _dispatchOnce(
           container: container,
           serverId: serverId,
-          kind: ffi.PluginHookKind.serverConnected,
           event: ffi.PluginHookEvent.serverConnected(
             serverId: serverId,
             transport: transport,
@@ -72,7 +80,6 @@ final class PluginHookDispatcher {
           _dispatchOnce(
             container: container,
             serverId: serverId,
-            kind: ffi.PluginHookKind.serverStatus,
             event: ffi.PluginHookEvent.serverStatus(
               serverId: serverId,
               transport: transport,
@@ -110,7 +117,6 @@ final class PluginHookDispatcher {
         _dispatchOnce(
           container: container,
           serverId: serverId,
-          kind: ffi.PluginHookKind.serverDisconnected,
           event: ffi.PluginHookEvent.serverDisconnected(
             serverId: serverId,
             reason: ffi.PluginDisconnectReason.failed,
@@ -120,7 +126,6 @@ final class PluginHookDispatcher {
         _dispatchOnce(
           container: container,
           serverId: serverId,
-          kind: ffi.PluginHookKind.serverError,
           event: ffi.PluginHookEvent.serverError(
             serverId: serverId,
             error: kind,
@@ -141,7 +146,6 @@ final class PluginHookDispatcher {
     await _dispatchIfSubscribed(
       container: container,
       serverId: serverId,
-      kind: ffi.PluginHookKind.serverDisconnected,
       event: ffi.PluginHookEvent.serverDisconnected(
         serverId: serverId,
         reason: reason,
@@ -166,7 +170,6 @@ final class PluginHookDispatcher {
         _dispatchIfSubscribed(
           container: container,
           serverId: id,
-          kind: ffi.PluginHookKind.serverRemoved,
           event: ffi.PluginHookEvent.serverRemoved(serverId: id),
         ),
       );
@@ -176,7 +179,6 @@ final class PluginHookDispatcher {
         _dispatchIfSubscribed(
           container: container,
           serverId: id,
-          kind: ffi.PluginHookKind.serverAdded,
           event: ffi.PluginHookEvent.serverAdded(serverId: id),
         ),
       );
@@ -198,16 +200,106 @@ final class PluginHookDispatcher {
   Future<void> _dispatchIfSubscribed({
     required ProviderContainer container,
     required String serverId,
-    required ffi.PluginHookKind kind,
     required ffi.PluginHookEvent event,
   }) async {
-    if (!_hasHookSubscriber(_pluginsOf(container), kind)) return;
+    if (!_hasHookSubscriber(_pluginsOf(container), event.kind)) return;
     await _dispatchOnce(
       container: container,
       serverId: serverId,
-      kind: kind,
       event: event,
     );
+  }
+
+  /// Something that happened once: a session, a transfer, a container. Told
+  /// each time, however many of a kind are on their way; the host bounds how
+  /// many a plugin hears in a minute.
+  Future<void> tell({
+    required ProviderContainer container,
+    required ffi.PluginHookEvent event,
+  }) async {
+    if (_disposed || !_hasHookSubscriber(_pluginsOf(container), event.kind)) {
+      return;
+    }
+    await _dispatch(container: container, event: event);
+  }
+
+  /// The App came to the front, or left it.
+  Future<void> onForeground({
+    required ProviderContainer container,
+    required bool foreground,
+  }) async {
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    await tell(
+      container: container,
+      event: foreground
+          ? const ffi.PluginHookEvent.appForeground()
+          : const ffi.PluginHookEvent.appBackground(),
+    );
+  }
+
+  /// [plugins] as the App starts: nothing about them is news.
+  void onPluginsLoaded(List<ffi.PluginInfo> plugins) {
+    _versions
+      ..clear()
+      ..addAll({for (final p in plugins) p.id: p.version});
+    _enabled
+      ..clear()
+      ..addAll({
+        for (final p in plugins)
+          if (p.enabled) p.id,
+      });
+  }
+
+  /// [plugins] as they are now: each that was turned on, or runs as another
+  /// version than it last did, hears of it, whatever changed it.
+  Future<void> onPluginsChanged({
+    required ProviderContainer container,
+    required List<ffi.PluginInfo> plugins,
+  }) async {
+    if (_disposed) return;
+    final present = {for (final p in plugins) p.id};
+    _versions.removeWhere((id, _) => !present.contains(id));
+    _enabled.retainAll(present);
+    final told = <Future<void>>[];
+    for (final p in plugins) {
+      if (!p.enabled) {
+        _enabled.remove(p.id);
+        _versions.putIfAbsent(p.id, () => p.version);
+        continue;
+      }
+      final previous = _versions[p.id];
+      _versions[p.id] = p.version;
+      final turnedOn = _enabled.add(p.id);
+      final event = previous != null && previous != p.version
+          ? ffi.PluginHookEvent.pluginUpdated(
+              previous: previous,
+              version: p.version,
+            )
+          : turnedOn
+          ? ffi.PluginHookEvent.pluginEnabled(version: p.version)
+          : null;
+      if (event == null || !p.hasHooks) continue;
+      told.add(_dispatch(container: container, event: event, only: p.id));
+    }
+    await Future.wait(told);
+  }
+
+  /// [pluginId] is about to be turned off or removed: its last call, which
+  /// that waits for only so long.
+  Future<void> onPluginDisabling({
+    required ProviderContainer container,
+    required String pluginId,
+  }) async {
+    if (_disposed) return;
+    for (final p in _pluginsOf(container)) {
+      if (p.id != pluginId || !p.enabled || !p.hasHooks) continue;
+      await _dispatch(
+        container: container,
+        event: ffi.PluginHookEvent.pluginDisabling(version: p.version),
+        only: pluginId,
+      ).timeout(lastCall, onTimeout: () {});
+    }
   }
 
   void _pruneStatusTimestamps(DateTime now) {
@@ -236,25 +328,31 @@ final class PluginHookDispatcher {
   Future<void> _dispatchOnce({
     required ProviderContainer container,
     required String serverId,
-    required ffi.PluginHookKind kind,
     required ffi.PluginHookEvent event,
   }) async {
-    if (_disposed) return;
-    final key = '${kind.name}::$serverId';
+    final key = '${event.kind.name}::$serverId';
     if (!_inFlight.add(key)) return;
     try {
-      final svc = container.read(pluginServiceProvider);
-      await svc.dispatchHook(
-        container: container,
-        event: event,
-        serverId: serverId,
-      );
+      await _dispatch(container: container, event: event);
+    } finally {
+      _inFlight.remove(key);
+    }
+  }
+
+  Future<void> _dispatch({
+    required ProviderContainer container,
+    required ffi.PluginHookEvent event,
+    String? only,
+  }) async {
+    if (_disposed) return;
+    try {
+      await container
+          .read(pluginServiceProvider)
+          .dispatchHook(container: container, event: event, only: only);
     } on StateError {
       // Container was disposed while the hook was running.
     } catch (e, s) {
-      _log.warning('hook ${kind.name} for $serverId failed: $e', e, s);
-    } finally {
-      _inFlight.remove(key);
+      _log.warning('hook ${event.kind.name} failed: $e', e, s);
     }
   }
 
@@ -264,7 +362,67 @@ final class PluginHookDispatcher {
     _connected.clear();
     _failing.clear();
     _inFlight.clear();
+    _versions.clear();
+    _enabled.clear();
   }
+}
+
+/// Tells the plugins of [event] from code that holds no `ref`. Nothing where
+/// the app's providers are not up.
+void tellPlugins(ffi.PluginHookEvent event) {
+  final container = AppContainer.maybeContainer;
+  if (container == null) return;
+  unawaited(
+    container
+        .read(pluginHookDispatcherProvider)
+        .tell(container: container, event: event),
+  );
+}
+
+extension PluginHookEventX on ffi.PluginHookEvent {
+  ffi.PluginHookKind get kind => switch (this) {
+    ffi.PluginHookEvent_ServerConnected() => ffi.PluginHookKind.serverConnected,
+    ffi.PluginHookEvent_ServerStatus() => ffi.PluginHookKind.serverStatus,
+    ffi.PluginHookEvent_ServerDisconnected() =>
+      ffi.PluginHookKind.serverDisconnected,
+    ffi.PluginHookEvent_ServerError() => ffi.PluginHookKind.serverError,
+    ffi.PluginHookEvent_ServerAdded() => ffi.PluginHookKind.serverAdded,
+    ffi.PluginHookEvent_ServerRemoved() => ffi.PluginHookKind.serverRemoved,
+    ffi.PluginHookEvent_SessionOpened() => ffi.PluginHookKind.sessionOpened,
+    ffi.PluginHookEvent_SessionClosed() => ffi.PluginHookKind.sessionClosed,
+    ffi.PluginHookEvent_CommandFinished() => ffi.PluginHookKind.commandFinished,
+    ffi.PluginHookEvent_TransferFinished() =>
+      ffi.PluginHookKind.transferFinished,
+    ffi.PluginHookEvent_ContainerChanged() =>
+      ffi.PluginHookKind.containerChanged,
+    ffi.PluginHookEvent_AppForeground() => ffi.PluginHookKind.appForeground,
+    ffi.PluginHookEvent_AppBackground() => ffi.PluginHookKind.appBackground,
+    ffi.PluginHookEvent_PluginEnabled() => ffi.PluginHookKind.pluginEnabled,
+    ffi.PluginHookEvent_PluginUpdated() => ffi.PluginHookKind.pluginUpdated,
+    ffi.PluginHookEvent_PluginDisabling() => ffi.PluginHookKind.pluginDisabling,
+  };
+
+  /// The servers it names. The last is the one a hook's calls are on: where a
+  /// transfer went, when both its ends are servers.
+  List<String> get servers => switch (this) {
+    ffi.PluginHookEvent_ServerConnected(:final serverId) ||
+    ffi.PluginHookEvent_ServerStatus(:final serverId) ||
+    ffi.PluginHookEvent_ServerDisconnected(:final serverId) ||
+    ffi.PluginHookEvent_ServerError(:final serverId) ||
+    ffi.PluginHookEvent_ServerAdded(:final serverId) ||
+    ffi.PluginHookEvent_ServerRemoved(:final serverId) ||
+    ffi.PluginHookEvent_ContainerChanged(:final serverId) => [serverId],
+    ffi.PluginHookEvent_SessionOpened(:final serverId) ||
+    ffi.PluginHookEvent_SessionClosed(:final serverId) ||
+    ffi.PluginHookEvent_CommandFinished(:final serverId) => [?serverId],
+    ffi.PluginHookEvent_TransferFinished(:final fromServer, :final toServer) =>
+      [?fromServer, ?toServer],
+    ffi.PluginHookEvent_AppForeground() ||
+    ffi.PluginHookEvent_AppBackground() ||
+    ffi.PluginHookEvent_PluginEnabled() ||
+    ffi.PluginHookEvent_PluginUpdated() ||
+    ffi.PluginHookEvent_PluginDisabling() => const [],
+  };
 }
 
 /// What a plugin is told of [error]: its kind, never its words, which may name

@@ -1192,6 +1192,7 @@ const de = {
 	settingsPermProviders: 'die Modellanbieter des Agent-Modus samt ihrer Schlüssel zu verwenden',
 	settingsPermExecArgv: 'freigegebene Befehle direkt ohne Shell auszuführen',
 	settingsPermNetwork: 'Webanfragen von diesem Server aus zu stellen und Dateien in den eigenen Ordner herunterzuladen',
+	settingsPermEvents: 'zu erfahren, wann sich Container und Web-Apps auf diesem Server ändern und wann Alarmregeln auslösen',
 	settingsAppNoPermissions: 'Keine Berechtigungen',
 	settingsAppRefused: 'Das Paket wurde abgelehnt: {reason}',
 	settingsAppApproveRisk: 'Sie läuft mit dem Konto der Person, die sie öffnet, und kann gelesene Serverdaten weitergeben.',

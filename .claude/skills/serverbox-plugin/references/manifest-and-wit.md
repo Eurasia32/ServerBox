@@ -44,6 +44,7 @@ Package limits (`package.rs`):
 | `notifications` | Structured Desk + push notices (`sbm:monitor/notify`) | `import sbm:monitor/notify` |
 | `background` | Monitor background watches & calendar schedules (`sbm:monitor/schedule`, `background`) | `import sbm:monitor/schedule`, `export sbm:monitor/background` |
 | `providers` | Access Monitor AI Agent providers & endpoints (`sbm:monitor/agent.providers/endpoint`) | — (checked at runtime) |
+| `events` | Hooks about what people do: `session-*`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-*` | — (those kinds are not sent without it) |
 
 Security guarantees:
 - Plugins never receive raw SSH private keys, SSH passwords, sudo passwords, or LK Cloud credentials.
@@ -66,7 +67,7 @@ Security guarantees:
 - **Exports**:
   - `sbm:app/ui@0.1.0`: `spec()`, `action(action-id, payload)`, `card()`.
   - `sbm:app/probes@0.1.0`: `spec() -> list<probe-def>`, `parse(results)` (tiers: `fast`, `medium`, `slow`, `on-demand`; sources: `read-files` zero-fork allowlist or `exec-cmd`).
-  - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`; 10 s per event, no sudo password, not retried). Commands work only in the first two in the App. Monitor sends the first four, for its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
+  - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`, `app-foreground`, `app-background`, `plugin-enabled`, `plugin-updated`, `plugin-disabling`, and with the `events` permission `session-opened`, `session-closed`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-firing`, `alert-resolved`; 10 s per event, no sudo password, not retried). Which host sends which, and where commands work, is in the table there. Monitor's are of its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
   - Plugin-named `api` and `jobs` interfaces for custom RPCs and streaming jobs.
 
 ### Monitor-only (`sbm:monitor@0.1.0`)

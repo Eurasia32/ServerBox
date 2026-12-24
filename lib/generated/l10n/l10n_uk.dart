@@ -6848,6 +6848,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pluginPermBackground => 'Виконувати фонові завдання та розклади';
 
   @override
+  String get pluginPermEvents =>
+      'Дізнаватися, коли відкриваються й закриваються термінали, завершуються їхні команди та передавання файлів і змінюються контейнери, без вмісту';
+
+  @override
   String get pluginPermProviders =>
       'Отримувати доступ до провайдерів ШІ-моделей та їхніх ключів';
 

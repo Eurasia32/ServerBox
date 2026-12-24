@@ -6550,6 +6550,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pluginPermBackground => '백그라운드 작업 및 일정 실행';
 
   @override
+  String get pluginPermEvents =>
+      '터미널이 열리고 닫힐 때, 명령과 파일 전송이 끝날 때, 컨테이너가 변경될 때 알림 받기(내용 제외)';
+
+  @override
   String get pluginPermProviders => 'AI 모델 제공자 및 키 접근';
 
   @override

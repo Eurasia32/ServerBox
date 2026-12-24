@@ -1911,6 +1911,7 @@
   "pluginPermNetwork": "发起外部网络请求",
   "pluginPermNotifications": "发送通知",
   "pluginPermBackground": "运行后台任务和定时计划",
+  "pluginPermEvents": "得知终端的打开与关闭、其中命令和文件传输的结束，以及容器的变更（不含内容）",
   "pluginPermProviders": "访问 AI 模型提供商及其密钥",
   "pluginPermExecArgv": "在不经 shell 的情况下直接运行白名单命令",
   "resolved": "已解决",

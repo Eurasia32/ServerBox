@@ -16,9 +16,11 @@ import 'package:server_box/data/model/container/ps.dart';
 import 'package:server_box/data/model/container/type.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/container.dart' as ffi;
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 
 part 'container.freezed.dart';
 part 'container.g.dart';
@@ -797,6 +799,7 @@ class ContainerNotifier extends _$ContainerNotifier {
     ),
     refreshTarget: refreshTarget,
     password: password,
+    change: id == null ? null : (target: id, action: action),
   );
 
   Future<ContainerErr?> stop(String id, {String? password}) =>
@@ -918,10 +921,12 @@ class ContainerNotifier extends _$ContainerNotifier {
   /// reading a superseded run as a success. That case needs the user to act
   /// twice inside one round trip and is rare enough to be worth the trade,
   /// where getting six of seven right would not be.
+  /// [change] is what [cmd] does to one container, for the plugins to hear of.
   Future<ContainerErr?> run(
     String cmd, {
     ContainerRefreshTarget? refreshTarget = ContainerRefreshTarget.containers,
     String? password,
+    ({String target, String action})? change,
   }) async {
     // The runtime's name is cut off first, so the verb is what
     // `Redact.command` keeps; it drops the argument, which is a container the
@@ -947,6 +952,7 @@ class ContainerNotifier extends _$ContainerNotifier {
       cmd,
       refreshTarget: refreshTarget,
       password: password,
+      change: change,
     );
 
     if (Diag.enabled) {
@@ -970,6 +976,7 @@ class ContainerNotifier extends _$ContainerNotifier {
     String cmd, {
     ContainerRefreshTarget? refreshTarget = ContainerRefreshTarget.containers,
     String? password,
+    ({String target, String action})? change,
   }) async {
     if (state.isBusy || state.runLog != null) {
       return ContainerErr(
@@ -1034,16 +1041,28 @@ class ContainerNotifier extends _$ContainerNotifier {
 
       if (_isStaleRefresh(generation)) return null;
 
-      if (_classifyExecError(
-            result,
-            type: type,
-            needSudo: needSudo,
-            isRefresh: false,
-            sentPassword: sudoPassword,
-          )
-          case final err?) {
-        return err;
+      final err = _classifyExecError(
+        result,
+        type: type,
+        needSudo: needSudo,
+        isRefresh: false,
+        sentPassword: sudoPassword,
+      );
+      // A refused password ran nothing.
+      if (change != null && err?.type != ContainerErrType.sudoPasswordIncorrect) {
+        unawaited(
+          ref.read(pluginHookDispatcherProvider).tell(
+            container: ref.container,
+            event: ffi_plugin.PluginHookEvent.containerChanged(
+              serverId: serverId,
+              target: change.target,
+              action: change.action,
+              ok: err == null,
+            ),
+          ),
+        );
       }
+      if (err != null) return err;
 
       finishRefreshTarget = refreshTarget;
       return null;

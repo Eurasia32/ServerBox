@@ -1902,6 +1902,7 @@
   "pluginPermNetwork": "Giden ağ istekleri yap",
   "pluginPermNotifications": "Bildirim gönder",
   "pluginPermBackground": "Arka plan görevlerini ve zamanlamalarını çalıştır",
+  "pluginPermEvents": "Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)",
   "pluginPermProviders": "Yapay zeka model sağlayıcılarına ve anahtarlarına eriş",
   "pluginPermExecArgv": "İzin verilen komutları shell olmadan doğrudan çalıştır",
   "resolved": "Çözüldü",

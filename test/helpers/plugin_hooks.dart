@@ -6,9 +6,13 @@ import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 /// An enabled plugin subscribed to [kinds].
-ffi.PluginInfo hookedPlugin(List<ffi.PluginHookKind> kinds) => ffi.PluginInfo(
+ffi.PluginInfo hookedPlugin(
+  List<ffi.PluginHookKind> kinds, {
+  String version = '1.0.0',
+  bool enabled = true,
+}) => ffi.PluginInfo(
   id: 'example.hooked',
-  version: '1.0.0',
+  version: version,
   title: 'Hooked',
   description: null,
   glyph: 'code',
@@ -22,7 +26,7 @@ ffi.PluginInfo hookedPlugin(List<ffi.PluginHookKind> kinds) => ffi.PluginInfo(
   signer: null,
   wasmDigest: 'd',
   generation: BigInt.one,
-  enabled: true,
+  enabled: enabled,
   isDev: false,
   hasNativeUi: false,
   hasServerCard: false,
@@ -45,6 +49,17 @@ final class RecordingHooks implements PluginFfiAdapter {
   /// The plugins each event was kept from.
   final excluded = <List<String>>[];
 
+  /// The plugin each event is its own affair of, and the server it runs on.
+  final only = <String?>[];
+  final targets = <String?>[];
+
+  /// Called by every hook, and what the host answered.
+  ffi.PluginHostCall? probe;
+  ffi.PluginHostReply? reply;
+
+  /// What every hook waits for.
+  Future<void>? hold;
+
   late final service = PluginService(ffiAdapter: this);
 
   List<Override> get overrides => [
@@ -57,6 +72,8 @@ final class RecordingHooks implements PluginFfiAdapter {
     final taken = [...events];
     events.clear();
     excluded.clear();
+    only.clear();
+    targets.clear();
     return taken;
   }
 
@@ -65,12 +82,17 @@ final class RecordingHooks implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
   }) async {
     events.add(event);
     excluded.add(excludedPlugins ?? const []);
+    this.only.add(only);
+    targets.add(targetId);
+    if (probe case final probe?) reply = await hostCall('example.hooked', probe);
+    await hold;
     return const [];
   }
 

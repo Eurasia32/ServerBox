@@ -34,6 +34,7 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "providers",
     "network",
     "metrics",
+    "events",
 ];
 
 const MAX_EXEC_ALLOW_ENTRIES: usize = 64;

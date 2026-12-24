@@ -16,7 +16,7 @@ use wasmtime::Engine;
 
 use crate::breaker::{Breaker, Tripped};
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
-use crate::hooks::{HookEvent, HookKind, discovery_backoff, settle_subscription};
+use crate::hooks::{HookEvent, HookKind, HookRate, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
 use crate::package::{
@@ -717,6 +717,7 @@ pub struct PluginManager {
     probe_scheduler: Mutex<ProbeScheduler>,
     dev_watch_notify: Arc<tokio::sync::Notify>,
     revocations: Mutex<Revocations>,
+    hook_rate: Mutex<HookRate>,
 }
 
 /// Precondition checked atomically under `commit_lock` before replacing an
@@ -777,6 +778,7 @@ impl PluginManager {
             probe_scheduler: Mutex::new(ProbeScheduler::new()),
             dev_watch_notify: Arc::new(tokio::sync::Notify::new()),
             revocations: Mutex::default(),
+            hook_rate: Mutex::default(),
         };
         if let Ok(raw) = std::fs::read_to_string(mgr.revocations_path())
             && let Ok(list) = Revocations::read(&raw)
@@ -2652,16 +2654,19 @@ impl PluginManager {
     where
         F: FnMut(&str) -> Arc<dyn AppHost>,
     {
-        self.dispatch_hook_filtered_with_policy(event, excluded_ids, |id, _, _| host_for(id))
+        self.dispatch_hook_filtered_with_policy(event, None, excluded_ids, |id, _, _| host_for(id))
             .await
     }
 
     /// Same as [`dispatch_hook_filtered`], passing each candidate plugin's
     /// locked [`InvocationPolicy`] and cancellation receiver to [host_for] so
-    /// the host bridge is bound to the exact registration running the hook.
+    /// the host bridge is bound to the exact registration running the hook. An
+    /// event of one plugin's own ([only]) goes to it alone; one that needs a
+    /// permission goes to those approved for it, at a bounded rate.
     pub async fn dispatch_hook_filtered_with_policy<F>(
         &self,
         event: &HookEvent,
+        only: Option<&str>,
         excluded_ids: Option<&BTreeSet<String>>,
         mut host_for: F,
     ) -> Vec<(String, Result<(), InvokeFailure>)>
@@ -2680,7 +2685,16 @@ impl PluginManager {
                 })
                 .filter_map(|p| {
                     let id = p.manifest.id();
-                    if excluded_ids.is_some_and(|ex| ex.contains(&id)) {
+                    if only.is_some_and(|only| only != id) || excluded_ids.is_some_and(|ex| ex.contains(&id)) {
+                        return None;
+                    }
+                    let permissions = p.effective_permissions();
+                    if !kind.allowed(&permissions) {
+                        return None;
+                    }
+                    // Not counted for one whose kinds are not known yet.
+                    let mut rate = self.hook_rate.lock().unwrap_or_else(|e| e.into_inner());
+                    if p.subscribed_hooks.is_some() && !rate.allow(&id, kind, Instant::now()) {
                         return None;
                     }
                     Some((
@@ -2689,7 +2703,7 @@ impl PluginManager {
                         p.generation,
                         p.backend.clone(),
                         InvocationPolicy {
-                            permissions: p.effective_permissions(),
+                            permissions,
                             exec_allow: p.manifest.exec_allow.clone(),
                             http_allow: p.manifest.http_allow.clone(),
                         },

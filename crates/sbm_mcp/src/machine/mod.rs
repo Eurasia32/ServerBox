@@ -114,6 +114,10 @@ pub trait Machine: Send + Sync {
 
     /// Records [audit] where the host keeps such things. Nothing by default.
     async fn record(&self, _audit: Audit<'_>) {}
+
+    /// Someone did [action] (`start`, `stop`, `restart`, `remove`) to the
+    /// container [target], and whether it worked. Nothing by default.
+    async fn container_changed(&self, _target: &str, _action: &str, _ok: bool) {}
 }
 
 pub(crate) async fn change(m: &dyn Machine, stage: Stage, what: &str, detail: Option<&str>) {

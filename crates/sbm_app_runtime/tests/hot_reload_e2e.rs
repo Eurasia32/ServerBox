@@ -266,7 +266,18 @@ async fn native_ui_component_render_and_event_roundtrip() {
     let hydrated = mgr.list("en");
     assert_eq!(
         hydrated[0].subscribed_hooks,
-        HookKind::ALL.into_iter().filter(|k| *k != HookKind::ServerStatus).collect::<Vec<_>>()
+        [
+            HookKind::ServerConnected,
+            HookKind::ServerDisconnected,
+            HookKind::ServerError,
+            HookKind::ServerAdded,
+            HookKind::ServerRemoved,
+            HookKind::AppForeground,
+            HookKind::AppBackground,
+            HookKind::PluginEnabled,
+            HookKind::PluginUpdated,
+            HookKind::PluginDisabling,
+        ]
     );
 
     // Reactive `ui.spec` + `ui.action` roundtrip validated against DAG & patch bounds.

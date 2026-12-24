@@ -1192,6 +1192,7 @@ const es = {
 	settingsPermProviders: 'use los proveedores de modelos del modo Agent, incluidas sus claves',
 	settingsPermExecArgv: 'ejecutar comandos permitidos directamente sin un shell',
 	settingsPermNetwork: 'haga solicitudes web desde este servidor y descargue archivos en su propia carpeta',
+	settingsPermEvents: 'saber cuándo cambian los contenedores y las aplicaciones web de este servidor y cuándo se activan las reglas de alerta',
 	settingsAppNoPermissions: 'Sin permisos',
 	settingsAppRefused: 'Se rechazó el paquete: {reason}',
 	settingsAppApproveRisk: 'Se ejecuta con la cuenta que la abre y puede enviar a otros destinos los datos que lee del servidor.',

@@ -6892,6 +6892,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Exécuter des tâches et planifications en arrière-plan';
 
   @override
+  String get pluginPermEvents =>
+      'Savoir quand des terminaux s’ouvrent et se ferment, quand leurs commandes et les transferts de fichiers se terminent et quand des conteneurs changent, sans leur contenu';
+
+  @override
   String get pluginPermProviders =>
       'Accéder aux fournisseurs de modèles IA et à leurs clés';
 

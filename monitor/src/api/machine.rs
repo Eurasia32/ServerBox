@@ -9,16 +9,19 @@
 //! may not: [`gate`] is that, and nothing else in these handlers decides it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use ntex::http::StatusCode;
 use sqlx::SqlitePool;
 
+use sbm_app_runtime::hooks::HookEvent;
 use sbm_mcp::machine::{Audit, Machine, Ran, Run, Stage};
 use sbm_parser::SystemType;
 use sbm_parser::sudo::SudoEntry;
 
+use crate::apps::hooks::{changed, spawn_tell};
 use super::exec::{ExecResponse, Limits, run};
 use ntex::web::{HttpRequest, HttpResponse};
 
@@ -154,6 +157,8 @@ pub(crate) struct Here<'a> {
     /// For `run_command`, the MCP token's: recorded under [`Kind::Mcp`] with
     /// the token as the subject, and [`McpCommand::recorded`] set once it is.
     pub mcp: Option<McpCommand<'a>>,
+    /// Whose installed apps are told of a change (`apps::hooks`).
+    pub told: Option<&'a Arc<AppState>>,
 }
 
 pub(crate) struct McpCommand<'a> {
@@ -164,12 +169,12 @@ pub(crate) struct McpCommand<'a> {
 impl<'a> Here<'a> {
     /// Commands only: nothing is recorded.
     pub fn quiet(limits: &'a Limits) -> Self {
-        Self { limits, db: None, remote_ip: None, mcp: None }
+        Self { limits, db: None, remote_ip: None, mcp: None, told: None }
     }
 
     /// Commands, and the changes they make recorded as [remote_ip]'s.
-    pub fn recorded(state: &'a AppState, remote_ip: Option<String>) -> Self {
-        Self { limits: &state.remote_access.exec, db: Some(&state.db), remote_ip, mcp: None }
+    pub fn recorded(state: &'a Arc<AppState>, remote_ip: Option<String>) -> Self {
+        Self { limits: &state.remote_access.exec, db: Some(&state.db), remote_ip, mcp: None, told: Some(state) }
     }
 }
 
@@ -198,6 +203,12 @@ impl Machine for Here<'_> {
             timed_out: out.timed_out,
         })
         .map_err(|e| e.to_string())
+    }
+
+    async fn container_changed(&self, target: &str, action: &str, ok: bool) {
+        if let Some(state) = self.told {
+            spawn_tell(state.clone(), HookEvent::ContainerChanged(changed(target, action, ok)));
+        }
     }
 
     async fn record(&self, audit: Audit<'_>) {

@@ -326,19 +326,24 @@ impl HooksGuest for NativeDemo {
             HookKind::ServerError,
             HookKind::ServerAdded,
             HookKind::ServerRemoved,
+            HookKind::AppForeground,
+            HookKind::AppBackground,
+            HookKind::PluginEnabled,
+            HookKind::PluginUpdated,
+            HookKind::PluginDisabling,
         ])
     }
 
     fn on_event(event: HookEvent) -> Result<(), Error> {
         let (server_id, told) = match event {
-            HookEvent::ServerConnected(ev) => (ev.server_id, format!("connected over {}", ev.transport)),
+            HookEvent::ServerConnected(ev) => (Some(ev.server_id), format!("connected over {}", ev.transport)),
             HookEvent::ServerDisconnected(ev) => {
                 let why = match ev.reason {
                     DisconnectReason::Closed => "closed",
                     DisconnectReason::Edited => "edited",
                     DisconnectReason::Failed => "failed",
                 };
-                (ev.server_id, format!("disconnected: {why}"))
+                (Some(ev.server_id), format!("disconnected: {why}"))
             }
             HookEvent::ServerError(ev) => {
                 let what = match ev.kind {
@@ -349,14 +354,23 @@ impl HooksGuest for NativeDemo {
                     ServerErrorKind::Configuration => "configuration",
                     ServerErrorKind::Status => "status",
                 };
-                (ev.server_id, format!("error: {what}"))
+                (Some(ev.server_id), format!("error: {what}"))
             }
-            HookEvent::ServerAdded(ev) => (ev.server_id, "added".into()),
-            HookEvent::ServerRemoved(ev) => (ev.server_id, "removed".into()),
-            // Not subscribed to: every refresh.
-            HookEvent::ServerStatus(_) => return Ok(()),
+            HookEvent::ServerAdded(ev) => (Some(ev.server_id), "added".into()),
+            HookEvent::ServerRemoved(ev) => (Some(ev.server_id), "removed".into()),
+            HookEvent::AppForeground => (None, "app in front".into()),
+            HookEvent::AppBackground => (None, "app left".into()),
+            HookEvent::PluginEnabled(ev) => (None, format!("enabled {}", ev.version)),
+            HookEvent::PluginUpdated(ev) => {
+                (None, format!("updated from {} to {}", ev.previous.unwrap_or_default(), ev.version))
+            }
+            HookEvent::PluginDisabling(ev) => (None, format!("disabling {}", ev.version)),
+            // Not subscribed to.
+            _ => return Ok(()),
         };
-        kv::set_json(KEY_LAST_SERVER, &server_id)?;
+        if let Some(server_id) = server_id {
+            kv::set_json(KEY_LAST_SERVER, &server_id)?;
+        }
         kv::set_json(KEY_LAST_EVENT, &told)
     }
 }

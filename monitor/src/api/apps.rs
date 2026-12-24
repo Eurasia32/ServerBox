@@ -39,10 +39,12 @@ use ntex::http::StatusCode;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 use sbm_app_runtime::breaker::Tripped;
+use sbm_app_runtime::hooks::{HookEvent, VersionChange};
 use sbm_app_runtime::revocation::Revocations;
 use sha2::{Digest, Sha256};
 
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
+use crate::apps::hooks;
 use crate::apps::sign::{Signer, same_publisher_key, verify};
 use crate::core::app_id;
 use crate::core::blobs::Blobs;
@@ -871,6 +873,20 @@ async fn replaced(state: &AppState, app: &Installed, backend: Option<String>) {
     }
 }
 
+/// Tells [app] of its own [event], detached.
+fn tell_own(state: &Arc<AppState>, app: &str, event: HookEvent) {
+    let (state, app) = (state.clone(), app.to_string());
+    tokio::spawn(async move { hooks::tell(&state, &event, Some(&app)).await });
+}
+
+/// Tells [app], approved just now, that it runs: for the first time, or in place
+/// of the version kept to go back to.
+fn tell_running(state: &Arc<AppState>, app: &Installed) {
+    let change = VersionChange { previous: app.previous_version.clone(), version: app.version.clone() };
+    let event = if change.previous.is_some() { HookEvent::PluginUpdated(change) } else { HookEvent::PluginEnabled(change) };
+    tell_own(state, &app.id, event);
+}
+
 /// Stores [package] as [how] says (`store`); none when the agent's own
 /// install finds the app declined.
 async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option<Installed>, PutError> {
@@ -952,12 +968,15 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
 
 /// Stores [package] as the admin's [how] (an upload waits for approval);
 /// an app the admin had uninstalled is no longer declined.
-async fn install_package(req: &HttpRequest, state: &AppState, package: Package, how: Install) -> Result<HttpResponse, WebError> {
+async fn install_package(req: &HttpRequest, state: &Arc<AppState>, package: Package, how: Install) -> Result<HttpResponse, WebError> {
     match put(state, &package, how).await {
         Ok(Some(app)) => {
             let verb = if how == Install::Approved { "install approved" } else { "install" };
             audit(req, state, Action::Write, format!("app {verb} {} {} {}", app.id, app.version, package.sha256)).await;
             state.desk.send(DeskEvent::Apps);
+            if app.approved_permissions.is_some() {
+                tell_running(state, &app);
+            }
             Ok(HttpResponse::Ok().json(&app))
         }
         Ok(None) => Ok(super::respond::internal(&"an admin install was refused as declined")),
@@ -1048,7 +1067,7 @@ fn select_first_party_offer(
 /// the admin removed (`desk_app_declined`) stays removed until installed again;
 /// an installed app of another signature, or a later version, is left alone.
 /// Run at start and after the catalog is read.
-pub async fn keep_first_party(state: &AppState) {
+pub async fn keep_first_party(state: &Arc<AppState>) {
     let _one = state.apps.first_party.lock().await;
     apply_revocations(state).await;
     let systems = super::machine::systems();
@@ -1097,6 +1116,7 @@ pub async fn keep_first_party(state: &AppState) {
         match put(state, package, Install::Agent).await {
             Ok(Some(app)) => {
                 tracing::info!("desk app {id} {} installed", app.version);
+                tell_running(state, &app);
                 state.desk.send(DeskEvent::Apps);
                 Event::new(Kind::Admin, Action::Write, Outcome::Ok)
                     .detail(format!("app preinstall {id} {} {}", app.version, app.sha256))
@@ -1440,6 +1460,7 @@ pub async fn approve(
     match grant(&state.db, &app).await {
         Ok(true) => {
             state.apps.remove_plugin_probes(&app.id);
+            tell_running(&state, &app);
             audit(&req, &state, Action::Write, format!("app approve {} {} {}", app.id, app.version, app.sha256)).await;
             state.desk.send(DeskEvent::Apps);
             match load(&state.db, &app.id).await {
@@ -1480,6 +1501,8 @@ pub async fn rollback(
     let now = backend_sha(&state.db, &id).await;
     replaced(&state, &app, before.filter(|sha| now.as_ref() != Some(sha))).await;
     state.blobs.collect_soon(&state.db);
+    let change = VersionChange { previous: app.rolled_back_from.clone(), version: app.version.clone() };
+    tell_own(&state, &app.id, HookEvent::PluginUpdated(change));
     audit(&req, &state, Action::Write, format!("app rollback {} {} {}", app.id, app.version, app.sha256)).await;
     state.desk.send(DeskEvent::Apps);
     Ok(HttpResponse::Ok().json(&app))
@@ -1509,6 +1532,14 @@ pub async fn remove(
     require!(authz::acting_caller(&req, &state).await);
     let password = body.and_then(|b| b.into_inner().current_password);
     require!(reauth(&req, &state, password.as_deref()).await);
+    if let Ok(Some(app)) = load(&state.db, &id).await
+        && app.approved_permissions.is_some()
+    {
+        // Its last call, while its store and its permissions are still there. A
+        // short one: the owner waits for it.
+        let event = HookEvent::PluginDisabling(VersionChange { previous: None, version: app.version });
+        let _ = tokio::time::timeout(hooks::LAST_CALL, hooks::tell(&state, &event, Some(&id))).await;
+    }
     let mut tx = match state.db.begin_with("BEGIN IMMEDIATE").await {
         Ok(tx) => tx,
         Err(e) => return Ok(super::respond::internal(&e)),

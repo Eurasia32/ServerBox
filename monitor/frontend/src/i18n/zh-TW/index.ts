@@ -1192,6 +1192,7 @@ const zh_TW = {
 	settingsPermProviders: '使用 Agent 模式的模型提供者，包括其金鑰',
 	settingsPermExecArgv: '在不經 shell 的情況下直接執行白名單命令',
 	settingsPermNetwork: '從此伺服器發出網路請求，並將檔案下載到自己的資料夾',
+	settingsPermEvents: '得知這台伺服器上容器與 Web 應用的變更，以及警示規則的觸發',
 	settingsAppNoPermissions: '沒有權限',
 	settingsAppRefused: '套件遭拒：{reason}',
 	settingsAppApproveRisk: 'App 會以開啟它的帳號身分執行，並可將從伺服器讀取的資料傳送至其他地方。',

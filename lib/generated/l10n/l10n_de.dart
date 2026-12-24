@@ -6879,6 +6879,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Hintergrundaufgaben und Zeitpläne ausführen';
 
   @override
+  String get pluginPermEvents =>
+      'Erfahren, wann Terminals geöffnet und geschlossen werden, ihre Befehle und Dateiübertragungen enden und Container sich ändern, ohne die Inhalte';
+
+  @override
   String get pluginPermProviders =>
       'Auf KI-Modellanbieter und deren Schlüssel zugreifen';
 

@@ -9,30 +9,41 @@
 //! - `server-disconnected` and `server-error`: a sample failed, once until one
 //!   succeeds; the first only when there was a connection to lose.
 //!
-//! `server-added` and `server-removed` are the App's: an agent has the one
-//! server.
+//! What is not a sample's is told as it happens ([`tell`]): containers, web apps
+//! and alert rules to the apps with the `events` permission, at a bounded rate,
+//! and an app's own changes to itself. The rest of the kinds are the App's.
 //!
 //! Best effort, as in the App: an event is delivered once and a failure is
-//! logged. Each app is visited on its own, one visit at a time, so a slow hook
-//! holds back neither the monitoring loop nor another app; a visit ends with
-//! the app's lifecycle epoch (removed, replaced, approved again).
+//! logged. An app runs one hook at a time ([`Hooks::queue`]) and each app on its
+//! own, so a slow hook holds back neither the monitoring loop nor another app; a
+//! visit ends with the app's lifecycle epoch (removed, replaced, approved again).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sbm_app_runtime::hooks::{
-    DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, discovery_backoff,
+    AlertEvent, DisconnectReason, HookEvent, HookKind, HookRate, ServerErrorKind, ServerEvent, TargetChange,
+    discovery_backoff,
 };
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinSet;
 
 use crate::api::app_backend::{Approved, approved};
 use crate::api::server::AppState;
-use crate::apps::runtime::{Ctx, Grant};
+use crate::apps::runtime::{Backend, Ctx, Grant};
+use crate::monitoring::rules::Firing;
 use crate::utils::lock::LockExt;
 
 /// The App's throttle of the same event (`PluginHookDispatcher`).
 pub const STATUS_MIN_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How long an app being removed has for `plugin-disabling`.
+pub const LAST_CALL: Duration = Duration::from_secs(3);
+
+/// How many events may wait for an app that is still running a hook; more are
+/// dropped.
+const QUEUE_MAX: usize = 32;
 
 /// The one server an agent has, and how it is reached.
 const LOCAL: &str = "local";
@@ -109,6 +120,10 @@ pub struct Hooks {
     /// Apps being visited. Apart from `apps`: a visit outlives a
     /// [`Hooks::forget`] until it notices.
     visiting: HashSet<String>,
+    /// What an app's hooks wait in for the one before: one holder of the lock or
+    /// waiting for it is one reference beside this one.
+    queues: HashMap<String, Arc<Mutex<()>>>,
+    rate: HookRate,
 }
 
 impl Hooks {
@@ -133,6 +148,22 @@ impl Hooks {
     /// [app_id] was approved, replaced or removed: subscribed and told anew.
     pub fn forget(&mut self, app_id: &str) {
         self.apps.remove(app_id);
+        self.rate.forget(app_id);
+        self.queues.retain(|_, q| Arc::strong_count(q) > 1);
+    }
+
+    /// Where [app_id]'s next hook waits, unless too many do.
+    fn queue(&mut self, app_id: &str) -> Option<Arc<Mutex<()>>> {
+        let queue = self.queues.entry(app_id.to_string()).or_default();
+        (Arc::strong_count(queue) <= QUEUE_MAX).then(|| queue.clone())
+    }
+
+    /// Whether [app_id] subscribed to [kind], or is not known not to have.
+    fn may_want(&self, app_id: &str, kind: HookKind, now: Instant) -> bool {
+        self.apps.get(app_id).is_none_or(|a| match &a.kinds {
+            Some(kinds) => kinds.contains(&kind),
+            None => a.retry_at.is_none_or(|at| now >= at),
+        })
     }
 
     fn begin_visit(&mut self, app_id: &str, now: Instant) -> bool {
@@ -152,7 +183,7 @@ impl Hooks {
                 HookKind::ServerStatus => app.status_at = Some(now),
                 HookKind::ServerDisconnected => app.loss = turns.losses,
                 HookKind::ServerError => app.failure = turns.failures,
-                HookKind::ServerAdded | HookKind::ServerRemoved => {}
+                _ => {}
             }
         }
         due
@@ -182,13 +213,22 @@ struct Visit {
     epoch: u64,
 }
 
-impl Drop for Visit {
+/// Ends the one visit [`Hooks::begin_visit`] allowed.
+struct Visiting(Arc<AppState>, String);
+
+impl Drop for Visiting {
     fn drop(&mut self) {
-        self.state.apps.hooks.locked().visiting.remove(&self.app_id);
+        self.0.apps.hooks.locked().visiting.remove(&self.1);
     }
 }
 
 impl Visit {
+    fn of(state: &Arc<AppState>, app_id: String) -> Self {
+        // Before the package is read: a replacement meanwhile ends the visit.
+        let epoch = state.apps.probe_app_epoch(&app_id);
+        Self { state: state.clone(), app_id, epoch }
+    }
+
     fn current(&self) -> bool {
         self.state.apps.probe_app_epoch(&self.app_id) == self.epoch
     }
@@ -201,56 +241,98 @@ impl Visit {
         self.current().then(|| f(&mut hooks))
     }
 
-    async fn run(self, now: Instant) {
-        let cancel = self.state.apps.background_cancel_rx(&self.app_id);
+    /// The approved app and its loaded component; none, and asked again later,
+    /// when it does not load.
+    async fn load(&self, now: Instant) -> Option<(Approved, Arc<Backend>)> {
         let app = match approved(&self.state, &self.app_id).await {
-            Ok(Some(app)) => app,
-            Ok(None) => return,
+            Ok(app) => app?,
             Err(e) => {
                 tracing::warn!(app = %self.app_id, "hooks: {e}");
-                return;
+                return None;
             }
         };
         let blobs = self.state.blobs.clone();
         let sha = app.sha256.clone();
-        let backend = match self
-            .state
-            .apps
-            .backend(&app.sha256, move || blobs.read_blocking(&sha).ok().flatten())
-            .await
-        {
-            Ok(backend) => backend,
+        match self.state.apps.backend(&app.sha256, move || blobs.read_blocking(&sha).ok().flatten()).await {
+            Ok(backend) => Some((app, backend)),
             Err(e) => {
                 tracing::warn!(app = %self.app_id, "hooks: app backend: {e}");
                 self.update(|h| h.learned(&self.app_id, None, now));
-                return;
+                None
             }
-        };
+        }
+    }
 
+    /// The kinds the app subscribed to, asked once and kept. Under a hook slot.
+    async fn kinds(&self, backend: &Backend, cancel: &watch::Receiver<bool>, now: Instant) -> Vec<HookKind> {
+        let known = self.state.apps.hooks.locked().apps.get(&self.app_id).and_then(|a| a.kinds.clone());
+        if let Some(kinds) = known {
+            return kinds;
+        }
+        let kinds = if backend.has_hooks() {
+            backend.hooks_subscribed(cancel.clone()).await
+        } else {
+            Some(Vec::new())
+        };
+        if kinds.is_none() {
+            tracing::warn!(app = %self.app_id, "hooks.subscribed failed, asked again later");
+        }
+        self.update(|h| h.learned(&self.app_id, kinds.clone(), now));
+        kinds.unwrap_or_default()
+    }
+
+    async fn deliver(&self, app: &Approved, backend: &Backend, event: &HookEvent, cancel: &watch::Receiver<bool>) {
+        let ctx = Ctx::for_hook(self.grant(app), self.epoch);
+        if let Err(e) = backend.invoke_hook(event, ctx, cancel.clone()).await {
+            tracing::warn!(app = %self.app_id, hook = ?event.kind(), "hook failed: {e:?}");
+        }
+    }
+
+    /// The app's turn, held for as long as its hooks run; none when too many
+    /// wait for it.
+    async fn turn(&self) -> Option<OwnedMutexGuard<()>> {
+        let queue = self.state.apps.hooks.locked().queue(&self.app_id);
+        match queue {
+            Some(queue) => Some(queue.lock_owned().await),
+            None => {
+                tracing::warn!(app = %self.app_id, "hook dropped: {QUEUE_MAX} wait already");
+                None
+            }
+        }
+    }
+
+    async fn run(&self, now: Instant) {
+        let cancel = self.state.apps.background_cancel_rx(&self.app_id);
+        let Some((app, backend)) = self.load(now).await else { return };
+        let Some(_turn) = self.turn().await else { return };
         // Each call holds an instance, so the slot is taken for all of them.
         let Ok(_slot) = self.state.apps.hook_slots.acquire().await else { return };
-        let known = self.state.apps.hooks.locked().apps.get(&self.app_id).is_some_and(|a| a.kinds.is_some());
-        if !known {
-            let kinds = if backend.has_hooks() {
-                backend.hooks_subscribed(cancel.clone()).await
-            } else {
-                Some(Vec::new())
-            };
-            if kinds.is_none() {
-                tracing::warn!(app = %self.app_id, "hooks.subscribed failed, asked again later");
-            }
-            self.update(|h| h.learned(&self.app_id, kinds, now));
-        }
-
+        self.kinds(&backend, &cancel, now).await;
         for kind in self.update(|h| h.claim(&self.app_id, now)).unwrap_or_default() {
             if !self.current() || self.state.apps.halted(&self.app_id) {
                 return;
             }
-            let Some(event) = event(kind) else { continue };
-            let ctx = Ctx::for_hook(self.grant(&app), self.epoch);
-            if let Err(e) = backend.invoke_hook(&event, ctx, cancel.clone()).await {
-                tracing::warn!(app = %self.app_id, hook = ?kind, "hook failed: {e:?}");
+            if let Some(event) = event(kind) {
+                self.deliver(&app, &backend, &event, &cancel).await;
             }
+        }
+    }
+
+    /// Delivers [event], when the app subscribed to it and may hear it.
+    async fn tell(&self, event: &HookEvent, now: Instant) {
+        let kind = event.kind();
+        let cancel = self.state.apps.background_cancel_rx(&self.app_id);
+        let Some((app, backend)) = self.load(now).await else { return };
+        if !kind.allowed(&app.permissions) {
+            return;
+        }
+        let Some(_turn) = self.turn().await else { return };
+        let Ok(_slot) = self.state.apps.hook_slots.acquire().await else { return };
+        if self.kinds(&backend, &cancel, now).await.contains(&kind)
+            && self.update(|h| h.rate.allow(&self.app_id, kind, now)) == Some(true)
+            && !self.state.apps.halted(&self.app_id)
+        {
+            self.deliver(&app, &backend, event, &cancel).await;
         }
     }
 
@@ -280,7 +362,7 @@ fn event(kind: HookKind) -> Option<HookEvent> {
             HookEvent::ServerDisconnected { server_id, reason: DisconnectReason::Failed }
         }
         HookKind::ServerError => HookEvent::ServerError { server_id, error: ServerErrorKind::Status },
-        HookKind::ServerAdded | HookKind::ServerRemoved => return None,
+        _ => return None,
     })
 }
 
@@ -293,30 +375,80 @@ pub fn spawn_sampled(state: Arc<AppState>, ok: bool) {
 /// [`spawn_sampled`] at [now], done once every visit it began is.
 pub async fn sampled_at(state: &Arc<AppState>, ok: bool, now: Instant) {
     state.apps.hooks.locked().sampled(ok);
-    let ids: Vec<String> = match sqlx::query_scalar(
+    let mut visits = JoinSet::new();
+    for app_id in approved_apps(state).await {
+        if state.apps.halted(&app_id) || !state.apps.hooks.locked().begin_visit(&app_id, now) {
+            continue;
+        }
+        let visiting = Visiting(state.clone(), app_id.clone());
+        let visit = Visit::of(state, app_id);
+        visits.spawn(async move {
+            let _visiting = visiting;
+            visit.run(now).await;
+        });
+    }
+    while visits.join_next().await.is_some() {}
+}
+
+/// The approved apps that have a backend.
+async fn approved_apps(state: &AppState) -> Vec<String> {
+    let ids = sqlx::query_scalar(
         "SELECT p.app_id FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' \
          WHERE p.approved_permissions IS NOT NULL",
     )
     .fetch_all(&state.db)
-    .await
-    {
-        Ok(ids) => ids,
-        Err(e) => {
-            tracing::warn!("hooks: {e}");
-            return;
-        }
+    .await;
+    ids.unwrap_or_else(|e| {
+        tracing::warn!("hooks: {e}");
+        Vec::new()
+    })
+}
+
+/// Tells the apps of [event], detached: what happened does not wait for them.
+pub fn spawn_tell(state: Arc<AppState>, event: HookEvent) {
+    tokio::spawn(async move { tell(&state, &event, None).await });
+}
+
+/// Tells the apps of [event], or [only] one of its own affair; done once each
+/// has heard it.
+pub async fn tell(state: &Arc<AppState>, event: &HookEvent, only: Option<&str>) {
+    let apps = match only {
+        Some(id) => vec![id.to_string()],
+        None => approved_apps(state).await,
     };
-    let mut visits = JoinSet::new();
-    for app_id in ids {
-        if state.apps.halted(&app_id) || !state.apps.hooks.locked().begin_visit(&app_id, now) {
+    let now = Instant::now();
+    let mut told = JoinSet::new();
+    for app_id in apps {
+        if state.apps.halted(&app_id) || !state.apps.hooks.locked().may_want(&app_id, event.kind(), now) {
             continue;
         }
-        // Before the package is read: a replacement meanwhile ends the visit.
-        let epoch = state.apps.probe_app_epoch(&app_id);
-        visits.spawn(Visit { state: state.clone(), app_id, epoch }.run(now));
+        let (visit, event) = (Visit::of(state, app_id), event.clone());
+        told.spawn(async move { visit.tell(&event, now).await });
     }
-    while visits.join_next().await.is_some() {}
+    while told.join_next().await.is_some() {}
+}
+
+/// What was done to [target] on this machine, or became of it.
+pub fn changed(target: &str, action: &str, ok: bool) -> TargetChange {
+    TargetChange { server_id: LOCAL.into(), target: target.into(), action: action.into(), ok }
+}
+
+/// The rules that [started] and stopped firing.
+pub fn spawn_alerts(state: &Arc<AppState>, started: Vec<Firing>, ended: Vec<Firing>) {
+    let alert = |f: Firing| AlertEvent {
+        server_id: LOCAL.into(),
+        rule: f.rule,
+        metric: f.monitor_type,
+        value: f.value,
+        threshold: f.threshold,
+    };
+    for f in started {
+        spawn_tell(state.clone(), HookEvent::AlertFiring(alert(f)));
+    }
+    for f in ended {
+        spawn_tell(state.clone(), HookEvent::AlertResolved(alert(f)));
+    }
 }
 
 #[cfg(test)]
@@ -410,6 +542,23 @@ mod tests {
         assert!(!h.begin_visit(APP, t0 + Duration::from_secs(3600)));
         h.forget(APP);
         assert!(h.begin_visit(APP, t0));
+    }
+
+    #[tokio::test]
+    async fn an_apps_hooks_wait_for_one_another_and_not_without_end() {
+        let mut h = Hooks::default();
+        let first = h.queue(APP).unwrap().lock_owned().await;
+        let waiting: Vec<_> = (1..QUEUE_MAX).map(|_| h.queue(APP).unwrap()).collect();
+        assert!(waiting[0].try_lock().is_err());
+        assert!(h.queue(APP).is_none());
+        assert!(h.queue("acme.other").is_some());
+
+        // Replaced meanwhile: the new one waits for the hook still running.
+        h.forget(APP);
+        assert!(h.queue(APP).is_none());
+        drop(waiting);
+        drop(first);
+        assert!(h.queue(APP).unwrap().try_lock().is_ok());
     }
 
     #[test]

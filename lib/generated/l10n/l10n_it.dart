@@ -6867,6 +6867,10 @@ class AppLocalizationsIt extends AppLocalizations {
       'Eseguire attività e pianificazioni in background';
 
   @override
+  String get pluginPermEvents =>
+      'Sapere quando i terminali si aprono e si chiudono, quando terminano i loro comandi e i trasferimenti di file e quando cambiano i container, senza il contenuto';
+
+  @override
   String get pluginPermProviders =>
       'Accedere ai provider di modelli IA e alle relative chiavi';
 

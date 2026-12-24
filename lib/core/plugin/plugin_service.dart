@@ -18,6 +18,7 @@ import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_diagnostics.dart';
+import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
@@ -31,6 +32,7 @@ import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/all.dart';
@@ -239,6 +241,7 @@ abstract interface class PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -419,11 +422,13 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
   }) => ffi.pluginDispatchHook(
     event: event,
+    only: only,
     targetId: targetId,
     excludedPlugins: excludedPlugins,
     locale: locale,
@@ -1240,31 +1245,46 @@ final class PluginService {
   }
 
   /// Dispatches a typed lifecycle [event] to all enabled plugins subscribed to
-  /// its kind.
+  /// its kind and allowed on every server it names, or to [only] when it is
+  /// that plugin's own affair.
   Future<List<String>> dispatchHook({
     required ProviderContainer container,
     required ffi.PluginHookEvent event,
-    String? serverId,
+    String? only,
     String? locale,
   }) async {
-    final denied = _deniedPluginsFor(serverId);
+    final denied = {for (final id in event.servers) ..._deniedPluginsFor(id)};
+    final serverId = event.servers.lastOrNull;
     // A removed server has no store or metrics left to write to.
     final targetId = event is ffi.PluginHookEvent_ServerRemoved ? null : serverId;
-    final connected = switch (event) {
+    // A command would dial: the server someone just disconnected, or one that
+    // keeps failing, past its retry limit.
+    final mayRun = switch (event) {
       ffi.PluginHookEvent_ServerConnected() ||
-      ffi.PluginHookEvent_ServerStatus() => true,
+      ffi.PluginHookEvent_ServerStatus() => () => true,
       ffi.PluginHookEvent_ServerDisconnected() ||
       ffi.PluginHookEvent_ServerError() ||
       ffi.PluginHookEvent_ServerAdded() ||
-      ffi.PluginHookEvent_ServerRemoved() => false,
+      ffi.PluginHookEvent_ServerRemoved() ||
+      ffi.PluginHookEvent_AppForeground() ||
+      ffi.PluginHookEvent_AppBackground() ||
+      ffi.PluginHookEvent_PluginEnabled() ||
+      ffi.PluginHookEvent_PluginUpdated() ||
+      ffi.PluginHookEvent_PluginDisabling() => () => false,
+      // A terminal or a transfer has a connection of its own, which says
+      // nothing of the one commands go over.
+      ffi.PluginHookEvent_SessionOpened() ||
+      ffi.PluginHookEvent_SessionClosed() ||
+      ffi.PluginHookEvent_CommandFinished() ||
+      ffi.PluginHookEvent_TransferFinished() ||
+      ffi.PluginHookEvent_ContainerChanged() => () =>
+        targetId != null && _isConnected(container, targetId),
     };
     try {
       return await _ffi.dispatchHook(
         event,
         (pluginId, call) async {
-          // A command would dial: the server someone just disconnected, or
-          // one that keeps failing, past its retry limit.
-          if (!connected && _runsCommand(call)) {
+          if (_runsCommand(call) && !mayRun()) {
             return const ffi.PluginHostReply.unavailable(
               detail: 'serverNotConnected',
             );
@@ -1276,14 +1296,19 @@ final class PluginService {
             call: call,
           );
         },
+        only: only,
         targetId: targetId,
-        excludedPlugins: denied.isEmpty ? null : denied,
+        excludedPlugins: denied.isEmpty ? null : (denied.toList()..sort()),
         locale: _resolveHostLocale(locale),
       );
     } finally {
       _syncMetricRevision(container, targetId);
     }
   }
+
+  static bool _isConnected(ProviderContainer container, String serverId) =>
+      container.read(serversProvider).servers.containsKey(serverId) &&
+      !(container.read(serverProvider(serverId)).conn < ServerConn.connected);
 
   static bool _runsCommand(ffi.PluginHostCall call) => switch (call) {
     ffi.PluginHostCall_Exec() ||

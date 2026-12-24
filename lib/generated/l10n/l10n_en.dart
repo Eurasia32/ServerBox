@@ -6801,6 +6801,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginPermBackground => 'Run background tasks and schedules';
 
   @override
+  String get pluginPermEvents =>
+      'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents';
+
+  @override
   String get pluginPermProviders => 'Access AI model providers and their keys';
 
   @override

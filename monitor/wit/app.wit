@@ -269,6 +269,34 @@ interface hooks {
     /// A server was removed from the App: its store is gone, and it is not told
     /// as disconnected. Never sent by Monitor.
     server-removed,
+
+    /// A terminal's shell started, and ended. App only; needs `events`, as
+    /// every kind down to `alert-resolved` does.
+    session-opened,
+    session-closed,
+    /// A command of a terminal ended, told by the shell itself (OSC 133). The
+    /// command and its output are not in it. App only.
+    command-finished,
+    /// A file transfer ended, unless it was cancelled. App only.
+    transfer-finished,
+    /// Someone started, stopped, restarted or removed a container.
+    container-changed,
+    /// A web app was installed, updated or removed, went down or came back.
+    /// Monitor only.
+    stack-changed,
+    /// An alert rule started firing, and stopped. Monitor only.
+    alert-firing,
+    alert-resolved,
+
+    /// The App came to the front, and left it. App only.
+    app-foreground,
+    app-background,
+    /// This plugin was turned on, installed or approved.
+    plugin-enabled,
+    /// This plugin's version changed, by an update or by going back from one.
+    plugin-updated,
+    /// This plugin is about to be turned off or removed: its last call.
+    plugin-disabling,
   }
 
   record server-event {
@@ -314,6 +342,53 @@ interface hooks {
     server-id: string,
   }
 
+  record session-ref {
+    /// None for a shell on the App's own device.
+    server-id: option<string>,
+  }
+
+  record command-end {
+    server-id: option<string>,
+    /// None when the shell does not say.
+    exit-code: option<s32>,
+    duration-ms: option<u64>,
+  }
+
+  record transfer-end {
+    /// The server each end is on; none for the App's own device.
+    from-server: option<string>,
+    to-server: option<string>,
+    directory: bool,
+    ok: bool,
+  }
+
+  record target-change {
+    server-id: string,
+    /// The container, as it was named to the host, or the web app's id.
+    target: string,
+    /// `start`, `stop`, `restart`, `remove` for a container. For a web app what
+    /// was done to it (`install`, `update`, `remove`, ...), or what became of it:
+    /// `down`, `unhealthy`, `back`.
+    action: string,
+    ok: bool,
+  }
+
+  record alert {
+    server-id: string,
+    rule: string,
+    /// What it watches (`cpu`, `mem`, ...).
+    metric: string,
+    /// As the rule compares them (`93.20%`).
+    value: string,
+    threshold: string,
+  }
+
+  record version-change {
+    /// None when it was not updated.
+    previous: option<string>,
+    version: string,
+  }
+
   variant hook-event {
     server-connected(server-event),
     server-status(server-event),
@@ -321,6 +396,19 @@ interface hooks {
     server-error(server-failure),
     server-added(server-ref),
     server-removed(server-ref),
+    session-opened(session-ref),
+    session-closed(session-ref),
+    command-finished(command-end),
+    transfer-finished(transfer-end),
+    container-changed(target-change),
+    stack-changed(target-change),
+    alert-firing(alert),
+    alert-resolved(alert),
+    app-foreground,
+    app-background,
+    plugin-enabled(version-change),
+    plugin-updated(version-change),
+    plugin-disabling(version-change),
   }
 
   /// Returns the hook kinds this plugin subscribes to (cached per generation).

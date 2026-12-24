@@ -1192,6 +1192,7 @@ const id = {
 	settingsPermProviders: 'menggunakan penyedia model mode Agent, termasuk kuncinya',
 	settingsPermExecArgv: 'menjalankan perintah dalam daftar izin secara langsung tanpa shell',
 	settingsPermNetwork: 'membuat permintaan web dari server ini dan mengunduh file ke foldernya sendiri',
+	settingsPermEvents: 'mengetahui saat kontainer dan aplikasi web di server ini berubah, dan saat aturan peringatan terpicu',
 	settingsAppNoPermissions: 'Tanpa izin',
 	settingsAppRefused: 'Paket ditolak: {reason}',
 	settingsAppApproveRisk: 'Aplikasi berjalan dengan akun yang membukanya dan dapat mengirim data yang dibacanya dari server ke tempat lain.',

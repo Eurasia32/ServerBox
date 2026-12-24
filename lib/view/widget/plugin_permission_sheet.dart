@@ -66,6 +66,7 @@ Future<bool> showPluginPermissionSheet(
       'network' => l10n.pluginPermNetwork,
       'notifications' => l10n.pluginPermNotifications,
       'background' => l10n.pluginPermBackground,
+      'events' => l10n.pluginPermEvents,
       'providers' => l10n.pluginPermProviders,
       _ => null,
     };

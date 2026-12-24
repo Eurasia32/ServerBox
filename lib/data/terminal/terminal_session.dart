@@ -14,6 +14,7 @@ import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/terminal.dart';
+import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -31,6 +32,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
+import 'package:server_box/data/terminal/terminal_commands.dart';
 import 'package:server_box/data/terminal/terminal_output_buffer.dart';
 import 'package:server_box/data/terminal/terminal_platform.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
@@ -39,6 +41,7 @@ import 'package:server_box/data/terminal/terminal_title.dart';
 import 'package:server_box/data/terminal/tmux/terminal_tmux_state.dart';
 import 'package:server_box/data/terminal/tmux/tmux_control_shell_session.dart';
 import 'package:server_box/data/terminal/tmux/tmux_ids.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart' show TerminalPredictionOverlay;
 
@@ -141,6 +144,7 @@ class TerminalSession {
     terminal.onTitleChange = _handleTitleChange;
     tmux.activePaneMeta.addListener(_handleTmuxPaneMetaChanged);
     colorScheme.addListener(_syncColorScheme);
+    if (_isShell) status.addListener(_tellCommands);
   }
 
   final TerminalSshDialer? _sshDialer;
@@ -173,6 +177,33 @@ class TerminalSession {
     ServerSource(:final spi) => spi,
     LocalSource() || ConsoleSource() => null,
   };
+
+  /// Whether plugins hear of it: a console is a machine's, not a shell.
+  bool get _isShell => source is! ConsoleSource;
+
+  /// The server a plugin knows this terminal's shell by; null for this device.
+  String? get _pluginServerId => switch (spi) {
+    final spi? when !SpiRouteQuery.isLocalServer(spi) => spi.id,
+    _ => null,
+  };
+
+  final _commands = TerminalCommands();
+
+  /// Whether plugins were told of this session, from its first shell on. A
+  /// reconnect's shell is the same session.
+  bool _told = false;
+
+  void _tellCommands() {
+    for (final end in _commands.take(status)) {
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.commandFinished(
+          serverId: _pluginServerId,
+          exitCode: end.exitCode,
+          durationMs: end.ran.inMilliseconds.clamp(0, 0xffffffff),
+        ),
+      );
+    }
+  }
 
   final terminal = Terminal(
     platform: hostTerminalPlatform,
@@ -1007,6 +1038,12 @@ class TerminalSession {
   /// keystrokes and size into it.
   void bindForeground(ShellSession session) {
     if (_disposed) return;
+    if (_isShell && !_told) {
+      _told = true;
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.sessionOpened(serverId: _pluginServerId),
+      );
+    }
     // The new shell starts on a clear main screen, in the terminal's default
     // colors and modes: the last one's, a tmux pane's included, are not its.
     terminal.write('\x1b[?1049l');
@@ -1271,6 +1308,11 @@ class TerminalSession {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    if (_told) {
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.sessionClosed(serverId: _pluginServerId),
+      );
+    }
     terminal.onTitleChange = null;
     terminal.onPrivateOSC = null;
     terminal.onStatus = null;

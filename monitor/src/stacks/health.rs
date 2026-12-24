@@ -11,12 +11,14 @@ use crate::utils::lock::LockExt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sbm_app_runtime::hooks::HookEvent;
 use sbm_parser::stack::StackService;
 use serde::Serialize;
 
 use super::{compose, store, Stacks};
 use crate::api::desk::{Level, Source};
 use crate::api::server::AppState;
+use crate::apps::hooks::{changed, spawn_tell};
 
 const EVERY: Duration = Duration::from_secs(60);
 /// The first look, after the agent has settled.
@@ -160,7 +162,11 @@ pub async fn check(state: &Arc<AppState>) {
         let mut next = Health { state: judged, failing: failing.clone(), checked_at: chrono::Utc::now().to_rfc3339(), alerted };
         if judged.bad() && was != Some(judged) {
             next.alerted = true;
-            let kind = if judged == State::Down { "stack.down" } else { "stack.unhealthy" };
+            let (kind, became) = match judged {
+                State::Down => ("stack.down", "down"),
+                _ => ("stack.unhealthy", "unhealthy"),
+            };
+            spawn_tell(state.clone(), HookEvent::StackChanged(changed(&row.id, became, false)));
             let (subject, body) = match (judged, failing.is_empty()) {
                 (State::Down, true) => (format!("{title} is down"), "None of its containers is running.".to_string()),
                 (State::Down, false) => (format!("{title} is down"), format!("Not running: {}.", failing.join(", "))),
@@ -179,6 +185,7 @@ pub async fn check(state: &Arc<AppState>) {
         } else if alerted && matches!(judged, State::Healthy | State::Stopped) {
             next.alerted = false;
             if judged == State::Healthy {
+                spawn_tell(state.clone(), HookEvent::StackChanged(changed(&row.id, "back", true)));
                 notify(
                     state,
                     Level::Info,

@@ -175,6 +175,19 @@ impl hooks::Guest for Probe {
             HookKind::ServerConnected,
             HookKind::ServerError,
             HookKind::ServerDisconnected,
+            HookKind::SessionOpened,
+            HookKind::SessionClosed,
+            HookKind::CommandFinished,
+            HookKind::TransferFinished,
+            HookKind::ContainerChanged,
+            HookKind::StackChanged,
+            HookKind::AlertFiring,
+            HookKind::AlertResolved,
+            HookKind::AppForeground,
+            HookKind::AppBackground,
+            HookKind::PluginEnabled,
+            HookKind::PluginUpdated,
+            HookKind::PluginDisabling,
         ])
     }
 
@@ -184,12 +197,16 @@ impl hooks::Guest for Probe {
             HookEvent::ServerStatus(ev) => format!("status {} {}", ev.server_id, ev.transport),
             HookEvent::ServerDisconnected(ev) if ev.reason == DisconnectReason::Failed => format!("disconnected {} failed", ev.server_id),
             HookEvent::ServerError(ev) if ev.kind == ServerErrorKind::Status => format!("error {} status", ev.server_id),
-            _ => "unexpected".into(),
+            other => format!("{other:?}"),
         };
+        let own = told.starts_with("HookEvent::Plugin");
         let kept = |key: &str| <Probe as api::Guest>::get(key.into()).map(Option::unwrap_or_default);
         let keep = |key: &str, value: String| <Probe as api::Guest>::put(key.into(), value);
         let seen = kept("events")?;
         keep("events", format!("{seen}{told}\n"))?;
+        if own {
+            return Ok(());
+        }
         let script = kept("hook-run")?;
         if !script.is_empty() {
             let out = <Probe as api::Guest>::run(script);

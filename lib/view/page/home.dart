@@ -393,6 +393,7 @@ class _HomePageState extends ConsumerState<HomePage>
     // is the *only* edge this ever arrives on, since everything below returns
     // before it.
     if (state == AppLifecycleState.resumed) {
+      _tellPluginsForeground(true);
       _winter.value = Season.winter;
       unawaited(_consumePending());
       unawaited(_notifier.checkNetworkChange());
@@ -404,6 +405,7 @@ class _HomePageState extends ConsumerState<HomePage>
         );
       }
     } else if (!isDesktop && state == AppLifecycleState.paused) {
+      _tellPluginsForeground(false);
       unawaited(
         ref
             .read(pluginServiceProvider)
@@ -411,6 +413,7 @@ class _HomePageState extends ConsumerState<HomePage>
             .catchError((_) => 0),
       );
     } else if (isDesktop && state == AppLifecycleState.hidden) {
+      _tellPluginsForeground(false);
       unawaited(
         ref
             .read(pluginServiceProvider)
@@ -422,6 +425,13 @@ class _HomePageState extends ConsumerState<HomePage>
     if (isDesktop) return;
     _handleMobileLifecycle(state);
   }
+
+  void _tellPluginsForeground(bool foreground) => unawaited(
+    ref.read(pluginHookDispatcherProvider).onForeground(
+      container: ProviderScope.containerOf(context, listen: false),
+      foreground: foreground,
+    ),
+  );
 
   @override
   void didHaveMemoryPressure() {

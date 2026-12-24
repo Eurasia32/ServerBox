@@ -6855,6 +6855,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'Executar tarefas e agendamentos em segundo plano';
 
   @override
+  String get pluginPermEvents =>
+      'Saber quando terminais abrem e fecham, quando seus comandos e transferências de arquivos terminam e quando contêineres mudam, sem o conteúdo';
+
+  @override
   String get pluginPermProviders =>
       'Acessar provedores de modelos de IA e suas chaves';
 

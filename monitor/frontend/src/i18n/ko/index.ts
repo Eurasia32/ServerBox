@@ -1192,6 +1192,7 @@ const ko = {
 	settingsPermProviders: 'Agent 모드의 모델 제공업체와 해당 키 사용',
 	settingsPermExecArgv: '셸 없이 허용 목록의 명령을 직접 실행',
 	settingsPermNetwork: '이 서버에서 웹 요청을 보내고 자체 폴더에 파일 다운로드',
+	settingsPermEvents: '이 서버의 컨테이너와 웹 앱이 변경될 때, 경고 규칙이 발동할 때 알림 받기',
 	settingsAppNoPermissions: '권한 없음',
 	settingsAppRefused: '패키지가 거부되었습니다: {reason}',
 	settingsAppApproveRisk: '앱을 연 계정으로 실행되며 서버에서 읽은 데이터를 다른 곳으로 보낼 수 있습니다.',

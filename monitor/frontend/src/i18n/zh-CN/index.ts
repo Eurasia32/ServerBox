@@ -1304,6 +1304,7 @@ const zh_CN = {
 	settingsPermProviders: '使用 Agent 模式的模型提供商，包括其密钥',
 	settingsPermExecArgv: '在不经 shell 的情况下直接运行白名单命令',
 	settingsPermNetwork: '从这台服务器发起网络请求，并把文件下载到它自己的文件夹',
+	settingsPermEvents: '得知这台服务器上容器和 Web 应用的变更，以及告警规则的触发',
 	settingsAppNoPermissions: '无权限',
 	settingsAppRefused: '应用包被拒绝：{reason}',
 	settingsAppApproveRisk: '该应用将以当前登录账户的权限运行，且可能向外发送其读取到的数据。',
