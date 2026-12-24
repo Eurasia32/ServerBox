@@ -45,6 +45,7 @@ ffi.PluginInfo _info({
   methods: const [],
   generation: BigInt.one,
   enabled: true,
+  tripped: tripped,
   isDev: isDev,
   rolledBackFrom: rolledBackFrom,
   hasNativeUi: false,

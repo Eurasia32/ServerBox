@@ -6,6 +6,41 @@ import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+/// A host's release as `minHostVersion` and `maxHostVersion` name it:
+/// `major.minor.patch` in plain numbers and nothing else, as Rust reads it
+/// (`sbm_app_runtime::package::HostVersion`).
+final class PluginHostVersion implements Comparable<PluginHostVersion> {
+  static final _exact = RegExp(r'^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$');
+
+  final int major;
+  final int minor;
+  final int patch;
+
+  const PluginHostVersion(this.major, this.minor, this.patch);
+
+  static PluginHostVersion? tryParse(String text) {
+    final match = _exact.firstMatch(text);
+    if (match == null) return null;
+    return PluginHostVersion(
+      int.parse(match[1]!),
+      int.parse(match[2]!),
+      int.parse(match[3]!),
+    );
+  }
+
+  @override
+  int compareTo(PluginHostVersion other) {
+    for (final (a, b) in [
+      (major, other.major),
+      (minor, other.minor),
+      (patch, other.patch),
+    ]) {
+      if (a != b) return a.compareTo(b);
+    }
+    return 0;
+  }
+}
+
 /// Single plugin entry offered by a static `.fsba` catalog JSON index.
 final class PluginCatalogEntry {
   /// Matches `sbm_app_runtime::package::Manifest::validate` (`publisher.name`).
@@ -33,8 +68,8 @@ final class PluginCatalogEntry {
   final List<String> permissions;
 
   /// The oldest and newest ServerBox it runs on, both included.
-  final String? minAppVersion;
-  final String? maxAppVersion;
+  final PluginHostVersion? minAppVersion;
+  final PluginHostVersion? maxAppVersion;
   final String sourceUrl;
   final bool isOfficial;
 
@@ -75,14 +110,21 @@ final class PluginCatalogEntry {
 
   /// Whether ServerBox [version] is within what the package runs on. The
   /// package's own manifest is what decides once it is downloaded.
-  bool runsOnApp(String version) {
-    final host = _Semver.tryParse(version);
-    if (host == null) return true;
-    final min = minAppVersion == null ? null : _Semver.tryParse(minAppVersion!);
-    final max = maxAppVersion == null ? null : _Semver.tryParse(maxAppVersion!);
+  bool runsOnApp([String version = PluginCatalog.hostVersion]) {
+    final host = PluginHostVersion.tryParse(version);
+    if (host == null) return false;
+    final (min, max) = (minAppVersion, maxAppVersion);
     return (min == null || host.compareTo(min) >= 0) &&
         (max == null || host.compareTo(max) <= 0);
   }
+
+  /// Whether it is a later version than [installed] that runs on this app.
+  bool updates(
+    String installed, {
+    String appVersion = PluginCatalog.hostVersion,
+  }) =>
+      PluginCatalog.isUpdateAvailable(version, installed) &&
+      runsOnApp(appVersion);
 
   bool get hasTrustedFirstPartyClaim =>
       signedBy != null && PluginCatalog.trustedFirstPartyKeys.contains(signedBy);
@@ -207,10 +249,32 @@ final class PluginCatalogEntry {
       }
     }
 
-    String? appVersion(String field) {
+    // As `validate_host_versions` does: an entry whose range is not one is
+    // refused, rather than offered as running anywhere.
+    Map<String, PluginHostVersion>? hostVersions(String field) {
       final versions = raw[field] ?? manifest[field];
-      final version = versions is Map ? versions['app'] : null;
-      return version is String ? version : null;
+      if (versions == null) return const {};
+      if (versions is! Map) return null;
+      final out = <String, PluginHostVersion>{};
+      for (final MapEntry(key: host, :value) in versions.entries) {
+        final version = value is String
+            ? PluginHostVersion.tryParse(value)
+            : null;
+        if (host is! String || !_knownHosts.contains(host) || version == null) {
+          return null;
+        }
+        out[host] = version;
+      }
+      return out;
+    }
+
+    final minHost = hostVersions('minHostVersion');
+    final maxHost = hostVersions('maxHostVersion');
+    if (minHost == null || maxHost == null) return null;
+    for (final MapEntry(key: host, value: min) in minHost.entries) {
+      if (maxHost[host] case final max? when min.compareTo(max) > 0) {
+        return null;
+      }
     }
 
     final rawSize = raw['size'];
@@ -233,8 +297,8 @@ final class PluginCatalogEntry {
       kind: kind,
       size: size,
       permissions: perms,
-      minAppVersion: appVersion('minHostVersion'),
-      maxAppVersion: appVersion('maxHostVersion'),
+      minAppVersion: minHost['app'],
+      maxAppVersion: maxHost['app'],
       sourceUrl: sourceUrl ?? baseUri.toString(),
       isOfficial: isOfficial,
     );
@@ -607,6 +671,7 @@ final class PluginCatalog {
   static List<PluginCatalogEntry> parseBytes(
     List<int> bytes,
     Uri baseUri, {
+    String appVersion = hostVersion,
     String locale = 'en',
     bool requireOfficialSignature = false,
     String? sourceUrl,
@@ -639,7 +704,7 @@ final class PluginCatalog {
         continue;
       }
       validSeen += 1;
-      if (!entry.supportsHost('app')) continue;
+      if (!entry.supportsHost('app') || !entry.runsOnApp(appVersion)) continue;
       if (seen.add(entry.id)) {
         out.add(entry);
       }
@@ -681,8 +746,7 @@ final class PluginCatalog {
       if (p.isDev || p.pendingPermissions.isNotEmpty) continue;
       final entry = catalogById[p.id];
       if (entry == null) continue;
-      if (isUpdateAvailable(entry.version, p.version) &&
-          entry.runsOnApp(appVersion)) {
+      if (entry.updates(p.version, appVersion: appVersion)) {
         out[p.id] = entry;
       }
     }

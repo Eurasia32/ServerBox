@@ -147,8 +147,7 @@ fn is_core_module(bytes: &[u8]) -> bool {
     bytes.get(..8) == Some(b"\0asm\x01\x00\x00\x00")
 }
 
-/// [outcome] of a call of [app]'s [entry], counted by its breaker
-/// (`Apps::note_outcome`): the owner is told when it stops the app.
+/// [outcome] of a call of [app]'s [entry], [`counted`].
 async fn settled<T>(
     state: &Arc<AppState>,
     app: &str,
@@ -156,9 +155,14 @@ async fn settled<T>(
     entry: ExportKind,
     outcome: Result<T, InvokeError>,
 ) -> Result<T, Failure> {
-    let Some(tripped) = state.apps.note_outcome(app, expected_epoch, entry, outcome.as_ref().map(|_| ())) else {
-        return outcome.map_err(Failure::from);
-    };
+    counted(state, app, expected_epoch, entry, outcome.as_ref().map(|_| ())).await;
+    outcome.map_err(Failure::from)
+}
+
+/// Has [app]'s breaker (`Apps::note_outcome`) count how a call of its [entry]
+/// ended: the owner is told when it stops the app.
+async fn counted(state: &Arc<AppState>, app: &str, expected_epoch: u64, entry: ExportKind, outcome: Result<(), &InvokeError>) {
+    let Some(tripped) = state.apps.note_outcome(app, expected_epoch, entry, outcome) else { return };
     tracing::warn!(%app, "app stopped, it kept failing: {tripped:?}");
     let params = serde_json::json!({ "app": app, "fault": tripped.fault });
     let told = state
@@ -176,7 +180,6 @@ async fn settled<T>(
         tracing::warn!(%app, "app stopped notice: {e}");
     }
     state.desk.send(DeskEvent::Apps);
-    outcome.map_err(Failure::from)
 }
 
 impl Backend {
@@ -216,12 +219,9 @@ impl Backend {
     }
 
     /// Queries the component's declared probe list with a zero-capability host.
-    pub async fn probe_spec(&self) -> Result<Vec<ProbeDef>, Failure> {
-        let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
-        self.inner
-            .probe_spec(Vec::new(), host, None)
-            .await
-            .map_err(Failure::from)
+    pub async fn probe_spec(&self, state: &Arc<AppState>, app: &str, expected_epoch: u64) -> Result<Vec<ProbeDef>, Failure> {
+        let outcome = self.inner.probe_spec(Vec::new(), Arc::new(PureSpecHost), None).await;
+        settled(state, app, expected_epoch, ExportKind::Probe, outcome).await
     }
 
     /// Delivers host-collected probe payloads to `probes.parse()` using a
@@ -252,9 +252,16 @@ impl Backend {
 
     /// The hook kinds the component subscribes to, asked with a
     /// zero-capability host; `None` after a transient failure.
-    pub async fn hooks_subscribed(&self, cancel: watch::Receiver<bool>) -> Option<Vec<HookKind>> {
-        let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
-        settle_subscription(self.inner.hooks_subscribed(Vec::new(), host, Some(cancel)).await)
+    pub async fn hooks_subscribed(
+        &self,
+        state: &Arc<AppState>,
+        app: &str,
+        expected_epoch: u64,
+        cancel: watch::Receiver<bool>,
+    ) -> Option<Vec<HookKind>> {
+        let answer = self.inner.hooks_subscribed(Vec::new(), Arc::new(PureSpecHost), Some(cancel)).await;
+        counted(state, app, expected_epoch, ExportKind::Hook, answer.as_ref().map(|_| ())).await;
+        settle_subscription(answer)
     }
 
     /// Delivers [event] to `hooks.on-event` as [ctx] ([`Ctx::for_hook`]) allows.
@@ -273,12 +280,9 @@ impl Backend {
 
     /// Queries the component's declared background watches and tasks with a
     /// zero-capability host.
-    pub async fn background_spec(&self) -> Result<BackgroundSpec, Failure> {
-        let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
-        self.inner
-            .background_spec(Vec::new(), host, None)
-            .await
-            .map_err(Failure::from)
+    pub async fn background_spec(&self, state: &Arc<AppState>, app: &str, expected_epoch: u64) -> Result<BackgroundSpec, Failure> {
+        let outcome = self.inner.background_spec(Vec::new(), Arc::new(PureSpecHost), None).await;
+        settled(state, app, expected_epoch, ExportKind::Background, outcome).await
     }
 
     /// Runs a declared periodic watch hook (`background.run-watch`).
