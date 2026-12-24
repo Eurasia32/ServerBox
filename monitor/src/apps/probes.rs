@@ -119,7 +119,7 @@ pub async fn run_scheduled_probes_at(
         let cached_defs = state.apps.probe_specs.locked().get(&sha).cloned();
         let defs = match cached_defs {
             Some(d) => d,
-            None => match backend.probe_spec().await {
+            None => match backend.probe_spec(state, &app_id, app_epoch).await {
                 Ok(raw) => {
                     let validated = match validate_probe_defs(&raw) {
                         Ok(valid) => valid,

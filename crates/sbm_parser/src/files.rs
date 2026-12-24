@@ -31,7 +31,9 @@ pub const OK_MARK: &str = "__sb_ok__";
 
 /// `command` with its output between [`OUT_MARK`] and, when it succeeds,
 /// [`OK_MARK`]. Without braces around it: `&&` already asks for the exit code
-/// of its last command, and fish before 4.1 has no `{ …; }`.
+/// of its last command, and fish before 4.1 has no `{ …; }`. So [command] is
+/// one command, or a script in [`posix`]: after a `||` of its own the mark would
+/// belong to its last part alone, and a trailing `;` is a syntax error.
 pub fn framed_command(command: &str) -> String {
     format!("printf \"%s\" {OUT_MARK}; {command} && printf \"%s\" {OK_MARK}")
 }

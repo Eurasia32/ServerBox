@@ -444,7 +444,7 @@ async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
         assert_eq!(stopped().await, json!(null));
         assert_eq!(call_fn(&srv, "grow", json!(null)).await.json["error"], "trap");
     }
-    assert_eq!(stopped().await, json!({ "entry": "Api", "fault": "trap" }));
+    assert_eq!(stopped().await, json!({ "entry": "api", "fault": "trap" }));
     let r = call_fn(&srv, "refuse", json!(null)).await;
     assert_eq!((r.status, r.json["error"].as_str()), (503, Some("appStopped")));
     hooks::sampled_at(&state, true, std::time::Instant::now()).await;

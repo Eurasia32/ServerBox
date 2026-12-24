@@ -63,6 +63,9 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   /// Called by every hook, and what the host answered.
   ffi.PluginHostCall? hookProbe;
   ffi.PluginHostReply? hookProbeReply;
+
+  /// What every hook waits for, as one that takes its time.
+  Completer<void>? hookGate;
   Future<String> Function(
     ffi.PluginInvokeRequest req,
     PluginCancelHandle cancel,
@@ -187,6 +190,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     dispatchedHooks.add(event);
     lastHookEvent = event;
     hookTargets.add(targetId);
+    await hookGate?.future;
     if (hookProbe case final probe?) {
       hookProbeReply = await hostCall('example.hooked', probe);
     }
@@ -1623,6 +1627,33 @@ void main() {
           serverId: 'srv-1',
           error: ffi.PluginServerErrorKind.unreachable,
         ),
+      ]);
+    });
+
+    test('an error that comes while the last is told is not lost', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      Future<void> fail(SSHErrType type) => dispatcher.onServerFailed(
+        container: container,
+        serverId: 'srv-1',
+        error: SSHErr(type: type),
+      );
+      ffi.PluginHookEvent told(ffi.PluginServerErrorKind kind) =>
+          ffi.PluginHookEvent.serverError(serverId: 'srv-1', error: kind);
+
+      final gate = fake.hookGate = Completer<void>();
+      final first = fail(SSHErrType.connect);
+      await fail(SSHErrType.auth);
+      expect(fake.dispatchedHooks, [
+        told(ffi.PluginServerErrorKind.unreachable),
+      ]);
+
+      gate.complete();
+      await first;
+      await fail(SSHErrType.auth);
+      await fail(SSHErrType.auth);
+      expect(fake.dispatchedHooks, [
+        told(ffi.PluginServerErrorKind.unreachable),
+        told(ffi.PluginServerErrorKind.authentication),
       ]);
     });
 

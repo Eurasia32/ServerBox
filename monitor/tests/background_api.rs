@@ -149,7 +149,7 @@ async fn lk_storage_background_spec_schedule_crud_and_removal_cleanup() {
         .await
         .unwrap();
     assert!(backend.has_background());
-    let spec = backend.background_spec().await.unwrap();
+    let spec = backend.background_spec(&state, "serverbox.storage", 0).await.unwrap();
     let watch_ids: Vec<&str> = spec.watches.iter().map(|w| w.id.as_str()).collect();
     let task_ids: Vec<&str> = spec.tasks.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(watch_ids, vec!["arrays-pools", "smart"]);

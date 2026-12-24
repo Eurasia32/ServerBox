@@ -691,6 +691,16 @@ fn check_expected_state(
     Ok(())
 }
 
+/// Runs [work], which waits for a disk, without holding up what else is on the
+/// async worker it is called from.
+fn off_worker<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(work),
+        // The one thread there is, or none of a runtime.
+        _ => work(),
+    }
+}
+
 impl PluginManager {
     pub fn new(root: PathBuf) -> Result<Self, ManagerError> {
         Self::with_engine(root, shared_engine().clone())
@@ -1965,7 +1975,7 @@ impl PluginManager {
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), ManagerError> {
-        self.switch(id, enabled, None)
+        self.switch(id, enabled, None, None)
     }
 
     /// Counts how a call of [id]'s registration [reg_id] ended, and turns the
@@ -1980,14 +1990,16 @@ impl PluginManager {
         };
         if let Some(tripped) = tripped {
             eprintln!("[sbm_app_runtime] {id} turned off: {tripped:?}");
-            if let Err(e) = self.switch(id, false, Some(tripped)) {
+            // Its registration may be another one by now, which this is not of.
+            if let Err(e) = off_worker(|| self.switch(id, false, Some(tripped), Some(reg_id))) {
                 eprintln!("[sbm_app_runtime] turning {id} off failed: {e}");
             }
         }
     }
 
-    /// Turns [id] on or off; [tripped] is why, when it is the host's doing.
-    fn switch(&self, id: &str, enabled: bool, tripped: Option<Tripped>) -> Result<(), ManagerError> {
+    /// Turns [id] on or off; [tripped] is why, when it is the host's doing. Only
+    /// registration [reg_id] when one is named: nothing for a later one.
+    fn switch(&self, id: &str, enabled: bool, tripped: Option<Tripped>, reg_id: Option<u64>) -> Result<(), ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1995,7 +2007,7 @@ impl PluginManager {
                 .plugins
                 .get(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
-            if entry.enabled == enabled {
+            if entry.enabled == enabled || reg_id.is_some_and(|expected| expected != entry.reg_id) {
                 return Ok(());
             }
             let mut records = st.records();
@@ -2313,9 +2325,21 @@ impl PluginManager {
     async fn query_plugin_hooks(
         backend: &ComponentBackend,
         cancel_rx: watch::Receiver<bool>,
-    ) -> Option<Vec<HookKind>> {
+    ) -> Result<Vec<HookKind>, InvokeError> {
         let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
-        settle_subscription(backend.hooks_subscribed(Vec::new(), host, Some(cancel_rx)).await)
+        backend.hooks_subscribed(Vec::new(), host, Some(cancel_rx)).await
+    }
+
+    /// Takes in what [id] answered about its subscriptions, or that its backend
+    /// did not load ([answer] is none): kept, or asked again later.
+    fn note_hook_discovery(&self, id: &str, reg_id: u64, generation: u64, answer: Option<Result<Vec<HookKind>, InvokeError>>) {
+        if let Some(answer) = &answer {
+            self.note_outcome(id, reg_id, ExportKind::Hook, answer.as_ref().map(|_| ()));
+        }
+        match answer.and_then(settle_subscription) {
+            Some(kinds) => self.cache_discovered_hooks(id, reg_id, generation, kinds),
+            None => self.record_hook_discovery_failure(id, reg_id, generation, Instant::now()),
+        }
     }
 
     /// Populates cached `sbm:app/hooks.subscribed()` declarations concurrently
@@ -2356,19 +2380,16 @@ impl PluginManager {
                     else {
                         return (id, reg_id, generation, None);
                     };
-                    let hooks = Self::query_plugin_hooks(&backend, cancel_rx).await;
-                    (id, reg_id, generation, hooks)
+                    let answer = Self::query_plugin_hooks(&backend, cancel_rx).await;
+                    (id, reg_id, generation, Some(answer))
                 })
                 .id();
             task_meta.insert(task_id, meta);
         }
         while let Some(joined) = join_set.join_next().await {
             match joined {
-                Ok((id, reg_id, generation, Some(validated))) => {
-                    self.cache_discovered_hooks(&id, reg_id, generation, validated);
-                }
-                Ok((id, reg_id, generation, None)) => {
-                    self.record_hook_discovery_failure(&id, reg_id, generation, Instant::now());
+                Ok((id, reg_id, generation, answer)) => {
+                    self.note_hook_discovery(&id, reg_id, generation, answer);
                 }
                 Err(join_err) => {
                     if let Some((id, reg_id, generation)) = task_meta.remove(&join_err.id()) {
@@ -2466,12 +2487,12 @@ impl PluginManager {
                     }
                 };
                 let discovered = if cached.is_none() {
-                    let hooks = Self::query_plugin_hooks(&backend, cancel_rx.clone()).await;
-                    let should_run = hooks.as_ref().is_some_and(|list| list.contains(&kind));
+                    let answer = Self::query_plugin_hooks(&backend, cancel_rx.clone()).await;
+                    let should_run = answer.as_ref().is_ok_and(|list| list.contains(&kind));
                     if !should_run {
-                        return (idx, id, reg_id, generation, hooks, None);
+                        return (idx, id, reg_id, generation, Some(answer), None);
                     }
-                    hooks
+                    Some(answer)
                 } else {
                     None
                 };
@@ -2485,8 +2506,8 @@ impl PluginManager {
         let mut indexed = Vec::new();
         while let Some(joined) = join_set.join_next().await {
             if let Ok((idx, id, reg_id, generation, discovered, outcome)) = joined {
-                if let Some(validated) = discovered {
-                    self.cache_discovered_hooks(&id, reg_id, generation, validated);
+                if discovered.is_some() {
+                    self.note_hook_discovery(&id, reg_id, generation, discovered);
                 }
                 if let Some(res) = outcome {
                     match &res {
@@ -2570,7 +2591,7 @@ impl PluginManager {
                         ) => {
                             // Deterministic verification/compilation failure: cache empty
                             // probe set for this generation so server polls do not loop-retry.
-                            return (id, reg_id, generation, Some(Vec::new()));
+                            return (id, reg_id, generation, Some(Ok(Vec::new())));
                         }
                         Err(_) => return (id, reg_id, generation, None),
                     };
@@ -2578,21 +2599,19 @@ impl PluginManager {
                     // Leave `probe_defs` unset on runtime/transient failures so
                     // re-enabling or a later tick retries discovery. Cache
                     // `Vec::new()` only for deterministic spec validation errors.
-                    let discovered = match backend.probe_spec(Vec::new(), host, Some(cancel_rx)).await {
-                        Ok(raw) => Some(match validate_probe_defs(&raw) {
-                            Ok(defs) => defs,
-                            Err(err) => {
-                                eprintln!("[sbm_app_runtime] invalid probe_spec for {id}: {err}");
-                                Vec::new()
-                            }
-                        }),
-                        Err(_) => None,
-                    };
-                    (id, reg_id, generation, discovered)
+                    let answer = backend.probe_spec(Vec::new(), host, Some(cancel_rx)).await.map(|raw| {
+                        validate_probe_defs(&raw).unwrap_or_else(|err| {
+                            eprintln!("[sbm_app_runtime] invalid probe_spec for {id}: {err}");
+                            Vec::new()
+                        })
+                    });
+                    (id, reg_id, generation, Some(answer))
                 });
             }
             while let Some(joined) = join_set.join_next().await {
-                if let Ok((id, reg_id, generation, Some(validated))) = joined {
+                if let Ok((id, reg_id, generation, Some(answer))) = joined {
+                    self.note_outcome(&id, reg_id, ExportKind::Probe, answer.as_ref().map(|_| ()));
+                    let Ok(validated) = answer else { continue };
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(entry) = st.plugins.get_mut(&id)
                         && entry.reg_id == reg_id
@@ -2928,10 +2947,10 @@ mod archive_safety_tests {
         assert!(matches!(err, PackageError::UnsafePath(_)));
     }
 
-    #[test]
-    fn hook_discovery_failure_applies_exponential_backoff_and_resets() {
-        let dir = tempfile::tempdir().unwrap();
-        let mgr = PluginManager::new(dir.path().to_path_buf()).unwrap();
+    /// A manager with `example.hooked`, registration 1, whose hooks are not yet
+    /// asked for.
+    fn hooked_manager(dir: &Path) -> PluginManager {
+        let mgr = PluginManager::new(dir.to_path_buf()).unwrap();
         let manifest: Manifest = serde_json::from_value(serde_json::json!({
             "api": 2,
             "kind": "wasm",
@@ -2948,7 +2967,7 @@ mod archive_safety_tests {
         let lazy = Arc::new(LazyBackend::deferred(
             mgr.engine.clone(),
             mgr.cache_dir(),
-            PluginSource::DevDir { dir: dir.path().to_path_buf() },
+            PluginSource::DevDir { dir: dir.to_path_buf() },
             "example.hooked".into(),
             None,
             String::new(),
@@ -2962,7 +2981,7 @@ mod archive_safety_tests {
                 LivePlugin {
                     reg_id: 1,
                     manifest,
-                    source: PluginSource::DevDir { dir: dir.path().to_path_buf() },
+                    source: PluginSource::DevDir { dir: dir.to_path_buf() },
                     file_fingerprint: None,
                     signer: None,
                     wasm_digest: String::new(),
@@ -2987,6 +3006,39 @@ mod archive_safety_tests {
                 },
             );
         }
+        mgr
+    }
+
+    #[test]
+    fn a_registration_replaced_meanwhile_is_not_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = hooked_manager(dir.path());
+        let why = Some(Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Trap });
+        let enabled = || mgr.state.lock().unwrap().plugins["example.hooked"].enabled;
+        mgr.switch("example.hooked", false, why, Some(0)).unwrap();
+        assert!(enabled());
+        mgr.switch("example.hooked", false, why, Some(1)).unwrap();
+        assert!(!enabled());
+        assert_eq!(mgr.state.lock().unwrap().plugins["example.hooked"].tripped, why);
+    }
+
+    /// On more than one thread, where the change is written off the worker.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_plugin_that_cannot_say_what_it_subscribes_to_is_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = hooked_manager(dir.path());
+        for _ in 0..crate::breaker::TRIP_AFTER {
+            assert!(mgr.state.lock().unwrap().plugins["example.hooked"].enabled);
+            mgr.note_hook_discovery("example.hooked", 1, 1, Some(Err(InvokeError::DeadlineExceeded)));
+        }
+        let tripped = mgr.state.lock().unwrap().plugins["example.hooked"].tripped;
+        assert_eq!(tripped, Some(Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Timeout }));
+    }
+
+    #[test]
+    fn hook_discovery_failure_applies_exponential_backoff_and_resets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = hooked_manager(dir.path());
 
         let t0 = Instant::now();
         mgr.record_hook_discovery_failure("example.hooked", 1, 1, t0);

@@ -368,11 +368,13 @@ impl Apps {
         entry: ExportKind,
         outcome: Result<(), &InvokeError>,
     ) -> Option<Tripped> {
-        if self.probe_app_epoch(app_id) != expected_epoch {
-            return None;
-        }
         let tripped = {
             let mut breakers = self.breakers.locked();
+            // With the lock: [`Self::remove_plugin_probes`] moves the epoch on and
+            // then clears the count, so one of before is not counted after.
+            if self.probe_app_epoch(app_id) != expected_epoch {
+                return None;
+            }
             let (breaker, stopped) = breakers.entry(app_id.to_string()).or_default();
             if stopped.is_some() {
                 return None;
@@ -454,6 +456,9 @@ impl Apps {
                 app_job.job.cancel();
             }
         }
+        // After the epoch, as in [`Self::remove_plugin_probes`].
+        self.hooks.locked().forget_all();
+        self.breakers.locked().clear();
         let cancels: Vec<tokio::sync::watch::Sender<bool>> = self
             .background_cancels
             .locked()
@@ -536,6 +541,28 @@ mod tests {
             Some(BeginError::StaleEpoch)
         );
         assert!(apps.begin_if_epoch("serverbox.test", "run", apps.probe_app_epoch("serverbox.test")).is_ok());
+    }
+
+    #[test]
+    fn faults_of_before_a_replacement_are_not_the_new_ones() {
+        let apps = Apps::new(None);
+        let app = "serverbox.test";
+        let trap = InvokeError::Trap(String::new());
+        let fault = |epoch| apps.note_outcome(app, epoch, ExportKind::Api, Err(&trap));
+        let old = apps.probe_app_epoch(app);
+        for _ in 1..sbm_app_runtime::breaker::TRIP_AFTER {
+            assert_eq!(fault(old), None);
+        }
+        apps.remove_plugin_probes(app);
+        assert_eq!(fault(old), None, "of the one replaced");
+        for _ in 1..sbm_app_runtime::breaker::TRIP_AFTER {
+            assert_eq!(fault(apps.probe_app_epoch(app)), None);
+        }
+        assert!(fault(apps.probe_app_epoch(app)).is_some());
+        assert!(apps.stopped(app).is_some());
+
+        apps.end_all_jobs();
+        assert!(apps.stopped(app).is_none(), "every app starts over");
     }
 
     #[test]
