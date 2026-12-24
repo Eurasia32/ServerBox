@@ -169,7 +169,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     if (cur == null) return true;
     return !cur.isDev &&
         cur.pendingPermissions.isEmpty &&
-        PluginCatalog.isUpdateAvailable(entry.version, cur.version);
+        entry.updates(cur.version);
   }
 
   List<String> _selectablePool(
@@ -1653,11 +1653,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         for (final p in selectedPlugins)
           if (!p.isDev &&
               p.pendingPermissions.isEmpty &&
-              catalogById[p.id] != null &&
-              PluginCatalog.isUpdateAvailable(
-                catalogById[p.id]!.version,
-                p.version,
-              ))
+              (catalogById[p.id]?.updates(p.version) ?? false))
             catalogById[p.id]!,
       ];
       inner = Row(
@@ -1881,7 +1877,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 cur != null &&
                 !cur.isDev &&
                 cur.pendingPermissions.isEmpty &&
-                PluginCatalog.isUpdateAvailable(entry.version, cur.version);
+                entry.updates(cur.version);
             final upToDate = cur != null && !hasUpdate;
             final actionable = !upToDate;
             final isSelected =
@@ -2000,7 +1996,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         !plugin.isDev &&
         !hasPending &&
         catalogEntry != null &&
-        PluginCatalog.isUpdateAvailable(catalogEntry.version, plugin.version);
+        catalogEntry.updates(plugin.version);
     final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
     final okColor = PluginGlyphBadge.resolveTone(context, 'ok');
     final isSelected = _selectMode && selected;

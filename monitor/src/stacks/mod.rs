@@ -592,6 +592,9 @@ pub async fn start_proxy(state: &Arc<AppState>, row: &StackRow) {
 /// apps starts, steps a stopped agent left unfinished fail, and every
 /// deployed app gets its proxy back.
 pub async fn resume(state: &Arc<AppState>) {
+    // Waited for, before anything of an installed app can run: the list of
+    // withdrawn packages this agent already has.
+    crate::api::apps::check_revoked(state).await;
     let st = state.clone();
     tokio::spawn(async move {
         if let Err(e) = crate::api::apps::reconcile_extra_catalog_sources(&st).await {

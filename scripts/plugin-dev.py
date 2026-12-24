@@ -410,6 +410,9 @@ def _normalize_tarinfo(ti: tarfile.TarInfo) -> tarfile.TarInfo:
 
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}\.[a-z][a-z0-9_]{0,23}$")
+# As `sign.rs` writes one: what a package's `SIGNATURE` names, and its fingerprint.
+PUBLISHER_KEY_PREFIX = "mldsa87:"
+PUBLISHER_KEY_RE = re.compile(re.escape(PUBLISHER_KEY_PREFIX) + r"[0-9a-f]{64}")
 MLDSA87_SPKI_PREFIX = bytes.fromhex(
     "30820a32300b060960864801650304031303820a2100"
 )
@@ -647,6 +650,31 @@ def _publisher_public_key_der(key_der: bytes) -> bytes:
     return res.stdout
 
 
+def _revocation_error(entry: object) -> str | None:
+    """What is wrong with one entry of a list of withdrawn packages. A host drops
+    the whole list for a field it cannot read, and withdraws nothing for a key it
+    does not name that way, neither with a word to whoever signed it."""
+    if not isinstance(entry, dict):
+        return "an entry is an object"
+    if unknown := set(entry) - {"id", "publisherKey", "versions", "reason"}:
+        return f"unknown fields {sorted(unknown)}"
+    if "id" not in entry and "publisherKey" not in entry:
+        return "an entry needs `id` or `publisherKey`"
+    if "id" in entry and not (isinstance(entry["id"], str) and PLUGIN_ID_RE.fullmatch(entry["id"])):
+        return "`id` is `publisher.name`"
+    key = entry.get("publisherKey", "")
+    if "publisherKey" in entry and not (isinstance(key, str) and PUBLISHER_KEY_RE.fullmatch(key)):
+        return f"`publisherKey` is what `keygen` prints, `{PUBLISHER_KEY_PREFIX}` and 64 lowercase hex digits"
+    versions = entry.get("versions", [])
+    if not isinstance(versions, list) or not all(isinstance(v, str) and v for v in versions):
+        return "`versions` is a list of version strings"
+    reason = entry.get("reason")
+    texts = list(reason.values()) if isinstance(reason, dict) else [reason]
+    if not texts or not all(isinstance(t, str) and t for t in texts):
+        return "`reason` is a text, or one by locale"
+    return None
+
+
 def cmd_sign_revocations(args: argparse.Namespace) -> int:
     """Signs the list of withdrawn packages the catalog carries
     (`crates/sbm_app_runtime/src/revocation.rs`)."""
@@ -654,11 +682,8 @@ def cmd_sign_revocations(args: argparse.Namespace) -> int:
     if not isinstance(entries, list):
         raise RuntimeError(f"{args.entries}: a list of entries")
     for entry in entries:
-        if not isinstance(entry, dict) or not (entry.get("id") or entry.get("publisherKey")) or not entry.get("reason"):
-            raise RuntimeError(f"{args.entries}: an entry needs `id` or `publisherKey`, and `reason`: {entry!r}")
-        unknown = set(entry) - {"id", "publisherKey", "versions", "reason"}
-        if unknown:
-            raise RuntimeError(f"{args.entries}: unknown fields {sorted(unknown)}")
+        if why := _revocation_error(entry):
+            raise RuntimeError(f"{args.entries}: {why}: {entry!r}")
     text = json.dumps({"issued": int(time.time()), "entries": entries}, ensure_ascii=False)
     digest = hashlib.sha256(b"serverbox-revocations\n" + text.encode("utf-8")).digest()
     signed = json.loads(_sign_digest(digest, _load_signing_key_der(), key_id=args.key_id))
@@ -676,7 +701,7 @@ def _load_publisher_key(path: Path) -> bytes:
 def _sign_as_publisher(files: dict[str, bytes], key_der: bytes) -> bytes:
     """Signs with a publisher's own key, spelled out in `key` (`sign.rs`)."""
     pub_spki = _publisher_public_key_der(key_der)
-    key_id = "mldsa87:" + base64.b64encode(pub_spki[len(MLDSA87_SPKI_PREFIX):]).decode("ascii")
+    key_id = PUBLISHER_KEY_PREFIX + base64.b64encode(pub_spki[len(MLDSA87_SPKI_PREFIX):]).decode("ascii")
     raw = _sign_package_files(files, key_der, key_id=key_id, verify_repo_key=False)
     signature = base64.b64decode(json.loads(raw)["signature"], validate=True)
     _verify_signature_with_pubkey(_canonical_listing_digest(files), signature, pub_spki)
@@ -684,8 +709,9 @@ def _sign_as_publisher(files: dict[str, bytes], key_der: bytes) -> bytes:
 
 
 def _publisher_fingerprint(pub_spki: bytes) -> str:
-    """What the App and Monitor show for a publisher's own key (`sign.rs`)."""
-    return hashlib.sha256(pub_spki[len(MLDSA87_SPKI_PREFIX):]).hexdigest()
+    """How a host names a publisher's own key (`sign.rs`), and a list of withdrawn
+    packages does; the App and Monitor show the start of the digits."""
+    return PUBLISHER_KEY_PREFIX + hashlib.sha256(pub_spki[len(MLDSA87_SPKI_PREFIX):]).hexdigest()
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
