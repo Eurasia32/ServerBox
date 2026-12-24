@@ -2165,6 +2165,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
         .install_fsba_with_grants(&v1, "en", true, None, None, None, None, None, None)
         .unwrap();
     let expected_v1 = ExpectedInstallState {
+        reg_id: None,
         generation: snap1.generation,
         version: snap1.version.clone(),
         wasm_digest: snap1.wasm_digest.clone(),
@@ -2204,6 +2205,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
 
     // Same generation and version with a different wasm_digest is also rejected.
     let expected_wrong_digest = ExpectedInstallState {
+        reg_id: None,
         generation: snap3.generation,
         version: snap3.version.clone(),
         wasm_digest: "f".repeat(64),

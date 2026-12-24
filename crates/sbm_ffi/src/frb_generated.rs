@@ -27,16 +27,16 @@
 
 // Section: imports
 
-use crate::api::plugin::*;
-use crate::api::virt::*;
-use crate::api::control_master::*;
-use crate::api::pve::*;
 use crate::api::agent_pipe::*;
-use crate::api::bmc::*;
 use crate::api::mosh::*;
 use crate::api::cloudflare::*;
-use crate::api::ssh_crypto::*;
-use crate::api::remote_desktop::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::virt::*;
+use crate::api::plugin::*;
+use crate::api::pve::*;
+use crate::api::control_master::*;
+use crate::api::remote_desktop::*;
+use crate::api::bmc::*;
+use crate::api::ssh_crypto::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};
 
@@ -4009,9 +4009,10 @@ let api_locale = <String>::sse_decode(&mut deserializer);deserializer.end(); mov
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <String>::sse_decode(&mut deserializer);
-let api_locale = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+let api_locale = <String>::sse_decode(&mut deserializer);
+let api_expected_version = <Option<String>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
                     transform_result_sse::<_, crate::api::plugin::PluginBridgeError>((move || async move {
-                         let output_ok = crate::api::plugin::plugin_rollback(api_id, api_locale).await?;   std::result::Result::Ok(output_ok)
+                         let output_ok = crate::api::plugin::plugin_rollback(api_id, api_locale, api_expected_version).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__plugin__plugin_run_local_probes_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
@@ -22802,16 +22803,16 @@ crate::api::virt_libvirt::VirtResourceOp::NetDelete{name} => { <i32>::sse_encode
 
 // Section: imports
 
-use crate::api::plugin::*;
-use crate::api::virt::*;
-use crate::api::control_master::*;
-use crate::api::pve::*;
 use crate::api::agent_pipe::*;
-use crate::api::bmc::*;
 use crate::api::mosh::*;
 use crate::api::cloudflare::*;
-use crate::api::ssh_crypto::*;
-use crate::api::remote_desktop::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::virt::*;
+use crate::api::plugin::*;
+use crate::api::pve::*;
+use crate::api::control_master::*;
+use crate::api::remote_desktop::*;
+use crate::api::bmc::*;
+use crate::api::ssh_crypto::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
 
@@ -23038,16 +23039,16 @@ flutter_rust_bridge::frb_generated_boilerplate_io!();
 
 // Section: imports
 
-use crate::api::plugin::*;
-use crate::api::virt::*;
-use crate::api::control_master::*;
-use crate::api::pve::*;
 use crate::api::agent_pipe::*;
-use crate::api::bmc::*;
 use crate::api::mosh::*;
 use crate::api::cloudflare::*;
-use crate::api::ssh_crypto::*;
-use crate::api::remote_desktop::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::virt::*;
+use crate::api::plugin::*;
+use crate::api::pve::*;
+use crate::api::control_master::*;
+use crate::api::remote_desktop::*;
+use crate::api::bmc::*;
+use crate::api::ssh_crypto::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
                 use flutter_rust_bridge::for_generated::wasm_bindgen;
