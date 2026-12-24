@@ -658,10 +658,11 @@ threshold = ">=70c"
 
 Rate limits apply to each notification channel. Configure `push_rate` in
 `config.toml` or **Rate limit** in the App. While several rules fire, a channel
-sends the one it has sent least recently.
+tries the one it has tried least recently.
 
 After a failed send, a channel gets no rule alerts for 15 seconds, doubled with
-each further failure up to 5 minutes.
+each further failure up to 5 minutes. A channel that is still sending the alerts
+of an earlier check skips those of the current one.
 
 ## Troubleshooting
 

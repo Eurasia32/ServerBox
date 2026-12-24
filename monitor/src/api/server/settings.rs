@@ -101,14 +101,6 @@ pub(super) async fn update_settings(
     {
         return Ok(HttpResponse::BadRequest().json(&ErrorResponse { error }));
     }
-    for rule in &payload.rules {
-        if let Err(e) = validate_threshold(rule) {
-            return Ok(HttpResponse::BadRequest().json(&ErrorResponse {
-                error: format!("Rule '{}': {e}", rule.name),
-            }));
-        }
-    }
-
     // Held across the whole read-modify-write so a concurrent PUT can't read
     // the same starting state and drop this change on its own save.
     let _config_guard = app_state.config_write.lock().await;
@@ -119,6 +111,15 @@ pub(super) async fn update_settings(
     };
 
     let mut monitoring = config.get_monitoring();
+    // One kept as it is does not stand in the way of the rest: `config.toml` may
+    // hold a threshold no save would take.
+    for rule in payload.rules.iter().filter(|rule| !monitoring.rules.contains(rule)) {
+        if let Err(e) = validate_threshold(rule) {
+            return Ok(HttpResponse::BadRequest().json(&ErrorResponse {
+                error: format!("Rule '{}': {e}", rule.name),
+            }));
+        }
+    }
     monitoring.interval_seconds = payload.interval_seconds;
     monitoring.extended.interval_secs = payload.extended_interval_secs;
     monitoring.extended.idle_pause.enabled = payload.idle_pause_enabled;

@@ -285,7 +285,9 @@ pub struct Alert<'a> {
 /// Where an alert goes.
 #[derive(Clone)]
 enum Outlet {
-    Channel(PushConfig),
+    /// With its place among the configured ones: `config.toml` may name two
+    /// alike.
+    Channel(usize, PushConfig),
     /// The LK Cloud account's devices (`lkc::push`).
     Lkc,
 }
@@ -302,7 +304,7 @@ enum Sent {
 impl Outlet {
     /// Every configured channel, and the account's devices.
     fn all(config: &Config) -> Vec<Self> {
-        let mut all: Vec<Self> = config.get_push().into_iter().map(Self::Channel).collect();
+        let mut all: Vec<Self> = config.get_push().into_iter().enumerate().map(|(place, push)| Self::Channel(place, push)).collect();
         // TODO: `Config::lkc` goes once LK Cloud ships.
         if config.lkc {
             all.push(Self::Lkc);
@@ -312,7 +314,7 @@ impl Outlet {
 
     fn name(&self) -> &str {
         match self {
-            Self::Channel(push) => &push.name,
+            Self::Channel(_, push) => &push.name,
             Self::Lkc => "lkc",
         }
     }
@@ -320,10 +322,11 @@ impl Outlet {
     /// Kept apart for the account: a channel the operator named `lkc` does not
     /// share its budget.
     fn record(&self) -> Arc<Record> {
-        static CHANNELS: OnceLock<Mutex<HashMap<String, Arc<Record>>>> = OnceLock::new();
+        type Channels = HashMap<(usize, String), Arc<Record>>;
+        static CHANNELS: OnceLock<Mutex<Channels>> = OnceLock::new();
         static LKC: OnceLock<Arc<Record>> = OnceLock::new();
         match self {
-            Self::Channel(push) => CHANNELS.get_or_init(Mutex::default).locked().entry(push.name.clone()).or_default().clone(),
+            Self::Channel(place, push) => CHANNELS.get_or_init(Mutex::default).locked().entry((*place, push.name.clone())).or_default().clone(),
             Self::Lkc => LKC.get_or_init(Arc::default).clone(),
         }
     }
@@ -335,7 +338,7 @@ impl Outlet {
             return Sent::Limited;
         }
         let sent = match self {
-            Self::Channel(push) => match send_notification(&state.config, push, alert.message).await {
+            Self::Channel(_, push) => match send_notification(&state.config, push, alert.message).await {
                 Ok(()) => true,
                 Err(e) => {
                     warn!("Failed to send push notification via '{}': {}", push.name, e);
@@ -372,9 +375,9 @@ struct Record {
 
 #[derive(Default)]
 struct Past {
-    /// When each rule was last told. As many as are configured, which takes a
-    /// restart to change.
-    told: HashMap<String, Instant>,
+    /// When each rule was last sent, or failed to be. As many as are configured,
+    /// which takes a restart to change.
+    tried: HashMap<String, Instant>,
     failures: u32,
     retry_at: Option<Instant>,
 }
@@ -397,17 +400,18 @@ impl Record {
         self.past.locked().retry_at.is_some_and(|at| now < at)
     }
 
-    /// [firing] with the rules told longest ago first: the rate limit may have
+    /// [firing] with the rules tried longest ago first: the rate limit may have
     /// room for one, and would otherwise always give it to the first configured.
+    /// A failure counts: a message the channel refuses would hold up the others.
     fn in_turn<'a>(&self, firing: &'a [Firing]) -> Vec<&'a Firing> {
         let past = self.past.locked();
         let mut turn: Vec<&Firing> = firing.iter().collect();
-        turn.sort_by_cached_key(|fired| past.told.get(&rule_key(fired)).copied());
+        turn.sort_by_cached_key(|fired| past.tried.get(&rule_key(fired)).copied());
         turn
     }
 
-    fn told(&self, fired: &Firing, now: Instant) {
-        self.past.locked().told.insert(rule_key(fired), now);
+    fn tried(&self, fired: &Firing, now: Instant) {
+        self.past.locked().tried.insert(rule_key(fired), now);
     }
 }
 
@@ -448,13 +452,14 @@ pub fn push_firing(state: &Arc<AppState>, firing: &[Firing]) {
             for fired in record.in_turn(&firing) {
                 let thread = format!("rule:{}", fired.rule);
                 let alert = Alert { message: &fired.message, level: Level::Warning, thread: &thread };
-                match outlet.send(&state, &record, alert).await {
-                    Sent::Yes => record.told(fired, Instant::now()),
-                    Sent::Limited => {
-                        debug!("Push '{}' rate limit reached", outlet.name());
-                        break;
-                    }
-                    Sent::Failed => break,
+                let sent = outlet.send(&state, &record, alert).await;
+                if sent == Sent::Limited {
+                    debug!("Push '{}' rate limit reached", outlet.name());
+                    break;
+                }
+                record.tried(fired, Instant::now());
+                if sent == Sent::Failed {
+                    break;
                 }
             }
         });
@@ -999,14 +1004,22 @@ mod tests {
         // Named alike: a rule is all of it.
         let firing = [fired("", ">=80%"), fired("", ">=90%"), fired("disk", ">=90%")];
         let start = Instant::now();
-        let mut told = Vec::new();
+        let mut tried = Vec::new();
         for i in 0..4 {
             // A rate of one: the first in turn is sent, the rest are not.
             let first = record.in_turn(&firing)[0];
-            record.told(first, start + Duration::from_secs(i));
-            told.push(first.message.clone());
+            record.tried(first, start + Duration::from_secs(i));
+            tried.push(first.message.clone());
         }
-        assert_eq!(told, [" >=80%", " >=90%", "disk >=90%", " >=80%"]);
+        assert_eq!(tried, [" >=80%", " >=90%", "disk >=90%", " >=80%"]);
+    }
+
+    #[test]
+    fn channels_named_alike_are_kept_apart() {
+        let push = PushConfig { name: "same".into(), push_type: "webhook".into(), config: toml::Table::new() };
+        let at = |place| Outlet::Channel(place, push.clone()).record();
+        assert!(Arc::ptr_eq(&at(0), &at(0)));
+        assert!(!Arc::ptr_eq(&at(0), &at(1)));
     }
 
     #[test]

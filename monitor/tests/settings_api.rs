@@ -178,4 +178,12 @@ async fn a_rule_is_saved_when_its_threshold_can_fire() {
         assert_eq!(resp.status().as_u16(), 400, "{monitor_type} {threshold}");
     }
     assert_eq!(read_config().get_monitoring().rules[0].threshold, "=100%", "none of them was saved");
+
+    // One written into the file before does not keep the rest from being saved.
+    let stored = std::fs::read_to_string("config.toml").unwrap().replace("=100%", ">80");
+    std::fs::write("config.toml", stored).unwrap();
+    let mut body = with("disk", ">80");
+    body["interval_seconds"] = json!(30);
+    put(&srv, body).await;
+    assert_eq!(read_config().get_monitoring().interval_seconds, 30);
 }

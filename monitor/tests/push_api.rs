@@ -439,7 +439,7 @@ async fn a_check_waits_for_no_channel_and_every_rule_is_told() {
         push_firing(&state, &firing);
         let message = tokio::time::timeout(Duration::from_secs(5), told.recv()).await.expect("held up by the silent one").unwrap();
         heard.push(message);
-        tokio::time::sleep(Duration::from_millis(1100)).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     assert_eq!(heard, [r#"{"text":"Alert: first"}"#, r#"{"text":"Alert: second"}"#, r#"{"text":"Alert: first"}"#]);
     assert_eq!(asked.load(Ordering::SeqCst), 1, "one request waits, no other is added to it");
