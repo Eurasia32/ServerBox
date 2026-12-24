@@ -420,7 +420,7 @@ impl AppHost for ProbeParseHost {
     }
 
     fn resident_key(&self) -> Option<String> {
-        Some("probe:local".to_string())
+        Some(format!("probe\0{}", self.app_id))
     }
 
     fn plugin_id(&self) -> Option<&str> {
@@ -1213,6 +1213,8 @@ const FETCH_LINES_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 struct ReqwestLines {
     response: reqwest::Response,
     buf: Vec<u8>,
+    /// Where in [buf] the next line begins.
+    read: usize,
     done: bool,
     cancel: fl_pi_llm::host::Cancel,
 }
@@ -1224,16 +1226,20 @@ impl HttpLineStream for ReqwestLines {
             if self.cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
-            if let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
+            let left = &self.buf[self.read..];
+            if let Some(end) = left.iter().position(|b| *b == b'\n') {
                 if end > MAX_LINE {
                     self.buf.clear();
+                    self.read = 0;
                     self.done = true;
                     return Err(AppError::Unavailable("lineTooLong".into()));
                 }
-                let line: Vec<u8> = self.buf.drain(..=end).collect();
-                let line = String::from_utf8_lossy(&line[..line.len() - 1]);
-                return Ok(Some(line.trim_end_matches('\r').to_string()));
+                let line = String::from_utf8_lossy(&left[..end]).trim_end_matches('\r').to_string();
+                self.read += end + 1;
+                return Ok(Some(line));
             }
+            // Moved once for the chunk, not for each line of it.
+            self.buf.drain(..std::mem::take(&mut self.read));
             if self.done {
                 if self.buf.is_empty() {
                     return Ok(None);
@@ -1538,8 +1544,8 @@ fn canonicalize_or_existing_ancestor(path: &Path) -> Option<PathBuf> {
 impl AppHost for Ctx {
     fn resident_key(&self) -> Option<String> {
         if self.hook {
-            // Apart from the account's calls, as `probes.parse` is.
-            Some("hook:local".to_string())
+            // Isolated per app so apps sharing a wasm digest cannot share guest memory.
+            Some(format!("hook\0{}", self.grant.app))
         } else if self.app_job.is_some() || self.password.is_some() || self.grant.reach.is_err() {
             None
         } else {
@@ -1872,7 +1878,7 @@ impl AppHost for Ctx {
         )
         .await?;
         let status = response.status().as_u16();
-        Ok((status, HttpLines::new(ReqwestLines { response, buf: Vec::new(), done: false, cancel })))
+        Ok((status, HttpLines::new(ReqwestLines { response, buf: Vec::new(), read: 0, done: false, cancel })))
     }
 
     async fn http_download(&self, url: String, sha256: String, name: String) -> Result<String, AppError> {

@@ -539,8 +539,7 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
                 ),
                 if (widget.tags.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  EdgeFadeRow(
                     child: Row(
                       children: [
                         for (final tag in [
@@ -994,9 +993,9 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
               ),
           ],
         ),
-        _SnippetStep.run => ValueListenableBuilder<bool>(
-          valueListenable: _running,
-          builder: (_, isRunning, _) => OverflowBar(
+        _SnippetStep.run => ValBuilder<bool>(
+          listenable: _running,
+          builder: (isRunning) => OverflowBar(
             alignment: MainAxisAlignment.spaceBetween,
             overflowAlignment: OverflowBarAlignment.end,
             spacing: 8,

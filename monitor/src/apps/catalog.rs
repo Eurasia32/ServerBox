@@ -107,8 +107,12 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
             Some(_) => continue,
         };
         let host_versions = |field: &str| -> Option<std::collections::BTreeMap<String, String>> {
-            match obj.get(field).or_else(|| manifest_obj.and_then(|m| m.get(field))) {
-                None | Some(serde_json::Value::Null) => Some(Default::default()),
+            let value = obj
+                .get(field)
+                .filter(|v| !v.is_null())
+                .or_else(|| manifest_obj.and_then(|m| m.get(field)).filter(|v| !v.is_null()));
+            match value {
+                None => Some(Default::default()),
                 Some(v) => serde_json::from_value(v.clone()).ok(),
             }
         };
@@ -1049,5 +1053,32 @@ mod tests {
             let o = SHIPPED.get(*id).unwrap_or_else(|| panic!("{id} reads"));
             assert_eq!(o.package.signed_by, Some("serverbox-plugin-mldsa87-2026"), "{id} is signed");
         }
+    }
+
+    #[test]
+    fn null_top_level_host_version_falls_back_to_manifest() {
+        let base = url::Url::parse("https://example.com/index.json").unwrap();
+        let body = serde_json::json!([
+            {
+                "id": "acme.future",
+                "version": "1.0.0",
+                "minHostVersion": null,
+                "manifest": {
+                    "minHostVersion": { "monitor": "999.0.0" }
+                }
+            },
+            {
+                "id": "acme.compat",
+                "version": "1.0.0",
+                "minHostVersion": null,
+                "manifest": {
+                    "minHostVersion": { "monitor": "0.1.0" }
+                }
+            }
+        ])
+        .to_string();
+        let entries = parse_plugin_index(body.as_bytes(), &base).unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["acme.compat"]);
     }
 }

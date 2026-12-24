@@ -2325,28 +2325,38 @@ impl PluginManager {
         self.switch(id, enabled, Off::Asked, None, locale)
     }
 
-    /// Counts how a call of [id]'s registration [reg_id] ended, and turns the
+    /// Counts how a call of [id]'s `(reg_id, generation)` ended, and turns the
     /// plugin off once it keeps failing ([`crate::breaker`]).
-    fn note_outcome(&self, id: &str, reg_id: u64, entry: ExportKind, outcome: Result<(), &InvokeError>) {
+    fn note_outcome(
+        &self,
+        id: &str,
+        reg_id: u64,
+        generation: u64,
+        entry: ExportKind,
+        outcome: Result<(), &InvokeError>,
+    ) {
         let tripped = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             match st.plugins.get_mut(id) {
-                Some(p) if p.reg_id == reg_id && p.enabled => p.breaker.record(entry, outcome),
+                Some(p) if p.reg_id == reg_id && p.generation == generation && p.enabled => {
+                    p.breaker.record(entry, outcome)
+                }
                 _ => None,
             }
         };
         if let Some(tripped) = tripped {
             eprintln!("[sbm_app_runtime] {id} turned off: {tripped:?}");
-            // Its registration may be another one by now, which this is not of.
-            if let Err(e) = off_worker(|| self.switch(id, false, Off::Tripped(tripped), Some(reg_id), "en")) {
+            // Its registration or generation may have moved on by now.
+            let identity = Some((reg_id, generation));
+            if let Err(e) = off_worker(|| self.switch(id, false, Off::Tripped(tripped), identity, "en")) {
                 eprintln!("[sbm_app_runtime] turning {id} off failed: {e}");
             }
         }
     }
 
-    /// Turns [id] on or off, for [why]. Only registration [reg_id] when one is
-    /// named: nothing for a later one.
-    fn switch(&self, id: &str, enabled: bool, why: Off, reg_id: Option<u64>, locale: &str) -> Result<(), ManagerError> {
+    /// Turns [id] on or off, for [why]. Only registration and generation
+    /// [identity] when one is named: nothing for a later one or a reload.
+    fn switch(&self, id: &str, enabled: bool, why: Off, identity: Option<(u64, u64)>, locale: &str) -> Result<(), ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2354,7 +2364,11 @@ impl PluginManager {
                 .plugins
                 .get(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
-            if entry.enabled == enabled || reg_id.is_some_and(|expected| expected != entry.reg_id) {
+            if entry.enabled == enabled
+                || identity.is_some_and(|(reg_id, generation)| {
+                    reg_id != entry.reg_id || generation != entry.generation
+                })
+            {
                 return Ok(());
             }
             // Under the lock a list of withdrawn packages comes into force with.
@@ -2367,10 +2381,16 @@ impl PluginManager {
             }
             records
         };
-        self.write_registry_records(records)?;
+        let written = self.write_registry_records(records);
+        // One that keeps failing is off also where that could not be written
+        // down (a full disk); its owner's choice is one that was.
+        if written.is_err() && why.tripped().is_none() {
+            return written;
+        }
         self.apply_switch(id, enabled, why);
-        Ok(())
+        written
     }
+
 
     /// [`Self::switch`] for the running plugin, once it is written.
     fn apply_switch(&self, id: &str, enabled: bool, why: Off) {
@@ -2648,7 +2668,7 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let (lazy_backend, policy, scope_rx, reg_id) = {
+        let (lazy_backend, policy, scope_rx, reg_id, generation) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -2667,6 +2687,7 @@ impl PluginManager {
                 },
                 entry.scope_cancel.subscribe(),
                 entry.reg_id,
+                entry.generation,
             )
         };
 
@@ -2678,7 +2699,7 @@ impl PluginManager {
         let outcome = backend
             .invoke(kind, method, args, policy.permissions.clone(), host, Some(cancel_rx))
             .await;
-        self.note_outcome(id, reg_id, kind, outcome.as_ref().map(|_| ()));
+        self.note_outcome(id, reg_id, generation, kind, outcome.as_ref().map(|_| ()));
         Ok((outcome.map_err(InvokeFailure::Invoke)?, policy))
     }
 
@@ -2724,7 +2745,7 @@ impl PluginManager {
     /// did not load ([answer] is none): kept, or asked again later.
     fn note_hook_discovery(&self, id: &str, reg_id: u64, generation: u64, answer: Option<Result<Vec<HookKind>, InvokeError>>) {
         if let Some(answer) = &answer {
-            self.note_outcome(id, reg_id, ExportKind::Hook, answer.as_ref().map(|_| ()));
+            self.note_outcome(id, reg_id, generation, ExportKind::Hook, answer.as_ref().map(|_| ()));
         }
         match answer.and_then(settle_subscription) {
             Some(kinds) => self.cache_discovered_hooks(id, reg_id, generation, kinds),
@@ -2914,8 +2935,10 @@ impl PluginManager {
                 }
                 if let Some(res) = outcome {
                     match &res {
-                        Ok(()) => self.note_outcome(&id, reg_id, ExportKind::Hook, Ok(())),
-                        Err(InvokeFailure::Invoke(e)) => self.note_outcome(&id, reg_id, ExportKind::Hook, Err(e)),
+                        Ok(()) => self.note_outcome(&id, reg_id, generation, ExportKind::Hook, Ok(())),
+                        Err(InvokeFailure::Invoke(e)) => {
+                            self.note_outcome(&id, reg_id, generation, ExportKind::Hook, Err(e))
+                        }
                         Err(InvokeFailure::Manager(_)) => {}
                     }
                     indexed.push((idx, id, res));
@@ -3014,7 +3037,7 @@ impl PluginManager {
             }
             while let Some(joined) = join_set.join_next().await {
                 if let Ok((id, reg_id, generation, Some(answer))) = joined {
-                    self.note_outcome(&id, reg_id, ExportKind::Probe, answer.as_ref().map(|_| ()));
+                    self.note_outcome(&id, reg_id, generation, ExportKind::Probe, answer.as_ref().map(|_| ()));
                     let Ok(validated) = answer else { continue };
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(entry) = st.plugins.get_mut(&id)
@@ -3086,7 +3109,7 @@ impl PluginManager {
         host: Arc<dyn AppHost>,
         caller_cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), InvokeFailure> {
-        let (lazy_backend, permissions, scope_rx, reg_id) = {
+        let (lazy_backend, permissions, scope_rx, reg_id, generation) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -3105,6 +3128,7 @@ impl PluginManager {
                 entry.effective_permissions(),
                 entry.scope_cancel.subscribe(),
                 entry.reg_id,
+                entry.generation,
             )
         };
 
@@ -3115,7 +3139,7 @@ impl PluginManager {
         let outcome = backend
             .probe_parse(results, permissions, host, Some(cancel_rx))
             .await;
-        self.note_outcome(id, reg_id, ExportKind::Probe, outcome.as_ref().map(|_| ()));
+        self.note_outcome(id, reg_id, generation, ExportKind::Probe, outcome.as_ref().map(|_| ()));
         outcome.map_err(InvokeFailure::Invoke)
     }
 
@@ -3447,14 +3471,29 @@ mod archive_safety_tests {
     }
 
     #[test]
-    fn a_registration_replaced_meanwhile_is_not_turned_off() {
+    fn a_registration_or_generation_replaced_meanwhile_is_not_turned_off() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = hooked_manager(dir.path());
         let why = Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Trap };
         let enabled = || mgr.state.lock().unwrap().plugins["example.hooked"].enabled;
-        mgr.switch("example.hooked", false, Off::Tripped(why), Some(0), "en").unwrap();
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some((0, 1)), "en").unwrap();
         assert!(enabled());
-        mgr.switch("example.hooked", false, Off::Tripped(why), Some(1), "en").unwrap();
+        // Same registration after a reload (generation moved from 1 to 2).
+        mgr.state.lock().unwrap().plugins.get_mut("example.hooked").unwrap().generation = 2;
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some((1, 1)), "en").unwrap();
+        assert!(enabled());
+        // Stale generation outcomes neither accumulate nor trip the new generation.
+        for _ in 0..crate::breaker::TRIP_AFTER {
+            mgr.note_outcome(
+                "example.hooked",
+                1,
+                1,
+                ExportKind::Hook,
+                Err(&InvokeError::Trap(String::new())),
+            );
+        }
+        assert!(enabled());
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some((1, 2)), "en").unwrap();
         assert!(!enabled());
         assert_eq!(mgr.state.lock().unwrap().plugins["example.hooked"].tripped, Some(why));
     }
@@ -3483,6 +3522,21 @@ mod archive_safety_tests {
         let p = &st.plugins["example.hooked"];
         assert!(!p.enabled && p.withdrawn && p.previous.is_none());
         assert!(!kept.exists());
+    }
+
+    #[test]
+    fn automatic_trip_still_halts_plugin_when_registry_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = hooked_manager(dir.path());
+        // Replace registry.json with a directory so atomic rename fails.
+        std::fs::create_dir_all(dir.path().join("registry.json")).unwrap();
+        let why = Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Timeout };
+        let err = mgr.switch("example.hooked", false, Off::Tripped(why), Some((1, 1)), "en");
+        assert!(err.is_err());
+        let st = mgr.state.lock().unwrap();
+        let p = &st.plugins["example.hooked"];
+        assert!(!p.enabled);
+        assert_eq!(p.tripped, Some(why));
     }
 
     /// On more than one thread, where the change is written off the worker.

@@ -45,9 +45,9 @@ class _WsArea extends ConsumerWidget {
           final fallbackRect = laid.panes.firstOrNull?.rect ?? full;
           final home = ref.watch(currentHomeTabProvider);
           final homeOn = home == null || home == AppTab.workspace;
-          return ValueListenableBuilder(
-            valueListenable: host._resizing,
-            builder: (context, resizing, _) => Stack(
+          return ValBuilder(
+            listenable: host._resizing,
+            builder: (resizing) => Stack(
               children: [
                 for (final id in ws.order)
                   _positioned(
@@ -196,9 +196,9 @@ class _SeamState extends State<_Seam> {
     final row = seam.axis == WsAxis.row;
     return Positioned.fromRect(
       rect: seam.rect,
-      child: ValueListenableBuilder(
-        valueListenable: widget.host._resizing,
-        builder: (context, resizing, _) {
+      child: ValBuilder(
+        listenable: widget.host._resizing,
+        builder: (resizing) {
           final active = _hover || resizing;
           final scheme = Theme.of(context).colorScheme;
           return MouseRegion(

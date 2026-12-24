@@ -1,3 +1,4 @@
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -31,9 +32,9 @@ class ServerTextScale extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: Stores.setting.textFactor.listenable(),
-      builder: (context, factor, child) => MediaQuery(
+    return ValBuilder.child(
+      listenable: Stores.setting.textFactor.listenable(),
+      builder: (factor, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
           textScaler: _ServerTextScaler(
             MediaQuery.textScalerOf(context),

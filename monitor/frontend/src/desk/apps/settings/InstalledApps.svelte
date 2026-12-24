@@ -37,7 +37,9 @@
   let newSourceUrl = $state('')
   let sourceError = $state('')
   let error = $state('')
-  let busy = $state(false)
+  let busyServerId = $state<string | null>(null)
+  const busy = $derived(busyServerId === servers.currentId)
+  let appsReqSeq = 0
   let sourcesReqSeq = 0
   let fileInput = $state<HTMLInputElement | null>(null)
   /// The app whose settings are open.
@@ -52,10 +54,14 @@
   >(null)
 
   async function loadApps() {
+    const seq = ++appsReqSeq
     error = ''
     try {
-      apps = (await api.listApps()).apps
+      const res = await api.listApps()
+      if (seq !== appsReqSeq) return
+      apps = res.apps
     } catch (e) {
+      if (seq !== appsReqSeq) return
       error = errorText(e)
     }
   }
@@ -75,10 +81,19 @@
   }
 
   $effect(() => {
+    void servers.currentId
+    apps = []
+    asking = null
+    error = ''
     void loadApps()
   })
 
   $effect(() => {
+    void servers.currentId
+    sourcesReqSeq++
+    officialSources = []
+    extraSources = []
+    sourceError = ''
     if (canCatalogSources) void loadSources()
   })
 
@@ -118,44 +133,53 @@
     const file = input.files?.[0]
     input.value = ''
     if (!file) return
-    busy = true
+    const serverId = servers.currentId
+    busyServerId = serverId
     error = ''
     try {
       await api.installApp(file)
+      if (servers.currentId !== serverId) return
       await loadApps()
     } catch (e) {
+      if (servers.currentId !== serverId) return
       error = refusal(e)
     } finally {
-      busy = false
+      if (busyServerId === serverId) busyServerId = null
     }
   }
 
   async function resume(app: InstalledApp) {
-    busy = true
+    const serverId = servers.currentId
+    busyServerId = serverId
     error = ''
     try {
       await api.resumeApp(app.id)
+      if (servers.currentId !== serverId) return
       await loadApps()
       await onchange()
     } catch (e) {
+      if (servers.currentId !== serverId) return
       error = errorText(e)
     } finally {
-      busy = false
+      if (busyServerId === serverId) busyServerId = null
     }
   }
 
   async function confirm(password: string) {
     const current = asking
     if (!current) return
+    const serverId = servers.currentId
     if (current.kind === 'addSource') {
       sourceError = ''
       try {
         const res = await api.addCatalogSource(current.url, password)
+        if (servers.currentId !== serverId) return
         sourcesReqSeq++
         officialSources = res.official
         extraSources = res.sources
         newSourceUrl = ''
       } catch (e) {
+        if (servers.currentId !== serverId) return
         if (accessProblem(e) !== null) throw e
         sourceError = refusal(e)
       }
@@ -165,10 +189,12 @@
       sourceError = ''
       try {
         const res = await api.removeCatalogSource(current.url, password)
+        if (servers.currentId !== serverId) return
         sourcesReqSeq++
         officialSources = res.official
         extraSources = res.sources
       } catch (e) {
+        if (servers.currentId !== serverId) return
         if (accessProblem(e) !== null) throw e
         sourceError = refusal(e)
       }
@@ -178,6 +204,7 @@
     if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
     else if (kind === 'rollback') await api.rollbackApp(app.id, password)
     else await api.removeApp(app.id, password)
+    if (servers.currentId !== serverId) return
     await loadApps()
     await onchange()
   }

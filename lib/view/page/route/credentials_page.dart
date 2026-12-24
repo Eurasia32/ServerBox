@@ -213,8 +213,7 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          child: EdgeFadeRow(
             child: SegmentedTabs<rc.CredentialKind?>(
               selected: _kindFilter,
               onSelected: (v) => setState(() => _kindFilter = v),

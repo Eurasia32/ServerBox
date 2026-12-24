@@ -27,7 +27,6 @@ import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/page/setting/menu.dart';
 import 'package:server_box/view/page/setting/nodes.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
-import 'package:server_box/view/widget/edge_fade_scroll.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
 
 import '../helpers/test_db.dart';
@@ -868,12 +867,16 @@ void main() {
     expect(tester.getSize(find.byKey(settingsTabsKey)).width, lessThan(four));
   });
 
-  /// The mask over the bar, which is only there while there is something to
-  /// mask — so this is `findsNothing` as often as it is `findsOneWidget`.
-  Finder edgeFade() => find.ancestor(
-    of: find.byKey(settingsTabsKey),
-    matching: find.byType(ShaderMask),
-  );
+  /// The layer the bar is masked in, which is only there while there is
+  /// something to mask.
+  Object? edgeFade(WidgetTester tester) => tester
+      .renderObject(
+        find.ancestor(
+          of: find.byKey(settingsTabsKey),
+          matching: find.byType(EdgeFadeScroll),
+        ),
+      )
+      .debugLayer;
 
   testWidgets('a level that fits its window is not faded', (tester) async {
     await pump(tester, width: 500);
@@ -881,7 +884,7 @@ void main() {
     await tester.tap(menuRow(libL10n.file));
     await settle(tester, 20);
 
-    expect(edgeFade(), findsNothing);
+    expect(edgeFade(tester), isNull);
   });
 
   testWidgets('a level wider than its window fades at the edge', (
@@ -893,7 +896,7 @@ void main() {
     await tester.tap(menuRow(libL10n.app));
     await settle(tester, 20);
 
-    expect(edgeFade(), findsOneWidget);
+    expect(edgeFade(tester), isNotNull);
   });
 
   testWidgets('a tab several along does not announce the ones passed through', (
@@ -1599,8 +1602,8 @@ void main() {
       await settle(tester, 20);
 
       final pillRect = tester.getRect(find.byKey(settingsTabsKey));
-      final scroll = find.descendant(
-        of: find.byType(EdgeFadeScroll),
+      final scroll = find.ancestor(
+        of: find.byKey(settingsTabsKey),
         matching: find.byType(SingleChildScrollView),
       );
       expect(scroll, findsOneWidget);
