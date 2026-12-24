@@ -15,6 +15,7 @@
   import { permissionText } from '../../../lib/appPermissions'
   import { errorText } from '../../../lib/errorText'
   import { DATE_TIME, fmtBytes, fmtDate } from '../../../lib/format'
+  import { publisherKeyText } from '../../../lib/publisherKey'
   import type { InstalledApp, OfferedApp } from '../../../types'
   import { standing, textOf } from './deskPackage'
 
@@ -55,6 +56,8 @@
   const description = $derived(manifest?.description ? textOf(manifest.description, $locale) : '')
   const s = $derived(offered ? standing(offered, installed ? [installed] : []) : installed ? 'current' : 'none')
 
+  const publisherKey = $derived(offered ? offered.publisherKey : installed?.publisher_key)
+
   const message = $derived.by(() => {
     if (asking === 'remove') return $LL.storeDeskUninstallMessage({ name: title })
     if (!asking || !offered) return ''
@@ -65,8 +68,9 @@
         : label
     })
     const what = asks.length ? $LL.settingsAppApproveMessage({ name: title, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name: title })
+    const signed = offered.publisherKey ? ` (${publisherKeyText(offered.publisherKey, $LL)})` : ''
     const who = offered.signedBy ? '' : ` ${$LL.storeUnknownPublisherNote()}`
-    return `${what} ${$LL.settingsAppApproveRisk()}${who}`
+    return `${what}${signed} ${$LL.settingsAppApproveRisk()}${who}`
   })
 
   async function confirm(password: string) {
@@ -136,7 +140,7 @@
     </Group>
 
     <Group>
-      <Row label={$LL.stackDeveloper()} value={offered?.signedBy || installed?.signed_by ? $LL.storeFirstParty() : manifest.publisher} />
+      <Row label={$LL.stackDeveloper()} value={offered?.signedBy || installed?.signed_by ? $LL.storeFirstParty() : manifest.publisher} sub={publisherKey && publisherKeyText(publisherKey, $LL)} />
       {#if offered}<Row label={$LL.stackVersion()} value={offered.version} mono />{/if}
       {#if installed}
         <Row label={$LL.settingsAppInstalled()} value={`${installed.version} · ${fmtDate(new Date(installed.installed_at), DATE_TIME)}`} />

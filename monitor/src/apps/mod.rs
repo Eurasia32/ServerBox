@@ -212,6 +212,8 @@ pub struct Apps {
     revocations: Mutex<Revocations>,
     /// Which installed apps that means, and why (a text, or one by locale).
     revoked: Mutex<HashMap<String, Value>>,
+    /// One look over the installed apps at a time (`api::apps::check_revoked`).
+    pub revoking: tokio::sync::Mutex<()>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
     /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
@@ -269,6 +271,7 @@ impl Apps {
                     .unwrap_or_default(),
             ),
             revoked: Mutex::default(),
+            revoking: tokio::sync::Mutex::new(()),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
@@ -399,21 +402,21 @@ impl Apps {
     }
 
     /// Holds the installed apps ([id, version, publisher key]) to the list in
-    /// force: those newly withdrawn, whose background runs and jobs are ended.
-    pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> Vec<(String, Value)> {
+    /// force: those withdrawn and why. The background runs and jobs of one newly
+    /// so are ended.
+    pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> HashMap<String, Value> {
         let now: HashMap<String, Value> = installed
             .iter()
             .filter_map(|(id, version, key)| Some((id.clone(), self.withdrawn(id, version, key.as_deref())?)))
             .collect();
         let before = std::mem::replace(&mut *self.revoked.locked(), now.clone());
-        let new: Vec<_> = now.into_iter().filter(|(id, _)| !before.contains_key(id)).collect();
-        for (id, _) in &new {
+        for id in now.keys().filter(|id| !before.contains_key(*id)) {
             if let Some(tx) = self.background_cancels.locked().remove(id) {
                 let _ = tx.send(true);
             }
             self.end_jobs(id);
         }
-        new
+        now
     }
 
     /// Lets [app_id] run again; false when it was not stopped.

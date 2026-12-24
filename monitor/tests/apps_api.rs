@@ -6,15 +6,20 @@ mod common;
 use std::io::Read;
 use std::sync::Arc;
 
+use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use ntex::http::Method;
 use ntex::service::map_state_factory;
 use ntex::web::test::{self as web_test, TestServer};
 use ntex::web::{self, App};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use server_box_monitor::api::{app_backend, apps};
 use server_box_monitor::api::auth::generate_token;
 use server_box_monitor::agent_mode::config;
 use server_box_monitor::apps::hooks;
+use server_box_monitor::apps::sign::{PUBLISHER_KEY_PREFIX, listing};
 use server_box_monitor::api::server::{Agent, AppState};
 use server_box_monitor::core::config::Config;
 use server_box_monitor::utils::http::install_crypto;
@@ -485,32 +490,52 @@ async fn an_update_can_be_rolled_back_with_what_was_approved_then() {
     assert_eq!((a["previous_version"].as_str(), &a["rolled_back_from"]), (Some("3.0.0"), &json!(null)));
 }
 
+/// A key of a publisher's own.
+fn publisher_key() -> PqdsaKeyPair {
+    PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap()
+}
+
+/// A page of [publisher]'s, signed with [key] when there is one.
+fn signed(publisher: &str, name: &str, version: &str, key: Option<&PqdsaKeyPair>) -> Vec<u8> {
+    let mut m = manifest(&[]);
+    (m["publisher"], m["name"], m["version"]) = (json!(publisher), json!(name), json!(version));
+    let mut files = std::collections::BTreeMap::from([
+        ("manifest.json".to_string(), m.to_string().into_bytes()),
+        ("ui/index.html".to_string(), b"<p>hi</p>".to_vec()),
+    ]);
+    if let Some(pair) = key {
+        let mut signature = vec![0; ML_DSA_87_SIGNING.signature_len()];
+        pair.sign(&Sha256::digest(listing(&files).as_bytes()), &mut signature).unwrap();
+        let key = format!("{PUBLISHER_KEY_PREFIX}{}", STANDARD.encode(pair.public_key().as_ref()));
+        files.insert("SIGNATURE".into(), json!({ "key": key, "signature": STANDARD.encode(signature) }).to_string().into_bytes());
+    }
+    let entries: Vec<(&str, Vec<u8>)> = files.iter().map(|(p, d)| (p.as_str(), d.clone())).collect();
+    package(&entries)
+}
+
+#[ntex::test]
+async fn an_app_does_not_go_back_from_a_signed_version_to_an_unsigned_one() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let key = publisher_key();
+    for (version, key) in [("1.0.0", None), ("2.0.0", None), ("3.0.0", Some(&key))] {
+        assert_eq!(install(&srv, signed("acme", "notes", version, key)).await.status, 200);
+        assert_eq!(approve(&srv, &[], common::PASSWORD).await.status, 200);
+    }
+    assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["previous_version"], json!(null));
+    assert_eq!(roll_back(&srv).await.status, 404);
+
+    // One left there all the same is held to what an install is.
+    assert_eq!(install(&srv, signed("acme", "notes", "4.0.0", Some(&key))).await.status, 200);
+    assert_eq!(approve(&srv, &[], common::PASSWORD).await.status, 200);
+    sqlx::query("UPDATE desk_app_previous SET publisher_key = NULL").execute(&state.db).await.unwrap();
+    let r = roll_back(&srv).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (409, Some("publisherKeyChanged")));
+}
+
 #[ntex::test]
 async fn a_publisher_goes_on_signing_with_its_first_key() {
-    use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
-    use base64::Engine as _;
-    use base64::engine::general_purpose::STANDARD;
-    use sha2::{Digest, Sha256};
-    use server_box_monitor::apps::sign::{PUBLISHER_KEY_PREFIX, listing};
-
     let srv = server().await;
-    let (one, other) = (PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(), PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap());
-    let signed = |publisher: &str, name: &str, version: &str, key: Option<&PqdsaKeyPair>| {
-        let mut m = manifest(&[]);
-        (m["publisher"], m["name"], m["version"]) = (json!(publisher), json!(name), json!(version));
-        let mut files = std::collections::BTreeMap::from([
-            ("manifest.json".to_string(), m.to_string().into_bytes()),
-            ("ui/index.html".to_string(), b"<p>hi</p>".to_vec()),
-        ]);
-        if let Some(pair) = key {
-            let mut signature = vec![0; ML_DSA_87_SIGNING.signature_len()];
-            pair.sign(&Sha256::digest(listing(&files).as_bytes()), &mut signature).unwrap();
-            let key = format!("{PUBLISHER_KEY_PREFIX}{}", STANDARD.encode(pair.public_key().as_ref()));
-            files.insert("SIGNATURE".into(), json!({ "key": key, "signature": STANDARD.encode(signature) }).to_string().into_bytes());
-        }
-        let entries: Vec<(&str, Vec<u8>)> = files.iter().map(|(p, d)| (p.as_str(), d.clone())).collect();
-        package(&entries)
-    };
+    let (one, other) = (publisher_key(), publisher_key());
     let first = install(&srv, signed("acme", "notes", "1.0.0", Some(&one))).await;
     assert_eq!(first.status, 200, "{}", first.json);
     let key = first.json["publisher_key"].as_str().unwrap().to_string();
@@ -542,8 +567,9 @@ async fn a_withdrawn_version_neither_runs_nor_installs() {
     start_job(&srv, "forever", json!(null)).await;
 
     // A list ServerBox did not sign says nothing.
-    *state.stacks.catalog.desk.revocations.lock().unwrap() =
-        Some(json!({ "list": "{\"issued\":9,\"entries\":[{\"id\":\"acme.notes\",\"reason\":\"x\"}]}", "key": "serverbox-plugin-mldsa87-2026", "signature": "AAAA" }).to_string());
+    state.stacks.catalog.desk.revocations.lock().unwrap().push(
+        json!({ "list": "{\"issued\":9,\"entries\":[{\"id\":\"acme.notes\",\"reason\":\"x\"}]}", "key": "serverbox-plugin-mldsa87-2026", "signature": "AAAA" }).to_string(),
+    );
     apps::apply_revocations(&state).await;
     assert_eq!(launch().await, 200);
 
@@ -577,7 +603,101 @@ async fn a_withdrawn_version_neither_runs_nor_installs() {
     assert_eq!(get_fn(&srv, "events").await, "", "no hook ran while it was withdrawn");
     let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
     let r = call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await;
+    assert_eq!(r.status, 404, "what was withdrawn is not kept to go back to: {}", r.json);
+}
+
+/// Revocations of [version]s of acme.notes, in force.
+async fn withdraw(state: &AppState, issued: u64, versions: &[&str]) {
+    use sbm_app_runtime::revocation::Revocations;
+    let list = Revocations::unsigned(issued, json!([{ "id": "acme.notes", "versions": versions, "reason": "Leaks keys" }]));
+    state.apps.set_revocations(list).unwrap();
+    apps::check_revoked(state).await;
+}
+
+fn page_package(version: &str) -> Vec<u8> {
+    let mut m = manifest(&["notifications"]);
+    m["version"] = json!(version);
+    package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", version.as_bytes().to_vec())])
+}
+
+async fn installed_page(srv: &TestServer, version: &str) {
+    assert_eq!(install(srv, page_package(version)).await.status, 200);
+    assert_eq!(approve(srv, &["notifications"], common::PASSWORD).await.status, 200);
+}
+
+async fn roll_back(srv: &TestServer) -> Reply {
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    call(srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await
+}
+
+async fn times_told(state: &AppState) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM desk_notification WHERE kind = 'app.revoked'").fetch_one(&state.db).await.unwrap()
+}
+
+#[ntex::test]
+async fn a_withdrawal_is_told_once_and_holds_after_a_restart() {
+    let db = common::database().await;
+    let (srv, state) = server_and_state(db.clone()).await;
+    installed_page(&srv, "1.0.0").await;
+    withdraw(&state, 1, &["1.0.0"]).await;
+    withdraw(&state, 2, &["1.0.0", "0.9.0"]).await;
+    assert_eq!(times_told(&state).await, 1);
+
+    // Another agent over the same database, with the list it kept.
+    let config = Config { jwt_secret: Some(SECRET.to_string()), ..Default::default() };
+    let again: Arc<AppState> = AppState::new(Arc::new(config), db);
+    withdraw(&again, 2, &["1.0.0", "0.9.0"]).await;
+    assert!(again.apps.halted("acme.notes"));
+    assert_eq!(times_told(&again).await, 1, "told before the restart");
+
+    // Taken back, then withdrawn after all: another withdrawal.
+    withdraw(&again, 3, &["9.9.9"]).await;
+    assert!(!again.apps.halted("acme.notes"));
+    withdraw(&again, 4, &["1.0.0"]).await;
+    assert_eq!(times_told(&again).await, 2);
+}
+
+#[ntex::test]
+async fn a_withdrawn_version_is_not_approved_and_leaves_with_its_app() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    install(&srv, page_package("1.0.0")).await;
+    withdraw(&state, 1, &["1.0.0"]).await;
+    let r = approve(&srv, &["notifications"], common::PASSWORD).await;
     assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let r = call(&srv, true, Method::DELETE, "/api/v1/apps/acme.notes", Some((body, "application/json"))).await;
+    assert_eq!(r.status, 204);
+    assert!(state.apps.revoked("acme.notes").is_none(), "a later install under the id is another package");
+}
+
+#[ntex::test]
+async fn only_a_version_that_may_run_is_kept_to_go_back_to() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let previous = async || call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["previous_version"].clone();
+    for version in ["1.0.0", "2.0.0"] {
+        installed_page(&srv, version).await;
+    }
+    assert_eq!(previous().await, "1.0.0");
+    // Withdrawn while it is only kept.
+    withdraw(&state, 1, &["1.0.0"]).await;
+    assert_eq!(previous().await, json!(null));
+    assert_eq!(roll_back(&srv).await.status, 404);
+
+    // Withdrawn while it runs, and replaced.
+    withdraw(&state, 2, &["2.0.0"]).await;
+    installed_page(&srv, "3.0.0").await;
+    assert_eq!(previous().await, json!(null));
+
+    // Kept from before the agent was updated past what it is for.
+    installed_page(&srv, "4.0.0").await;
+    sqlx::query("UPDATE desk_app_previous SET manifest = json_set(manifest, '$.maxHostVersion', json('{\"monitor\":\"0.0.1\"}'))")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let r = roll_back(&srv).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (409, Some("unsupportedHostVersion")), "{}", r.json);
+    assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["version"], "4.0.0");
 }
 
 #[ntex::test]

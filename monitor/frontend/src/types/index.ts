@@ -1854,6 +1854,8 @@ export interface OfferedApp {
   size: number
   manifest: PackageManifest
   signedBy: string | null
+  /// As [InstalledApp.publisher_key].
+  publisherKey?: string
   source: 'bundled' | 'store'
   repo: string | null
 }
