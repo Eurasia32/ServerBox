@@ -97,10 +97,10 @@ pub async fn run_scheduled_probes_at(
     let mut backends_by_app: HashMap<String, (Arc<Backend>, Vec<String>, u64)> = HashMap::new();
 
     for (app_id, approved_json, sha) in rows {
+        let app_epoch = state.apps.probe_app_epoch(&app_id);
         if state.apps.halted(&app_id) {
             continue;
         }
-        let app_epoch = state.apps.probe_app_epoch(&app_id);
         let permissions: Vec<String> =
             serde_json::from_str(&approved_json).unwrap_or_default();
         let blobs = state.blobs.clone();
@@ -113,6 +113,9 @@ pub async fn run_scheduled_probes_at(
             continue;
         };
         if !backend.has_probes() {
+            continue;
+        }
+        if state.apps.probe_app_epoch(&app_id) != app_epoch || state.apps.halted(&app_id) {
             continue;
         }
 
@@ -143,7 +146,10 @@ pub async fn run_scheduled_probes_at(
             },
         };
 
-        if defs.is_empty() {
+        if defs.is_empty()
+            || state.apps.probe_app_epoch(&app_id) != app_epoch
+            || state.apps.halted(&app_id)
+        {
             continue;
         }
 
@@ -229,9 +235,9 @@ pub async fn run_scheduled_probes_at(
         let Some((backend, perms, _)) = backends_by_app.get(&app_id).cloned() else {
             continue;
         };
-        // Reject stale payloads if the app was removed, replaced, or had its
-        // permissions changed while collection was in flight.
-        if state.apps.probe_app_epoch(&app_id) != planned_epoch {
+        // Reject stale payloads if the app was removed, replaced, revoked, or
+        // had its permissions changed while collection was in flight.
+        if state.apps.probe_app_epoch(&app_id) != planned_epoch || state.apps.halted(&app_id) {
             continue;
         }
         let Ok(permit) = state.apps.calls.clone().try_acquire_owned() else {

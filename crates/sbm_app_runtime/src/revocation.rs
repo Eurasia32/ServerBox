@@ -89,7 +89,7 @@ impl Revocations {
 
     /// Whether [other] was made after this one.
     pub fn is_older_than(&self, other: &Self) -> bool {
-        self.raw.is_none() || self.list.issued < other.list.issued
+        other.raw.is_some() && (self.raw.is_none() || self.list.issued < other.list.issued)
     }
 
     /// What it was read from, to keep.
