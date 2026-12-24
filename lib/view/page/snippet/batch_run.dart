@@ -357,15 +357,18 @@ Future<({bool stopOnError})?> _showBatchConfirmSheet(
                 const SizedBox(height: 12),
                 ValBuilder(
                   listenable: stopOnError,
-                  builder: (stop) => SwitchListTile(
+                  builder: (stop) => ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                     dense: true,
                     title: Text(
                       l10n.snippetBatchStopOnError,
                       style: const TextStyle(fontSize: 13),
                     ),
-                    value: stop,
-                    onChanged: (v) => stopOnError.value = v,
+                    trailing: SwitchX(
+                      value: stop,
+                      onChanged: (v) => stopOnError.value = v,
+                    ),
+                    onTap: () => stopOnError.value = !stop,
                   ),
                 ),
               ],
@@ -1694,8 +1697,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
+      child: EdgeFadeRow(
         child: Row(
           spacing: 6,
           children: [
@@ -1918,8 +1920,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         if (widget.args.snippets.length > 1) ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            child: EdgeFadeRow(
               child: Row(
                 spacing: 6,
                 children: [

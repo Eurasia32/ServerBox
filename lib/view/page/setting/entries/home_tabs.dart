@@ -122,9 +122,9 @@ class HomeTabsConfigPage extends ConsumerWidget {
             ),
           ),
           // Only where there is a column for the rail to stand in.
-          ValueListenableBuilder(
-            valueListenable: WindowControls.verticalBar,
-            builder: (_, bar, _) => bar == null
+          ValBuilder(
+            listenable: WindowControls.verticalBar,
+            builder: (bar) => bar == null
                 ? UIs.placeholder
                 : Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 7),

@@ -108,11 +108,11 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
                 const SizedBox(height: 8),
               ],
               if (keyId == null)
-                TextField(
+                Input(
                   controller: controller,
-                  autofocus: true,
+                  autoFocus: true,
                   obscureText: true,
-                  decoration: InputDecoration(labelText: libL10n.pwd),
+                  label: libL10n.pwd,
                   onSubmitted: (value) =>
                       ctx.pop(AdHocSshCredential.password(value)),
                 ),
@@ -201,28 +201,26 @@ Future<AdHocServerSaveResult?> promptSaveAdHocServer({
           children: [
             Text(ctx.l10n.agentSaveServerTip),
             const SizedBox(height: 12),
-            TextField(
+            Input(
               controller: name,
-              autofocus: true,
-              decoration: InputDecoration(labelText: libL10n.name),
+              autoFocus: true,
+              label: libL10n.name,
             ),
             const SizedBox(height: 16),
             Text(
               ctx.l10n.agentMonitorOptional,
               style: TextStyle(color: ctx.theme.colorScheme.onSurfaceVariant),
             ),
-            TextField(
+            Input(
               controller: addr,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(
-                labelText: libL10n.addr,
-                hintText: 'http://127.0.0.1:3770',
-              ),
+              type: TextInputType.url,
+              label: libL10n.addr,
+              hint: 'http://127.0.0.1:3770',
             ),
-            TextField(
+            Input(
               controller: pwd,
               obscureText: true,
-              decoration: InputDecoration(labelText: libL10n.pwd),
+              label: libL10n.pwd,
             ),
           ],
         ),

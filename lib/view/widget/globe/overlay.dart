@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/server/geo.dart';
 import 'package:server_box/view/widget/globe/layout.dart';
@@ -137,8 +138,7 @@ class GlobeUnplacedStrip extends StatelessWidget {
                 ],
               ),
             ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            EdgeFadeRow(
               child: Row(
                 spacing: 8,
                 children: unplaced,

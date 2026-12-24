@@ -299,18 +299,16 @@ abstract final class KeyboardInteractiveAuth {
         ).pop(fieldsKey.currentState?.responses),
       ),
       actionsBuilder: (dialogContext) => [
-        TextButton(
-          onPressed: () {
+        Btn.cancel(
+          onTap: () {
             onCancel();
             Navigator.of(dialogContext).pop();
           },
-          child: Text(libL10n.cancel),
         ),
-        TextButton(
-          onPressed: () => Navigator.of(
+        Btn.ok(
+          onTap: () => Navigator.of(
             dialogContext,
           ).pop(fieldsKey.currentState?.responses),
-          child: Text(libL10n.ok),
         ),
       ],
     );
