@@ -176,15 +176,15 @@ async fn prepare(
     if !(1..=64).contains(&body.function.len()) {
         return Err(refusal(400, "invalidArgument", "function"));
     }
+    // Capture lifecycle epoch BEFORE checking revoked/stopped and loading DB
+    // state so a concurrent revocation or removal invalidates this invocation.
+    let epoch = state.apps.probe_app_epoch(id);
     if state.apps.revoked(id).is_some() {
         return Err(refusal(403, "appRevoked", ""));
     }
     if state.apps.stopped(id).is_some() {
         return Err(refusal(503, "appStopped", ""));
     }
-    // Capture lifecycle epoch before loading DB state so concurrent removal
-    // invalidates this invocation before it touches plugin storage or dirs.
-    let epoch = state.apps.probe_app_epoch(id);
     let Approved { sha256: sha, permissions, exec_allow, http_allow, first_party } = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
@@ -640,6 +640,12 @@ pub async fn set_schedule(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
+    if state.apps.revoked(&id).is_some() {
+        return Ok(refusal(403, "appRevoked", ""));
+    }
+    if state.apps.stopped(&id).is_some() {
+        return Ok(refusal(503, "appStopped", ""));
+    }
     require!(require_background_app(&state, &id).await);
     let body = body.into_inner();
     match crate::apps::background::set_schedule(&state, &id, &body.task_id, body.cadence).await {
@@ -670,6 +676,12 @@ pub async fn run_schedule_now(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let (id, task_id) = path.into_inner();
+    if state.apps.revoked(&id).is_some() {
+        return Ok(refusal(403, "appRevoked", ""));
+    }
+    if state.apps.stopped(&id).is_some() {
+        return Ok(refusal(503, "appStopped", ""));
+    }
     require!(require_background_app(&state, &id).await);
     match crate::apps::background::run_task_now_with_ip(&state, &id, &task_id, peer_ip(&req)).await {
         Ok(()) => Ok(HttpResponse::Accepted().json(&json!({ "started": true }))),

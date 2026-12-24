@@ -105,6 +105,9 @@ pub async fn set_schedule_for_os(
     target_os: &str,
 ) -> Result<Vec<TaskSchedule>, AppError> {
     validate_schedule_input(task_id, cadence)?;
+    if state.apps.revoked(app_id).is_some() {
+        return Err(AppError::PermissionDenied("appRevoked".into()));
+    }
     if state.apps.stopped(app_id).is_some() {
         return Err(AppError::Unavailable("appStopped".into()));
     }
@@ -247,7 +250,10 @@ pub async fn run_task_now_with_ip(
     if !sbm_app_runtime::background::valid_identifier(task_id) {
         return Err(AppError::InvalidArgument("invalidTask".into()));
     }
-    if state.apps.halted(app_id) {
+    if state.apps.revoked(app_id).is_some() {
+        return Err(AppError::PermissionDenied("appRevoked".into()));
+    }
+    if state.apps.stopped(app_id).is_some() {
         return Err(AppError::Unavailable("appStopped".into()));
     }
     let ((backend, perms), spec, epoch) = load_approved_background(state, app_id)
@@ -374,14 +380,20 @@ async fn dispatch_tick(
 
     for (app_id, approved_json, sha) in rows {
         let permissions: Vec<String> = serde_json::from_str(&approved_json).unwrap_or_default();
-        if !permissions.iter().any(|p| p == "background") || state.apps.halted(&app_id) {
+        if !permissions.iter().any(|p| p == "background") {
             continue;
         }
 
-        // Capture epoch and cancel handle BEFORE async backend load so any
-        // concurrent uninstall/upgrade/re-approval invalidates this tick.
+        // Capture epoch BEFORE checking halted so a concurrent revocation or
+        // removal cannot race between the check and async backend load.
         let epoch = state.apps.probe_app_epoch(&app_id);
+        if state.apps.halted(&app_id) {
+            continue;
+        }
         let cancel_rx = state.apps.background_cancel_rx(&app_id);
+        if state.apps.probe_app_epoch(&app_id) != epoch {
+            continue;
+        }
 
         let Some((backend, spec)) = load_backend_and_spec(state, &app_id, &sha, epoch).await else {
             continue;
@@ -599,6 +611,9 @@ async fn load_approved_background(
     app_id: &str,
 ) -> Option<((Arc<Backend>, Vec<String>), BackgroundSpec, u64)> {
     let epoch = state.apps.probe_app_epoch(app_id);
+    if state.apps.halted(app_id) {
+        return None;
+    }
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT p.approved_permissions, f.sha256 \
          FROM desk_app_package p \
@@ -637,6 +652,9 @@ async fn load_backend_and_spec(
         .await
         .ok()?;
     if !backend.has_background() {
+        return None;
+    }
+    if state.apps.probe_app_epoch(app_id) != epoch || state.apps.halted(app_id) {
         return None;
     }
 

@@ -237,7 +237,8 @@ impl Drop for Visiting {
 
 impl Visit {
     fn of(state: &Arc<AppState>, app_id: String) -> Self {
-        // Before the package is read: a replacement meanwhile ends the visit.
+        // Before the app is asked for being halted and its package read: a
+        // withdrawal or a replacement meanwhile ends the visit.
         let epoch = state.apps.probe_app_epoch(&app_id);
         Self { state: state.clone(), app_id, epoch }
     }
@@ -281,6 +282,9 @@ impl Visit {
         let known = self.state.apps.hooks.locked().apps.get(&self.app_id).and_then(|a| a.kinds.clone());
         if let Some(kinds) = known {
             return kinds;
+        }
+        if !self.current() || self.state.apps.halted(&self.app_id) {
+            return Vec::new();
         }
         let kinds = if backend.has_hooks() {
             backend.hooks_subscribed(&self.state, &self.app_id, self.epoch, cancel.clone()).await
@@ -394,11 +398,11 @@ pub async fn sampled_at(state: &Arc<AppState>, ok: bool, now: Instant) {
     state.apps.hooks.locked().sampled(ok);
     let mut visits = JoinSet::new();
     for app_id in approved_apps(state).await {
+        let visit = Visit::of(state, app_id.clone());
         if state.apps.halted(&app_id) || !state.apps.hooks.locked().begin_visit(&app_id, now) {
             continue;
         }
-        let visiting = Visiting(state.clone(), app_id.clone());
-        let visit = Visit::of(state, app_id);
+        let visiting = Visiting(state.clone(), app_id);
         visits.spawn(async move {
             let _visiting = visiting;
             visit.run(now).await;
@@ -437,10 +441,11 @@ pub async fn tell(state: &Arc<AppState>, event: &HookEvent, only: Option<&str>) 
     let now = Instant::now();
     let mut told = JoinSet::new();
     for app_id in apps {
+        let visit = Visit::of(state, app_id.clone());
         if state.apps.halted(&app_id) || !state.apps.hooks.locked().may_want(&app_id, event.kind(), now) {
             continue;
         }
-        let (visit, event) = (Visit::of(state, app_id), event.clone());
+        let event = event.clone();
         told.spawn(async move { visit.tell(&event, now).await });
     }
     while told.join_next().await.is_some() {}

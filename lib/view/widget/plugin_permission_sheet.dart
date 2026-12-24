@@ -45,16 +45,24 @@ Future<bool> showPluginPermissionSheet(
   final okColor = PluginGlyphBadge.resolveTone(context, 'ok');
   final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
   final badgeColor = (signer != null || isBuiltIn) ? okColor : warnColor;
+  final publisherKeyLabel =
+      signer == null && !isBuiltIn && publisherKey != null
+      ? l10n.pluginPublisherKey(
+          // Enough to compare with the one its publisher shows.
+          publisherKey
+              .replaceFirst(RegExp('^mldsa87:'), '')
+              .characters
+              .take(16)
+              .string,
+        )
+      : null;
   final badgeLabel =
       signer ??
       (isBuiltIn
           ? l10n.pluginBuiltIn
-          : publisherKey != null
-          ? l10n.pluginPublisherKey(
-              // Enough to compare with the one its publisher shows.
-              publisherKey.replaceFirst('mldsa87:', '').characters.take(16).string,
-            )
-          : l10n.pluginUnsigned);
+          : publisherKeyLabel == null
+          ? l10n.pluginUnsigned
+          : null);
 
   String? describePermission(String perm) {
     return switch (perm) {
@@ -192,31 +200,49 @@ Future<bool> showPluginPermissionSheet(
                   ],
                 ),
               ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: badgeColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badgeLabel,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: badgeColor,
+              if (badgeLabel != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 120),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badgeLabel,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: badgeColor,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
+          if (publisherKeyLabel != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                publisherKeyLabel,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: badgeColor,
+                ),
+              ),
+            ),
           if (permissions.isEmpty)
             Text(libL10n.empty, style: UIs.text13Grey)
           else ...[
