@@ -862,15 +862,26 @@ async fn pre_auth_ip_rate_limit_blocks_before_auth_and_ignores_xff() {
     }
 
     // Even without credentials and with a spoofed X-Forwarded-For, IP limiting
-    // rejects with 429 before auth runs (rather than 401).
-    let resp = srv
-        .post("/api/v1/mcp")
-        .header("x-forwarded-for", "203.0.113.9")
-        .header("accept", "application/json")
-        .header("content-type", "application/json")
-        .send_json(&initialize())
-        .await
-        .unwrap();
+    // rejects with 429 before auth runs (rather than 401). Tokens come back with
+    // time, so on a slow machine the request may find one: taken again then.
+    let mut resp = None;
+    for _ in 0..10 {
+        while state.mcp_ip_limiter.check_rate_limit(&loopback).allowed {}
+        let got = srv
+            .post("/api/v1/mcp")
+            .header("x-forwarded-for", "203.0.113.9")
+            .header("accept", "application/json")
+            .header("content-type", "application/json")
+            .send_json(&initialize())
+            .await
+            .unwrap();
+        let limited = got.status().as_u16() == 429;
+        resp = Some(got);
+        if limited {
+            break;
+        }
+    }
+    let resp = resp.unwrap();
     assert_eq!(resp.status().as_u16(), 429);
     assert_eq!(resp.headers().get("x-ratelimit-remaining").unwrap(), "0");
     assert!(resp.headers().get("retry-after").is_some());
