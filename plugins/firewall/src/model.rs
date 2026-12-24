@@ -1314,8 +1314,12 @@ pub mod ufw {
         format!("ufw logging {}", level.name())
     }
 
+    /// First, or as far ahead as this `ufw` can put it: `prepend` is of 0.36, and
+    /// `insert` refuses where there is no rule yet. What it replaces may be gone
+    /// by now, so an error is not enough.
     pub fn allow_tcp_command(port: u16) -> String {
-        format!("ufw prepend allow in proto tcp from any to any port {port}")
+        let rule = format!("allow in proto tcp from any to any port {port}");
+        format!("ufw prepend {rule} || ufw insert 1 {rule} || ufw {rule}")
     }
 
     /// `value` as one word of a command that is also shown: quoted when it has to be.
@@ -3631,7 +3635,9 @@ Ports:
             vec![
                 "ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22",
                 "ufw --force delete allow in proto tcp from ::/0 to ::/0 port 22",
-                "ufw prepend allow in proto tcp from any to any port 22",
+                "ufw prepend allow in proto tcp from any to any port 22 \
+                 || ufw insert 1 allow in proto tcp from any to any port 22 \
+                 || ufw allow in proto tcp from any to any port 22",
             ]
         );
 
