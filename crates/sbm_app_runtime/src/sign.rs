@@ -64,29 +64,73 @@ pub fn listing(files: &BTreeMap<String, Vec<u8>>) -> String {
         .collect()
 }
 
-/// Verifies `SIGNATURE` against [files].
-///
-/// Returns `Ok(Some(key_id))` for a valid first-party signature, `Ok(None)`
-/// for unsigned packages or unknown keys, and `Err("badSignature")` for
-/// malformed or invalid first-party signatures.
-pub fn signer(files: &BTreeMap<String, Vec<u8>>) -> Result<Option<&'static str>, &'static str> {
-    let Some(raw) = files.get(SIGNATURE_FILE) else { return Ok(None) };
+/// Marks a `SIGNATURE` key that is the publisher's own, spelled out:
+/// `mldsa87:<base64 public key>`. In the `key` field rather than one of its
+/// own, so a host from before it reads a key it does not know.
+pub const PUBLISHER_KEY_PREFIX: &str = "mldsa87:";
+
+const PUBLIC_KEY_BYTES: usize = 2592;
+
+/// Whose signature a package carries, verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signer {
+    /// None, or one of a key this host does not know.
+    Unknown,
+    FirstParty(&'static str),
+    /// The publisher's own key, by its fingerprint: `mldsa87:` and the SHA-256
+    /// of the public key in hex. It proves only that whoever made one package
+    /// made the other.
+    Publisher(String),
+}
+
+/// Verifies `SIGNATURE` against [files]: `Err("badSignature")` when it is
+/// malformed or does not hold.
+pub fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Signer, &'static str> {
+    let Some(raw) = files.get(SIGNATURE_FILE) else { return Ok(Signer::Unknown) };
     if raw.len() > MAX_SIGNATURE_FILE_BYTES {
         return Err("badSignature");
     }
     let sig: Signature = serde_json::from_slice(raw).map_err(|_| "badSignature")?;
-    let Some((id, key)) = FIRST_PARTY_KEYS.iter().find(|(id, _)| *id == sig.key) else { return Ok(None) };
     let engine = base64::engine::general_purpose::STANDARD;
-    let key = engine.decode(key).map_err(|_| "badSignature")?;
+    let first_party = FIRST_PARTY_KEYS.iter().find(|(id, _)| *id == sig.key);
+    let encoded = match (first_party, sig.key.strip_prefix(PUBLISHER_KEY_PREFIX)) {
+        (Some((_, key)), _) => key,
+        (None, Some(key)) => key,
+        (None, None) => return Ok(Signer::Unknown),
+    };
+    let key = engine.decode(encoded).map_err(|_| "badSignature")?;
+    if key.len() != PUBLIC_KEY_BYTES {
+        return Err("badSignature");
+    }
     let signature = engine.decode(sig.signature.trim()).map_err(|_| "badSignature")?;
     let digest = Sha256::digest(listing(files).as_bytes());
-    UnparsedPublicKey::new(&ML_DSA_87, key).verify(&digest, &signature).map_err(|_| "badSignature")?;
-    Ok(Some(id))
+    UnparsedPublicKey::new(&ML_DSA_87, &key).verify(&digest, &signature).map_err(|_| "badSignature")?;
+    Ok(match first_party {
+        Some((id, _)) => Signer::FirstParty(id),
+        None => Signer::Publisher(format!("{PUBLISHER_KEY_PREFIX}{}", hex::encode(Sha256::digest(&key)))),
+    })
+}
+
+/// [`verify`]'s first-party key id: `None` for an unsigned package, a key this
+/// host does not know, and a publisher's own.
+pub fn signer(files: &BTreeMap<String, Vec<u8>>) -> Result<Option<&'static str>, &'static str> {
+    verify(files).map(|signer| match signer {
+        Signer::FirstParty(id) => Some(id),
+        Signer::Unknown | Signer::Publisher(_) => None,
+    })
+}
+
+/// Whether a package with [replacement]'s publisher key may stand where one with
+/// [installed]'s did, or beside it under the same publisher: a publisher that
+/// signed once goes on signing with the same key.
+pub fn same_publisher_key(installed: Option<&str>, replacement: Option<&str>) -> bool {
+    installed.is_none() || installed == replacement
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
 
     const TEST_KEY_ID: &str = "serverbox-plugin-mldsa87-2026";
     const TEST_VALID_SIG_B64: &str = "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";
@@ -129,6 +173,48 @@ mod tests {
         assert_eq!(signer(&files), Err("badSignature"));
         files.insert(SIGNATURE_FILE.to_string(), vec![b' '; MAX_SIGNATURE_FILE_BYTES + 1]);
         assert_eq!(signer(&files), Err("badSignature"));
+    }
+
+    /// [files] signed by [pair], as a publisher does with its own key.
+    fn sign_as_publisher(files: &mut BTreeMap<String, Vec<u8>>, pair: &PqdsaKeyPair) {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let mut signature = vec![0; ML_DSA_87_SIGNING.signature_len()];
+        pair.sign(&Sha256::digest(listing(files).as_bytes()), &mut signature).unwrap();
+        let key = format!("{PUBLISHER_KEY_PREFIX}{}", engine.encode(pair.public_key().as_ref()));
+        let doc = serde_json::json!({ "key": key, "signature": engine.encode(signature) });
+        files.insert(SIGNATURE_FILE.to_string(), doc.to_string().into_bytes());
+    }
+
+    #[test]
+    fn a_publisher_signs_with_its_own_key() {
+        let (one, other) = (
+            PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(),
+            PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(),
+        );
+        let mut files = BTreeMap::from([("manifest.json".to_string(), b"{}".to_vec())]);
+        sign_as_publisher(&mut files, &one);
+        assert!(files[SIGNATURE_FILE].len() <= MAX_SIGNATURE_FILE_BYTES);
+        let first = verify(&files).unwrap();
+        let expected = format!("{PUBLISHER_KEY_PREFIX}{}", hex::encode(Sha256::digest(one.public_key().as_ref())));
+        assert_eq!(first, Signer::Publisher(expected));
+        // Not a first-party one, whatever it says.
+        assert_eq!(signer(&files), Ok(None));
+
+        // The same key over other files is the same publisher; another is not.
+        files.insert("ui/index.html".to_string(), b"x".to_vec());
+        assert_eq!(verify(&files), Err("badSignature"));
+        sign_as_publisher(&mut files, &one);
+        assert_eq!(verify(&files).unwrap(), first);
+        sign_as_publisher(&mut files, &other);
+        assert_ne!(verify(&files).unwrap(), first);
+
+        for key in ["mldsa87:", "mldsa87:AAAA", "mldsa87:not base64"] {
+            files.insert(SIGNATURE_FILE.to_string(), serde_json::json!({ "key": key, "signature": "AAAA" }).to_string().into_bytes());
+            assert_eq!(verify(&files), Err("badSignature"), "{key}");
+        }
+
+        assert!(same_publisher_key(None, None) && same_publisher_key(None, Some("a")) && same_publisher_key(Some("a"), Some("a")));
+        assert!(!same_publisher_key(Some("a"), None) && !same_publisher_key(Some("a"), Some("b")));
     }
 
     #[test]

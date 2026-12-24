@@ -7042,6 +7042,16 @@ class AppLocalizationsId extends AppLocalizations {
       'Plugin bertanda tangan tidak dapat diganti oleh penerbit lain';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Tidak ditandatangani dengan kunci plugin lain dari $publisher. Jika $publisher memang mengganti kuncinya, hapus dahulu plugin tersebut.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Kunci penerbit $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'ID manifes `$actual` tidak cocok dengan `$expected`';
   }

@@ -1982,6 +1982,8 @@
   "pluginErrBadSignature": "Недействительная подпись пакета",
   "pluginErrReservedPublisher": "Зарезервированный издатель требует официальной подписи",
   "pluginErrPublisherChanged": "Подписанный плагин нельзя заменить пакетом другого издателя",
+  "pluginErrPublisherKeyChanged": "Подписано не тем ключом, что другие плагины {publisher}. Если {publisher} действительно сменил ключ, сначала удалите эти плагины.",
+  "pluginPublisherKey": "Ключ издателя {key}",
   "pluginErrIdMismatch": "ID манифеста `{actual}` не совпадает с `{expected}`",
   "pluginErrCompileFailed": "Ошибка компиляции: {detail}",
   "pluginErrNotFound": "Плагин не найден: {id}",

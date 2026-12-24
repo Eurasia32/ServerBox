@@ -6790,6 +6790,16 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pluginErrPublisherChanged => '서명된 플러그인은 다른 게시자로 교체할 수 없습니다';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '$publisher의 다른 플러그인과 같은 키로 서명되지 않았습니다. $publisher이(가) 실제로 키를 변경했다면 먼저 해당 플러그인을 제거하세요.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return '게시자 키 $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return '매니페스트 ID `$actual`이(가) `$expected`와 일치하지 않습니다';
   }

@@ -61,6 +61,7 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 - Persistent plugin data lives in an isolated bucketed KV store (`sbm:app/store`) with a hard byte quota (SQLite on Monitor, per-plugin/server files on the Flutter App).
 - A plugin whose calls crash, run out of memory or CPU time, or time out 5 times in a row is turned off, and its card says why. Turn it on again there, or install an update.
 - An update keeps the version it replaced. **Go back to v…** in the plugin's menu puts it back with the permissions it had; automatic updates then skip the version you left until a newer one is out.
+- A publisher may sign its plugins with its own key; the approval sheet shows the first characters of the key's fingerprint. After the first such plugin, updates and other plugins of that publisher have to be signed with the same key.
 
 ## Server detail card blending and quick picker
 

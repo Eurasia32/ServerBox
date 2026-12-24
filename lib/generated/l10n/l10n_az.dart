@@ -7043,6 +7043,16 @@ class AppLocalizationsAz extends AppLocalizations {
       'İmzalanmış plagin başqa naşirlə əvəz edilə bilməz';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '$publisher naşirinin digər plaginlərinin açarı ilə imzalanmayıb. $publisher açarını həqiqətən dəyişibsə, əvvəlcə həmin plaginləri silin.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Naşir açarı $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Manifest ID `$actual` dəyəri `$expected` ilə uyğun gəlmir';
   }

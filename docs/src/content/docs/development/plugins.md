@@ -137,6 +137,15 @@ python3 scripts/plugin-dev.py build-bundled --docker
 python3 scripts/plugin-dev.py build-desk --docker
 ```
 
+### Sign your packages
+
+```sh
+python3 scripts/plugin-dev.py keygen -o publisher.key       # once; prints the key's fingerprint
+python3 scripts/plugin-dev.py pack --build ./my-plugin -o my-plugin.fsba --publisher-key publisher.key
+```
+
+Publish the fingerprint where users can compare it. Once a user has installed a plugin of yours signed with it, the App and Monitor refuse your other plugins and updates when they are unsigned or signed with another key, until every plugin of yours is removed there. Keep the key: it cannot be recovered. OpenSSL 3.5 or later is required. Hosts from before publisher keys show such a package as unsigned.
+
 First-party signatures are computed offline via `--emit-listings` and `sign-listings` so the signing key never enters build containers or CI.
 
 AI coding agents can install the built-in `serverbox-plugin` skill directly from this repository (`npx skills add lollipopkit/ServerBox`) for a complete authoring checklist.

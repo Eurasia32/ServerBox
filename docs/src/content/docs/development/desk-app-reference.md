@@ -175,7 +175,10 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   signature that does not verify refuses the package (`badSignature`). Once a
   signed app is installed, it is replaced only by a package signed with the
   same key (`publisherChanged`). Only ServerBox's own key may use the
-  `serverbox` publisher.
+  `serverbox` publisher. `key` may also spell out the publisher's own public key
+  (`mldsa87:<base64>`, see [Plugins](/docs/development/plugins/#sign-your-packages)):
+  its apps and updates have to be signed with the same key from then on
+  (`publisherKeyChanged`), until none of them is installed.
 - **Catalog.** The App Store lists packages from the store's repositories
   beside the web apps. Installing one from there installs and approves it in
   one step with the password; a package uploaded by hand waits for approval.

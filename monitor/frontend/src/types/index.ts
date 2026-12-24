@@ -1829,6 +1829,9 @@ export interface InstalledApp {
   /// The first-party key that signed the package; null for an unknown
   /// publisher.
   signed_by?: string | null
+  /// Fingerprint of the publisher's own key (`mldsa87:<hex>`), when it signed
+  /// the package.
+  publisher_key?: string
   /// True when the app renders via declarative native UI (`POST /apps/{id}/ui`).
   native_ui?: boolean
   /// Why nothing of it runs, when it kept failing: until it is resumed,

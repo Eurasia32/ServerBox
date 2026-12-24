@@ -109,7 +109,7 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 
 软件包为 `.fsba` 文件（gzip 压缩的 tar），包含 `manifest.json`、`ui/`（网页包，入口为 `ui/index.html`）、`backend.wasm`（仅 `wasm` 类型需要）和 `LICENSE`。`web` 软件包使用 API 1 或 2，`wasm` 软件包使用 API 2。Monitor 会检查 manifest、文件大小（bundle 20 MiB，backend 20 MiB）和路径（不允许 `..` 或 link），无法编译的 backend 会被拒绝（`invalidBackend`），API 1 的 core module 也会被拒绝（`unsupportedApi`）。
 
-- **签名。** `SIGNATURE`（`{ key, signature }`）是对软件包文件清单 SHA-256 的 FIPS 204 ML-DSA-87 签名：每个其他文件按路径排序，按 `sha256sum` 格式写为 `<sha256>  <path>`。未知 key 签名或未签名的软件包会被视为来自未知发布者；签名校验失败则拒绝安装（`badSignature`）。签名应用安装后，只能由相同 key 签名的软件包替换（`publisherChanged`）。只有 ServerBox 自己的 key 可以使用 `serverbox` publisher。
+- **签名。** `SIGNATURE`（`{ key, signature }`）是对软件包文件清单 SHA-256 的 FIPS 204 ML-DSA-87 签名：每个其他文件按路径排序，按 `sha256sum` 格式写为 `<sha256>  <path>`。未知 key 签名或未签名的软件包会被视为来自未知发布者；签名校验失败则拒绝安装（`badSignature`）。签名应用安装后，只能由相同 key 签名的软件包替换（`publisherChanged`）。只有 ServerBox 自己的 key 可以使用 `serverbox` publisher。`key` 也可以直接写入发布者自己的公钥（`mldsa87:<base64>`，见[插件](/docs/zh/development/plugins/#为软件包签名)）：此后该发布者的应用和更新必须使用同一密钥签名（否则返回 `publisherKeyChanged`），直到其应用全部移除。
 - **目录。** App Store 会在 Web 应用旁列出软件包仓库中的应用。从目录安装时，会在一次操作中安装并批准软件包，需要输入密码；手动上传的软件包则需要单独批准。
 
 ## 后端（`wasm`）

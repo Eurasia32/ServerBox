@@ -623,6 +623,70 @@ def _canonical_listing_digest(files: dict[str, bytes]) -> bytes:
     return hashlib.sha256(listing.encode("utf-8")).digest()
 
 
+def _publisher_public_key_der(key_der: bytes) -> bytes:
+    """The SPKI public key of a publisher's own private key."""
+    r_fd, w_fd = os.pipe()
+    try:
+        _write_all(w_fd, key_der)
+        os.close(w_fd)
+        w_fd = -1
+        res = subprocess.run(
+            ["openssl", "pkey", "-inform", "DER", "-in", f"/dev/fd/{r_fd}", "-pubout", "-outform", "DER"],
+            pass_fds=(r_fd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    finally:
+        if w_fd != -1:
+            os.close(w_fd)
+        os.close(r_fd)
+    if res.returncode != 0:
+        raise RuntimeError(f"openssl could not read the signing key: {res.stderr.decode('utf-8', errors='replace').strip()}")
+    if not res.stdout.startswith(MLDSA87_SPKI_PREFIX) or len(res.stdout) != len(MLDSA87_SPKI_PREFIX) + MLDSA87_RAW_PUBKEY_LEN:
+        raise RuntimeError("the signing key is not an ML-DSA-87 key")
+    return res.stdout
+
+
+def _load_publisher_key(path: Path) -> bytes:
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise RuntimeError(f"{path} can be read by others: chmod 600 {path}")
+    return base64.b64decode(path.read_text(encoding="ascii").strip(), validate=True)
+
+
+def _sign_as_publisher(files: dict[str, bytes], key_der: bytes) -> bytes:
+    """Signs with a publisher's own key, spelled out in `key` (`sign.rs`)."""
+    pub_spki = _publisher_public_key_der(key_der)
+    key_id = "mldsa87:" + base64.b64encode(pub_spki[len(MLDSA87_SPKI_PREFIX):]).decode("ascii")
+    raw = _sign_package_files(files, key_der, key_id=key_id, verify_repo_key=False)
+    signature = base64.b64decode(json.loads(raw)["signature"], validate=True)
+    _verify_signature_with_pubkey(_canonical_listing_digest(files), signature, pub_spki)
+    return raw
+
+
+def _publisher_fingerprint(pub_spki: bytes) -> str:
+    """What the App and Monitor show for a publisher's own key (`sign.rs`)."""
+    return hashlib.sha256(pub_spki[len(MLDSA87_SPKI_PREFIX):]).hexdigest()
+
+
+def cmd_keygen(args: argparse.Namespace) -> int:
+    """Makes a publisher's own ML-DSA-87 key, in a file only its owner reads."""
+    if not _openssl_supports_mldsa87():
+        raise RuntimeError("OpenSSL >= 3.5 with FIPS 204 ML-DSA-87 support is required")
+    res = subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ML-DSA-87", "-outform", "DER"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"openssl genpkey failed: {res.stderr.decode('utf-8', errors='replace').strip()}")
+    fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(base64.b64encode(res.stdout) + b"\n")
+    print(f"wrote {args.output}: keep it, every later version has to be signed with it")
+    print(f"publisher key {_publisher_fingerprint(_publisher_public_key_der(res.stdout))}")
+    return 0
+
+
 def _sign_digest(
     digest: bytes,
     key_der: bytes,
@@ -1501,6 +1565,7 @@ def pack_fsba(
     *,
     signing_key_der: bytes | None = None,
     key_id: str = DEFAULT_SIGNING_KEY_ID,
+    publisher_key_der: bytes | None = None,
     files: dict[str, bytes] | None = None,
 ) -> bytes:
     if files is None:
@@ -1514,6 +1579,8 @@ def pack_fsba(
 
     if signing_key_der is not None:
         files["SIGNATURE"] = _sign_package_files(files, signing_key_der, key_id=key_id)
+    elif publisher_key_der is not None:
+        files["SIGNATURE"] = _sign_as_publisher(files, publisher_key_der)
 
     buf = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=9, mtime=0) as gz:
@@ -1760,6 +1827,10 @@ def main() -> int:
     p_pack.add_argument("--build", action="store_true", help="Run cargo build first")
     p_pack.add_argument("--sign", action="store_true", help="Sign with first-party ML-DSA-87 key")
     p_pack.add_argument("--key-id", default=DEFAULT_SIGNING_KEY_ID, help="Signing key id")
+    p_pack.add_argument("--publisher-key", type=Path, help="Sign with a publisher's own key (see `keygen`)")
+
+    p_keygen = sub.add_parser("keygen", help="Make a publisher's own ML-DSA-87 signing key")
+    p_keygen.add_argument("-o", "--output", type=Path, required=True)
 
     repo_root = Path(__file__).resolve().parent.parent
     for sub_name, sub_help, default_plugins, default_out in (
@@ -1877,6 +1948,9 @@ def main() -> int:
             sp.add_argument("--no-logs", action="store_true", help="Do not stream WebSocket logs")
 
     args = parser.parse_args()
+
+    if args.cmd == "keygen":
+        return cmd_keygen(args)
 
     if args.cmd == "init":
         publisher = args.publisher.strip()
@@ -2408,8 +2482,16 @@ jobs:
     if args.cmd == "pack":
         if args.build:
             build_wasm(plugin_dir)
+        if args.sign and args.publisher_key:
+            parser.error("--sign and --publisher-key are two different signers")
         signing_key_der = _load_signing_key_der() if args.sign else None
-        data = pack_fsba(plugin_dir, signing_key_der=signing_key_der, key_id=args.key_id)
+        publisher_key_der = _load_publisher_key(args.publisher_key) if args.publisher_key else None
+        data = pack_fsba(
+            plugin_dir,
+            signing_key_der=signing_key_der,
+            key_id=args.key_id,
+            publisher_key_der=publisher_key_der,
+        )
         args.output.write_bytes(data)
         print(f"wrote {args.output} ({len(data)} bytes)")
         return 0

@@ -486,6 +486,52 @@ async fn an_update_can_be_rolled_back_with_what_was_approved_then() {
 }
 
 #[ntex::test]
+async fn a_publisher_goes_on_signing_with_its_first_key() {
+    use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use sha2::{Digest, Sha256};
+    use server_box_monitor::apps::sign::{PUBLISHER_KEY_PREFIX, listing};
+
+    let srv = server().await;
+    let (one, other) = (PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(), PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap());
+    let signed = |publisher: &str, name: &str, version: &str, key: Option<&PqdsaKeyPair>| {
+        let mut m = manifest(&[]);
+        (m["publisher"], m["name"], m["version"]) = (json!(publisher), json!(name), json!(version));
+        let mut files = std::collections::BTreeMap::from([
+            ("manifest.json".to_string(), m.to_string().into_bytes()),
+            ("ui/index.html".to_string(), b"<p>hi</p>".to_vec()),
+        ]);
+        if let Some(pair) = key {
+            let mut signature = vec![0; ML_DSA_87_SIGNING.signature_len()];
+            pair.sign(&Sha256::digest(listing(&files).as_bytes()), &mut signature).unwrap();
+            let key = format!("{PUBLISHER_KEY_PREFIX}{}", STANDARD.encode(pair.public_key().as_ref()));
+            files.insert("SIGNATURE".into(), json!({ "key": key, "signature": STANDARD.encode(signature) }).to_string().into_bytes());
+        }
+        let entries: Vec<(&str, Vec<u8>)> = files.iter().map(|(p, d)| (p.as_str(), d.clone())).collect();
+        package(&entries)
+    };
+    let first = install(&srv, signed("acme", "notes", "1.0.0", Some(&one))).await;
+    assert_eq!(first.status, 200, "{}", first.json);
+    let key = first.json["publisher_key"].as_str().unwrap().to_string();
+    assert_eq!(first.json["signed_by"], json!(null));
+    for (name, key) in [("notes", None), ("notes", Some(&other)), ("todo", None), ("todo", Some(&other))] {
+        let r = install(&srv, signed("acme", name, "2.0.0", key)).await;
+        assert_eq!((r.status, r.json["error"].as_str()), (409, Some("publisherKeyChanged")), "{name}");
+    }
+    assert_eq!(install(&srv, signed("acme", "todo", "2.0.0", Some(&one))).await.json["publisher_key"], key.as_str());
+    // A publisher whose name only begins the same is another one.
+    assert_eq!(install(&srv, signed("acme_labs", "notes", "1.0.0", None)).await.status, 200);
+
+    for name in ["notes", "todo"] {
+        let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+        let r = call(&srv, true, Method::DELETE, &format!("/api/v1/apps/acme.{name}"), Some((body, "application/json"))).await;
+        assert_eq!(r.status, 204);
+    }
+    assert_eq!(install(&srv, signed("acme", "notes", "3.0.0", Some(&other))).await.status, 200);
+}
+
+#[ntex::test]
 async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
     let (srv, state) = server_and_state(common::database().await).await;
     installed_backend(&srv, &[]).await;

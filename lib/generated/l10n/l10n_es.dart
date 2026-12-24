@@ -7139,6 +7139,16 @@ class AppLocalizationsEs extends AppLocalizations {
       'Un complemento firmado no puede reemplazarse por otro editor';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'No está firmado con la clave de los demás plugins de $publisher. Si $publisher realmente cambió de clave, elimina primero esos plugins.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Clave del editor $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'El ID del manifiesto `$actual` no coincide con `$expected`';
   }

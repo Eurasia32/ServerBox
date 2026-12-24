@@ -588,6 +588,9 @@ pub struct LoadedPackage {
     pub content_digest: String,
     /// Verified first-party ML-DSA-87 signing key id, if present.
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package
+    /// (`sign::Signer::Publisher`).
+    pub publisher_key: Option<String>,
     /// Whether the package also ships a static web bundle (`ui/index.html`).
     pub has_web_ui: bool,
     /// Validated packaged icon bytes (from `manifest.icon`), if declared.
@@ -1022,7 +1025,11 @@ pub fn unpack_fsba_files(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Pack
 pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
     let mut files = unpack_fsba_files(bytes)?;
 
-    let signer_id = sign::signer(&files).map_err(|_| PackageError::BadSignature)?;
+    let (signer_id, publisher_key) = match sign::verify(&files).map_err(|_| PackageError::BadSignature)? {
+        sign::Signer::Unknown => (None, None),
+        sign::Signer::FirstParty(id) => (Some(id), None),
+        sign::Signer::Publisher(key) => (None, Some(key)),
+    };
     let manifest_raw = files.get("manifest.json").ok_or(PackageError::MissingFile("manifest.json"))?.clone();
     if manifest_raw.len() > MAX_MANIFEST_BYTES {
         return Err(PackageError::InvalidManifest("manifest too large".into()));
@@ -1060,6 +1067,7 @@ pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
         wasm_digest,
         content_digest,
         signer: signer_id.map(str::to_string),
+        publisher_key,
         has_web_ui,
         icon_bytes,
         icon_mime,
@@ -1182,6 +1190,7 @@ pub fn load_dev_dir(dir: &Path) -> Result<LoadedPackage, PackageError> {
         wasm_digest,
         content_digest,
         signer: None,
+        publisher_key: None,
         has_web_ui,
         icon_bytes,
         icon_mime,

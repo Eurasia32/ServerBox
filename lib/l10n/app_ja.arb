@@ -1982,6 +1982,8 @@
   "pluginErrBadSignature": "パッケージ署名が不正です",
   "pluginErrReservedPublisher": "予約済みパブリッシャーには公式署名が必要です",
   "pluginErrPublisherChanged": "署名済みプラグインは別のパブリッシャーで置き換えられません",
+  "pluginErrPublisherKeyChanged": "{publisher} の他のプラグインと同じ鍵で署名されていません。{publisher} が実際に鍵を変更した場合は、先にそれらのプラグインを削除してください。",
+  "pluginPublisherKey": "発行者の鍵 {key}",
   "pluginErrIdMismatch": "マニフェスト ID `{actual}` が `{expected}` と一致しません",
   "pluginErrCompileFailed": "コンパイル失敗: {detail}",
   "pluginErrNotFound": "プラグインが見つかりません: {id}",

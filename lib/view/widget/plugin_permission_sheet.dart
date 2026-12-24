@@ -29,6 +29,7 @@ Future<bool> showPluginPermissionSheet(
   String? iconUrl,
   String? iconSha256,
   String? signer,
+  String? publisherKey,
   bool isBuiltIn = false,
   bool readOnly = false,
 }) async {
@@ -45,7 +46,15 @@ Future<bool> showPluginPermissionSheet(
   final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
   final badgeColor = (signer != null || isBuiltIn) ? okColor : warnColor;
   final badgeLabel =
-      signer ?? (isBuiltIn ? l10n.pluginBuiltIn : l10n.pluginUnsigned);
+      signer ??
+      (isBuiltIn
+          ? l10n.pluginBuiltIn
+          : publisherKey != null
+          ? l10n.pluginPublisherKey(
+              // Enough to compare with the one its publisher shows.
+              publisherKey.replaceFirst('mldsa87:', '').substring(0, 16),
+            )
+          : l10n.pluginUnsigned);
 
   String? describePermission(String perm) {
     return switch (perm) {

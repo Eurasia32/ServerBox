@@ -77,6 +77,9 @@
     if (canCatalogSources) void loadSources()
   })
 
+  /// Enough of a fingerprint to compare with the one its publisher shows.
+  const keyText = (key: string) => $LL.settingsAppPublisherKey({ key: key.replace('mldsa87:', '').slice(0, 16) })
+
   function titleOf(app: InstalledApp): string {
     const t = app.manifest.title
     return typeof t === 'string' ? t : (t.en ?? app.id)
@@ -92,6 +95,7 @@
   function refusal(e: unknown): string {
     if (e instanceof ApiError) {
       const body = e.body as { error?: string; path?: string } | undefined
+      if (body?.error === 'publisherKeyChanged') return $LL.settingsAppKeyChanged()
       const reason = [body?.error ?? e.message, body?.path].filter(Boolean).join(' ')
       return $LL.settingsAppRefused({ reason })
     }
@@ -186,14 +190,15 @@
     }
     const asks = app.manifest.permissions.map((p) => permissionText(app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
-    return `${what} ${$LL.settingsAppApproveRisk()}`
+    const signed = app.publisher_key ? ` (${keyText(app.publisher_key)})` : ''
+    return `${what}${signed} ${$LL.settingsAppApproveRisk()}`
   })
 </script>
 
 <Group title={$LL.settingsInstalledApps()}>
   {#each apps as app (app.id)}
     {@const title = titleOf(app)}
-    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}`}
+    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}${app.publisher_key ? ` · ${keyText(app.publisher_key)}` : ''}`}
     <Row label={title} sub={app.stopped ? appFaultText(app.stopped.fault, $LL) : about}>
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
       {#if !app.approved_permissions}

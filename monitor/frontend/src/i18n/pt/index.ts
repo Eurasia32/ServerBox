@@ -1169,6 +1169,8 @@ const pt = {
 	settingsAppResume: 'Retomar',
 	settingsAppRollback: 'Voltar para {version}',
 	settingsAppRollbackMessage: 'Substituir {name} {current} por {version}, com as permissões aprovadas na época?',
+	settingsAppPublisherKey: 'chave do editor {key}',
+	settingsAppKeyChanged: 'Não foi assinado com a chave dos outros aplicativos deste editor. Se ele realmente trocou de chave, remova esses aplicativos primeiro.',
 	appFaultTrap: 'Falhou várias vezes seguidas.',
 	appFaultCpu: 'Usou CPU demais várias vezes seguidas.',
 	appFaultTimeout: 'Excedeu o tempo limite várias vezes seguidas.',

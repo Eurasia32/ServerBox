@@ -7042,6 +7042,16 @@ class AppLocalizationsTr extends AppLocalizations {
       'İmzalı eklenti farklı bir yayıncıyla değiştirilemez';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '$publisher yayıncısının diğer eklentilerinin anahtarıyla imzalanmamış. $publisher anahtarını gerçekten değiştirdiyse önce o eklentileri kaldırın.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Yayıncı anahtarı $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Bildirim kimliği `$actual`, `$expected` ile eşleşmiyor';
   }

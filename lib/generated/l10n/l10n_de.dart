@@ -7130,6 +7130,16 @@ class AppLocalizationsDe extends AppLocalizations {
       'Signiertes Plugin kann nicht durch anderen Herausgeber ersetzt werden';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Nicht mit dem Schlüssel der anderen Plugins von $publisher signiert. Wenn $publisher den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst diese Plugins.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Herausgeberschlüssel $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Manifest-ID `$actual` stimmt nicht mit `$expected` überein';
   }

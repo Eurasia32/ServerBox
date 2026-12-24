@@ -5280,6 +5280,15 @@ type RootTranslation = {
 	 */
 	settingsAppRollbackMessage: RequiredParams<'current' | 'name' | 'version'>
 	/**
+	 * p​u​b​l​i​s​h​e​r​ ​k​e​y​ ​{​k​e​y​}
+	 * @param {string} key
+	 */
+	settingsAppPublisherKey: RequiredParams<'key'>
+	/**
+	 * N​o​t​ ​s​i​g​n​e​d​ ​w​i​t​h​ ​t​h​e​ ​k​e​y​ ​o​f​ ​t​h​e​ ​o​t​h​e​r​ ​a​p​p​s​ ​f​r​o​m​ ​t​h​i​s​ ​p​u​b​l​i​s​h​e​r​.​ ​I​f​ ​i​t​ ​r​e​a​l​l​y​ ​c​h​a​n​g​e​d​ ​i​t​s​ ​k​e​y​,​ ​r​e​m​o​v​e​ ​t​h​o​s​e​ ​a​p​p​s​ ​f​i​r​s​t​.
+	 */
+	settingsAppKeyChanged: string
+	/**
 	 * I​t​ ​c​r​a​s​h​e​d​ ​s​e​v​e​r​a​l​ ​t​i​m​e​s​ ​i​n​ ​a​ ​r​o​w​.
 	 */
 	appFaultTrap: string
@@ -13583,6 +13592,14 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Replace {name} {current} with {version}, with the permissions approved for it then?
 	 */
 	settingsAppRollbackMessage: (arg: { current: string, name: string, version: string }) => LocalizedString
+	/**
+	 * publisher key {key}
+	 */
+	settingsAppPublisherKey: (arg: { key: string }) => LocalizedString
+	/**
+	 * Not signed with the key of the other apps from this publisher. If it really changed its key, remove those apps first.
+	 */
+	settingsAppKeyChanged: () => LocalizedString
 	/**
 	 * It crashed several times in a row.
 	 */

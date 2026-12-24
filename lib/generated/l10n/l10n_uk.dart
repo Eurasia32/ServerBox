@@ -7100,6 +7100,16 @@ class AppLocalizationsUk extends AppLocalizations {
       'Підписаний плагін не можна замінити пакунком іншого видавця';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Підписано не тим ключем, що інші плагіни $publisher. Якщо $publisher справді змінив ключ, спершу видаліть ці плагіни.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Ключ видавця $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'ID маніфесту `$actual` не збігається з `$expected`';
   }

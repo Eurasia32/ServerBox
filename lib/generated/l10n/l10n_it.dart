@@ -7120,6 +7120,16 @@ class AppLocalizationsIt extends AppLocalizations {
       'Un plugin firmato non può essere sostituito da un editore diverso';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Non è firmato con la chiave degli altri plugin di $publisher. Se $publisher ha davvero cambiato chiave, rimuovi prima quei plugin.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Chiave dell’editore $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'L’ID del manifest `$actual` non corrisponde a `$expected`';
   }

@@ -22374,50 +22374,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 12:
         return PluginBridgeError_PublisherChanged();
       case 13:
+        return PluginBridgeError_PublisherKeyChanged(
+          publisher: dco_decode_String(raw[1]),
+        );
+      case 14:
         return PluginBridgeError_IdMismatch(
           expected: dco_decode_String(raw[1]),
           actual: dco_decode_String(raw[2]),
         );
-      case 14:
+      case 15:
         return PluginBridgeError_CompileFailed(
           detail: dco_decode_String(raw[1]),
         );
-      case 15:
-        return PluginBridgeError_NotFound(id: dco_decode_String(raw[1]));
       case 16:
-        return PluginBridgeError_Disabled(id: dco_decode_String(raw[1]));
+        return PluginBridgeError_NotFound(id: dco_decode_String(raw[1]));
       case 17:
+        return PluginBridgeError_Disabled(id: dco_decode_String(raw[1]));
+      case 18:
         return PluginBridgeError_UnknownMethod(
           method: dco_decode_String(raw[1]),
         );
-      case 18:
+      case 19:
         return PluginBridgeError_InvalidArguments(
           detail: dco_decode_String(raw[1]),
         );
-      case 19:
+      case 20:
         return PluginBridgeError_PermissionDenied(
           permission: dco_decode_String(raw[1]),
         );
-      case 20:
+      case 21:
         return PluginBridgeError_AppError(
           code: dco_decode_String(raw[1]),
           message: dco_decode_String(raw[2]),
         );
-      case 21:
-        return PluginBridgeError_Trap(detail: dco_decode_String(raw[1]));
       case 22:
-        return PluginBridgeError_DeadlineExceeded();
+        return PluginBridgeError_Trap(detail: dco_decode_String(raw[1]));
       case 23:
-        return PluginBridgeError_Cancelled();
+        return PluginBridgeError_DeadlineExceeded();
       case 24:
+        return PluginBridgeError_Cancelled();
+      case 25:
         return PluginBridgeError_InvalidUiTree(
           detail: dco_decode_String(raw[1]),
         );
-      case 25:
-        return PluginBridgeError_PermissionsChanged();
       case 26:
-        return PluginBridgeError_Superseded(id: dco_decode_String(raw[1]));
+        return PluginBridgeError_PermissionsChanged();
       case 27:
+        return PluginBridgeError_Superseded(id: dco_decode_String(raw[1]));
+      case 28:
         return PluginBridgeError_Io(detail: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -22652,8 +22656,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginInfo dco_decode_plugin_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 30)
-      throw Exception('unexpected arr length: expect 30 but see ${arr.length}');
+    if (arr.length != 31)
+      throw Exception('unexpected arr length: expect 31 but see ${arr.length}');
     return PluginInfo(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -22670,21 +22674,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       approvedPermissions: dco_decode_list_String(arr[12]),
       pendingPermissions: dco_decode_list_String(arr[13]),
       signer: dco_decode_opt_String(arr[14]),
-      wasmDigest: dco_decode_String(arr[15]),
-      generation: dco_decode_u_64(arr[16]),
-      enabled: dco_decode_bool(arr[17]),
-      tripped: dco_decode_opt_box_autoadd_plugin_tripped(arr[18]),
-      previousVersion: dco_decode_opt_String(arr[19]),
-      rolledBackFrom: dco_decode_opt_String(arr[20]),
-      isDev: dco_decode_bool(arr[21]),
-      hasNativeUi: dco_decode_bool(arr[22]),
-      hasServerCard: dco_decode_bool(arr[23]),
-      hasProbes: dco_decode_bool(arr[24]),
-      hasHooks: dco_decode_bool(arr[25]),
-      subscribedHooks: dco_decode_list_plugin_hook_kind(arr[26]),
-      hasWebUi: dco_decode_bool(arr[27]),
-      methods: dco_decode_list_plugin_method_info(arr[28]),
-      sourcePath: dco_decode_String(arr[29]),
+      publisherKey: dco_decode_opt_String(arr[15]),
+      wasmDigest: dco_decode_String(arr[16]),
+      generation: dco_decode_u_64(arr[17]),
+      enabled: dco_decode_bool(arr[18]),
+      tripped: dco_decode_opt_box_autoadd_plugin_tripped(arr[19]),
+      previousVersion: dco_decode_opt_String(arr[20]),
+      rolledBackFrom: dco_decode_opt_String(arr[21]),
+      isDev: dco_decode_bool(arr[22]),
+      hasNativeUi: dco_decode_bool(arr[23]),
+      hasServerCard: dco_decode_bool(arr[24]),
+      hasProbes: dco_decode_bool(arr[25]),
+      hasHooks: dco_decode_bool(arr[26]),
+      subscribedHooks: dco_decode_list_plugin_hook_kind(arr[27]),
+      hasWebUi: dco_decode_bool(arr[28]),
+      methods: dco_decode_list_plugin_method_info(arr[29]),
+      sourcePath: dco_decode_String(arr[30]),
     );
   }
 
@@ -22762,8 +22767,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginPreview dco_decode_plugin_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return PluginPreview(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -22780,7 +22785,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       os: dco_decode_list_String(arr[12]),
       cardSlot: dco_decode_opt_String(arr[13]),
       signer: dco_decode_opt_String(arr[14]),
-      hasWebUi: dco_decode_bool(arr[15]),
+      publisherKey: dco_decode_opt_String(arr[15]),
+      hasWebUi: dco_decode_bool(arr[16]),
     );
   }
 
@@ -30894,50 +30900,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 12:
         return PluginBridgeError_PublisherChanged();
       case 13:
+        var var_publisher = sse_decode_String(deserializer);
+        return PluginBridgeError_PublisherKeyChanged(publisher: var_publisher);
+      case 14:
         var var_expected = sse_decode_String(deserializer);
         var var_actual = sse_decode_String(deserializer);
         return PluginBridgeError_IdMismatch(
           expected: var_expected,
           actual: var_actual,
         );
-      case 14:
+      case 15:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_CompileFailed(detail: var_detail);
-      case 15:
-        var var_id = sse_decode_String(deserializer);
-        return PluginBridgeError_NotFound(id: var_id);
       case 16:
         var var_id = sse_decode_String(deserializer);
-        return PluginBridgeError_Disabled(id: var_id);
+        return PluginBridgeError_NotFound(id: var_id);
       case 17:
+        var var_id = sse_decode_String(deserializer);
+        return PluginBridgeError_Disabled(id: var_id);
+      case 18:
         var var_method = sse_decode_String(deserializer);
         return PluginBridgeError_UnknownMethod(method: var_method);
-      case 18:
+      case 19:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_InvalidArguments(detail: var_detail);
-      case 19:
+      case 20:
         var var_permission = sse_decode_String(deserializer);
         return PluginBridgeError_PermissionDenied(permission: var_permission);
-      case 20:
+      case 21:
         var var_code = sse_decode_String(deserializer);
         var var_message = sse_decode_String(deserializer);
         return PluginBridgeError_AppError(code: var_code, message: var_message);
-      case 21:
+      case 22:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_Trap(detail: var_detail);
-      case 22:
-        return PluginBridgeError_DeadlineExceeded();
       case 23:
-        return PluginBridgeError_Cancelled();
+        return PluginBridgeError_DeadlineExceeded();
       case 24:
+        return PluginBridgeError_Cancelled();
+      case 25:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_InvalidUiTree(detail: var_detail);
-      case 25:
-        return PluginBridgeError_PermissionsChanged();
       case 26:
+        return PluginBridgeError_PermissionsChanged();
+      case 27:
         var var_id = sse_decode_String(deserializer);
         return PluginBridgeError_Superseded(id: var_id);
-      case 27:
+      case 28:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_Io(detail: var_detail);
       default:
@@ -31230,6 +31239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_approvedPermissions = sse_decode_list_String(deserializer);
     var var_pendingPermissions = sse_decode_list_String(deserializer);
     var var_signer = sse_decode_opt_String(deserializer);
+    var var_publisherKey = sse_decode_opt_String(deserializer);
     var var_wasmDigest = sse_decode_String(deserializer);
     var var_generation = sse_decode_u_64(deserializer);
     var var_enabled = sse_decode_bool(deserializer);
@@ -31261,6 +31271,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       approvedPermissions: var_approvedPermissions,
       pendingPermissions: var_pendingPermissions,
       signer: var_signer,
+      publisherKey: var_publisherKey,
       wasmDigest: var_wasmDigest,
       generation: var_generation,
       enabled: var_enabled,
@@ -31383,6 +31394,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_os = sse_decode_list_String(deserializer);
     var var_cardSlot = sse_decode_opt_String(deserializer);
     var var_signer = sse_decode_opt_String(deserializer);
+    var var_publisherKey = sse_decode_opt_String(deserializer);
     var var_hasWebUi = sse_decode_bool(deserializer);
     return PluginPreview(
       id: var_id,
@@ -31400,6 +31412,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       os: var_os,
       cardSlot: var_cardSlot,
       signer: var_signer,
+      publisherKey: var_publisherKey,
       hasWebUi: var_hasWebUi,
     );
   }
@@ -39506,52 +39519,55 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(11, serializer);
       case PluginBridgeError_PublisherChanged():
         sse_encode_i_32(12, serializer);
+      case PluginBridgeError_PublisherKeyChanged(publisher: final publisher):
+        sse_encode_i_32(13, serializer);
+        sse_encode_String(publisher, serializer);
       case PluginBridgeError_IdMismatch(
         expected: final expected,
         actual: final actual,
       ):
-        sse_encode_i_32(13, serializer);
+        sse_encode_i_32(14, serializer);
         sse_encode_String(expected, serializer);
         sse_encode_String(actual, serializer);
       case PluginBridgeError_CompileFailed(detail: final detail):
-        sse_encode_i_32(14, serializer);
+        sse_encode_i_32(15, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_NotFound(id: final id):
-        sse_encode_i_32(15, serializer);
-        sse_encode_String(id, serializer);
-      case PluginBridgeError_Disabled(id: final id):
         sse_encode_i_32(16, serializer);
         sse_encode_String(id, serializer);
-      case PluginBridgeError_UnknownMethod(method: final method):
+      case PluginBridgeError_Disabled(id: final id):
         sse_encode_i_32(17, serializer);
+        sse_encode_String(id, serializer);
+      case PluginBridgeError_UnknownMethod(method: final method):
+        sse_encode_i_32(18, serializer);
         sse_encode_String(method, serializer);
       case PluginBridgeError_InvalidArguments(detail: final detail):
-        sse_encode_i_32(18, serializer);
+        sse_encode_i_32(19, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_PermissionDenied(permission: final permission):
-        sse_encode_i_32(19, serializer);
+        sse_encode_i_32(20, serializer);
         sse_encode_String(permission, serializer);
       case PluginBridgeError_AppError(code: final code, message: final message):
-        sse_encode_i_32(20, serializer);
+        sse_encode_i_32(21, serializer);
         sse_encode_String(code, serializer);
         sse_encode_String(message, serializer);
       case PluginBridgeError_Trap(detail: final detail):
-        sse_encode_i_32(21, serializer);
+        sse_encode_i_32(22, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_DeadlineExceeded():
-        sse_encode_i_32(22, serializer);
-      case PluginBridgeError_Cancelled():
         sse_encode_i_32(23, serializer);
-      case PluginBridgeError_InvalidUiTree(detail: final detail):
+      case PluginBridgeError_Cancelled():
         sse_encode_i_32(24, serializer);
+      case PluginBridgeError_InvalidUiTree(detail: final detail):
+        sse_encode_i_32(25, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_PermissionsChanged():
-        sse_encode_i_32(25, serializer);
-      case PluginBridgeError_Superseded(id: final id):
         sse_encode_i_32(26, serializer);
+      case PluginBridgeError_Superseded(id: final id):
+        sse_encode_i_32(27, serializer);
         sse_encode_String(id, serializer);
       case PluginBridgeError_Io(detail: final detail):
-        sse_encode_i_32(27, serializer);
+        sse_encode_i_32(28, serializer);
         sse_encode_String(detail, serializer);
     }
   }
@@ -39838,6 +39854,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.approvedPermissions, serializer);
     sse_encode_list_String(self.pendingPermissions, serializer);
     sse_encode_opt_String(self.signer, serializer);
+    sse_encode_opt_String(self.publisherKey, serializer);
     sse_encode_String(self.wasmDigest, serializer);
     sse_encode_u_64(self.generation, serializer);
     sse_encode_bool(self.enabled, serializer);
@@ -39946,6 +39963,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.os, serializer);
     sse_encode_opt_String(self.cardSlot, serializer);
     sse_encode_opt_String(self.signer, serializer);
+    sse_encode_opt_String(self.publisherKey, serializer);
     sse_encode_bool(self.hasWebUi, serializer);
   }
 

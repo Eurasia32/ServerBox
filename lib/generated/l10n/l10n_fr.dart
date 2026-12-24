@@ -7144,6 +7144,16 @@ class AppLocalizationsFr extends AppLocalizations {
       'Un greffon signé ne peut pas être remplacé par un autre éditeur';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Ce plugin n’est pas signé avec la clé des autres plugins de $publisher. Si $publisher a vraiment changé de clé, supprimez d’abord ces plugins.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Clé de l’éditeur $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'L’ID du manifeste `$actual` ne correspond pas à `$expected`';
   }

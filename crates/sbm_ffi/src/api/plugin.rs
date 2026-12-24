@@ -81,6 +81,8 @@ pub enum PluginBridgeError {
     BadSignature,
     ReservedPublisher,
     PublisherChanged,
+    /// Not signed with the key [publisher]'s installed plugins are.
+    PublisherKeyChanged { publisher: String },
     IdMismatch { expected: String, actual: String },
     CompileFailed { detail: String },
     NotFound { id: String },
@@ -133,6 +135,7 @@ impl From<ManagerError> for PluginBridgeError {
             ManagerError::Disabled(id) => Self::Disabled { id },
             ManagerError::IdMismatch { expected, actual } => Self::IdMismatch { expected, actual },
             ManagerError::PublisherChanged => Self::PublisherChanged,
+            ManagerError::PublisherKeyChanged { publisher } => Self::PublisherKeyChanged { publisher },
             ManagerError::PermissionsChanged => Self::PermissionsChanged,
             ManagerError::Superseded(id) => Self::Superseded { id },
             ManagerError::Io(e) => Self::Io { detail: e.to_string() },
@@ -230,6 +233,8 @@ pub struct PluginPreview {
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package.
+    pub publisher_key: Option<String>,
     pub has_web_ui: bool,
 }
 
@@ -251,6 +256,7 @@ impl From<PackagePreview> for PluginPreview {
             os: p.os,
             card_slot: p.card_slot,
             signer: p.signer,
+            publisher_key: p.publisher_key,
             has_web_ui: p.has_web_ui,
         }
     }
@@ -419,6 +425,8 @@ pub struct PluginInfo {
     pub approved_permissions: Vec<String>,
     pub pending_permissions: Vec<String>,
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package.
+    pub publisher_key: Option<String>,
     pub wasm_digest: String,
     pub generation: u64,
     pub enabled: bool,
@@ -456,6 +464,7 @@ impl From<PluginSnapshot> for PluginInfo {
             approved_permissions: s.approved_permissions,
             pending_permissions: s.pending_permissions,
             signer: s.signer,
+            publisher_key: s.publisher_key,
             wasm_digest: s.wasm_digest,
             generation: s.generation,
             enabled: s.enabled,

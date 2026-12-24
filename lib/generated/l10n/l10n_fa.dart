@@ -7084,6 +7084,16 @@ class AppLocalizationsFa extends AppLocalizations {
       'افزونه امضاشده نمی‌تواند با ناشر دیگری جایگزین شود';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'با کلید دیگر افزونه‌های $publisher امضا نشده است. اگر $publisher واقعاً کلیدش را عوض کرده، ابتدا آن افزونه‌ها را حذف کنید.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'کلید ناشر $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'شناسه مانیفست `$actual` با `$expected` مطابقت ندارد';
   }

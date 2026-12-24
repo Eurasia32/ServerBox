@@ -395,6 +395,11 @@ sealed class PluginBridgeError
       PluginBridgeError_ReservedPublisher;
   const factory PluginBridgeError.publisherChanged() =
       PluginBridgeError_PublisherChanged;
+
+  /// Not signed with the key [publisher]'s installed plugins are.
+  const factory PluginBridgeError.publisherKeyChanged({
+    required String publisher,
+  }) = PluginBridgeError_PublisherKeyChanged;
   const factory PluginBridgeError.idMismatch({
     required String expected,
     required String actual,
@@ -651,6 +656,9 @@ class PluginInfo {
   final List<String> approvedPermissions;
   final List<String> pendingPermissions;
   final String? signer;
+
+  /// Fingerprint of the publisher's own key, when it signed the package.
+  final String? publisherKey;
   final String wasmDigest;
   final BigInt generation;
   final bool enabled;
@@ -687,6 +695,7 @@ class PluginInfo {
     required this.approvedPermissions,
     required this.pendingPermissions,
     this.signer,
+    this.publisherKey,
     required this.wasmDigest,
     required this.generation,
     required this.enabled,
@@ -721,6 +730,7 @@ class PluginInfo {
       approvedPermissions.hashCode ^
       pendingPermissions.hashCode ^
       signer.hashCode ^
+      publisherKey.hashCode ^
       wasmDigest.hashCode ^
       generation.hashCode ^
       enabled.hashCode ^
@@ -757,6 +767,7 @@ class PluginInfo {
           approvedPermissions == other.approvedPermissions &&
           pendingPermissions == other.pendingPermissions &&
           signer == other.signer &&
+          publisherKey == other.publisherKey &&
           wasmDigest == other.wasmDigest &&
           generation == other.generation &&
           enabled == other.enabled &&
@@ -918,6 +929,9 @@ class PluginPreview {
   final List<String> os;
   final String? cardSlot;
   final String? signer;
+
+  /// Fingerprint of the publisher's own key, when it signed the package.
+  final String? publisherKey;
   final bool hasWebUi;
 
   const PluginPreview({
@@ -936,6 +950,7 @@ class PluginPreview {
     required this.os,
     this.cardSlot,
     this.signer,
+    this.publisherKey,
     required this.hasWebUi,
   });
 
@@ -956,6 +971,7 @@ class PluginPreview {
       os.hashCode ^
       cardSlot.hashCode ^
       signer.hashCode ^
+      publisherKey.hashCode ^
       hasWebUi.hashCode;
 
   @override
@@ -978,6 +994,7 @@ class PluginPreview {
           os == other.os &&
           cardSlot == other.cardSlot &&
           signer == other.signer &&
+          publisherKey == other.publisherKey &&
           hasWebUi == other.hasWebUi;
 }
 

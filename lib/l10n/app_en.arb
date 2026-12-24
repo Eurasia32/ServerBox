@@ -8377,6 +8377,22 @@
   "pluginErrBadSignature": "Invalid package signature",
   "pluginErrReservedPublisher": "Reserved publisher requires first-party signature",
   "pluginErrPublisherChanged": "Signed plugin cannot be replaced by a different publisher",
+  "pluginErrPublisherKeyChanged": "Not signed with the key of the other plugins from {publisher}. If {publisher} really changed its key, remove those plugins first.",
+  "@pluginErrPublisherKeyChanged": {
+    "placeholders": {
+      "publisher": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginPublisherKey": "Publisher key {key}",
+  "@pluginPublisherKey": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
   "pluginErrIdMismatch": "Manifest ID `{actual}` does not match `{expected}`",
   "@pluginErrIdMismatch": {
     "placeholders": {

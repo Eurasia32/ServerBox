@@ -12029,6 +12029,18 @@ abstract class AppLocalizations {
   /// **'Signed plugin cannot be replaced by a different publisher'**
   String get pluginErrPublisherChanged;
 
+  /// No description provided for @pluginErrPublisherKeyChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Not signed with the key of the other plugins from {publisher}. If {publisher} really changed its key, remove those plugins first.'**
+  String pluginErrPublisherKeyChanged(String publisher);
+
+  /// No description provided for @pluginPublisherKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Publisher key {key}'**
+  String pluginPublisherKey(String key);
+
   /// No description provided for @pluginErrIdMismatch.
   ///
   /// In en, this message translates to:

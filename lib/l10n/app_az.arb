@@ -1982,6 +1982,8 @@
   "pluginErrBadSignature": "Yanlış paket imzası",
   "pluginErrReservedPublisher": "Qorunan naşir üçün rəsmi imza tələb olunur",
   "pluginErrPublisherChanged": "İmzalanmış plagin başqa naşirlə əvəz edilə bilməz",
+  "pluginErrPublisherKeyChanged": "{publisher} naşirinin digər plaginlərinin açarı ilə imzalanmayıb. {publisher} açarını həqiqətən dəyişibsə, əvvəlcə həmin plaginləri silin.",
+  "pluginPublisherKey": "Naşir açarı {key}",
   "pluginErrIdMismatch": "Manifest ID `{actual}` dəyəri `{expected}` ilə uyğun gəlmir",
   "pluginErrCompileFailed": "Kompilyasiya uğursuz oldu: {detail}",
   "pluginErrNotFound": "Plagin tapılmadı: {id}",

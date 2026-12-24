@@ -6683,6 +6683,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginErrPublisherChanged => '已签名插件不能被不同发布者替换';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '签名密钥与 $publisher 的其他插件不一致。如果 $publisher 确实更换了密钥，请先移除这些插件。';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return '发布者密钥 $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return '清单 ID `$actual` 与 `$expected` 不匹配';
   }
@@ -13945,6 +13955,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginErrPublisherChanged => '已簽章外掛不可由不同發佈者取代';
+
+  @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '簽章金鑰與 $publisher 的其他外掛不一致。如果 $publisher 確實更換了金鑰，請先移除這些外掛。';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return '發布者金鑰 $key';
+  }
 
   @override
   String pluginErrIdMismatch(String actual, String expected) {

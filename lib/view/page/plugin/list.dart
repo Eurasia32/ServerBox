@@ -495,6 +495,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               iconUrl: entry.iconUrl,
               iconSha256: entry.iconSha256,
               signer: preview.signer,
+              publisherKey: preview.publisherKey,
             );
             if (!ok || !mounted) {
               failed.add(entry.id);
@@ -566,6 +567,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       iconBytes: preview.iconBytes,
       iconMime: preview.iconMime,
       signer: preview.signer,
+      publisherKey: preview.publisherKey,
     );
     if (!confirmed || !context.mounted) return;
     final info = await notifier.installFsba(
@@ -659,6 +661,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         iconBytes: preview.iconBytes,
         iconMime: preview.iconMime,
         signer: preview.signer,
+        publisherKey: preview.publisherKey,
       );
       if (!confirmed || !context.mounted) return;
       final info = await notifier.mountDevDir(
@@ -887,6 +890,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         pluginGeneration: plugin.generation,
         iconPath: plugin.icon,
         signer: plugin.signer,
+        publisherKey: plugin.publisherKey,
         isBuiltIn: isBuiltIn,
       );
       if (!ok || !context.mounted) return;

@@ -7101,6 +7101,16 @@ class AppLocalizationsNl extends AppLocalizations {
       'Ondertekende plugin kan niet door een andere uitgever worden vervangen';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Niet ondertekend met de sleutel van de andere plug-ins van $publisher. Als $publisher echt een andere sleutel gebruikt, verwijder dan eerst die plug-ins.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Uitgeverssleutel $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Manifest-ID `$actual` komt niet overeen met `$expected`';
   }

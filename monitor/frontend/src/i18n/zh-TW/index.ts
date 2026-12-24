@@ -1169,6 +1169,8 @@ const zh_TW = {
 	settingsAppResume: '恢復執行',
 	settingsAppRollback: '退回到 {version}',
 	settingsAppRollbackMessage: '將 {name} {current} 替換為 {version}，並恢復當時核准的權限？',
+	settingsAppPublisherKey: '發布者金鑰 {key}',
+	settingsAppKeyChanged: '簽章金鑰與該發布者的其他應用不一致。如果發布者確實更換了金鑰，請先移除這些應用。',
 	appFaultTrap: '連續多次執行崩潰。',
 	appFaultCpu: '連續多次佔用過多 CPU。',
 	appFaultTimeout: '連續多次執行逾時。',

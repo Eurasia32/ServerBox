@@ -1281,6 +1281,8 @@ const zh_CN = {
 	settingsAppResume: '恢复运行',
 	settingsAppRollback: '退回到 {version}',
 	settingsAppRollbackMessage: '将 {name} {current} 替换为 {version}，并恢复当时批准的权限？',
+	settingsAppPublisherKey: '发布者密钥 {key}',
+	settingsAppKeyChanged: '签名密钥与该发布者的其他应用不一致。如果发布者确实更换了密钥，请先移除这些应用。',
 	appFaultTrap: '连续多次运行崩溃。',
 	appFaultCpu: '连续多次占用 CPU 过多。',
 	appFaultTimeout: '连续多次运行超时。',

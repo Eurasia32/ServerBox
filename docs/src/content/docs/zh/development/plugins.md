@@ -137,6 +137,15 @@ python3 scripts/plugin-dev.py build-bundled --docker
 python3 scripts/plugin-dev.py build-desk --docker
 ```
 
+### 为软件包签名
+
+```sh
+python3 scripts/plugin-dev.py keygen -o publisher.key       # 只需执行一次；会输出密钥指纹
+python3 scripts/plugin-dev.py pack --build ./my-plugin -o my-plugin.fsba --publisher-key publisher.key
+```
+
+请在用户能够核对的位置公布指纹。用户安装过使用该密钥签名的插件后，App 与 Monitor 会拒绝同一发布者未签名或使用其他密钥签名的插件和更新，直到该发布者的插件在该设备上全部移除。请妥善保管密钥，丢失后无法恢复。需要 OpenSSL 3.5 或更高版本。不支持发布者密钥的旧版宿主会将此类软件包显示为未签名。
+
 第一方签名通过 `--emit-listings` 与宿主机 `sign-listings` 离线完成，私钥不会进入构建容器或 CI。
 
 使用 AI 编程助手开发插件时，可直接通过 `npx skills add lollipopkit/ServerBox` 安装仓库自带的 `serverbox-plugin` skill。

@@ -1169,6 +1169,8 @@ const ru = {
 	settingsAppResume: 'Возобновить',
 	settingsAppRollback: 'Вернуться к {version}',
 	settingsAppRollbackMessage: 'Заменить {name} {current} на {version} с разрешениями, одобренными тогда?',
+	settingsAppPublisherKey: 'ключ издателя {key}',
+	settingsAppKeyChanged: 'Подписано не тем ключом, что другие приложения этого издателя. Если он действительно сменил ключ, сначала удалите эти приложения.',
 	appFaultTrap: 'Несколько раз подряд завершилось аварийно.',
 	appFaultCpu: 'Несколько раз подряд слишком сильно нагрузило процессор.',
 	appFaultTimeout: 'Несколько раз подряд превысило время ожидания.',

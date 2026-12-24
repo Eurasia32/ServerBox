@@ -508,6 +508,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         pluginGeneration: plugin.generation,
         iconPath: plugin.icon,
         signer: plugin.signer,
+        publisherKey: plugin.publisherKey,
         isBuiltIn: isBuiltIn,
         readOnly: !hasPending,
       );

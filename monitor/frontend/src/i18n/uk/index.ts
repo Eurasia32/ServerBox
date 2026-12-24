@@ -1169,6 +1169,8 @@ const uk = {
 	settingsAppResume: 'Відновити',
 	settingsAppRollback: 'Повернутися до {version}',
 	settingsAppRollbackMessage: 'Замінити {name} {current} на {version} з дозволами, схваленими тоді?',
+	settingsAppPublisherKey: 'ключ видавця {key}',
+	settingsAppKeyChanged: 'Підписано не тим ключем, що інші застосунки цього видавця. Якщо він справді змінив ключ, спершу видаліть ці застосунки.',
 	appFaultTrap: 'Кілька разів поспіль завершилося аварійно.',
 	appFaultCpu: 'Кілька разів поспіль надмірно навантажило процесор.',
 	appFaultTimeout: 'Кілька разів поспіль перевищило час очікування.',

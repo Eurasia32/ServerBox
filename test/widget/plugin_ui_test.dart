@@ -3434,6 +3434,27 @@ void main() {
       await tester.tap(find.text(libL10n.ok));
       await tester.pumpAndSettle();
 
+      // Its publisher's own key says who, not that anyone vouches for it.
+      unawaited(
+        showPluginPermissionSheet(
+          ctx,
+          title: 'ThirdParty',
+          id: 'thirdparty.tool',
+          version: '1.0.0',
+          permissions: const ['process'],
+          publisherKey: 'mldsa87:${'0123456789abcdef' * 4}',
+          readOnly: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final keyFinder = find.text(
+        AppLocalizationsEn().pluginPublisherKey('0123456789abcdef'),
+      );
+      expect(keyFinder, findsOneWidget);
+      expect(tester.widget<Text>(keyFinder).style?.color, warnColor);
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
       // PluginsPage pending-permissions sheet also displays Built-in for verified bundled plugin.
       final listNotifier = _StaticPluginsNotifier(
         PluginsState(plugins: [plugin]),

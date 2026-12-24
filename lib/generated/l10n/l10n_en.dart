@@ -7046,6 +7046,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Signed plugin cannot be replaced by a different publisher';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Not signed with the key of the other plugins from $publisher. If $publisher really changed its key, remove those plugins first.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Publisher key $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Manifest ID `$actual` does not match `$expected`';
   }

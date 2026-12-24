@@ -7106,6 +7106,16 @@ class AppLocalizationsPt extends AppLocalizations {
       'Plugin assinado não pode ser substituído por outro publicador';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Não foi assinado com a chave dos outros plugins de $publisher. Se $publisher realmente trocou de chave, remova esses plugins primeiro.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Chave do editor $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'ID do manifesto `$actual` não corresponde a `$expected`';
   }

@@ -1169,6 +1169,8 @@ const tr = {
 	settingsAppResume: 'Sürdür',
 	settingsAppRollback: '{version} sürümüne dön',
 	settingsAppRollbackMessage: '{name} {current}, o zaman onaylanan izinlerle {version} ile değiştirilsin mi?',
+	settingsAppPublisherKey: 'yayıncı anahtarı {key}',
+	settingsAppKeyChanged: 'Bu yayıncının diğer uygulamalarının anahtarıyla imzalanmamış. Yayıncı anahtarını gerçekten değiştirdiyse önce o uygulamaları kaldırın.',
 	appFaultTrap: 'Art arda birkaç kez çöktü.',
 	appFaultCpu: 'Art arda birkaç kez aşırı CPU kullandı.',
 	appFaultTimeout: 'Art arda birkaç kez zaman aşımına uğradı.',

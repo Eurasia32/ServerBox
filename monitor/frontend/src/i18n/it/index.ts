@@ -1169,6 +1169,8 @@ const it = {
 	settingsAppResume: 'Riprendi',
 	settingsAppRollback: 'Torna a {version}',
 	settingsAppRollbackMessage: 'Sostituire {name} {current} con {version}, con le autorizzazioni approvate allora?',
+	settingsAppPublisherKey: 'chiave dell’editore {key}',
+	settingsAppKeyChanged: 'Non è firmata con la chiave delle altre app di questo editore. Se ha davvero cambiato chiave, rimuovi prima quelle app.',
 	appFaultTrap: 'Si è arrestata in modo anomalo più volte di seguito.',
 	appFaultCpu: 'Ha usato troppa CPU più volte di seguito.',
 	appFaultTimeout: 'Ha superato il tempo limite più volte di seguito.',

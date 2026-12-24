@@ -35,6 +35,8 @@ String formatPluginBridgeError(ffi.PluginBridgeError error) => switch (error) {
   ffi.PluginBridgeError_BadSignature() => l10n.pluginErrBadSignature,
   ffi.PluginBridgeError_ReservedPublisher() => l10n.pluginErrReservedPublisher,
   ffi.PluginBridgeError_PublisherChanged() => l10n.pluginErrPublisherChanged,
+  ffi.PluginBridgeError_PublisherKeyChanged(:final publisher) =>
+    l10n.pluginErrPublisherKeyChanged(publisher),
   ffi.PluginBridgeError_IdMismatch(:final expected, :final actual) =>
     l10n.pluginErrIdMismatch(actual, expected),
   ffi.PluginBridgeError_CompileFailed(:final detail) =>

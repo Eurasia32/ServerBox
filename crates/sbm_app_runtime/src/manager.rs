@@ -26,6 +26,7 @@ use crate::package::{
 use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
 };
+use crate::sign::{replaces, same_publisher_key};
 use crate::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, ExportedMethod, InvokeError, PureSpecHost,
 };
@@ -125,7 +126,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 4;
+const CACHED_META_SCHEMA_VERSION: u32 = 5;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -214,6 +215,8 @@ struct RegistryRecord {
     approved_permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     signer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publisher_key: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -249,6 +252,8 @@ pub struct PackagePreview {
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package.
+    pub publisher_key: Option<String>,
     pub has_web_ui: bool,
 }
 
@@ -279,6 +284,8 @@ pub struct PluginSnapshot {
     /// Newly requested permissions waiting for user approval after an upgrade or reload.
     pub pending_permissions: Vec<String>,
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package.
+    pub publisher_key: Option<String>,
     pub wasm_digest: String,
     pub generation: u64,
     pub enabled: bool,
@@ -325,6 +332,9 @@ pub enum ManagerError {
     IdMismatch { expected: String, actual: String },
     #[error("signed package cannot be replaced by a different publisher")]
     PublisherChanged,
+    /// Not signed with the key [publisher]'s installed plugins are.
+    #[error("not signed with the key of the other plugins from {publisher}")]
+    PublisherKeyChanged { publisher: String },
     #[error("manifest permissions changed since review; review again before approving")]
     PermissionsChanged,
     #[error("reload superseded by a newer registration for `{0}`")]
@@ -487,6 +497,7 @@ struct LivePlugin {
     /// unrelated `registry.json` writes never re-stat unverified files on disk.
     file_fingerprint: Option<(u64, u128)>,
     signer: Option<String>,
+    publisher_key: Option<String>,
     wasm_digest: String,
     content_digest: String,
     has_web_ui: bool,
@@ -549,6 +560,7 @@ impl LivePlugin {
             rolled_back_from: self.rolled_back_from.clone(),
             approved_permissions: self.approved_permissions.clone(),
             signer: self.signer.clone(),
+            publisher_key: self.publisher_key.clone(),
             cached_meta: self.cached_meta(),
         }
     }
@@ -593,6 +605,7 @@ impl LivePlugin {
             approved_permissions: self.effective_permissions(),
             pending_permissions: self.pending_permissions(),
             signer: self.signer.clone(),
+            publisher_key: self.publisher_key.clone(),
             wasm_digest: self.wasm_digest.clone(),
             generation: self.generation,
             enabled: self.enabled,
@@ -834,6 +847,7 @@ impl PluginManager {
                         source: rec.source,
                         file_fingerprint: Some((expected_len, expected_mtime)),
                         signer: rec.signer,
+                        publisher_key: rec.publisher_key,
                         wasm_digest: meta.wasm_digest.clone(),
                         content_digest: meta.content_digest.clone(),
                         has_web_ui: meta.has_web_ui,
@@ -911,7 +925,9 @@ impl PluginManager {
                                     rec: Box::new(rec),
                                 },
                                 Ok((mut pkg, file_fp)) => {
-                                    if pkg.manifest.id() != rec.id {
+                                    if pkg.manifest.id() != rec.id
+                                        || !same_publisher_key(rec.publisher_key.as_deref(), pkg.publisher_key.as_deref())
+                                    {
                                         RestoreOutcome::Unresolved {
                                             rec: Box::new(rec),
                                             signer_verified: false,
@@ -927,6 +943,7 @@ impl PluginManager {
                                         if rec.signer.is_none() {
                                             rec.signer = pkg.signer.clone();
                                         }
+                                        rec.publisher_key = pkg.publisher_key.clone();
                                         match ComponentBackend::load_with_engine(
                                             self.engine.clone(),
                                             &pkg.wasm_bytes,
@@ -1020,6 +1037,7 @@ impl PluginManager {
                                 source: rec.source,
                                 file_fingerprint: file_fp,
                                 signer: pkg.signer,
+                                publisher_key: pkg.publisher_key,
                                 wasm_digest: pkg.wasm_digest,
                                 content_digest: pkg.content_digest,
                                 has_web_ui: pkg.has_web_ui,
@@ -1152,18 +1170,34 @@ impl PluginManager {
         Ok(preview_of(&pkg, locale))
     }
 
-    fn check_publisher_replacement(
-        st: &RegistryState,
-        id: &str,
-        new_signer: &Option<String>,
-    ) -> Result<(), ManagerError> {
+    /// Refuses a [pkg] another publisher made: one that replaces a signed
+    /// package without its signature, or that is not signed with the key the
+    /// publisher's installed plugins are (trusted on first use, and for as long
+    /// as one of them is installed). A development directory, never signed, is
+    /// held only to the plugin it replaces.
+    fn check_publisher_replacement(st: &RegistryState, pkg: &LoadedPackage, dev: bool) -> Result<(), ManagerError> {
+        let id = &pkg.manifest.id();
         let prev_signer = st
             .plugins
             .get(id)
             .and_then(|p| p.signer.as_deref())
             .or_else(|| st.unresolved.get(id).and_then(|u| u.record.signer.as_deref()));
-        if !crate::sign::replaces(prev_signer, new_signer.as_deref()) {
+        if !replaces(prev_signer, pkg.signer.as_deref()) {
             return Err(ManagerError::PublisherChanged);
+        }
+        let publisher = &pkg.manifest.publisher;
+        let of_publisher = |other: &str| match dev {
+            true => other == id,
+            false => other.split_once('.').is_some_and(|(p, _)| p == publisher),
+        };
+        let mut known = st
+            .plugins
+            .iter()
+            .map(|(id, p)| (id, &p.publisher_key))
+            .chain(st.unresolved.iter().map(|(id, u)| (id, &u.record.publisher_key)))
+            .filter(|(id, _)| of_publisher(id));
+        if !known.all(|(_, key)| same_publisher_key(key.as_deref(), pkg.publisher_key.as_deref())) {
+            return Err(ManagerError::PublisherKeyChanged { publisher: publisher.clone() });
         }
         Ok(())
     }
@@ -1346,7 +1380,7 @@ impl PluginManager {
         {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             check_expected_state(&st, &id, expected_state)?;
-            Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
+            Self::check_publisher_replacement(&st, &pkg, false)?;
         }
         let backend = ComponentBackend::load_with_engine(
             self.engine.clone(),
@@ -1428,12 +1462,11 @@ impl PluginManager {
                 return Err(ManagerError::PermissionsChanged);
             }
         }
-        let id = pkg.manifest.id();
         // Fast pre-check before compiling Wasm: unsigned dev dir cannot replace
         // a signed first-party plugin and inherit its approved permissions.
         {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
+            Self::check_publisher_replacement(&st, &pkg, true)?;
         }
         let backend = ComponentBackend::load_with_engine(
             self.engine.clone(),
@@ -1663,14 +1696,15 @@ impl PluginManager {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
-            Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
+            Self::check_publisher_replacement(&st, &pkg, matches!(source, PluginSource::DevDir { .. }))?;
             let previous = prev.and_then(|p| match (&p.source, &source) {
                 (PluginSource::Installed { file: old }, PluginSource::Installed { file: new }) if old == new => {
                     p.previous.clone()
                 }
                 // One it could not go back to (its publisher changed) is not kept.
                 (PluginSource::Installed { file }, PluginSource::Installed { .. })
-                    if crate::sign::replaces(pkg.signer.as_deref(), p.signer.as_deref()) =>
+                    if replaces(pkg.signer.as_deref(), p.signer.as_deref())
+                        && same_publisher_key(pkg.publisher_key.as_deref(), p.publisher_key.as_deref()) =>
                 {
                     Some(PreviousPackage {
                         version: p.manifest.version.clone(),
@@ -1781,6 +1815,7 @@ impl PluginManager {
                     rolled_back_from: rolled_back_from.clone(),
                     approved_permissions: approved_permissions.clone(),
                     signer: pkg.signer.clone(),
+                    publisher_key: pkg.publisher_key.clone(),
                     cached_meta,
                 },
             );
@@ -1864,6 +1899,7 @@ impl PluginManager {
                 source,
                 file_fingerprint: file_fp,
                 signer: pkg.signer,
+                publisher_key: pkg.publisher_key,
                 wasm_digest: pkg.wasm_digest,
                 content_digest: pkg.content_digest,
                 has_web_ui: pkg.has_web_ui,
@@ -1950,7 +1986,7 @@ impl PluginManager {
                 }
                 return Err(ManagerError::Superseded(id.to_string()));
             }
-            Self::check_publisher_replacement(&st, id, &pkg.signer)?;
+            Self::check_publisher_replacement(&st, &pkg, matches!(source, PluginSource::DevDir { .. }))?;
 
             // Never silently escalate permissions, `execAllow`, or `httpAllow` during a reload.
             let approved_permissions = filter_retained_permissions(
@@ -1967,6 +2003,7 @@ impl PluginManager {
                 rec.enabled |= rec.tripped.take().is_some();
                 rec.approved_permissions = approved_permissions.clone();
                 rec.signer = pkg.signer.clone();
+                rec.publisher_key = pkg.publisher_key.clone();
                 rec.cached_meta = match &source {
                     PluginSource::Installed { .. } => file_fp.map(|(len, mtime)| CachedPluginMeta {
                         schema_version: CACHED_META_SCHEMA_VERSION,
@@ -2029,6 +2066,7 @@ impl PluginManager {
                 source,
                 file_fingerprint: file_fp,
                 signer: pkg.signer,
+                publisher_key: pkg.publisher_key,
                 wasm_digest: pkg.wasm_digest,
                 content_digest: pkg.content_digest,
                 has_web_ui: pkg.has_web_ui,
@@ -2970,6 +3008,7 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         os: pkg.manifest.os.clone(),
         card_slot: pkg.manifest.card_slot.clone(),
         signer: pkg.signer.clone(),
+        publisher_key: pkg.publisher_key.clone(),
         has_web_ui: pkg.has_web_ui,
     }
 }
@@ -3083,6 +3122,7 @@ mod archive_safety_tests {
                     source: PluginSource::DevDir { dir: dir.path().to_path_buf() },
                     file_fingerprint: None,
                     signer: None,
+                    publisher_key: None,
                     wasm_digest: String::new(),
                     content_digest: String::new(),
                     has_web_ui: false,
@@ -3183,7 +3223,7 @@ mod archive_safety_tests {
             &["loopback".to_string()],
         );
         assert_eq!(net_dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 4);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 5);
     }
 
     #[test]
@@ -3216,6 +3256,7 @@ mod archive_safety_tests {
             rolled_back_from: None,
             approved_permissions: vec!["status".into()],
             signer: Some("unknown-legacy-key".into()),
+            publisher_key: None,
             cached_meta: Some(CachedPluginMeta {
                 schema_version: CACHED_META_SCHEMA_VERSION,
                 runtime_abi: CACHED_META_RUNTIME_ABI.into(),

@@ -42,6 +42,7 @@ use sbm_app_runtime::breaker::Tripped;
 use sha2::{Digest, Sha256};
 
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
+use crate::apps::sign::{Signer, same_publisher_key, verify};
 use crate::core::app_id;
 use crate::core::blobs::Blobs;
 use super::admin::{Reauth, reauth};
@@ -217,6 +218,8 @@ pub struct Package {
     /// The first-party key that signed it (`apps::sign`); none for an
     /// unknown publisher.
     pub signed_by: Option<&'static str>,
+    /// Fingerprint of the publisher's own key, when it signed it.
+    pub publisher_key: Option<String>,
 }
 
 /// A path inside a package: relative, `/`-separated, plain components.
@@ -296,7 +299,11 @@ pub fn read_package(bytes: &[u8]) -> Result<Package, Refusal> {
         return Err(refused("invalidManifest"));
     }
     let manifest: Manifest = serde_json::from_slice(raw).map_err(|_| refused("invalidManifest"))?;
-    let signed_by = crate::apps::sign::signer(&files).map_err(refused)?;
+    let (signed_by, publisher_key) = match verify(&files).map_err(refused)? {
+        Signer::Unknown => (None, None),
+        Signer::FirstParty(id) => (Some(id), None),
+        Signer::Publisher(key) => (None, Some(key)),
+    };
     check_manifest(&manifest, signed_by.is_some())?;
     if manifest.kind != "wasm" && !files.contains_key("ui/index.html") {
         return Err(refused("noEntry"));
@@ -316,7 +323,7 @@ pub fn read_package(bytes: &[u8]) -> Result<Package, Refusal> {
         )
         .map_err(|_| refused_at("invalidIcon", &norm))?;
     }
-    Ok(Package { manifest, files, sha256, signed_by })
+    Ok(Package { manifest, files, sha256, signed_by, publisher_key })
 }
 
 /// Evicts compiled backend cache for [sha] only if no installed app still
@@ -418,6 +425,10 @@ pub struct Installed {
     /// The first-party key that signed the package; null for an unknown
     /// publisher.
     pub signed_by: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package: its
+    /// other apps and the next versions have to be signed with it too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publisher_key: Option<String>,
     /// True when the package renders through the declarative native UI tree
     /// (`POST /apps/{id}/ui`) rather than an iframe bundle (`ui/index.html`).
     #[serde(default)]
@@ -447,10 +458,11 @@ type Row = (
     bool,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 fn installed(row: Row) -> Option<Installed> {
-    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from) = row;
+    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from, publisher_key) = row;
     let manifest = match serde_json::from_str(&manifest) {
         Ok(m) => m,
         Err(e) => {
@@ -477,6 +489,7 @@ fn installed(row: Row) -> Option<Installed> {
         installed_at,
         approved_at,
         signed_by,
+        publisher_key,
         native_ui,
         stopped: None,
         previous_version,
@@ -489,7 +502,7 @@ macro_rules! select {
         concat!(
             "SELECT app_id, version, sha256, manifest, approved_permissions, installed_at, approved_at, signed_by, \
              NOT EXISTS (SELECT 1 FROM desk_app_file f WHERE f.app_id = desk_app_package.app_id AND f.path = 'ui/index.html'), \
-             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from \
+             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from, publisher_key \
              FROM desk_app_package ",
             $tail
         )
@@ -537,6 +550,15 @@ enum Install {
     Agent,
 }
 
+/// The installed version a package takes the place of.
+#[derive(sqlx::FromRow)]
+struct Replaced {
+    sha256: String,
+    approved_permissions: Option<String>,
+    signed_by: Option<String>,
+    publisher_key: Option<String>,
+}
+
 /// Stores [package] as [how] says, replacing an installed version: none when
 /// the agent's own install finds the app declined. An admin's install takes
 /// a decline back. Its files go to [blobs] first, the rows naming them after;
@@ -554,8 +576,8 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     // transaction upgrading to write beside another writer fails busy at once
     // (an agent starting, installing its own apps while it writes elsewhere).
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let previous: Option<(String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT sha256, approved_permissions, signed_by FROM desk_app_package WHERE app_id = ?")
+    let previous: Option<Replaced> =
+        sqlx::query_as("SELECT sha256, approved_permissions, signed_by, publisher_key FROM desk_app_package WHERE app_id = ?")
             .bind(&id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -572,22 +594,25 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     }
     // What ran until now is kept to go back to, unless this package's publisher
     // is another. One that never was approved replaces nothing worth keeping.
-    if let Some((sha, Some(_), signed_by)) = &previous
-        && *sha != package.sha256
-        && replaces(package.signed_by, signed_by.as_deref())
+    if let Some(old) = &previous
+        && old.approved_permissions.is_some()
+        && old.sha256 != package.sha256
+        && replaces(package.signed_by, old.signed_by.as_deref())
+        && same_publisher_key(package.publisher_key.as_deref(), old.publisher_key.as_deref())
     {
         keep_previous(&mut tx, &id).await?;
     }
     let kept = match how {
-        Install::Upload => previous.and_then(|(sha, approved, _)| approved.filter(|_| sha == package.sha256)),
+        Install::Upload => previous.filter(|old| old.sha256 == package.sha256).and_then(|old| old.approved_permissions),
         Install::Approved | Install::Agent => Some(serde_json::to_string(&m.permissions)?),
     };
     let manifest_json = serde_json::to_string(m)?;
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query("DELETE FROM desk_app_file WHERE app_id = ?").bind(&id).execute(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO desk_app_package (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(app_id) DO UPDATE SET version = excluded.version, signed_by = excluded.signed_by, \
+        "INSERT INTO desk_app_package (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by, publisher_key) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(app_id) DO UPDATE SET version = excluded.version, signed_by = excluded.signed_by, \
+         publisher_key = excluded.publisher_key, \
          rolled_back_from = CASE WHEN sha256 = excluded.sha256 THEN rolled_back_from END, \
          manifest = excluded.manifest, sha256 = excluded.sha256, approved_permissions = excluded.approved_permissions, \
          installed_at = excluded.installed_at, \
@@ -601,6 +626,7 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     .bind(&now)
     .bind(kept.as_ref().map(|_| now.clone()))
     .bind(package.signed_by)
+    .bind(&package.publisher_key)
     // Approved now, rather than an approval kept from before.
     .bind(how != Install::Upload)
     .execute(&mut *tx)
@@ -630,8 +656,8 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
 async fn keep_previous(tx: &mut sqlx::SqliteConnection, id: &str) -> sqlx::Result<()> {
     for sql in [
         "DELETE FROM desk_app_previous WHERE app_id = ?",
-        "INSERT INTO desk_app_previous (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by) \
-         SELECT app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by \
+        "INSERT INTO desk_app_previous (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by, publisher_key) \
+         SELECT app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by, publisher_key \
          FROM desk_app_package WHERE app_id = ?",
         "INSERT INTO desk_app_previous_file (app_id, path, sha256, size) \
          SELECT app_id, path, sha256, size FROM desk_app_file WHERE app_id = ?",
@@ -646,14 +672,14 @@ async fn keep_previous(tx: &mut sqlx::SqliteConnection, id: &str) -> sqlx::Resul
 /// no previous package.
 async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Installed>> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    type Previous = (String, String, String, String, String, Option<String>, Option<String>);
+    type Previous = (String, String, String, String, String, Option<String>, Option<String>, Option<String>);
     let previous: Option<Previous> = sqlx::query_as(
-        "SELECT version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by FROM desk_app_previous WHERE app_id = ?",
+        "SELECT version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by, publisher_key FROM desk_app_previous WHERE app_id = ?",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((version, manifest, sha256, approved, installed_at, approved_at, signed_by)) = previous else {
+    let Some((version, manifest, sha256, approved, installed_at, approved_at, signed_by, publisher_key)) = previous else {
         return Ok(None);
     };
     let files: Vec<(String, String, i64)> = sqlx::query_as("SELECT path, sha256, size FROM desk_app_previous_file WHERE app_id = ?")
@@ -673,7 +699,7 @@ async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Insta
     sqlx::query("DELETE FROM desk_app_file WHERE app_id = ?").bind(id).execute(&mut *tx).await?;
     sqlx::query(
         "UPDATE desk_app_package SET version = ?, manifest = ?, sha256 = ?, approved_permissions = ?, installed_at = ?, \
-         approved_at = ?, signed_by = ?, rolled_back_from = ? WHERE app_id = ?",
+         approved_at = ?, signed_by = ?, publisher_key = ?, rolled_back_from = ? WHERE app_id = ?",
     )
     .bind(version)
     .bind(manifest)
@@ -682,6 +708,7 @@ async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Insta
     .bind(installed_at)
     .bind(approved_at)
     .bind(signed_by)
+    .bind(publisher_key)
     .bind(current)
     .bind(id)
     .execute(&mut *tx)
@@ -760,6 +787,8 @@ enum PutError {
     /// An app its publisher signed is replaced only by a package with the
     /// same signature.
     PublisherChanged,
+    /// The publisher's installed apps are signed with another key.
+    PublisherKeyChanged,
     InvalidBackend(String),
     Internal(String),
 }
@@ -802,6 +831,17 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
     let installed_signer = signed.flatten();
     if !crate::apps::catalog::replaces(installed_signer.as_deref(), package.signed_by) {
         return Err(PutError::PublisherChanged);
+    }
+    // Trusted on first use, and for as long as one of its apps is installed.
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT publisher_key FROM desk_app_package WHERE publisher_key IS NOT NULL AND substr(app_id, 1, instr(app_id, '.') - 1) = ?",
+    )
+    .bind(&package.manifest.publisher)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| PutError::Internal(e.to_string()))?;
+    if !keys.iter().all(|key| same_publisher_key(Some(key), package.publisher_key.as_deref())) {
+        return Err(PutError::PublisherKeyChanged);
     }
     let before = backend_sha(&state.db, &package.manifest.id()).await;
     // Compiled now (and kept once stored): a backend that is not a component of the
@@ -867,6 +907,7 @@ async fn install_package(req: &HttpRequest, state: &AppState, package: Package, 
         }
         Ok(None) => Ok(super::respond::internal(&"an admin install was refused as declined")),
         Err(PutError::PublisherChanged) => Ok(HttpResponse::Conflict().json(&refused("publisherChanged"))),
+        Err(PutError::PublisherKeyChanged) => Ok(HttpResponse::Conflict().json(&refused("publisherKeyChanged"))),
         Err(PutError::InvalidBackend(e)) => {
             tracing::info!("app backend refused: {e}");
             Ok(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "invalidBackend", "detail": e.chars().take(300).collect::<String>() })))
@@ -1006,7 +1047,7 @@ pub async fn keep_first_party(state: &AppState) {
                     .await;
             }
             // Uninstalled by the admin.
-            Ok(None) | Err(PutError::PublisherChanged) => {}
+            Ok(None) | Err(PutError::PublisherChanged | PutError::PublisherKeyChanged) => {}
             Err(PutError::InvalidBackend(e) | PutError::Internal(e)) => tracing::error!("desk app {id}: {e}"),
         }
     }
@@ -1790,6 +1831,7 @@ mod tests {
                     files: BTreeMap::new(),
                     sha256: "0".repeat(64),
                     signed_by,
+                    publisher_key: None,
                 },
                 source,
                 repo: None,
@@ -1812,6 +1854,7 @@ mod tests {
             approved_permissions: approved.then(Vec::new),
             installed_at: String::new(),
             approved_at: None,
+            publisher_key: None,
             native_ui: true,
             stopped: None,
             previous_version: None,
@@ -1827,6 +1870,7 @@ mod tests {
                 files: BTreeMap::new(),
                 sha256: "b".repeat(64),
                 signed_by,
+                publisher_key: None,
             }
         };
         // Unapproved manual upload is never overwritten automatically.

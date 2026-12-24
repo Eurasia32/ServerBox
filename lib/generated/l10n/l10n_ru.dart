@@ -7103,6 +7103,16 @@ class AppLocalizationsRu extends AppLocalizations {
       'Подписанный плагин нельзя заменить пакетом другого издателя';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Подписано не тем ключом, что другие плагины $publisher. Если $publisher действительно сменил ключ, сначала удалите эти плагины.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Ключ издателя $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'ID манифеста `$actual` не совпадает с `$expected`';
   }
