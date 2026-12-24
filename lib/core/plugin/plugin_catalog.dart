@@ -668,6 +668,7 @@ final class PluginCatalog {
     }
   }
 
+  /// The plugins of a catalog index that this app ([appVersion]) can run.
   static List<PluginCatalogEntry> parseBytes(
     List<int> bytes,
     Uri baseUri, {
@@ -772,7 +773,7 @@ final class PluginCatalog {
     if (installed.id != entry.id) return false;
     // Someone went back from it: offered, not installed unasked.
     if (installed.rolledBackFrom == entry.version) return false;
-    return isUpdateAvailable(entry.version, installed.version);
+    return entry.updates(installed.version);
   }
 
   /// Post-download check ensuring the inspected archive preserves the exact

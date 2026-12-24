@@ -131,7 +131,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }) => throw UnimplementedError();
 
   @override
-  Future<void> setEnabled(String id, bool enabled) async {}
+  Future<void> setEnabled(String id, bool enabled, String locale) async {}
 
   @override
   Future<void> remove(String id) async {}

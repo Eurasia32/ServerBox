@@ -180,8 +180,8 @@ async fn atomic_hot_reload_permission_guard_and_id_hijack_defense() {
     assert!(!snap3.is_dev);
 
     // Disable is idempotent and blocks invocation; remove cleans up.
-    mgr.set_enabled("example.uptime", true).unwrap();
-    mgr.set_enabled("example.uptime", false).unwrap();
+    mgr.set_enabled("example.uptime", true, "en").unwrap();
+    mgr.set_enabled("example.uptime", false, "en").unwrap();
     assert!(mgr.invoke("example.uptime", ExportKind::Api, "who", &json!({}), host).await.is_err());
     mgr.remove("example.uptime").unwrap();
     assert!(mgr.list("en").is_empty());
@@ -456,7 +456,7 @@ async fn checked_permissions_guard_and_unresolved_registry_preservation() {
 
     let mgr2 = PluginManager::with_engine(root.path().to_path_buf(), engine).unwrap();
     assert_eq!(mgr2.list("en").len(), 1);
-    mgr2.set_enabled("example.native_demo", false).unwrap();
+    mgr2.set_enabled("example.native_demo", false, "en").unwrap();
 
     let after_disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&reg_path).unwrap()).unwrap();

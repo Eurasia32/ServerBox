@@ -390,15 +390,16 @@ impl Apps {
         if !current.is_older_than(&list) {
             return Ok(());
         }
-        if let Some(raw) = list.raw() {
+        let kept = list.raw().map_or(Ok(()), |raw| {
             let dir = self.cache.parent().unwrap_or(&self.cache);
             std::fs::create_dir_all(dir)?;
             let part = dir.join(".revoked.json.part");
             std::fs::write(&part, raw)?;
-            std::fs::rename(part, dir.join("revoked.json"))?;
-        }
+            std::fs::rename(part, dir.join("revoked.json"))
+        });
+        // In force now, also where it could not be kept.
         *current = list;
-        Ok(())
+        kept
     }
 
     /// Holds the installed apps ([id, version, publisher key]) to the list in

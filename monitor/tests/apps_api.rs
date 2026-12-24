@@ -1025,6 +1025,8 @@ async fn a_backend_must_be_a_component_of_api_2() {
 
 #[ntex::test]
 async fn a_package_brings_a_backend_only_as_wasm() {
+    // Built first: it takes longer than the server keeps an idle connection.
+    let backend = probe();
     let srv = server().await;
     let mut m = manifest(&[]);
     m["kind"] = json!("wasm");
@@ -1034,7 +1036,7 @@ async fn a_package_brings_a_backend_only_as_wasm() {
     let stray = package(&[
         ("manifest.json", manifest(&[]).to_string().into_bytes()),
         ("ui/index.html", b"x".to_vec()),
-        ("backend.wasm", probe()),
+        ("backend.wasm", backend),
     ]);
     assert_eq!(install(&srv, stray).await.json["error"], "backendMismatch");
     // A web app has no backend to call.

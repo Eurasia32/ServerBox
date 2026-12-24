@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
 use base64::Engine as _;
@@ -14,7 +16,8 @@ use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
 use sbm_app_runtime::engine::build_engine;
-use sbm_app_runtime::manager::{ManagerError, PluginManager};
+use sbm_app_runtime::manager::{InvokeFailure, ManagerError, PluginEvent, PluginManager};
+use sbm_app_runtime::runtime::{AppHost, ExportKind};
 use sbm_app_runtime::sign::{PUBLISHER_KEY_PREFIX, SIGNATURE_FILE, listing};
 
 fn probe_wasm() -> Vec<u8> {
@@ -58,6 +61,48 @@ fn package(wasm: &[u8], id: &str, version: &str, key: Option<&PqdsaKeyPair>) -> 
         tar.append_data(&mut header, path, data.as_slice()).unwrap();
     }
     tar.into_inner().unwrap().finish().unwrap()
+}
+
+struct NoHost;
+
+#[async_trait::async_trait]
+impl AppHost for NoHost {}
+
+/// Loaded only when it is first called, from a file that may have been changed
+/// since it was checked.
+#[tokio::test]
+async fn a_package_signed_anew_on_disk_does_not_run() {
+    let wasm = probe_wasm();
+    let (one, other) = (
+        PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(),
+        PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(),
+    );
+    let root = tempdir().unwrap();
+    let manager = || {
+        PluginManager::with_engine(root.path().to_path_buf(), build_engine(cfg!(feature = "pulley")).unwrap()).unwrap()
+    };
+    let call = async |mgr: &PluginManager| {
+        mgr.invoke("acme.one", ExportKind::Api, "refuse", &json!({}), Arc::new(NoHost)).await
+    };
+    let mgr = manager();
+    mgr.install_fsba(&package(&wasm, "acme.one", "1.0.0", Some(&one)), "en", true).unwrap();
+    assert!(matches!(call(&mgr).await, Err(InvokeFailure::Invoke(_))), "it answers");
+    drop(mgr);
+
+    // The same content under another key, passed off as the file that was read.
+    let registry = root.path().join("registry.json");
+    let mut disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
+    let record = &mut disk["plugins"][0];
+    let file = PathBuf::from(record["source"]["file"].as_str().unwrap());
+    std::fs::write(&file, package(&wasm, "acme.one", "1.0.0", Some(&other))).unwrap();
+    let meta = std::fs::metadata(&file).unwrap();
+    record["cached_meta"]["file_len"] = json!(meta.len());
+    record["cached_meta"]["file_mtime_ns"] = json!(meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64);
+    std::fs::write(&registry, disk.to_string()).unwrap();
+
+    let mgr = manager();
+    let refused = call(&mgr).await;
+    assert!(matches!(refused, Err(InvokeFailure::Manager(ManagerError::PublisherKeyChanged { .. }))), "{refused:?}");
 }
 
 #[test]
@@ -134,18 +179,44 @@ fn a_withdrawn_version_is_turned_off_until_it_is_replaced() {
     let off = mgr.get("acme.one", "zh").unwrap();
     assert_eq!((off.enabled, off.revoked.as_deref()), (false, Some("泄露密钥")));
     assert!(mgr.get("acme.two", "en").unwrap().enabled);
-    assert!(matches!(mgr.set_enabled("acme.one", true), Err(ManagerError::Revoked { ref reason }) if reason == "Leaks keys"));
+    for (locale, said) in [("en", "Leaks keys"), ("zh", "泄露密钥")] {
+        assert!(matches!(mgr.set_enabled("acme.one", true, locale), Err(ManagerError::Revoked { ref reason }) if reason == said));
+    }
     // An older list takes nothing back.
     assert!(mgr.set_revocations(list(1, &["9.9.9"])).unwrap().is_empty());
     assert!(matches!(install("acme.one", "1.0.0"), Err(ManagerError::Revoked { .. })));
 
-    // A version it does not name runs at once; going back to the withdrawn one is refused.
+    // A version it does not name runs at once; the withdrawn one is not kept.
+    let packages = || std::fs::read_dir(root.path().join("packages")).unwrap().count();
     let fixed = install("acme.one", "1.0.1").unwrap();
-    assert_eq!((fixed.enabled, fixed.revoked), (true, None));
-    assert!(matches!(mgr.rollback("acme.one", "en"), Err(ManagerError::Revoked { .. })));
+    assert_eq!((fixed.enabled, fixed.revoked, fixed.previous_version), (true, None, None));
+    assert!(matches!(mgr.rollback("acme.one", "en"), Err(ManagerError::NotFound(_))));
+    assert_eq!(packages(), 2);
+    // Nor is one that is withdrawn while it is only kept.
+    assert_eq!(install("acme.one", "1.0.2").unwrap().previous_version.as_deref(), Some("1.0.1"));
+    assert_eq!(packages(), 3);
+    assert!(mgr.set_revocations(list(3, &["1.0.0", "1.0.1"])).unwrap().is_empty());
+    assert_eq!(mgr.get("acme.one", "en").unwrap().previous_version, None);
+    assert_eq!(packages(), 2);
+
+    // Back from a withdrawn version, which is not gone back to in turn.
+    install("acme.one", "1.0.3").unwrap();
+    assert_eq!(mgr.set_revocations(list(4, &["1.0.3"])).unwrap(), ["acme.one"]);
+    let back = mgr.rollback("acme.one", "en").unwrap();
+    assert_eq!((back.version.as_str(), back.enabled, back.previous_version), ("1.0.2", true, None));
 
     // One turned off by its owner stays off.
-    mgr.set_enabled("acme.two", false).unwrap();
+    mgr.set_enabled("acme.two", false, "en").unwrap();
     install("acme.two", "1.0.1").unwrap();
     assert!(!mgr.get("acme.two", "en").unwrap().enabled);
+
+    // One that is off already is said to have changed all the same, and again
+    // once the withdrawal is taken back.
+    let mut events = mgr.subscribe();
+    let of_two = |issued, versions: &[&str]| Revocations::unsigned(issued, json!([{ "id": "acme.two", "versions": versions, "reason": "Broken" }]));
+    for (issued, versions) in [(5, &["1.0.1"][..]), (6, &["9.9.9"])] {
+        assert!(mgr.set_revocations(of_two(issued, versions)).unwrap().is_empty());
+        let said = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
+        assert!(matches!(&said[..], [PluginEvent::Toggled { id, enabled: false }] if id == "acme.two"), "{said:?}");
+    }
 }

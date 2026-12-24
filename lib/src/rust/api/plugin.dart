@@ -126,11 +126,15 @@ Future<PluginInfo> pluginApprovePermissions({
   expectedHttpAllow: expectedHttpAllow,
 );
 
-Future<void> pluginSetEnabled({required String id, required bool enabled}) =>
-    RustLib.instance.api.crateApiPluginPluginSetEnabled(
-      id: id,
-      enabled: enabled,
-    );
+Future<void> pluginSetEnabled({
+  required String id,
+  required bool enabled,
+  required String locale,
+}) => RustLib.instance.api.crateApiPluginPluginSetEnabled(
+  id: id,
+  enabled: enabled,
+  locale: locale,
+);
 
 Future<void> pluginRemove({required String id}) =>
     RustLib.instance.api.crateApiPluginPluginRemove(id: id);

@@ -52,7 +52,7 @@ Future<bool> showPluginPermissionSheet(
           : publisherKey != null
           ? l10n.pluginPublisherKey(
               // Enough to compare with the one its publisher shows.
-              publisherKey.replaceFirst('mldsa87:', '').substring(0, 16),
+              publisherKey.replaceFirst('mldsa87:', '').characters.take(16).string,
             )
           : l10n.pluginUnsigned);
 
