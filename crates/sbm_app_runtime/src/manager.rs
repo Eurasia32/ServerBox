@@ -15,7 +15,7 @@ use tokio::sync::{broadcast, watch};
 use wasmtime::Engine;
 
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
-use crate::hooks::{HookEvent, HookKind};
+use crate::hooks::{HookEvent, HookKind, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
 use crate::package::{
@@ -126,8 +126,6 @@ pub enum PluginSource {
 
 const CACHED_META_SCHEMA_VERSION: u32 = 4;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
-const HOOK_RETRY_BASE_BACKOFF: Duration = Duration::from_secs(30);
-const HOOK_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
 /// cold startup can list installed plugins immediately without deserializing
@@ -2212,20 +2210,6 @@ impl PluginManager {
         Ok((val, policy))
     }
 
-    /// Maps a `hooks.subscribed()` error to either a deterministic cached empty
-    /// list or `None` when the failure is transient and should be retried later.
-    fn classify_hook_discovery_err(err: &InvokeError) -> Option<Vec<HookKind>> {
-        match err {
-            InvokeError::App(
-                AppError::Unavailable(_) | AppError::DeadlineExceeded | AppError::Cancelled,
-            ) => None,
-            InvokeError::App(_) | InvokeError::Trap(_) | InvokeError::InvalidArguments(_) => {
-                Some(Vec::new())
-            }
-            _ => None,
-        }
-    }
-
     fn cache_discovered_hooks(
         &self,
         id: &str,
@@ -2252,11 +2236,7 @@ impl PluginManager {
             && entry.subscribed_hooks.is_none()
         {
             entry.hook_failures = entry.hook_failures.saturating_add(1);
-            let shift = entry.hook_failures.saturating_sub(1).min(4);
-            let delay = HOOK_RETRY_BASE_BACKOFF
-                .saturating_mul(1u32 << shift)
-                .min(HOOK_RETRY_MAX_BACKOFF);
-            entry.hook_retry_after = Some(now + delay);
+            entry.hook_retry_after = Some(now + discovery_backoff(entry.hook_failures));
         }
     }
 
@@ -2265,10 +2245,7 @@ impl PluginManager {
         cancel_rx: watch::Receiver<bool>,
     ) -> Option<Vec<HookKind>> {
         let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
-        match backend.hooks_subscribed(Vec::new(), host, Some(cancel_rx)).await {
-            Ok(h) => Some(h),
-            Err(ref e) => Self::classify_hook_discovery_err(e),
-        }
+        settle_subscription(backend.hooks_subscribed(Vec::new(), host, Some(cancel_rx)).await)
     }
 
     /// Populates cached `sbm:app/hooks.subscribed()` declarations concurrently
@@ -2938,7 +2915,7 @@ mod archive_safety_tests {
             let st = mgr.state.lock().unwrap();
             let p = st.plugins.get("example.hooked").unwrap();
             assert_eq!(p.hook_failures, 1);
-            assert_eq!(p.hook_retry_after, Some(t0 + HOOK_RETRY_BASE_BACKOFF));
+            assert_eq!(p.hook_retry_after, Some(t0 + discovery_backoff(1)));
         }
 
         mgr.record_hook_discovery_failure("example.hooked", 1, 1, t0);
@@ -2946,7 +2923,7 @@ mod archive_safety_tests {
             let st = mgr.state.lock().unwrap();
             let p = st.plugins.get("example.hooked").unwrap();
             assert_eq!(p.hook_failures, 2);
-            assert_eq!(p.hook_retry_after, Some(t0 + HOOK_RETRY_BASE_BACKOFF * 2));
+            assert_eq!(p.hook_retry_after, Some(t0 + discovery_backoff(2)));
         }
 
         mgr.cache_discovered_hooks("example.hooked", 1, 1, Vec::new());

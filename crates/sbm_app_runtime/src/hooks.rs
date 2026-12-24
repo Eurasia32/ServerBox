@@ -1,7 +1,16 @@
 //! Typed host lifecycle hooks for `sbm:app/hooks@0.1.0`.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use wasmtime::component::Val;
+
+use crate::runtime::{AppError, InvokeError};
+
+/// First wait before `hooks.subscribed()` is asked again after a transient
+/// failure; doubled per consecutive failure up to [`DISCOVERY_MAX_BACKOFF`].
+pub const DISCOVERY_BASE_BACKOFF: Duration = Duration::from_secs(30);
+pub const DISCOVERY_MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 /// Supported lifecycle hook kinds declared by `sbm:app/hooks.subscribed()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -12,11 +21,12 @@ pub enum HookKind {
 }
 
 impl HookKind {
-    pub fn from_wit_enum(name: &str) -> Result<Self, String> {
+    /// The kind [name] stands for, or `None` for one this host does not know.
+    pub fn from_wit_enum(name: &str) -> Option<Self> {
         match name {
-            "server-connected" => Ok(Self::ServerConnected),
-            "server-status" => Ok(Self::ServerStatus),
-            other => Err(format!("unknown hook-kind `{other}`")),
+            "server-connected" => Some(Self::ServerConnected),
+            "server-status" => Some(Self::ServerStatus),
+            _ => None,
         }
     }
 }
@@ -46,7 +56,9 @@ impl HookEvent {
     }
 }
 
-/// Decodes `list<hook-kind>` returned by `sbm:app/hooks.subscribed()`.
+/// Decodes `list<hook-kind>` returned by `sbm:app/hooks.subscribed()`. A kind
+/// this host does not know (a plugin built against a newer contract) is
+/// skipped, so the plugin still gets the events this host does send.
 pub fn decode_subscribed_hooks_val(val: &Val) -> Result<Vec<HookKind>, String> {
     let Val::List(items) = val else {
         return Err("hooks.subscribed did not return list<hook-kind>".into());
@@ -56,12 +68,39 @@ pub fn decode_subscribed_hooks_val(val: &Val) -> Result<Vec<HookKind>, String> {
         let Val::Enum(name) = item else {
             return Err("hook-kind must be an enum".into());
         };
-        let kind = HookKind::from_wit_enum(name)?;
-        if !out.contains(&kind) {
+        if let Some(kind) = HookKind::from_wit_enum(name)
+            && !out.contains(&kind)
+        {
             out.push(kind);
         }
     }
     Ok(out)
+}
+
+/// What a `hooks.subscribed()` answer settles on for this plugin generation:
+/// its kinds, none for a deterministic failure (a trap, its own refusal), or
+/// `None` when the failure is transient and it should be asked again after
+/// [`discovery_backoff`].
+pub fn settle_subscription(answer: Result<Vec<HookKind>, InvokeError>) -> Option<Vec<HookKind>> {
+    match answer {
+        Ok(kinds) => Some(kinds),
+        Err(InvokeError::App(
+            AppError::Unavailable(_) | AppError::DeadlineExceeded | AppError::Cancelled,
+        )) => None,
+        Err(InvokeError::App(_) | InvokeError::Trap(_) | InvokeError::InvalidArguments(_)) => {
+            Some(Vec::new())
+        }
+        Err(_) => None,
+    }
+}
+
+/// How long to wait after the [failures]th consecutive transient failure of
+/// `hooks.subscribed()`.
+pub fn discovery_backoff(failures: u32) -> Duration {
+    let shift = failures.saturating_sub(1).min(4);
+    DISCOVERY_BASE_BACKOFF
+        .saturating_mul(1u32 << shift)
+        .min(DISCOVERY_MAX_BACKOFF)
 }
 
 /// Encodes a [`HookEvent`] into the WIT `Val` expected by `sbm:app/hooks.on-event`.
@@ -100,6 +139,35 @@ mod tests {
             decode_subscribed_hooks_val(&val).unwrap(),
             vec![HookKind::ServerConnected, HookKind::ServerStatus]
         );
+    }
+
+    #[test]
+    fn a_kind_of_a_newer_contract_is_skipped() {
+        let val = Val::List(vec![
+            Val::Enum("server-of-tomorrow".into()),
+            Val::Enum("server-status".into()),
+        ]);
+        assert_eq!(
+            decode_subscribed_hooks_val(&val).unwrap(),
+            vec![HookKind::ServerStatus]
+        );
+        assert!(decode_subscribed_hooks_val(&Val::List(vec![Val::Bool(true)])).is_err());
+    }
+
+    #[test]
+    fn a_transient_discovery_failure_is_asked_again_and_a_trap_is_not() {
+        let kinds = vec![HookKind::ServerStatus];
+        assert_eq!(settle_subscription(Ok(kinds.clone())), Some(kinds));
+        assert_eq!(settle_subscription(Err(InvokeError::DeadlineExceeded)), None);
+        assert_eq!(settle_subscription(Err(InvokeError::App(AppError::Unavailable("busy".into())))), None);
+        assert_eq!(settle_subscription(Err(InvokeError::Trap("unreachable".into()))), Some(Vec::new()));
+        assert_eq!(
+            settle_subscription(Err(InvokeError::App(AppError::PermissionDenied("process".into())))),
+            Some(Vec::new())
+        );
+        assert_eq!(discovery_backoff(1), DISCOVERY_BASE_BACKOFF);
+        assert_eq!(discovery_backoff(2), DISCOVERY_BASE_BACKOFF * 2);
+        assert_eq!(discovery_backoff(u32::MAX), DISCOVERY_MAX_BACKOFF);
     }
 
     #[test]
