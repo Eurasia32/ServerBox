@@ -42,19 +42,24 @@ class CopyPlan {
   /// than progress that arrives early.
   final int totalBytes;
 
-  /// What the tree holds and a copy of it does not: links to nothing, and what
-  /// is no file or directory (a socket, a pipe, a device).
+  /// What the tree holds and a copy of it does not: links to nothing or to a
+  /// directory they are in, and what is no file or directory (a socket, a pipe,
+  /// a device).
   final List<String> skipped;
 
   /// Refuses a move that would delete what the copy leaves out.
   void requireWhole() {
     if (skipped.isEmpty) return;
     throw FileSystemException(
-      'Cannot be moved: not a file, a directory or a link to one',
+      'Cannot be moved: a copy would leave this out',
       skipped.first,
     );
   }
 }
+
+/// How many entries one copy may have. A tree of real files does not come near
+/// it; links between directories can lead to any number.
+const kMaxCopyEntries = 500000;
 
 /// Where a tree is copied to before it takes its name.
 typedef StagedTree = ({String staging, String target});
@@ -228,12 +233,15 @@ Future<void> removeMovedSource(
 ///
 /// A tree is planned beside [to] under a staging name, so that whatever is at
 /// [to] stays until the whole copy is there to take its place.
+///
+/// [cancelled] is asked at each directory and each link.
 Future<CopyPlan> planCopy(
   FileBackend source,
   String from,
   String to, {
   required bool isDir,
   bool windowsDest = false,
+  bool Function()? cancelled,
 }) async {
   if (!isDir) {
     requireValidFileTargetPath(to, windows: windowsDest);
@@ -252,6 +260,15 @@ Future<CopyPlan> planCopy(
   final skipped = <String>[];
   var total = 0;
 
+  void checkCancelled() {
+    if (cancelled?.call() ?? false) throw const CopyCancelled();
+  }
+
+  void leaveOut(String path) {
+    Loggers.app.warning('Left out of the copy of $from: $path');
+    skipped.add(path);
+  }
+
   // [above] is where each directory being walked really is, the innermost
   // last. Asked for only at a link to a directory: a tree without one costs no
   // round trip for it.
@@ -267,7 +284,14 @@ Future<CopyPlan> planCopy(
         sourceDir,
       );
     }
+    checkCancelled();
     for (final entry in await source.list(sourceDir)) {
+      if (items.length + dirs.length > kMaxCopyEntries) {
+        throw FileSystemException(
+          'More than $kMaxCopyEntries entries to copy',
+          from,
+        );
+      }
       // A listing is the far side's answer: a name that is a path would put
       // the copy outside [to] (and read outside [from]).
       final name = requireValidFileEntryNameForTarget(
@@ -281,12 +305,19 @@ Future<CopyPlan> planCopy(
       // needs a target that means the same thing on the far side, and it
       // usually does not.
       final isLink = entry.kind == FileKind.link;
-      final what = isLink
+      if (isLink) checkCancelled();
+      var what = isLink
           ? await source.stat(childFrom, followLinks: true)
           : entry;
+      if (what != null && _isUnread(source, what)) {
+        // Asked for by itself, this device says why it cannot be read.
+        what = await source.stat(childFrom, followLinks: isLink);
+        if (what == null || _isUnread(source, what)) {
+          throw FileSystemException('Could not be read', childFrom);
+        }
+      }
       if (what == null || _isSpecial(source, what)) {
-        Loggers.app.warning('Left out of the copy of $from: $childFrom');
-        skipped.add(childFrom);
+        leaveOut(childFrom);
         continue;
       }
       if (what.isDir) {
@@ -295,8 +326,12 @@ Future<CopyPlan> planCopy(
         if (isLink) {
           final target = await _realTarget(source, entry, childFrom, above.last);
           final around = [for (final dir in above) await dir()];
-          // Back into a directory it is in: all of that is being copied.
-          if (around.contains(target)) continue;
+          // A directory it is in, or one around that: what is in there is
+          // being copied, and would lead back here.
+          if (around.any((dir) => _holds(target, dir))) {
+            leaveOut(childFrom);
+            continue;
+          }
           at = () async => target;
         }
         dirs.add(childTo);
@@ -330,6 +365,18 @@ Future<CopyPlan> planCopy(
 bool _isSpecial(FileBackend source, FileEntry entry) =>
     entry.kind == FileKind.other &&
     (entry.mode != null || !source.traits.permissions);
+
+/// Whether [entry] is only a name: whoever listed it could not say what it is.
+/// Its contents are missing from the copy unless that fails.
+bool _isUnread(FileBackend source, FileEntry entry) =>
+    entry.kind == FileKind.other &&
+    entry.mode == null &&
+    entry.modified == null &&
+    !source.traits.permissions;
+
+/// Whether [path] is [dir] or somewhere in it.
+bool _holds(String dir, String path) =>
+    path == dir || path.startsWith(dir.endsWith('/') ? dir : '$dir/');
 
 String _joinReal(String dir, String name) =>
     dir.endsWith('/') ? '$dir$name' : '$dir/$name';

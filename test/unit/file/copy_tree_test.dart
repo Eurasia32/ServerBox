@@ -117,7 +117,27 @@ void main() {
         found.dirs,
         unorderedEquals([staging, '$staging/deep', '$staging/out']),
       );
+      expect(
+        found.skipped,
+        unorderedEquals([
+          at('src/deep/up'),
+          at('src/self'),
+          at('src/out/back'),
+        ]),
+      );
+      expect(found.requireWhole, throwsA(isA<FileSystemException>()));
     });
+
+    test('to a directory around the tree are not walked', () async {
+      await Directory(at('src')).create();
+      await File(at('beside.txt')).writeAsString('x');
+      await Link(at('src/up')).create('..');
+      await Link(at('src/root')).create('/');
+
+      final found = await plan();
+      expect(found.items, isEmpty);
+      expect(found.skipped, unorderedEquals([at('src/up'), at('src/root')]));
+    }, skip: Platform.isWindows);
 
     test('to nothing are left out, and not of a move', () async {
       await Directory(at('src')).create();
@@ -138,6 +158,49 @@ void main() {
       expect(found.items, isEmpty);
       expect(found.skipped, [at('src/pipe')]);
     }, skip: Platform.isWindows);
+
+    test('what cannot be read fails the copy', () async {
+      // Listed, but nothing in it can be stat'ed.
+      final dir = await Directory(at('src/closed')).create(recursive: true);
+      await File('${dir.path}/a.txt').writeAsString('x');
+      Future<void> chmod(String mode) => Process.run('chmod', [mode, dir.path]);
+      await chmod('600');
+      addTearDown(() => chmod('700'));
+      if (await FileStat.stat('${dir.path}/a.txt') case final stat
+          when stat.type != FileSystemEntityType.notFound) {
+        markTestSkipped('root reads everything');
+        return;
+      }
+
+      await expectLater(plan(), throwsA(isA<FileSystemException>()));
+    }, skip: Platform.isWindows);
+
+    test('nor is what an agent could not read left out', () async {
+      final source = _AgentTreeBackend({
+        '/srv/app': [const FileEntry(name: 'a', kind: FileKind.other)],
+      }, links: const {});
+
+      await expectLater(
+        planCopy(source, '/srv/app', at('dst'), isDir: true),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test('a cancelled walk ends', () async {
+      await Directory(at('src/deep')).create(recursive: true);
+      var asked = 0;
+
+      await expectLater(
+        planCopy(
+          backend,
+          at('src'),
+          at('dst'),
+          isDir: true,
+          cancelled: () => ++asked > 1,
+        ),
+        throwsA(isA<CopyCancelled>()),
+      );
+    });
 
     test('are followed by what is written in them through an agent', () async {
       // Its `stat` resolves a path without saying to where.

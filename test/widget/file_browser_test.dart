@@ -758,6 +758,31 @@ final anySelected = find.textContaining(
       expect(backend.removed, isEmpty);
     });
 
+    testWidgets('nor is anything of it after Back', (tester) async {
+      final backend = _MapBackend({
+        '/': [_dir('sub'), _file('a.txt')],
+        '/sub': [_file('a.txt')],
+      });
+
+      await pump(tester, backend);
+      await tester.tap(find.text('sub'));
+      await tester.pumpAndSettle();
+      await focusList(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      backend
+        ..gatePath = '/'
+        ..gate = Completer<void>();
+      await tester.tap(find.byTooltip(l10n.back));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(libL10n.attention), findsNothing);
+
+      backend.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(backend.removed, isEmpty);
+    });
+
     testWidgets('a typed path puts the cursor away', (tester) async {
       final backend = _MapBackend({
         '/': [_dir('sub'), _file('a.txt')],

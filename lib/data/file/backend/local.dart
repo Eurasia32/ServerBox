@@ -112,8 +112,22 @@ class LocalFileBackend implements FileBackend {
 
   @override
   Future<String> resolvePath(String path) async {
-    final resolved = await File(_native(path)).resolveSymbolicLinks();
+    final resolved = await _resolve(_native(path));
     return Platform.isWindows ? resolved.replaceAll(r'\', '/') : resolved;
+  }
+
+  /// As `readlink -f`: the last name need not be there, so a link to nothing
+  /// leads to where a write would create it.
+  static Future<String> _resolve(String native) async {
+    try {
+      return await File(native).resolveSymbolicLinks();
+    } on PathNotFoundException {
+      final parent = await Directory(p.dirname(native)).resolveSymbolicLinks();
+      final type = await FileSystemEntity.type(native, followLinks: false);
+      return type == FileSystemEntityType.link
+          ? _resolve(p.join(parent, await Link(native).target()))
+          : p.join(parent, p.basename(native));
+    }
   }
 
   @override
@@ -278,7 +292,10 @@ class LocalFileBackend implements FileBackend {
       name: p.basename(entity.path),
       kind: kind,
       size: kind == FileKind.file && stat.size >= 0 ? stat.size : null,
-      modified: stat.modified,
+      // `dart:io` gives one it could not stat the time 0.
+      modified: stat.type == FileSystemEntityType.notFound
+          ? null
+          : stat.modified,
       linkTarget: entity is Link ? await _targetOf(entity) : null,
     );
   }

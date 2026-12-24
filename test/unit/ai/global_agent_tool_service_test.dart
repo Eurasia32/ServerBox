@@ -394,6 +394,26 @@ void main() {
         expect(target.statSync().mode & 0x1ff, 0x180);
       }
     }, skip: skipHostLocal);
+
+    test('write_file creates what a link points at', () async {
+      await Stores.setting.agentLocalExec.set(true);
+      final link = Link('${tempDir.path}/new.env')..createSync('created.env');
+
+      final result = await service().execute(
+        AgentCommand.forTool(
+          kind: AgentToolKind.writeFile,
+          args: {
+            'server_id': LocalDevice.id,
+            'path': link.path,
+            'content': 'new',
+          },
+        ),
+      );
+
+      expect(result.succeeded, isTrue);
+      expect(File('${tempDir.path}/created.env').readAsStringSync(), 'new');
+      expect(FileSystemEntity.isLinkSync(link.path), isTrue);
+    }, skip: skipHostLocal);
   });
 
   group('AdHocSshSessions.close', () {
