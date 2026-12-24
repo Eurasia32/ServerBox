@@ -289,6 +289,9 @@ struct OutputState {
     current: Option<LiveOutput>,
 }
 
+/// A turn: text and pi `ImageContent` parts.
+type Reply = (String, Option<Value>);
+
 /// A task while it is active (queued, running or waiting).
 pub(crate) struct Flow {
     pub id: String,
@@ -298,8 +301,9 @@ pub(crate) struct Flow {
     secure: Mutex<bool>,
     view: Mutex<FlowView>,
     pending: Mutex<Option<Pending>>,
-    /// Turns typed while it runs: text and pi `ImageContent` parts.
-    replies: Mutex<VecDeque<(String, Option<Value>)>>,
+    /// Turns typed while it runs; none once the run takes no more, being over
+    /// but for its end.
+    replies: Mutex<Option<VecDeque<Reply>>>,
     /// Commands a plan the account approved listed.
     approved: Mutex<HashSet<String>>,
     output: Mutex<OutputState>,
@@ -309,6 +313,26 @@ pub(crate) struct Flow {
 }
 
 impl Flow {
+    /// Whether [reply] will be answered by the run there is.
+    fn queue_reply(&self, reply: Reply) -> bool {
+        self.replies.locked().as_mut().map(|queued| queued.push_back(reply)).is_some()
+    }
+
+    /// The turn to answer next. Without one the run is over: none said later is
+    /// taken, as nobody would look for it.
+    fn next_reply(&self) -> Option<Reply> {
+        let mut replies = self.replies.locked();
+        let next = replies.as_mut()?.pop_front();
+        if next.is_none() {
+            *replies = None;
+        }
+        next
+    }
+
+    fn end_replies(&self) {
+        *self.replies.locked() = None;
+    }
+
     fn status(&self) -> Status {
         self.view.locked().status
     }
@@ -1035,7 +1059,7 @@ impl AgentMode {
             secure: Mutex::new(secure),
             view: Mutex::new(view.clone()),
             pending: Mutex::new(None),
-            replies: Mutex::new(VecDeque::new()),
+            replies: Mutex::new(Some(VecDeque::new())),
             approved: Mutex::new(HashSet::new()),
             output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
@@ -1125,6 +1149,7 @@ impl AgentMode {
             return Err(FlowError::Invalid("unknownFile"));
         }
         self.check_choice(&choice).await?;
+        self.closed(id).await;
         if let Some(flow) = self.active(user, id) {
             *flow.secure.locked() = secure;
             self.apply_choice(&flow, &choice).await;
@@ -1143,7 +1168,8 @@ impl AgentMode {
                     self.answer_flow(&flow, Answer { id: pid, action: "text".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
                 }
                 Some(_) => return Err(FlowError::Busy),
-                None => flow.replies.locked().push_back((text, images)),
+                None if flow.queue_reply((text, images)) => {}
+                None => return Err(FlowError::Busy),
             }
             return Ok(flow.view());
         }
@@ -1169,7 +1195,7 @@ impl AgentMode {
                 ..view
             }),
             pending: Mutex::new(None),
-            replies: Mutex::new(VecDeque::new()),
+            replies: Mutex::new(Some(VecDeque::new())),
             approved: Mutex::new(HashSet::new()),
             output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
@@ -1216,12 +1242,23 @@ impl AgentMode {
         Ok(())
     }
 
+    /// Waits for [id]'s run to be over once it takes no more replies: what is
+    /// said then starts the next.
+    async fn closed(&self, id: &str) {
+        for _ in 0..500 {
+            if !self.flows.locked().get(id).is_some_and(|f| f.replies.locked().is_none()) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     /// Stops [id]: what it waits on is cancelled, the command running is
     /// stopped, the model is interrupted. A queued task never starts.
     pub async fn stop(self: &Arc<Self>, state: &Arc<AppState>, user: i64, id: &str) -> Result<(), FlowError> {
         let flow = self.active(user, id).ok_or(FlowError::NotActive)?;
         flow.cancel_token().cancel();
-        flow.replies.locked().clear();
+        flow.end_replies();
         drop(flow.pending.locked().take());
         let queued = {
             let mut q = self.queue.locked();
@@ -1296,6 +1333,7 @@ impl AgentMode {
     async fn drive(self: Arc<Self>, state: Arc<AppState>, flow: Arc<Flow>, first: String, images: Option<Value>) {
         self.persist(&flow).await;
         let outcome = self.run(&state, &flow, first, images).await;
+        flow.end_replies();
         // Closed before the task leaves the active set, under the lock a
         // read takes, so a read never opens it alongside.
         {
@@ -1380,19 +1418,18 @@ impl AgentMode {
             if flow.cancel_token().is_cancelled() {
                 return Ok(Outcome::Done);
             }
-            let result = session.prompt(&text, images.take()).await?;
-            match result["status"].as_str() {
-                Some("failed") => {
-                    let why = result["error"]["message"].as_str().unwrap_or("failed").to_string();
-                    return Ok(Outcome::Failed(why));
-                }
-                Some("aborted") => return Ok(Outcome::Done),
-                _ => {}
-            }
-            let next = flow.replies.locked().pop_front();
-            match next {
+            let outcome = match session.prompt(&text, images.take()).await {
+                Ok(result) => match result["status"].as_str() {
+                    Some("failed") => Outcome::Failed(result["error"]["message"].as_str().unwrap_or("failed").to_string()),
+                    Some("aborted") => return Ok(Outcome::Done),
+                    _ => Outcome::Done,
+                },
+                Err(e) => Outcome::Failed(e.to_string()),
+            };
+            // What was said meanwhile is answered also where this was not.
+            match flow.next_reply() {
                 Some((t, i)) => (text, images) = (t, i),
-                None => return Ok(Outcome::Done),
+                None => return Ok(outcome),
             }
         }
     }
@@ -1989,7 +2026,7 @@ mod tests {
                 tail: Vec::new(),
             }),
             pending: Mutex::new(None),
-            replies: Mutex::new(VecDeque::new()),
+            replies: Mutex::new(Some(VecDeque::new())),
             approved: Mutex::new(HashSet::new()),
             output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),

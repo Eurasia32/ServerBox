@@ -46,8 +46,8 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use tokio::net::TcpListener;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use crate::api::server::AppState;
@@ -58,6 +58,11 @@ const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 /// How often a session's account is looked up again.
 const RECHECK: Duration = Duration::from_secs(60);
 const MAX_SESSIONS: usize = 4096;
+/// How long a connection may take over its handshake, or over the head of a
+/// request.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// Before another connection is taken, when none could be.
+const ACCEPT_RETRY: Duration = Duration::from_millis(500);
 pub const ENTER_PATH: &str = "/__sbm/enter";
 
 type Body = BoxBody<Bytes, hyper::Error>;
@@ -159,6 +164,20 @@ impl Drop for Proxies {
     }
 }
 
+/// The next connection to [listener]. Out of descriptors, `accept` fails at once
+/// and for as long as that lasts: asked again after a while, not in a circle.
+async fn accept(listener: &TcpListener) -> (TcpStream, SocketAddr) {
+    loop {
+        match listener.accept().await {
+            Ok(connection) => return connection,
+            Err(e) => {
+                tracing::warn!("app proxy: taking a connection: {e}");
+                tokio::time::sleep(ACCEPT_RETRY).await;
+            }
+        }
+    }
+}
+
 impl Proxies {
     /// The port [stack]'s listener is on, while it is.
     pub fn port(&self, stack: &str) -> Option<u16> {
@@ -204,7 +223,7 @@ impl Proxies {
         });
         let task = tokio::spawn(async move {
             loop {
-                let Ok((stream, peer)) = listener.accept().await else { continue };
+                let (stream, peer) = accept(&listener).await;
                 let ctx = ctx.clone();
                 let acceptor = acceptor.clone();
                 tokio::spawn(async move {
@@ -215,11 +234,12 @@ impl Proxies {
                             Ok::<_, Infallible>(handle(&ctx, req, peer, secure).await)
                         }
                     });
-                    let http = hyper::server::conn::http1::Builder::new();
+                    let mut http = hyper::server::conn::http1::Builder::new();
+                    http.timer(TokioTimer::new()).header_read_timeout(PATIENCE);
                     let result = match acceptor {
-                        Some(acceptor) => match acceptor.accept(stream).await {
-                            Ok(tls) => http.serve_connection(TokioIo::new(tls), service).with_upgrades().await,
-                            Err(_) => return,
+                        Some(acceptor) => match tokio::time::timeout(PATIENCE, acceptor.accept(stream)).await {
+                            Ok(Ok(tls)) => http.serve_connection(TokioIo::new(tls), service).with_upgrades().await,
+                            _ => return,
                         },
                         None => http.serve_connection(TokioIo::new(stream), service).with_upgrades().await,
                     };
@@ -249,7 +269,7 @@ impl Proxies {
         let routing = hosts.clone();
         let task = tokio::spawn(async move {
             loop {
-                let Ok((stream, peer)) = listener.accept().await else { continue };
+                let (stream, peer) = accept(&listener).await;
                 let (state, hosts, acceptor) = (state.clone(), routing.clone(), acceptor.clone());
                 tokio::spawn(async move {
                     let service = hyper::service::service_fn(move |req: Request<Incoming>| {
@@ -263,11 +283,12 @@ impl Proxies {
                             })
                         }
                     });
-                    let http = hyper::server::conn::http1::Builder::new();
+                    let mut http = hyper::server::conn::http1::Builder::new();
+                    http.timer(TokioTimer::new()).header_read_timeout(PATIENCE);
                     let result = match acceptor {
-                        Some(acceptor) => match acceptor.accept(stream).await {
-                            Ok(tls) => http.serve_connection(TokioIo::new(tls), service).with_upgrades().await,
-                            Err(_) => return,
+                        Some(acceptor) => match tokio::time::timeout(PATIENCE, acceptor.accept(stream)).await {
+                            Ok(Ok(tls)) => http.serve_connection(TokioIo::new(tls), service).with_upgrades().await,
+                            _ => return,
                         },
                         None => http.serve_connection(TokioIo::new(stream), service).with_upgrades().await,
                     };

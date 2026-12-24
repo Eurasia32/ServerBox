@@ -135,8 +135,17 @@ pub(super) async fn login(
         }
     };
 
+    // Made before the password is looked at again: one changed since it was
+    // read above ends this sign-in, and one changed from here on ends the token.
+    let token = auth::generate_token(&app_state.config.get_jwt_secret())?;
+    let unchanged = match &owner {
+        Some(owner) if password_matches => crate::db::accounts::owner(&app_state.db)
+            .await?
+            .is_some_and(|now| now.password_hash == owner.password_hash),
+        _ => false,
+    };
     if let Some(owner) = owner
-        && password_matches
+        && unchanged
     {
         app_state.login_throttle.record_success(attempt);
         crate::db::accounts::record_login(&app_state.db, owner.id).await?;
@@ -152,7 +161,6 @@ pub(super) async fn login(
         let label = device_label(req.name.as_deref(), &http_req);
         let ip = peer_ip.map(|ip| ip.to_string());
         crate::db::accounts::remember_device(&app_state.db, &device_hash, now, &label, ip.as_deref()).await?;
-        let token = auth::generate_token(&app_state.config.get_jwt_secret())?;
         return Ok(HttpResponse::Ok().json(&LoginResponse { token, device }));
     }
 
