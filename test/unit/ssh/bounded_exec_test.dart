@@ -7,11 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh/bounded_exec.dart';
 
 void main() {
+  /// Of a command that is to be given up on. One that is to answer has the
+  /// default, however slow the machine.
   const timeout = Duration(milliseconds: 50);
 
   test('answers stdout alone', () async {
     final client = _Client();
-    final reply = BoundedSshExec(client).stdoutOf('status', timeout: timeout);
+    final reply = BoundedSshExec(client).stdoutOf('status');
     await pumpEventQueue();
     client.sessions.single
       ..say('hello', stderr: 'noise')
@@ -30,7 +32,7 @@ void main() {
     // It took the signal: the next one runs.
     client.sessions.single.end();
     await pumpEventQueue();
-    final next = exec.stdoutOf('status', timeout: timeout);
+    final next = exec.stdoutOf('status');
     await pumpEventQueue();
     client.sessions.last
       ..say('back')
@@ -50,7 +52,7 @@ void main() {
     expect(client.sessions, hasLength(1));
 
     // The extended commands are not held up by it.
-    final other = exec.stdoutOf('extended', timeout: timeout);
+    final other = exec.stdoutOf('extended');
     await pumpEventQueue();
     client.sessions.last.end();
     expect(await other, isEmpty);
@@ -63,9 +65,38 @@ void main() {
       exec.stdoutOf('status', timeout: timeout),
       throwsA(isA<TimeoutException>()),
     );
+    // Nor is another opened behind it.
+    await expectLater(
+      exec.stdoutOf('status', timeout: timeout),
+      throwsA(isA<TimeoutException>()),
+    );
     client.opening!.complete();
     await pumpEventQueue();
     expect(client.sessions.single.signals, [SSHSignal.KILL]);
+  });
+
+  test('two of one command are both waited for', () async {
+    final client = _Client();
+    final exec = BoundedSshExec(client);
+    await Future.wait([
+      for (var i = 0; i < 2; i++)
+        expectLater(
+          exec.stdoutOf('status', timeout: timeout),
+          throwsA(isA<TimeoutException>()),
+        ),
+    ]);
+    client.sessions.first.end();
+    await pumpEventQueue();
+    await expectLater(
+      exec.stdoutOf('status'),
+      throwsA(isA<TimeoutException>()),
+    );
+    client.sessions.last.end();
+    await pumpEventQueue();
+    final next = exec.stdoutOf('status');
+    await pumpEventQueue();
+    client.sessions.last.end();
+    expect(await next, isEmpty);
   });
 }
 

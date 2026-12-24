@@ -15,8 +15,9 @@ class BoundedSshExec {
 
   final SSHClient client;
 
-  /// Given up on, and still running.
-  final _stuck = <String>{};
+  /// How many sessions of each command were given up on and still hold a
+  /// channel, or are about to.
+  final _stuck = <String, int>{};
 
   /// [command]'s stdout. Throws [TimeoutException] past [timeout], and at once
   /// for a command that did not end the last time.
@@ -24,7 +25,7 @@ class BoundedSshExec {
     String command, {
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    if (_stuck.contains(command)) {
+    if (_stuck.containsKey(command)) {
       throw TimeoutException('The last one is still running', timeout);
     }
     final watch = Stopwatch()..start();
@@ -33,7 +34,7 @@ class BoundedSshExec {
     try {
       session = await opening.timeout(timeout);
     } on TimeoutException {
-      opening.then((late) => _end(command, late)).ignore();
+      _hold(command, opening.then(_end));
       rethrow;
     }
     final out = BytesBuilder(copy: false);
@@ -51,18 +52,31 @@ class BoundedSshExec {
       await read.future.then((_) => session.done).timeout(left);
       return out.takeBytes();
     } on TimeoutException {
-      _end(command, session);
+      _hold(command, _end(session));
       rethrow;
     }
   }
 
-  void _end(String command, SSHSession session) {
-    _stuck.add(command);
-    session.done.whenComplete(() => _stuck.remove(command)).ignore();
+  /// Keeps [command] from being started again until [gone].
+  void _hold(String command, Future<void> gone) {
+    _stuck.update(command, (count) => count + 1, ifAbsent: () => 1);
+    gone.whenComplete(() {
+      final left = _stuck[command]! - 1;
+      if (left == 0) {
+        _stuck.remove(command);
+      } else {
+        _stuck[command] = left;
+      }
+    }).ignore();
+  }
+
+  /// Ends [session]; answered once its channel is closed.
+  static Future<void> _end(SSHSession session) {
     try {
       session.kill(SSHSignal.KILL);
     } catch (_) {
       // Gone with its connection, or meanwhile.
     }
+    return session.done;
   }
 }
