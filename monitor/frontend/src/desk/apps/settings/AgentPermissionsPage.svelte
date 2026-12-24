@@ -6,6 +6,7 @@
 
   import { Button, Group, Row, SegmentedControl, Spinner, Switch, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type AutoModeRules, type PermissionMode, type PermissionsView } from '../../../lib/agentApi'
@@ -72,7 +73,7 @@
 
   async function save() {
     const entry = servers.current
-    if (!entry || saving) return
+    if (!entry || saving || !view) return
     saving = true
     saved = false
     error = null
@@ -105,14 +106,16 @@
 <SettingsPage title={$LL.settingsAgentPermissions()} back={onback} description={$LL.settingsAgentPermissionsAbout()}>
   {#snippet actions()}
     {#if saving}<Spinner size="sm" />{:else if saved}<span class="text-[12px] text-(--text-tertiary)">{$LL.settingsAgentSaved()}</span>{/if}
-    {#if !loading}
+    {#if !loading && view}
       <Button variant="primary" size="sm" icon="save" disabled={saving} onclick={save}>{$LL.save()}</Button>
     {/if}
   {/snippet}
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
-  {:else if view}
+  {:else if !view}
+    <ReadFailed {error} onretry={() => void load()} />
+  {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 
     <Group>

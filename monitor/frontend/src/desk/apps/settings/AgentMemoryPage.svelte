@@ -5,6 +5,7 @@
 
   import { Button, Group, Input, Row, Spinner, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type MemoryFileInfo } from '../../../lib/agentApi'
@@ -21,6 +22,8 @@
   const { file, onback, onopen }: Props = $props()
 
   let loading = $state(true)
+  /// What the page is about has been read.
+  let read = $state(false)
   let saving = $state(false)
   let error = $state<string | null>(null)
   let files = $state<MemoryFileInfo[]>([])
@@ -42,6 +45,7 @@
     const entry = servers.current
     if (!entry) return
     loading = true
+    read = false
     error = null
     confirming = false
     try {
@@ -55,6 +59,7 @@
         path = f.path
         content = loaded = f.content
       }
+      read = true
     } catch (e) {
       error = reason(e)
     } finally {
@@ -113,13 +118,15 @@
 
 <SettingsPage {title} back={onback} description={file === null ? $LL.settingsAgentMemoryAbout() : undefined}>
   {#snippet actions()}
-    {#if file !== null && !loading}
+    {#if file !== null && !loading && read}
       <Button variant="primary" size="sm" icon="save" disabled={saving || !dirty} onclick={save}>{$LL.save()}</Button>
     {/if}
   {/snippet}
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !read}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 

@@ -8,6 +8,8 @@
 
   import { Badge, Button, Group, IconButton, Input, Row, Spinner, Switch } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { useScope } from '../../../lib/scope.svelte'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL, locale } from '../../../i18n/i18n-svelte'
   import { agentApi, type AppMcpServer, type AppMcpWrite, type McpServerWrite, type McpView } from '../../../lib/agentApi'
@@ -20,6 +22,7 @@
   }
 
   const { onback }: Props = $props()
+  const { stale } = useScope()
 
   let loading = $state(true)
   let saving = $state(false)
@@ -62,7 +65,8 @@
 
   async function save(next: McpServerWrite[]): Promise<boolean> {
     const entry = servers.current
-    if (!entry || saving) return false
+    // The list saved is the whole of it: made from none, it would drop them all.
+    if (!entry || saving || !view) return false
     saving = true
     error = null
     try {
@@ -137,7 +141,9 @@
       }
       for (let waited = 0; waited < 180 && signingIn === id; waited += 3) {
         await new Promise((r) => setTimeout(r, 3000))
+        if (stale(entry.id)) return
         const next = await agentApi.mcp(entry)
+        if (stale(entry.id)) return
         view = next
         if (next.status.find((s) => s.id === id)?.connected) break
       }
@@ -188,10 +194,12 @@
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !view}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 
-    {#each view?.servers ?? [] as s, i (s.id)}
+    {#each view.servers as s, i (s.id)}
       {@const st = status(s.id)}
       <Group title={s.name}>
         <Row label={s.url} mono sub={s.headers.length ? $LL.settingsAgentMcpHeaders({ names: s.headers.join(', ') }) : undefined}>
@@ -247,7 +255,7 @@
       <p class="px-[2px] text-[13px] text-(--text-tertiary)">{$LL.settingsAgentMcpEmpty()}</p>
     {/each}
 
-    {#if view?.apps.length}
+    {#if view.apps.length}
       <Group title={$LL.settingsAgentMcpApps()}>
         <p class="px-[13px] pt-[9px] text-[12px] text-(--text-secondary)">{$LL.settingsAgentMcpAppsAbout()}</p>
         {#each view.apps as a (a.id)}

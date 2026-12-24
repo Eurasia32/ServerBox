@@ -312,6 +312,7 @@
       bind:this={agentView}
       onexit={() => desk.toggleAgent(false)}
       store={desk.agent}
+      {locked}
       onsettings={() => {
         desk.toggleAgent(false)
         desk.open('serverbox.settings', { appState: { section: 'agent' } })

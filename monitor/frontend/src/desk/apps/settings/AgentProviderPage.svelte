@@ -7,6 +7,7 @@
 
   import { Button, Group, IconButton, Input, Row, Select, Spinner, Switch, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type AgentSettings, type Provider, type ProviderInfo, type SettingsWrite } from '../../../lib/agentApi'
@@ -198,13 +199,15 @@
 
 <SettingsPage {title} back={onback}>
   {#snippet actions()}
-    {#if kind !== 'pick' && !loading}
+    {#if kind !== 'pick' && !loading && settings}
       <Button variant="primary" size="sm" icon="save" disabled={saving} onclick={kind === 'builtin' ? saveBuiltin : saveCustom}>{$LL.save()}</Button>
     {/if}
   {/snippet}
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !settings}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] text-(--color-danger)">{error}</p>{/if}
 

@@ -3,11 +3,13 @@
   /// reply field, its output on the right.
 
   import { tick } from 'svelte'
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import { errorText } from '../../lib/errorText'
   import { LL } from '../../i18n/i18n-svelte'
   import { fmtDate } from '../../lib/format'
   import { AppIcon, Button, Icon, IconButton, Spinner, ToolbarGroup } from '../lk'
   import type { AgentStore } from './agentStore.svelte'
+  import type { Draft } from './attachments.svelte'
   import { AREA, duration, fileGlyph, statusLook, stepLook, waitLabel } from './agentView'
   import AttachmentChips from './AttachmentChips.svelte'
   import ChoiceChips from './ChoiceChips.svelte'
@@ -21,9 +23,11 @@
     now: Date
     onback: () => void
     onopen: (id: string) => void
+    /// The lock screen is over it: no key is for this.
+    locked?: boolean
   }
 
-  const { store, now, onback, onopen }: Props = $props()
+  const { store, now, onback, onopen, locked = false }: Props = $props()
 
   const detail = $derived(store.detail)
   const flow = $derived(detail?.flow ?? store.flows.find((f) => f.id === store.openId) ?? null)
@@ -44,8 +48,12 @@
   const sel = $derived(Math.min(picked ?? currentStep(steps), Math.max(0, steps.length - 1)))
   const step = $derived(steps[sel] ?? null)
 
-  let sending = $state(false)
-  let replyError = $state<string | null>(null)
+  /// The tasks a reply is on its way to: another may be opened meanwhile.
+  const sendingTo = new SvelteSet<string>()
+  const sending = $derived(sendingTo.has(store.openId ?? ''))
+  /// Why the last reply to a task was not taken, by task.
+  const refused = new SvelteMap<string, string>()
+  const replyError = $derived(refused.get(store.openId ?? '') ?? null)
   let replyInput = $state<HTMLTextAreaElement | null>(null)
   let replyMulti = $state(false)
   let picker = $state<HTMLInputElement | null>(null)
@@ -57,13 +65,13 @@
 
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
   function ondragenter(e: DragEvent) {
-    if (!hasFiles(e) || offline) return
+    if (!hasFiles(e) || busy) return
     e.preventDefault()
     dragDepth += 1
     dragging = true
   }
   function ondragover(e: DragEvent) {
-    if (!hasFiles(e) || offline) return
+    if (!hasFiles(e) || busy) return
     e.preventDefault()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
   }
@@ -72,7 +80,7 @@
     if (!dragDepth) dragging = false
   }
   function ondrop(e: DragEvent) {
-    if (!hasFiles(e) || offline) return
+    if (!hasFiles(e) || busy) return
     e.preventDefault()
     dragDepth = 0
     dragging = false
@@ -80,28 +88,45 @@
     replyInput?.focus()
   }
   const offline = $derived(!store.live && store.loaded)
+  /// What is on its way stays as it was sent.
+  const busy = $derived(offline || sending)
 
   function move(d: number) {
     if (!steps.length) return
     pick(Math.max(0, Math.min(steps.length - 1, sel + d)), false)
   }
 
-  async function send(text = draft.text) {
-    const t = text.trim()
-    if ((!t && !atts.length) || !flow || sending || offline) return
-    sending = true
-    replyError = null
+  /// Replies to the open task with [what], which is told that task's id and
+  /// draft: by the time anything is answered, another may be open.
+  async function reply(what: (id: string, draft: Draft) => Promise<void>) {
+    const id = flow?.id
+    if (!id || sendingTo.has(id) || offline) return
+    const mine = store.draft(id)
+    sendingTo.add(id)
+    refused.delete(id)
     try {
-      const ids = await atts.ids()
-      if (!ids) return
-      await store.reply(flow.id, t, ids, draft.choice())
-      draft.clear(false)
-      picked = null
+      await what(id, mine)
+      if (store.openId === id) picked = null
     } catch (e) {
-      replyError = errorText(e)
+      refused.set(id, errorText(e))
     } finally {
-      sending = false
+      sendingTo.delete(id)
     }
+  }
+
+  function send() {
+    if (!draft.text.trim() && !atts.length) return
+    return reply(async (id, mine) => {
+      const ids = await mine.atts.ids()
+      if (!ids) return
+      await store.reply(id, mine.text.trim(), ids, mine.choice())
+      mine.clear(false)
+    })
+  }
+
+  /// Asks for the failed step again; what is being written stays.
+  function retry() {
+    return reply((id, mine) => store.reply(id, $LL.deskAgentRetryPrompt(), [], mine.choice()))
   }
 
   // View → Previous / Next step, from the menubar.
@@ -119,6 +144,8 @@
   })
 
   function onkeydown(e: KeyboardEvent) {
+    // With a modifier it is the browser's, or another's shortcut.
+    if (locked || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
     const tag = ((e.target as HTMLElement | null)?.tagName ?? '').toLowerCase()
     const typing = tag === 'input' || tag === 'textarea'
     if (e.key === 'Escape' && !typing) {
@@ -402,11 +429,12 @@
                 status={detail.flow.status}
                 onanswer={(a) => store.answer(detail.flow.id, a)}
                 onreply={async (t) => {
-                  await store.reply(detail.flow.id, t)
-                  picked = null
+                  const { id } = detail.flow
+                  await store.reply(id, t)
+                  if (store.openId === id) picked = null
                 }}
                 onbackground={onback}
-                onretry={() => send($LL.deskAgentRetryPrompt())}
+                onretry={retry}
               />
             </section>
           {/each}
@@ -425,7 +453,7 @@
             bind:value={draft.text}
             rows="1"
             use:autosize={{ value: draft.text, max: 6, onmulti: (m) => (replyMulti = m) }}
-            readonly={offline}
+            readonly={busy}
             {placeholder}
             aria-label={placeholder}
             onkeydown={(e) => {
@@ -441,17 +469,17 @@
               }
             }}
             onpaste={(e) => {
-              if (atts.paste(e)) e.preventDefault()
+              if (!busy && atts.paste(e)) e.preventDefault()
             }}
           ></textarea>
           <ChoiceChips {store} {draft} {flow} small disabled={offline} />
-          <IconButton icon="attach_file" label={$LL.deskAgentAttach()} size="sm" disabled={offline} onmousedown={(e) => e.preventDefault()} onclick={() => picker?.click()} />
+          <IconButton icon="attach_file" label={$LL.deskAgentAttach()} size="sm" disabled={busy} onmousedown={(e) => e.preventDefault()} onclick={() => picker?.click()} />
           <IconButton
             icon="arrow_upward"
             label={$LL.deskAgentSend()}
             variant="filled"
             size="sm"
-            disabled={(!draft.text.trim() && !atts.length) || offline || sending}
+            disabled={(!draft.text.trim() && !atts.length) || busy}
             onclick={() => send()}
           />
           <input

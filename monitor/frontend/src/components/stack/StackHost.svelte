@@ -78,7 +78,18 @@
     src = url
   }
 
+  /// The app again, from its start page, with a session of its own.
+  async function reload() {
+    error = ''
+    try {
+      await enter()
+    } catch (e) {
+      error = errorText(e)
+    }
+  }
+
   async function openTab() {
+    error = ''
     try {
       window.open((await entryUrl()).url, '_blank', 'noopener')
     } catch (e) {
@@ -142,17 +153,26 @@
   )
 </script>
 
+{#snippet failure()}
+  <Card class="flex items-start gap-[9px] text-[13px] text-(--color-danger)">
+    <Icon name="error" size={17} />
+    <p>{error}</p>
+  </Card>
+{/snippet}
+
 <div class="flex h-full flex-1 flex-col">
   <AppToolbar subtitle={stack ? `${app?.manifest.project} ${stack.version}` : undefined}>
     {#snippet actions()}
       {#if src}
         <IconButton icon="open_in_new" label={$LL.stackOpenTab()} onclick={() => void openTab()} />
-        <IconButton icon="refresh" label={$LL.refresh()} onclick={() => void enter()} />
+        <IconButton icon="refresh" label={$LL.refresh()} onclick={() => void reload()} />
       {/if}
     {/snippet}
   </AppToolbar>
 
   {#if src && !job}
+    <!-- What was refused, over the app that goes on. -->
+    {#if error}<div class="px-(--content-pad) pt-[5px] pb-[9px]" role="alert">{@render failure()}</div>{/if}
     {#if mixed}
       <main class="pane-form pt-[5px]">
         <Card class="flex items-start gap-[9px] text-[13px] text-(--color-warning)">
@@ -178,12 +198,7 @@
   {:else}
     <div class="flex-1 overflow-auto">
       <main class="pane-form space-y-[13px] pb-[21px] pt-[5px]">
-        {#if error}
-          <Card class="flex items-start gap-[9px] text-[13px] text-(--color-danger)">
-            <Icon name="error" size={17} />
-            <p>{error}</p>
-          </Card>
-        {/if}
+        {#if error}{@render failure()}{/if}
         {#if !app}
           {#if !error}<Card><Spinner size={20} /></Card>{/if}
         {:else if job}
