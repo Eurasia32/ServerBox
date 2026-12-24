@@ -136,9 +136,11 @@ pub async fn run_monitoring_loop(app_state: Arc<AppState>) -> Result<()> {
                 *app_state.current_metrics.write().await = Some(metrics);
 
                 crate::apps::probes::spawn_scheduled_probes(app_state.clone(), idle_secs < 30);
+                crate::apps::hooks::spawn_sampled(app_state.clone(), true);
             }
             Err(e) => {
                 error!("Failed to collect metrics: {}", e);
+                crate::apps::hooks::spawn_sampled(app_state.clone(), false);
             }
         }
 

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sbm_app_runtime::background::{BackgroundSpec, Notice, NoticeSeverity, TaskCadence, TaskSchedule};
+use sbm_app_runtime::hooks::{HookEvent, HookKind, settle_subscription};
 use sbm_app_runtime::probes::{ProbeDef, ProbeResult};
 use sbm_app_runtime::runtime::wit::sbm::app::{host as wit_host, http as wit_http};
 use sbm_app_runtime::runtime::wit::sbm::monitor::agent as wit_agent;
@@ -29,7 +30,7 @@ use crate::api::server::AppState;
 use crate::stacks::job::Job;
 use crate::utils::lock::LockExt;
 
-pub use sbm_app_runtime::runtime::{AppError, CALL_WALL, MAX_MEMORY};
+pub use sbm_app_runtime::runtime::{AppError, CALL_WALL, HOOK_WALL, MAX_MEMORY};
 
 /// A job's script's longest run: an install over a slow line.
 const JOB_SCRIPT_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
@@ -213,6 +214,27 @@ impl Backend {
             .map_err(Failure::from)
     }
 
+    /// Whether the component exports typed lifecycle hooks (`sbm:app/hooks`).
+    pub fn has_hooks(&self) -> bool {
+        self.inner.has_hooks()
+    }
+
+    /// The hook kinds the component subscribes to, asked with a
+    /// zero-capability host; `None` after a transient failure.
+    pub async fn hooks_subscribed(&self, cancel: watch::Receiver<bool>) -> Option<Vec<HookKind>> {
+        let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
+        settle_subscription(self.inner.hooks_subscribed(Vec::new(), host, Some(cancel)).await)
+    }
+
+    /// Delivers [event] to `hooks.on-event` as [ctx] ([`Ctx::for_hook`]) allows.
+    pub async fn invoke_hook(&self, event: &HookEvent, ctx: Ctx, cancel: watch::Receiver<bool>) -> Result<(), Failure> {
+        let permissions = ctx.grant.permissions.clone();
+        self.inner
+            .invoke_hook(event, permissions, Arc::new(ctx), Some(cancel))
+            .await
+            .map_err(Failure::from)
+    }
+
     /// Whether the component exports `sbm:monitor/background` (`spec`, `run-watch`,
     /// `run-task`).
     pub fn has_background(&self) -> bool {
@@ -290,10 +312,7 @@ impl Backend {
     /// Runs [name] of [kind] with [args] (an object by parameter name, in
     /// camelCase) as [ctx] allows; its value as JSON. A job runs until it
     /// returns or its job is cancelled; a call runs for [`CALL_WALL`] at most.
-    pub async fn invoke(&self, kind: Kind, name: &str, args: &Value, mut ctx: Ctx) -> Result<Value, Failure> {
-        if kind == Kind::Hook {
-            ctx.script_cap = Some(sbm_app_runtime::runtime::HOOK_WALL);
-        }
+    pub async fn invoke(&self, kind: Kind, name: &str, args: &Value, ctx: Ctx) -> Result<Value, Failure> {
         let permissions = ctx.grant.permissions.clone();
         let mut _cancel_guard = AbortOnDrop(None);
         let cancel_rx = if kind == Kind::Job
@@ -314,7 +333,7 @@ impl Backend {
         let host: Arc<dyn AppHost> = Arc::new(ctx);
         let wall = match kind {
             Kind::Job => None,
-            Kind::Hook => Some(sbm_app_runtime::runtime::HOOK_WALL),
+            Kind::Hook => Some(HOOK_WALL),
             Kind::Probe => Some(sbm_app_runtime::runtime::PROBE_WALL),
             Kind::Background => Some(sbm_app_runtime::runtime::BACKGROUND_SPEC_WALL),
             Kind::Call | Kind::Ui => Some(CALL_WALL),
@@ -994,8 +1013,8 @@ pub struct Ctx {
     /// Lifecycle epoch captured when preparing the request so uninstall or
     /// replacement stops in-flight calls from recreating dirs or writing state.
     expected_epoch: u64,
-    /// Optional override capping script execution wall time (e.g. for hooks).
-    script_cap: Option<Duration>,
+    /// A lifecycle hook: the agent's own doing, with nobody waiting for it.
+    hook: bool,
     /// The job's private files, removed automatically when `Ctx` drops.
     #[cfg(unix)]
     private: Mutex<Vec<crate::api::machine::PrivateScript>>,
@@ -1015,10 +1034,16 @@ impl Ctx {
             password,
             app_job,
             expected_epoch,
-            script_cap: None,
+            hook: false,
             #[cfg(unix)]
             private: Mutex::new(Vec::new()),
         }
+    }
+
+    /// For a lifecycle hook: as a call with no sudo password, its scripts
+    /// bounded by the hook's own time.
+    pub fn for_hook(grant: Grant, expected_epoch: u64) -> Self {
+        Self { hook: true, ..Self::new(grant, None, None, expected_epoch) }
     }
 
     /// The same, for [app_job]: its lines, output tracking, and cancel.
@@ -1038,6 +1063,12 @@ impl Ctx {
         Ok(())
     }
 
+    /// The schedule is the person's to change: a hook only reads it, as a
+    /// watch or task does ([`BackgroundHost`]).
+    fn attended(&self) -> Result<(), AppError> {
+        if self.hook { Err(AppError::PermissionDenied("unattended".into())) } else { Ok(()) }
+    }
+
     pub fn expected_epoch(&self) -> u64 {
         self.expected_epoch
     }
@@ -1055,8 +1086,8 @@ impl Ctx {
     }
 
     fn script_timeout(&self) -> Duration {
-        if let Some(cap) = self.script_cap {
-            return cap;
+        if self.hook {
+            return HOOK_WALL;
         }
         if self.app_job.is_some() { JOB_SCRIPT_TIMEOUT } else { CALL_WALL }
     }
@@ -1439,7 +1470,10 @@ fn canonicalize_or_existing_ancestor(path: &Path) -> Option<PathBuf> {
 #[async_trait]
 impl AppHost for Ctx {
     fn resident_key(&self) -> Option<String> {
-        if self.app_job.is_some() || self.password.is_some() || self.grant.reach.is_err() {
+        if self.hook {
+            // Apart from the account's calls, as `probes.parse` is.
+            Some("hook:local".to_string())
+        } else if self.app_job.is_some() || self.password.is_some() || self.grant.reach.is_err() {
             None
         } else {
             Some(format!("{}\0{}", self.grant.app, self.grant.user))
@@ -2005,6 +2039,7 @@ impl AppHost for Ctx {
         task_id: String,
         cadence: Option<TaskCadence>,
     ) -> Result<Vec<TaskSchedule>, AppError> {
+        self.attended()?;
         self.check_alive()?;
         crate::apps::background::set_schedule(
             &self.grant.state,
@@ -2016,6 +2051,7 @@ impl AppHost for Ctx {
     }
 
     async fn schedule_run_now(&self, task_id: String) -> Result<(), AppError> {
+        self.attended()?;
         self.check_alive()?;
         crate::apps::background::run_task_now(&self.grant.state, &self.grant.app, &task_id).await
     }

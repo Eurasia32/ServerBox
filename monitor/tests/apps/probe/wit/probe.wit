@@ -53,4 +53,6 @@ world probe {
   include sbm:monitor/imports@0.1.0;
   export api;
   export jobs;
+  /// Keeps each event under `events`; runs `hook-run` and `hook-root` when set.
+  export sbm:app/hooks@0.1.0;
 }

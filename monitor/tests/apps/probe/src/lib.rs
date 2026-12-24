@@ -1,5 +1,6 @@
 wit_bindgen::generate!({ path: ["../../../wit", "../../../wit-monitor", "wit"], world: "test:probe/probe", generate_all });
 
+use exports::sbm::app::hooks::{self, HookEvent, HookKind};
 use exports::test::probe::api::{self, Echoed, Shade, Shape};
 use exports::test::probe::jobs;
 use sbm::app::types::Error;
@@ -164,6 +165,34 @@ impl jobs::Guest for Probe {
             job::line("still here");
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+    }
+}
+
+impl hooks::Guest for Probe {
+    fn subscribed() -> Result<Vec<HookKind>, Error> {
+        Ok(vec![HookKind::ServerStatus, HookKind::ServerConnected])
+    }
+
+    fn on_event(event: HookEvent) -> Result<(), Error> {
+        let told = match event {
+            HookEvent::ServerConnected(ev) => format!("connected {} {}", ev.server_id, ev.transport),
+            HookEvent::ServerStatus(ev) => format!("status {} {}", ev.server_id, ev.transport),
+        };
+        let kept = |key: &str| <Probe as api::Guest>::get(key.into()).map(Option::unwrap_or_default);
+        let keep = |key: &str, value: String| <Probe as api::Guest>::put(key.into(), value);
+        let seen = kept("events")?;
+        keep("events", format!("{seen}{told}\n"))?;
+        let script = kept("hook-run")?;
+        if !script.is_empty() {
+            let out = <Probe as api::Guest>::run(script);
+            keep("hook-ran", format!("{out:?}"))?;
+        }
+        let script = kept("hook-root")?;
+        if !script.is_empty() {
+            let out = <Probe as api::Guest>::as_root(script);
+            keep("hook-rooted", format!("{out:?}"))?;
+        }
+        Ok(())
     }
 }
 

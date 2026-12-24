@@ -120,12 +120,17 @@ fn failure(f: Failure) -> (u16, Refusal) {
     }
 }
 
-/// An approved `wasm` app's backend digest, approved permissions, `execAllow`,
-/// `httpAllow`, and whether it carries a verified first-party signature.
-async fn approved(
-    state: &AppState,
-    id: &str,
-) -> Result<Option<(String, Vec<String>, Vec<String>, Vec<String>, bool)>, sqlx::Error> {
+/// An approved `wasm` app: its backend's digest and what it may reach.
+pub(crate) struct Approved {
+    pub sha256: String,
+    pub permissions: Vec<String>,
+    pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
+    /// Whether it carries a verified first-party signature.
+    pub first_party: bool,
+}
+
+pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approved>, sqlx::Error> {
     let row: Option<(Option<String>, String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.approved_permissions, p.manifest, f.sha256, p.signed_by FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' WHERE p.app_id = ?",
@@ -133,14 +138,16 @@ async fn approved(
     .bind(id)
     .fetch_optional(&state.db)
     .await?;
-    Ok(row.and_then(|(approved, manifest_json, sha, signed_by)| {
-        let perms = serde_json::from_str(&approved?).unwrap_or_default();
-        let exec_allow = crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json);
-        let http_allow = crate::apps::runtime::http_allow_from_manifest_json(&manifest_json);
-        let first_party = signed_by
-            .as_deref()
-            .is_some_and(sbm_app_runtime::sign::is_first_party_key);
-        Some((sha, perms, exec_allow, http_allow, first_party))
+    Ok(row.and_then(|(approved, manifest_json, sha256, signed_by)| {
+        Some(Approved {
+            sha256,
+            permissions: serde_json::from_str(&approved?).unwrap_or_default(),
+            exec_allow: crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json),
+            http_allow: crate::apps::runtime::http_allow_from_manifest_json(&manifest_json),
+            first_party: signed_by
+                .as_deref()
+                .is_some_and(sbm_app_runtime::sign::is_first_party_key),
+        })
     }))
 }
 
@@ -172,7 +179,7 @@ async fn prepare(
     // Capture lifecycle epoch before loading DB state so concurrent removal
     // invalidates this invocation before it touches plugin storage or dirs.
     let epoch = state.apps.probe_app_epoch(id);
-    let (sha, permissions, exec_allow, http_allow, first_party) = match approved(state, id).await {
+    let Approved { sha256: sha, permissions, exec_allow, http_allow, first_party } = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),
@@ -587,8 +594,8 @@ pub struct SetScheduleBody {
 }
 
 async fn require_background_app(state: &AppState, id: &str) -> Result<(), HttpResponse> {
-    let (_, permissions, _, _, _) = match approved(state, id).await {
-        Ok(Some(v)) => v,
+    let permissions = match approved(state, id).await {
+        Ok(Some(app)) => app.permissions,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),
     };

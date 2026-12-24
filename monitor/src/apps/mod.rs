@@ -3,6 +3,7 @@
 
 pub mod background;
 pub mod catalog;
+pub mod hooks;
 pub mod probes;
 pub mod runtime;
 pub mod store;
@@ -29,6 +30,9 @@ const MAX_CALLS: usize = 8;
 const MAX_JOBS: usize = 4;
 /// Background watches/scheduled tasks running at once across apps.
 const MAX_BACKGROUND_RUNS: usize = 4;
+/// Apps told of a lifecycle event at once: each holds an instance, so apart
+/// from the calls'. One more waits its turn.
+const MAX_HOOK_RUNS: usize = 4;
 
 /// How a job ended, beside its lines: the function's value or its error.
 #[derive(Clone, Serialize)]
@@ -186,6 +190,10 @@ pub struct Apps {
     pub watch_last_run: Mutex<HashMap<(String, String), Instant>>,
     /// In-flight guard preventing overlapping executions of the same watch or task.
     pub background_in_flight: Mutex<HashSet<(String, String)>>,
+    /// What each app was told through `sbm:app/hooks`.
+    pub hooks: Mutex<hooks::Hooks>,
+    /// Concurrency cap for lifecycle hooks.
+    pub hook_slots: Arc<tokio::sync::Semaphore>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
     /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
@@ -234,6 +242,8 @@ impl Apps {
             background_specs: Mutex::default(),
             watch_last_run: Mutex::default(),
             background_in_flight: Mutex::default(),
+            hooks: Mutex::default(),
+            hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
             background_cancels: Mutex::default(),
@@ -308,8 +318,8 @@ impl Apps {
         self.stores.remove_plugin(app_id).await;
     }
 
-    /// Drops cached probe and background state for [app_id], cancels any
-    /// in-flight background runs, and bumps its epoch so finishing runs never
+    /// Drops cached probe, background and hook state for [app_id], cancels any
+    /// in-flight background runs and hooks, and bumps its epoch so finishing runs never
     /// commit orphan state.
     pub fn remove_plugin_probes(&self, app_id: &str) {
         self.probe_scheduler.locked().remove_plugin(app_id);
@@ -319,6 +329,8 @@ impl Apps {
             let _ = tx.send(true);
         }
         self.probe_app_epochs.locked().bump_app(app_id);
+        // After the epoch: a hook visit writes only while it still holds.
+        self.hooks.locked().forget(app_id);
     }
 
     /// Subscribes to the cancellation signal for [app_id]'s background runs.

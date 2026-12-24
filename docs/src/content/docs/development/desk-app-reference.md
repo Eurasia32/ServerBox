@@ -208,7 +208,7 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   preopened directories, environment, arguments or network. Non-job, non-sudo
   calls (when transport reach succeeds) reuse a pooled resident instance keyed
   by app and user (with matching permissions), and `probes.parse` reuses a
-  `probe:local` instance. Jobs, sudo calls, background runs, insecure-transport
+  `probe:local` instance, `hooks.on-event` a `hook:local` one. Jobs, sudo calls, background runs, insecure-transport
   calls, and calls after a trap, error, timeout, or cancellation (which evict
   the slot) use fresh instances; persistent state goes through `sbm:app/store`.
 - **Host functions (`sbm:app`)**: `host.log`, `host.locale`; `shell.exec` (`process`, within
@@ -233,6 +233,14 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 - **Limits**: 64 MiB of memory; a trap after 10 seconds of the guest's own CPU
   time (time in host calls is not counted); a call ends after 60 seconds; at
   most 8 calls at once (`429`). A trap answers `422 { error: "trap" }`.
+- **Lifecycle hooks (`sbm:app/hooks`)**: the Monitor asks `subscribed` once per
+  approved package and calls `on-event` with `server-connected` (its first
+  sample, the first after one failed, and once to an app approved or updated
+  since) and `server-status` (after a sample, at most every 10 seconds), with
+  `server-id` and `transport` both `local`. An event ends after 10 seconds, its
+  scripts included, and is not retried; an app handles one at a time, and at
+  most 4 apps run at once. It may do what a call with no sudo password may,
+  except change its schedules or start a task.
 - **Calls and jobs**: `POST /api/v1/apps/{id}/call` and
   `POST /api/v1/apps/{id}/jobs` take `{ function, args, sudo? }` (`sudo`:
   `{ password, remember }`, tried first: `403 sudo_rejected`; `remember` keeps
