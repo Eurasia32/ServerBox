@@ -172,9 +172,9 @@ async fn a_plugin_is_told_of_the_metrics_it_watches() {
     // Not at once again, and not to one turned off.
     publish(2.0);
     assert_eq!(look("s").await, 0);
-    mgr.set_enabled("example.probe", false).unwrap();
+    mgr.set_enabled("example.probe", false, "en").unwrap();
     assert_eq!(look("s").await, 0);
     // Turned on, it hears of what there is.
-    mgr.set_enabled("example.probe", true).unwrap();
+    mgr.set_enabled("example.probe", true, "en").unwrap();
     assert_eq!(look("s").await, 1);
 }
