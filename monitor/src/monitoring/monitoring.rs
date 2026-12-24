@@ -661,6 +661,9 @@ pub async fn store_metrics(
     // battery telemetry now lives in the `serverbox.battery` plugin's isolated store.
     let battery_percent: Option<f64> = None;
 
+    // One commit for the sample: each is a sync of the disk, every few seconds
+    // for as long as the agent runs.
+    let mut tx = db.begin().await?;
     sqlx::query!(
         r#"
         INSERT INTO system_metrics (
@@ -688,12 +691,13 @@ pub async fn store_metrics(
         diskio_write_bytes,
         battery_percent
     )
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
 
-    super::detail::store(db, metrics, &super::detail::detail_of(metrics, prev)).await?;
-
-    Ok(())
+    // A detail that cannot be written does not take the sample with it.
+    let detail = super::detail::store(&mut tx, metrics, &super::detail::detail_of(metrics, prev)).await;
+    tx.commit().await?;
+    detail
 }
 
 #[cfg(test)]

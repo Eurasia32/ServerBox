@@ -155,54 +155,46 @@ impl AskpassSession {
         Ok(session)
     }
 
-    fn start_writer(&mut self, password: &str, timeout: Duration) {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    fn open_fifo(path: &std::path::Path, flags: libc::c_int) -> std::io::Result<std::os::fd::OwnedFd> {
+        use std::os::fd::{FromRawFd, OwnedFd};
         use std::os::unix::ffi::OsStrExt;
+
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        loop {
+            let fd = unsafe { libc::open(path.as_ptr(), flags | libc::O_CLOEXEC) };
+            if fd >= 0 {
+                return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() != std::io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+
+    /// Hands [password] to the askpass script once sudo runs it, waiting for that
+    /// in [`AskpassSession::open_fifo`]: a `NOPASSWD` sudo never does, and the
+    /// session's drop ends the wait then.
+    fn start_writer(&mut self, password: &str) {
+        use std::os::fd::AsRawFd;
         use std::sync::atomic::Ordering;
 
-        let Ok(c_fifo) = std::ffi::CString::new(self.fifo_path.as_os_str().as_bytes()) else {
-            return;
-        };
         let script_path = self.script_path.clone();
         let fifo_path = self.fifo_path.clone();
         let payload = Zeroizing::new(format!("{password}\n").into_bytes());
         let cancel = self.cancel.clone();
-        let deadline = Instant::now() + timeout;
         self.writer = Some(tokio::task::spawn_blocking(move || {
-            let owned_fd = loop {
-                if cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
-                    return;
-                }
-                let fd = unsafe {
-                    libc::open(
-                        c_fifo.as_ptr(),
-                        libc::O_WRONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
-                    )
-                };
-                if fd >= 0 {
-                    break unsafe { OwnedFd::from_raw_fd(fd) };
-                }
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::ENXIO) {
-                    std::thread::sleep(Duration::from_millis(2));
-                    continue;
-                }
-                if err.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
+            // Returns once the script has it open for reading.
+            let Ok(owned_fd) = Self::open_fifo(&fifo_path, libc::O_WRONLY) else {
                 return;
             };
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
             // Ensure subsequent `sudo -A` retries fail fast with ENOENT instead
             // of opening a writerless FIFO and blocking until command timeout.
             let _ = std::fs::remove_file(&script_path);
             let _ = std::fs::remove_file(&fifo_path);
-            let flags = unsafe { libc::fcntl(owned_fd.as_raw_fd(), libc::F_GETFL) };
-            if flags >= 0 {
-                unsafe { libc::fcntl(owned_fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) };
-            }
-            if cancel.load(Ordering::Acquire) {
-                return;
-            }
             let mut written = 0usize;
             while written < payload.len() {
                 let n = unsafe {
@@ -230,7 +222,11 @@ impl AskpassSession {
 impl Drop for AskpassSession {
     fn drop(&mut self) {
         self.cancel.store(true, std::sync::atomic::Ordering::Release);
+        // A writer still waiting has its reader now, and one not there yet finds
+        // either this reader or no FIFO: it is held until the FIFO is gone.
+        let reader = Self::open_fifo(&self.fifo_path, libc::O_RDONLY | libc::O_NONBLOCK);
         let _ = std::fs::remove_dir_all(&self.dir);
+        drop(reader);
     }
 }
 
@@ -320,7 +316,7 @@ fn spawn_spec(spec: &Spec<'_>) -> std::io::Result<Spawned> {
     let group = Group::spawn(&mut command)?;
     #[cfg(not(windows))]
     if let (Some(session), Some(pw)) = (askpass_session.as_mut(), spec.sudo_password) {
-        session.start_writer(pw, spec.timeout);
+        session.start_writer(pw);
     }
     let stdin_bytes: Option<Zeroizing<Vec<u8>>> = if let Some(data) = spec.stdin {
         Some(Zeroizing::new(data.to_vec()))
@@ -779,7 +775,7 @@ mod stdin_tests {
         let mut session = AskpassSession::create().unwrap();
         let dir = session.dir.clone();
         let script = session.script_path.clone();
-        session.start_writer("hunter2-pw", Duration::from_secs(5));
+        session.start_writer("hunter2-pw");
 
         // Simulate sudo's `closefrom(3)` and sanitized `env_reset` environment.
         let script_retry = script.clone();
@@ -817,13 +813,18 @@ mod stdin_tests {
 
     #[tokio::test]
     async fn askpass_fifo_nopasswd_drop_cleans_up_without_hanging() {
-        let mut session = AskpassSession::create().unwrap();
-        let dir = session.dir.clone();
-        session.start_writer("unused-pw", Duration::from_secs(30));
-        let writer = session.writer.take().unwrap();
-        drop(session);
-        tokio::time::timeout(Duration::from_secs(2), writer).await.unwrap().unwrap();
-        assert!(!dir.exists());
+        // Dropped as its writer starts, and once that waits for a reader.
+        for wait in [Duration::ZERO, Duration::from_millis(100)] {
+            let mut session = AskpassSession::create().unwrap();
+            let dir = session.dir.clone();
+            session.start_writer("unused-pw");
+            let writer = session.writer.take().unwrap();
+            tokio::time::sleep(wait).await;
+            assert!(wait.is_zero() || !writer.is_finished());
+            drop(session);
+            tokio::time::timeout(Duration::from_secs(2), writer).await.unwrap().unwrap();
+            assert!(!dir.exists());
+        }
     }
 
     #[tokio::test]
