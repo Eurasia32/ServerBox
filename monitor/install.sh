@@ -129,6 +129,14 @@ if [ "$INIT" = "systemd" ]; then
         UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE"
         SYSTEMCTL="systemctl --user"
         RUN_USER="$(id -un)"
+        # An installed agent is where its unit says. XDG_DATA_HOME may be set
+        # in a login shell alone, and the panel's update runs without one:
+        # looked for in the default place, the agent was not found and a second
+        # one was installed there, with an empty database.
+        if [ -f "$UNIT" ]; then
+            installed_dir=$(sed -n 's/^WorkingDirectory=//p' "$UNIT" | head -n 1)
+            [ -n "$installed_dir" ] && APP_DIR="$installed_dir"
+        fi
         if [ "$(id -u)" -eq 0 ]; then
             # Silently installing a root service under `sudo` is how the agent
             # ends up owning the machine; make the choice explicit instead.
@@ -279,9 +287,9 @@ download() {
         cleanup
         ensure_tmp_dir
         if [ -d "$SBM_INSTALL_PKG" ]; then
-            cp -r "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor"
+            cp -r "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor" || refuse "Copying the package failed."
         elif [ -f "$SBM_INSTALL_PKG" ]; then
-            tar -xzf "$SBM_INSTALL_PKG" -C "$TMP_DIR"
+            tar -xzf "$SBM_INSTALL_PKG" -C "$TMP_DIR" || refuse "Unpacking the package failed."
         else
             echo "SBM_INSTALL_PKG is neither a directory nor a file: $SBM_INSTALL_PKG"
             exit 1
@@ -338,7 +346,7 @@ download() {
         exit 1
     fi
 
-    tar -xzf "$TMP_DIR/pkg.tar.gz" -C "$TMP_DIR"
+    tar -xzf "$TMP_DIR/pkg.tar.gz" -C "$TMP_DIR" || refuse "Unpacking the package failed."
     if [ ! -f "$TMP_DIR/server-box-monitor/server_box_monitor" ]; then
         echo "Unexpected package layout"
         exit 1
@@ -368,35 +376,53 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Ends the script before anything installed was touched.
+refuse() {
+    echo "$1"
+    echo "Nothing was changed."
+    [ -n "${APP_DIR:-}" ] && rm -rf "$APP_DIR/.new"
+    exit 1
+}
+
 # Overwrite program files, keep .env and the database.
 #
-# Each one is copied beside its target and renamed over it, so the running
-# agent keeps its own until the restart: copying onto a running binary fails
-# ("Text file busy"), and stopping the agent first would end an upgrade run
-# from a terminal the agent itself opened, before anything started it again.
+# All of them are copied beside their targets first, and the new binary is run
+# once: a full disk or a package for another machine must leave the agent that
+# is there. Each is then renamed over the old one, so the running agent keeps
+# its own until the restart: copying onto a running binary fails ("Text file
+# busy"), and stopping the agent first would end an upgrade run from a terminal
+# the agent itself opened, before anything started it again.
 install_files() {
     pkg="$TMP_DIR/server-box-monitor"
-    mkdir -p "$APP_DIR"
-    cp "$pkg/server_box_monitor" "$APP_DIR/.server_box_monitor.new"
-    chmod 755 "$APP_DIR/.server_box_monitor.new"
-    mv -f "$APP_DIR/.server_box_monitor.new" "$APP_DIR/server_box_monitor"
-    for dir in frontend migrations plugins; do
-        [ -d "$pkg/$dir" ] || continue
-        rm -rf "$APP_DIR/.$dir.new" "$APP_DIR/.$dir.old"
-        cp -r "$pkg/$dir" "$APP_DIR/.$dir.new"
-        [ -e "$APP_DIR/$dir" ] && mv "$APP_DIR/$dir" "$APP_DIR/.$dir.old"
-        mv "$APP_DIR/.$dir.new" "$APP_DIR/$dir"
-        rm -rf "$APP_DIR/.$dir.old"
-    done
-    cp "$pkg/config.example.toml" "$pkg/.env.example" "$APP_DIR/"
+    new="$APP_DIR/.new"
+    mkdir -p "$APP_DIR" && rm -rf "$new" || refuse "$APP_DIR cannot be written."
+    if ! cp -r "$pkg" "$new" || ! chmod 755 "$new" "$new/server_box_monitor"; then
+        refuse "Copying the new version to $APP_DIR failed. Is the disk full?"
+    fi
+    "$new/server_box_monitor" --version >/dev/null 2>&1 ||
+        refuse "The new version does not run on this machine."
 
     if [ ! -f "$APP_DIR/.env" ]; then
-        cp "$pkg/.env.example" "$APP_DIR/.env"
         # Generate a random JWT_SECRET to avoid deploying a weak default
         secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-        sed -i "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$APP_DIR/.env"
-        chmod 600 "$APP_DIR/.env"
+        [ ${#secret} -eq 64 ] || refuse "No random secret could be made."
+        if ! (umask 077 && sed "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$new/.env.example" > "$new/.env") ||
+            ! mv "$new/.env" "$APP_DIR/.env"; then
+            refuse "Writing $APP_DIR/.env failed. Is the disk full?"
+        fi
     fi
+
+    for dir in frontend migrations plugins; do
+        [ -d "$new/$dir" ] || continue
+        rm -rf "$APP_DIR/.$dir.old"
+        [ -e "$APP_DIR/$dir" ] && mv "$APP_DIR/$dir" "$APP_DIR/.$dir.old"
+        mv "$new/$dir" "$APP_DIR/$dir" || exit 1
+        rm -rf "$APP_DIR/.$dir.old"
+    done
+    for file in server_box_monitor config.example.toml .env.example; do
+        mv -f "$new/$file" "$APP_DIR/$file" || exit 1
+    done
+    rm -rf "$new"
 
     # Clean up the bare binary of legacy installs
     if [ "$MODE" = "system" ] && [ -f "$LEGACY_BIN" ]; then
@@ -442,6 +468,31 @@ svc_restart() {
     else
         rc-service "$RC_SERVICE" restart
     fi
+}
+
+# Whether the agent is still up a moment after it was started. A service manager
+# answers for having started it, also when it ended at once; it is tried again
+# only after 3 seconds (`RestartSec`, `respawn_delay`).
+svc_stayed_up() {
+    sleep 2
+    if [ "$INIT" = "systemd" ]; then
+        $SYSTEMCTL is-active --quiet "$SERVICE"
+    else
+        rc-service "$RC_SERVICE" status >/dev/null 2>&1
+    fi
+}
+
+require_up() {
+    svc_stayed_up && return
+    echo "The agent was started and ended again. What it said:"
+    if [ "$INIT" = "openrc" ]; then
+        echo "  $APP_DIR/log/agent.err"
+    elif [ "$MODE" = "user" ]; then
+        echo "  journalctl --user -u $SERVICE"
+    else
+        echo "  journalctl -u $SERVICE"
+    fi
+    exit 1
 }
 
 svc_stop() {
@@ -513,6 +564,7 @@ install_service() {
         svc_enable || { echo "Enable service failed"; exit 1; }
         svc_restart || { echo "Start service failed"; exit 1; }
         svc_status
+        require_up
         return
     fi
 
@@ -574,6 +626,7 @@ install_service() {
     fi
 
     svc_status
+    require_up
 }
 
 installed() {
@@ -613,6 +666,7 @@ upgrade() {
     # (systemd's job runs in the service manager either way).
     trap '' HUP
     svc_restart || { echo "Restart service failed"; exit 1; }
+    require_up
     echo "Upgrade success"
 }
 
