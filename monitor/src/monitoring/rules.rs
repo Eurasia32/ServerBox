@@ -1,5 +1,7 @@
 use crate::{core::config::{Config, MonitoringRule}, monitoring::SystemMetrics, utils::error::Result, monitoring::velocity::VelocityManager};
+use crate::monitoring::plugin_rules;
 use crate::monitoring::threshold::{Threshold, ThresholdType};
+use sbm_app_runtime::metrics::{MetricStore, now_ms};
 use tracing::{info, warn};
 
 /// A rule over its threshold at a check: the rule as configured and the
@@ -24,11 +26,12 @@ pub struct Firing {
 pub async fn check_rules_with_velocity(
     metrics: &SystemMetrics,
     config: &Config,
-    velocity_manager: &VelocityManager
+    velocity_manager: &VelocityManager,
+    published: &MetricStore,
 ) -> Result<Vec<Firing>> {
     let mut firing = Vec::new();
     for rule in &config.get_monitoring().rules {
-        match check_enhanced_rule(rule, metrics, velocity_manager).await {
+        match check_enhanced_rule(rule, metrics, velocity_manager, published).await {
             Ok(Some(fired)) => firing.push(fired),
             Ok(None) => {}
             Err(e) => warn!("Failed to check enhanced rule '{}': {}", rule.name, e),
@@ -51,6 +54,8 @@ pub enum RuleKind {
     Disk,
     Network,
     Temperature,
+    /// A metric an installed app publishes, named by the matcher.
+    Plugin,
 }
 
 impl RuleKind {
@@ -72,6 +77,7 @@ impl RuleKind {
             "disk" => Some(Self::Disk),
             "network" | "net" => Some(Self::Network),
             "temperature" | "temp" => Some(Self::Temperature),
+            "plugin" => Some(Self::Plugin),
             _ => None,
         }
     }
@@ -80,7 +86,8 @@ impl RuleKind {
 async fn check_enhanced_rule(
     rule: &MonitoringRule, 
     metrics: &SystemMetrics, 
-    velocity_manager: &VelocityManager
+    velocity_manager: &VelocityManager,
+    published: &MetricStore,
 ) -> Result<Option<Firing>> {
     let Some(kind) = RuleKind::parse(&rule.monitor_type) else {
         warn!("Unknown monitor type: {}", rule.monitor_type);
@@ -94,6 +101,7 @@ async fn check_enhanced_rule(
         RuleKind::Disk => check_disk_rule(rule, metrics).await?,
         RuleKind::Network => check_network_rule(rule, metrics, velocity_manager).await?,
         RuleKind::Temperature => check_temperature_rule(rule, metrics).await?,
+        RuleKind::Plugin => plugin_rules::check(rule, published, now_ms()),
     };
 
     if should_alert {

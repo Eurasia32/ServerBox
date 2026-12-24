@@ -1237,6 +1237,11 @@ export const api = {
       `/apps/${encodeURIComponent(id)}/agent`,
       { method: 'PUT', body: JSON.stringify({ commands, current_password: currentPassword }) },
     ),
+  /// The keys of the metrics installed apps publish now.
+  pluginMetricKeys: async (): Promise<string[]> => {
+    const { samples } = await request<{ samples: { key: string }[] }>('/apps/metrics?prefix=plugin.', {})
+    return [...new Set(samples.map((s) => s.key))].sort()
+  },
   /// What the app's backend used since the agent loaded it.
   appUsage: (id: string) => request<AppUsage>(`/apps/${encodeURIComponent(id)}/usage`, {}),
   appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),

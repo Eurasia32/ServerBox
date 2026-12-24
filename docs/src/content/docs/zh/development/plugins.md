@@ -55,6 +55,7 @@ my-plugin/
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的宿主版本会忽略它。 |
 | `settings` | 可选，声明供用户填写的设置项，见[设置项](#设置项)。 |
 | `commands` | 可选，声明供用户在相应位置运行的命令，见[命令](#命令)。 |
+| `watchMetrics` | 可选，声明变化时需要通知插件的指标，见[关注指标](#关注指标)。 |
 | `guards` | 可选，声明执行前需要询问插件的操作，见[操作检查](#操作检查)。 |
 | `cardSlot` | 可选详情页默认槽位：`"compute"`、`"storage"`、`"network"`、`"hardware"`、`"system"` 或 `"card"`（独立卡片）。 |
 
@@ -106,6 +107,7 @@ world sensors {
 | `plugin-updated` | 本插件运行的版本发生变化，包括回退 | `previous`、`version` | 支持 | 支持 |
 | `plugin-disabling` | 本插件即将被停用或移除，宿主最多等待 3 秒 | `version` | 支持 | 仅移除时 |
 | `settings-changed` | 本插件的设置被保存且发生变化 | `keys` | 支持 | 支持 |
+| `metrics-changed` | 所关注的指标值发生变化或已消失，每台服务器至多每 10 秒一次（[关注指标](#关注指标)） | `keys` | 支持 | 支持 |
 
 \* 需要 `events` 权限，且每种类型每分钟最多发送 30 个。终端或文件位于 App 所在设备时，`server-id` 为空。
 
@@ -131,6 +133,22 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 ```
 
 `monitor/examples/plugin-native-demo` 用它保存最近一次收到的事件。
+
+## 关注指标
+
+拥有 `status` 权限的插件可以响应宿主和其他插件的测量结果，不需要自行编写 probe：
+
+```json
+"permissions": ["status"],
+"watchMetrics": ["plugin.acme.ups.*", "core.cpu.usage"]
+```
+
+- 每一项为指标的 key，或以 `.*` 结尾的前缀：`core.*`、`plugin.<publisher>.<name>.*`。最多 16 项。插件自身的指标不包含在内。
+- `metrics-changed` hook 会列出自上次通知以来值发生变化或已消失的 key，可以通过 `sbm:app/metrics` 的 `query-latest` 读取。首次通知包含当前所有匹配的指标。
+- App 在每次刷新服务器状态后检查，Monitor 在每次采样后检查。超过 64 个 key 时分多个事件发送。
+- 早于 `watchMetrics` 的宿主版本会忽略该字段。
+
+在 Monitor 上，[告警规则](/docs/zh/advanced/monitor-agent/#告警规则)也可以比较插件的指标，触发时通过 `alert-firing` 通知拥有 `events` 权限的插件。
 
 ## 设置项
 

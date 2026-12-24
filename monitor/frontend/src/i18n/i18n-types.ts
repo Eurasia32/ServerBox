@@ -789,7 +789,7 @@ type RootTranslation = {
 	 */
 	moveDown: string
 	/**
-	 * t​y​p​e​:​ ​`​c​p​u​`​ ​/​ ​`​m​e​m​o​r​y​`​ ​/​ ​`​s​w​a​p​`​ ​/​ ​`​d​i​s​k​`​ ​/​ ​`​n​e​t​w​o​r​k​`​ ​/​ ​`​t​e​m​p​e​r​a​t​u​r​e​`
+	 * t​y​p​e​:​ ​`​c​p​u​`​ ​/​ ​`​m​e​m​o​r​y​`​ ​/​ ​`​s​w​a​p​`​ ​/​ ​`​d​i​s​k​`​ ​/​ ​`​n​e​t​w​o​r​k​`​ ​/​ ​`​t​e​m​p​e​r​a​t​u​r​e​`​ ​/​ ​`​p​l​u​g​i​n​`
 	 */
 	ruleHelpType: string
 	/**
@@ -800,6 +800,12 @@ type RootTranslation = {
 	 * t​h​r​e​s​h​o​l​d​:​ ​c​o​m​p​a​r​i​s​o​n​ ​o​p​e​r​a​t​o​r​ ​`​(​<​,​ ​<​=​,​ ​=​,​ ​>​=​,​ ​>​)​`​,​ ​f​o​l​l​o​w​e​d​ ​b​y​ ​a​ ​v​a​l​u​e​ ​a​n​d​ ​u​n​i​t​ ​—​ ​u​s​e​ ​%​ ​f​o​r​ ​p​e​r​c​e​n​t​a​g​e​s​ ​(​e​.​g​.​ ​`​>​=​8​0​%​`​)​,​ ​c​ ​f​o​r​ ​t​e​m​p​e​r​a​t​u​r​e​ ​(​`​>​=​7​0​c​`​)​,​ ​a​ ​u​n​i​t​ ​f​o​l​l​o​w​e​d​ ​b​y​ ​/​s​ ​f​o​r​ ​n​e​t​w​o​r​k​ ​s​p​e​e​d​ ​(​`​>​1​0​m​/​s​`​)​,​ ​a​n​d​ ​a​ ​u​n​i​t​ ​a​l​o​n​e​ ​f​o​r​ ​s​i​z​e​ ​(​`​<​1​0​0​m​`​)
 	 */
 	ruleHelpThreshold: string
+	/**
+	 * t​y​p​e​ ​`​p​l​u​g​i​n​`​ ​—​ ​m​a​t​c​h​e​r​:​ ​t​h​e​ ​k​e​y​ ​o​f​ ​a​ ​m​e​t​r​i​c​ ​a​ ​p​l​u​g​i​n​ ​p​u​b​l​i​s​h​e​s​,​ ​s​u​c​h​ ​a​s​ ​`​{​m​e​t​r​i​c​}​`​,​ ​o​r​ ​`​{​s​e​r​i​e​s​}​`​ ​f​o​r​ ​o​n​e​ ​s​e​r​i​e​s​ ​o​f​ ​i​t​.​ ​T​h​r​e​s​h​o​l​d​:​ ​a​ ​v​a​l​u​e​ ​w​i​t​h​ ​o​r​ ​w​i​t​h​o​u​t​ ​a​ ​u​n​i​t​ ​(​`​>​=​2​0​`​,​ ​`​<​2​0​%​`​)​,​ ​o​r​ ​a​ ​s​t​a​t​e​ ​(​`​=​o​f​f​l​i​n​e​`​,​ ​`​!​=​o​n​l​i​n​e​`​)​.
+	 * @param {string} metric
+	 * @param {string} series
+	 */
+	ruleHelpPlugin: RequiredParams<'metric' | 'series'>
 	/**
 	 * e​.​g​.​ ​H​i​g​h​ ​C​P​U​ ​U​s​a​g​e
 	 */
@@ -9340,7 +9346,7 @@ export type TranslationFunctions = {
 	 */
 	moveDown: () => LocalizedString
 	/**
-	 * type: `cpu` / `memory` / `swap` / `disk` / `network` / `temperature`
+	 * type: `cpu` / `memory` / `swap` / `disk` / `network` / `temperature` / `plugin`
 	 */
 	ruleHelpType: () => LocalizedString
 	/**
@@ -9351,6 +9357,10 @@ export type TranslationFunctions = {
 	 * threshold: comparison operator `(<, <=, =, >=, >)`, followed by a value and unit — use % for percentages (e.g. `>=80%`), c for temperature (`>=70c`), a unit followed by /s for network speed (`>10m/s`), and a unit alone for size (`<100m`)
 	 */
 	ruleHelpThreshold: () => LocalizedString
+	/**
+	 * type `plugin` — matcher: the key of a metric a plugin publishes, such as `{metric}`, or `{series}` for one series of it. Threshold: a value with or without a unit (`>=20`, `<20%`), or a state (`=offline`, `!=online`).
+	 */
+	ruleHelpPlugin: (arg: { metric: string, series: string }) => LocalizedString
 	/**
 	 * e.g. High CPU Usage
 	 */

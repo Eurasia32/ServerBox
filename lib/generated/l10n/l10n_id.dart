@@ -1985,6 +1985,11 @@ class AppLocalizationsId extends AppLocalizations {
       'Metrik: cpu / memory / swap / disk / network / temperature. Pencocok: cpu0 untuk satu core, used / free / avail untuk memori, rx / tx untuk jaringan; disk dan suhu mengabaikannya. Ambang: operator pembanding dan nilai, seperti >=80%, >=70c, atau >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Pencocok: kunci metrik yang diterbitkan plugin, seperti $metric, atau $series untuk salah satu serinya. Ambang: nilai dengan atau tanpa satuan (>=20, <20%), atau keadaan (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Saluran notifikasi';
 
   @override

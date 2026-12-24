@@ -3486,6 +3486,12 @@ abstract class AppLocalizations {
   /// **'Metric: cpu / memory / swap / disk / network / temperature. Matcher: cpu0 for one core, used / free / avail for memory, rx / tx for network; disk and temperature ignore it. Threshold: a comparator and a value, such as >=80%, >=70c or >10m/s.'**
   String get ruleTip;
 
+  /// No description provided for @rulePluginTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Matcher: the key of a metric a plugin publishes, such as {metric}, or {series} for one series of it. Threshold: a value with or without a unit (>=20, <20%), or a state (=offline, !=online).'**
+  String rulePluginTip(String metric, String series);
+
   /// User-facing label or message for push channels.
   ///
   /// In en, this message translates to:

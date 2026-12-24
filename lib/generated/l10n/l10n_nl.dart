@@ -1993,6 +1993,11 @@ class AppLocalizationsNl extends AppLocalizations {
       'Metriek: cpu / memory / swap / disk / network / temperature. Matcher: cpu0 voor één kern, used / free / avail voor geheugen en rx / tx voor netwerk; bij schijf en temperatuur wordt deze genegeerd. Drempel: een vergelijkingsoperator en een waarde, zoals >=80%, >=70c of >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Matcher: de sleutel van een metriek die een plug-in publiceert, zoals $metric, of $series voor één reeks ervan. Drempel: een waarde met of zonder eenheid (>=20, <20%), of een toestand (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Meldingskanalen';
 
   @override

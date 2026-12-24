@@ -545,6 +545,7 @@
   "ruleThreshold": "しきい値",
   "ruleMatcher": "対象",
   "ruleTip": "指標: cpu / memory / swap / disk / network / temperature。対象: CPU コアは cpu0、memory は used / free / avail、network は rx / tx。disk と temperature では無視されます。しきい値: >=80%、>=70c、>10m/s のように比較演算子と値を指定します。",
+  "rulePluginTip": "対象: プラグインが公開する指標のキー（例: {metric}）。1 つの系列だけを指定する場合は {series}。しきい値: 単位あり、または単位なしの値（>=20、<20%）、もしくは状態（=offline、!=online）。",
   "pushChannels": "通知チャネル",
   "pushType": "種類",
   "pushRate": "送信頻度の上限",

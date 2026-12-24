@@ -19,6 +19,7 @@ use crate::image::{
 use crate::runtime::ComponentBackend;
 use crate::settings::{SettingDef, validate_settings};
 use crate::sign;
+use crate::watch::validate_watch;
 
 pub const MAX_PACKAGE_BYTES: usize = 20 << 20;
 const MAX_UNPACKED_BYTES: u64 = 20 << 20;
@@ -353,6 +354,9 @@ pub struct Manifest {
     /// What the host offers to run where it applies (`sbm:app/commands`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandDef>,
+    /// The metrics it is told of when they change (`hook-event.metrics-changed`).
+    #[serde(default, rename = "watchMetrics", skip_serializing_if = "Vec::is_empty")]
+    pub watch_metrics: Vec<String>,
     /// What it is asked about before the host does it (`sbm:app/guards`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guards: Option<GuardDef>,
@@ -476,6 +480,7 @@ impl Manifest {
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
         validate_settings(&self.settings).map_err(PackageError::InvalidManifest)?;
         validate_commands(&self.commands).map_err(PackageError::InvalidManifest)?;
+        validate_watch(&self.watch_metrics, &self.permissions).map_err(PackageError::InvalidManifest)?;
         if let Some(guards) = &self.guards {
             guards.validate(&self.permissions).map_err(PackageError::InvalidManifest)?;
         }

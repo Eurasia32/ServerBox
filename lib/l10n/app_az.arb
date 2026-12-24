@@ -562,6 +562,7 @@
   "ruleThreshold": "Hədd",
   "ruleMatcher": "Uyğunlaşdırıcı",
   "ruleTip": "Metrika: cpu / memory / swap / disk / network / temperature. Uyğunlaşdırıcı: bir nüvə üçün cpu0, yaddaş üçün used / free / avail, şəbəkə üçün rx / tx; disk və temperatur bunu nəzərə almır. Hədd: >=80%, >=70c və ya >10m/s kimi müqayisə operatoru və dəyər.",
+  "rulePluginTip": "Uyğunlaşdırıcı: plaqinin yayımladığı metrikanın açarı, məsələn {metric}, yaxud onun bir sırası üçün {series}. Hədd: vahidli və ya vahidsiz qiymət (>=20, <20%) və ya vəziyyət (=offline, !=online).",
   "pushChannels": "Bildiriş kanalları",
   "pushType": "Növ",
   "pushRate": "Tezlik limiti",

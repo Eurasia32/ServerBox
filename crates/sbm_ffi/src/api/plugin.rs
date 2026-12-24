@@ -299,6 +299,7 @@ pub enum PluginHookKind {
     PluginUpdated,
     PluginDisabling,
     SettingsChanged,
+    MetricsChanged,
 }
 
 impl From<HookKind> for PluginHookKind {
@@ -324,6 +325,7 @@ impl From<HookKind> for PluginHookKind {
             HookKind::PluginUpdated => Self::PluginUpdated,
             HookKind::PluginDisabling => Self::PluginDisabling,
             HookKind::SettingsChanged => Self::SettingsChanged,
+            HookKind::MetricsChanged => Self::MetricsChanged,
         }
     }
 }
@@ -2045,16 +2047,42 @@ pub async fn plugin_dispatch_hook(
             },
         )
         .await;
-    Ok(results
+    Ok(heard(kind, results))
+}
+
+/// The plugins that took a hook of [kind], the others logged.
+fn heard(kind: HookKind, results: Vec<(String, Result<(), InvokeFailure>)>) -> Vec<String> {
+    results
         .into_iter()
         .filter_map(|(id, res)| match res {
-            Ok(_) => Some(id),
+            Ok(()) => Some(id),
             Err(err) => {
                 log::warn!("plugin hook {kind:?} failed for {id}: {err:?}");
                 None
             }
         })
-        .collect())
+        .collect()
+}
+
+/// Tells the plugins that watch metrics of those that changed on server
+/// [target_id]; the plugins that were. The rest is as for
+/// [`plugin_dispatch_hook`].
+pub async fn plugin_tell_metric_changes(
+    target_id: String,
+    excluded_plugins: Option<Vec<String>>,
+    locale: Option<String>,
+    host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<Vec<String>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let excluded = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
+    let host_call: Arc<HookHostCall> = Arc::new(host_call);
+    let results = mgr
+        .dispatch_metric_changes(&target_id, excluded.as_ref(), |plugin_id, policy, cancel| {
+            unattended_bridge(&host_call, "hook", plugin_id, policy, Some(&target_id), locale.as_deref(), cancel, &metrics)
+        })
+        .await;
+    Ok(heard(HookKind::MetricsChanged, results))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -545,6 +545,7 @@
   "ruleThreshold": "Soglia",
   "ruleMatcher": "Corrispondenza",
   "ruleTip": "Metrica: cpu / memory / swap / disk / network / temperature. Corrispondenza: cpu0 per un singolo core, used / free / avail per la memoria, rx / tx per la rete; per disco e temperatura viene ignorata. Soglia: un operatore di confronto e un valore, ad esempio >=80%, >=70c o >10m/s.",
+  "rulePluginTip": "Corrispondenza: la chiave di una metrica pubblicata da un plugin, come {metric}, o {series} per una delle sue serie. Soglia: un valore con o senza unità (>=20, <20%), o uno stato (=offline, !=online).",
   "pushChannels": "Canali di notifica",
   "pushType": "Tipo",
   "pushRate": "Limite di frequenza",

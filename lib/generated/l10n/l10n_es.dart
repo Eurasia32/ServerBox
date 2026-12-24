@@ -2007,6 +2007,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'Métrica: cpu / memory / swap / disk / network / temperature. Coincidencia: cpu0 para un núcleo, used / free / avail para memoria y rx / tx para red; disk y temperature ignoran este campo. Umbral: un comparador y un valor, como >=80%, >=70c o >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Coincidencia: la clave de una métrica que publica un plugin, como $metric, o $series para una de sus series. Umbral: un valor con o sin unidad (>=20, <20%) o un estado (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Canales de notificación';
 
   @override

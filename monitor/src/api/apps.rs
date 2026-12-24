@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use sbm_app_runtime::breaker::Tripped;
 use sbm_app_runtime::hooks::{HookEvent, VersionChange};
 use sbm_app_runtime::revocation::Revocations;
+use sbm_app_runtime::watch::validate_watch;
 use sha2::{Digest, Sha256};
 
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
@@ -179,6 +180,9 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     }
     if sbm_app_runtime::commands::validate_commands(&m.commands).is_err() || (m.kind == "web" && !m.commands.is_empty()) {
         return Err(refused("invalidCommands"));
+    }
+    if validate_watch(&m.watch_metrics, &m.permissions).is_err() || (m.kind == "web" && !m.watch_metrics.is_empty()) {
+        return Err(refused("invalidWatchMetrics"));
     }
     if m.guards.as_ref().is_some_and(|g| m.kind == "web" || g.validate(&m.permissions).is_err()) {
         return Err(refused("invalidGuards"));
@@ -1912,6 +1916,7 @@ mod tests {
             http_allow: Vec::new(),
             settings: Vec::new(),
             commands: Vec::new(),
+            watch_metrics: Vec::new(),
             guards: None,
         }
     }

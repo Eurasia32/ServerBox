@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use sbm_app_runtime::guards::GuardKind;
-use sbm_app_runtime::hooks::HookKind;
+use sbm_app_runtime::hooks::{EVENTS_PERMISSION, HookKind};
 use wit_parser::{Resolve, TypeDefKind, TypeId};
 
 fn repo(path: &str) -> String {
@@ -58,7 +58,7 @@ fn every_kind_is_documented_with_the_permission_it_needs() {
                 event.contains(&name).then_some(event)
             });
             let row = row.unwrap_or_else(|| panic!("{doc}: no row for {name}"));
-            assert_eq!(row.ends_with('*'), kind.permission().is_some(), "{doc}: {row}");
+            assert_eq!(row.ends_with('*'), kind.permission() == Some(EVENTS_PERMISSION), "{doc}: {row}");
         }
     }
 }

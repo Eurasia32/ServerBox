@@ -55,6 +55,7 @@ my-plugin/
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Hosts released before the fields existed ignore them. |
 | `settings` | Optional: what the user may set, see [Settings](#settings). |
 | `commands` | Optional: what the user may run where it applies, see [Commands](#commands). |
+| `watchMetrics` | Optional: the metrics the plugin is told of when they change, see [Watching metrics](#watching-metrics). |
 | `guards` | Optional: the actions the plugin is asked about before they are done, see [Guards](#guards). |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
 
@@ -106,6 +107,7 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 | `plugin-updated` | This plugin runs as another version than before, also one gone back to | `previous`, `version` | yes | yes |
 | `plugin-disabling` | This plugin is about to be turned off or removed, which waits for it for at most 3 seconds | `version` | yes | on removal |
 | `settings-changed` | This plugin's settings were saved and are not what they were | `keys` | yes | yes |
+| `metrics-changed` | Metrics it watches have another value, or are gone; at most every 10 seconds per server ([Watching metrics](#watching-metrics)) | `keys` | yes | yes |
 
 \* Needs the `events` permission, and at most 30 of a kind are sent in a minute. `server-id` is none for a terminal or a file on the App's own device.
 
@@ -131,6 +133,22 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 ```
 
 `monitor/examples/plugin-native-demo` uses it to keep the last event it was told of.
+
+## Watching metrics
+
+A plugin with the `status` permission can react to what the host and other plugins measure, without a probe of its own:
+
+```json
+"permissions": ["status"],
+"watchMetrics": ["plugin.acme.ups.*", "core.cpu.usage"]
+```
+
+- An entry is a metric's key, or the start of some with `.*` after it: `core.*`, `plugin.<publisher>.<name>.*`. Up to 16. The plugin's own metrics are left out.
+- The `metrics-changed` hook names the keys that have another value than when the plugin was last told, or are gone. `sbm:app/metrics` `query-latest` reads them. The first time, that is every metric there is.
+- The App looks after each refresh of a server's status, Monitor after each sample. More than 64 keys arrive in several events.
+- Hosts released before `watchMetrics` existed ignore it.
+
+On Monitor an [alert rule](/docs/advanced/monitor-agent/#alert-rules) can compare a plugin's metric too, and `alert-firing` tells the plugins with the `events` permission.
 
 ## Settings
 

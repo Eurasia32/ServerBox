@@ -545,6 +545,7 @@
   "ruleThreshold": "Ambang batas",
   "ruleMatcher": "Pencocok",
   "ruleTip": "Metrik: cpu / memory / swap / disk / network / temperature. Pencocok: cpu0 untuk satu core, used / free / avail untuk memori, rx / tx untuk jaringan; disk dan suhu mengabaikannya. Ambang: operator pembanding dan nilai, seperti >=80%, >=70c, atau >10m/s.",
+  "rulePluginTip": "Pencocok: kunci metrik yang diterbitkan plugin, seperti {metric}, atau {series} untuk salah satu serinya. Ambang: nilai dengan atau tanpa satuan (>=20, <20%), atau keadaan (=offline, !=online).",
   "pushChannels": "Saluran notifikasi",
   "pushType": "Tipe",
   "pushRate": "Batas frekuensi",

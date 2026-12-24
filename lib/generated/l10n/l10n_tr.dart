@@ -1977,6 +1977,11 @@ class AppLocalizationsTr extends AppLocalizations {
       'Metrik: cpu / memory / swap / disk / network / temperature. Eşleştirici: tek bir çekirdek için cpu0, bellek için used / free / avail, ağ için rx / tx; disk ve sıcaklık bunu yok sayar. Eşik: >=80%, >=70c veya >10m/s gibi bir karşılaştırma işleci ve değer.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Eşleştirici: bir eklentinin yayımladığı ölçümün anahtarı, örneğin $metric, ya da tek bir serisi için $series. Eşik: birimli veya birimsiz bir değer (>=20, <20%) ya da bir durum (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Bildirim kanalları';
 
   @override

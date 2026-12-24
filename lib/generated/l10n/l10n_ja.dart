@@ -1889,6 +1889,11 @@ class AppLocalizationsJa extends AppLocalizations {
       '指標: cpu / memory / swap / disk / network / temperature。対象: CPU コアは cpu0、memory は used / free / avail、network は rx / tx。disk と temperature では無視されます。しきい値: >=80%、>=70c、>10m/s のように比較演算子と値を指定します。';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return '対象: プラグインが公開する指標のキー（例: $metric）。1 つの系列だけを指定する場合は $series。しきい値: 単位あり、または単位なしの値（>=20、<20%）、もしくは状態（=offline、!=online）。';
+  }
+
+  @override
   String get pushChannels => '通知チャネル';
 
   @override

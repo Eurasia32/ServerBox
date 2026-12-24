@@ -2822,6 +2822,46 @@ impl PluginManager {
         indexed.into_iter().map(|(_, id, res)| (id, res)).collect()
     }
 
+    /// Tells each plugin that watches metrics (`watchMetrics`) of those that
+    /// changed on [target_id] since it was last told, at most every
+    /// [`crate::watch::WATCH_MIN_INTERVAL`].
+    pub async fn dispatch_metric_changes<F>(
+        &self,
+        target_id: &str,
+        excluded_ids: Option<&BTreeSet<String>>,
+        mut host_for: F,
+    ) -> Vec<(String, Result<(), InvokeFailure>)>
+    where
+        F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let kind = HookKind::MetricsChanged;
+        let watching: Vec<(String, Vec<String>)> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.plugins
+                .iter()
+                .filter(|(id, p)| {
+                    p.enabled
+                        && p.has_hooks
+                        && !p.manifest.watch_metrics.is_empty()
+                        && p.subscribed_hooks.as_ref().is_none_or(|kinds| kinds.contains(&kind))
+                        && kind.allowed(&p.effective_permissions())
+                        && excluded_ids.is_none_or(|ex| !ex.contains(*id))
+                })
+                .map(|(id, p)| (id.clone(), p.manifest.watch_metrics.clone()))
+                .collect()
+        };
+        let mut told = Vec::new();
+        for (id, patterns) in watching {
+            let keys = self.metrics.watched_changes(&id, target_id, &patterns, Instant::now());
+            if keys.is_empty() {
+                continue;
+            }
+            let event = HookEvent::MetricsChanged { server_id: target_id.to_string(), keys };
+            told.extend(self.dispatch_hook_filtered_with_policy(&event, Some(&id), excluded_ids, &mut host_for).await);
+        }
+        told
+    }
+
     /// Asks every enabled plugin approved to guard [action] whether it may be done
     /// to [server_id], all at once: those that object. Titles are in [locale].
     pub async fn guard<F>(

@@ -12,6 +12,7 @@ use ntex::web::test::{self as web_test, TestServer};
 use ntex::web::{self, App};
 use serde_json::json;
 use sbm_app_runtime::guards::{GuardedAction, PowerAction, TargetAction};
+use sbm_app_runtime::metrics::{MetricSample, MetricValue};
 use server_box_monitor::api::{app_backend, app_settings, apps, fs};
 use server_box_monitor::api::auth::generate_token;
 use server_box_monitor::agent_mode::config;
@@ -873,6 +874,43 @@ async fn an_agent_runs_the_commands_the_owner_allows() {
     allow(&[], common::PASSWORD).await;
     assert_eq!(offered().await, Vec::<String>::new());
     assert!(run(json!({})).await.is_err());
+}
+
+#[ntex::test]
+async fn an_app_that_watches_metrics_is_told_what_changed() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let mut perms = PROBE_REQUIRED_PERMS.to_vec();
+    let watching = |perms: &[&str], patterns: &[&str]| {
+        let mut m = manifest(perms);
+        (m["kind"], m["api"], m["watchMetrics"]) = (json!("wasm"), json!(2), json!(patterns));
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    let patterns = ["plugin.acme.ups.*", "plugin.acme.notes.*", "core.x"];
+    assert_eq!(install(&srv, watching(&perms, &patterns)).await.json["error"], "invalidWatchMetrics");
+    perms.push("status");
+    install(&srv, watching(&perms, &patterns)).await;
+    approve(&srv, &perms, common::PASSWORD).await;
+
+    let publish = |plugin: &str, key: &str, value: f64| {
+        let sample = MetricSample { key: key.into(), labels: vec![], value: MetricValue::Gauge(value), ts_ms: 0, unit: None };
+        state.apps.metrics.publish_plugin("local", plugin, vec![sample]).unwrap();
+    };
+    publish("acme.ups", "plugin.acme.ups.charge", 80.0);
+    publish("acme.other", "plugin.acme.other.x", 1.0);
+    // Its own: it knows of those.
+    publish("acme.notes", "plugin.acme.notes.x", 1.0);
+    let change = r#"HookEvent::MetricsChanged(MetricsChange { server-id: "local", keys: ["plugin.acme.ups.charge"] })"#;
+    let changes = async || told(&srv).await.into_iter().filter(|e| e.contains("MetricsChange")).collect::<Vec<_>>();
+    let now = std::time::Instant::now();
+    hooks::tell_metric_changes(&state, now).await;
+    assert_eq!(changes().await, [change]);
+
+    let later = now + sbm_app_runtime::watch::WATCH_MIN_INTERVAL;
+    hooks::tell_metric_changes(&state, later).await;
+    assert_eq!(changes().await, Vec::<String>::new());
+    publish("acme.ups", "plugin.acme.ups.charge", 79.0);
+    hooks::tell_metric_changes(&state, later).await;
+    assert_eq!(changes().await, [change]);
 }
 
 #[ntex::test]

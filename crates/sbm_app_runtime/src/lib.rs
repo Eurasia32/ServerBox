@@ -23,6 +23,7 @@ pub mod settings;
 pub mod sign;
 pub mod ui;
 pub mod value;
+pub mod watch;
 
 /// Target operating system family shared by `sbm:app/probes` and
 /// `sbm:monitor/background` (mirrors WIT `sbm:app/types.os`).

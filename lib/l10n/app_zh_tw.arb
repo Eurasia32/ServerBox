@@ -555,6 +555,7 @@
   "ruleThreshold": "閾值",
   "ruleMatcher": "比對對象",
   "ruleTip": "指標：cpu / memory / swap / disk / network / temperature。比對對象：cpu0 指定單核，memory 用 used / free / avail，network 用 rx / tx；disk 與 temperature 會忽略此項。閾值：比較符加數值，例如 >=80%、>=70c 或 >10m/s。",
+  "rulePluginTip": "比對對象：外掛回報的指標 key，例如 {metric}，或用 {series} 指定其中一個序列。閾值：帶或不帶單位的數值（>=20、<20%），或狀態（=offline、!=online）。",
   "pushChannels": "通知管道",
   "pushType": "類型",
   "pushRate": "發送頻率限制",

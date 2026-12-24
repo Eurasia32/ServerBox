@@ -1983,6 +1983,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Metric: cpu / memory / swap / disk / network / temperature. Matcher: cpu0 for one core, used / free / avail for memory, rx / tx for network; disk and temperature ignore it. Threshold: a comparator and a value, such as >=80%, >=70c or >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Matcher: the key of a metric a plugin publishes, such as $metric, or $series for one series of it. Threshold: a value with or without a unit (>=20, <20%), or a state (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Notification channels';
 
   @override

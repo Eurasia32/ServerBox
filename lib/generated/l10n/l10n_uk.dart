@@ -1992,6 +1992,11 @@ class AppLocalizationsUk extends AppLocalizations {
       'Метрика: cpu / memory / swap / disk / network / temperature. Фільтр: cpu0 для одного ядра, used / free / avail для пам’яті, rx / tx для мережі; для диска й температури він ігнорується. Поріг: оператор порівняння та значення, наприклад >=80%, >=70c або >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Фільтр: ключ метрики, яку публікує плагін, наприклад $metric, або $series для одного її ряду. Поріг: значення з одиницею або без неї (>=20, <20%) чи стан (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Канали сповіщень';
 
   @override

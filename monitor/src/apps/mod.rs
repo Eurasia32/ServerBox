@@ -455,6 +455,8 @@ impl Apps {
             *stopped = breaker.record(entry, outcome);
             (*stopped)?
         };
+        // What it published says nothing of the machine any more.
+        self.remove_plugin_metrics(app_id);
         if let Some(tx) = self.background_cancels.locked().remove(app_id) {
             let _ = tx.send(true);
         }

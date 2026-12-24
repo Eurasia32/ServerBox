@@ -1990,6 +1990,11 @@ class AppLocalizationsPt extends AppLocalizations {
       'Métrica: cpu / memory / swap / disk / network / temperature. Correspondência: cpu0 para um núcleo, used / free / avail para memória, rx / tx para rede; disco e temperatura ignoram este campo. Limite: um operador de comparação e um valor, como >=80%, >=70c ou >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Correspondência: a chave de uma métrica publicada por um plugin, como $metric, ou $series para uma de suas séries. Limite: um valor com ou sem unidade (>=20, <20%), ou um estado (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Canais de notificação';
 
   @override

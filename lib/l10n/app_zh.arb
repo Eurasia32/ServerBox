@@ -558,6 +558,7 @@
   "ruleThreshold": "阈值",
   "ruleMatcher": "匹配对象",
   "ruleTip": "指标：cpu / memory / swap / disk / network / temperature。匹配对象：cpu0 指定单核，memory 用 used / free / avail，network 用 rx / tx；disk 和 temperature 忽略此项。阈值：比较符加数值，例如 >=80%、>=70c 或 >10m/s。",
+  "rulePluginTip": "匹配对象：插件上报的指标 key，例如 {metric}，或用 {series} 指定其中一个序列。阈值：带或不带单位的数值（>=20、<20%），或状态（=offline、!=online）。",
   "pushChannels": "通知渠道",
   "pushType": "类型",
   "pushRate": "发送频率限制",

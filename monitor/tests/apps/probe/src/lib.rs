@@ -233,6 +233,7 @@ impl hooks::Guest for Probe {
             HookKind::PluginUpdated,
             HookKind::PluginDisabling,
             HookKind::SettingsChanged,
+            HookKind::MetricsChanged,
         ])
     }
 

@@ -1994,6 +1994,11 @@ class AppLocalizationsRu extends AppLocalizations {
       'Метрика: cpu / memory / swap / disk / network / temperature. Фильтр: cpu0 для одного ядра, used / free / avail для памяти, rx / tx для сети; для диска и температуры он игнорируется. Порог: оператор сравнения и значение, например >=80%, >=70c или >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Фильтр: ключ метрики, которую публикует плагин, например $metric, или $series для одного её ряда. Порог: значение с единицей или без неё (>=20, <20%) либо состояние (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Каналы уведомлений';
 
   @override

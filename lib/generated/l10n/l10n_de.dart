@@ -2001,6 +2001,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Messwert: cpu / memory / swap / disk / network / temperature. Ziel: cpu0 für einen Kern, used / free / avail für Speicher, rx / tx für Netzwerk; disk und temperature ignorieren dieses Feld. Schwellenwert: Vergleichsoperator und Wert, etwa >=80%, >=70c oder >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Ziel: der Schlüssel einer Metrik, die ein Plugin veröffentlicht, etwa $metric, oder $series für eine ihrer Reihen. Schwelle: ein Wert mit oder ohne Einheit (>=20, <20%) oder ein Zustand (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Benachrichtigungskanäle';
 
   @override

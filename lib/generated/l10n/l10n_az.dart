@@ -1989,6 +1989,11 @@ class AppLocalizationsAz extends AppLocalizations {
       'Metrika: cpu / memory / swap / disk / network / temperature. Uyğunlaşdırıcı: bir nüvə üçün cpu0, yaddaş üçün used / free / avail, şəbəkə üçün rx / tx; disk və temperatur bunu nəzərə almır. Hədd: >=80%, >=70c və ya >10m/s kimi müqayisə operatoru və dəyər.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Uyğunlaşdırıcı: plaqinin yayımladığı metrikanın açarı, məsələn $metric, yaxud onun bir sırası üçün $series. Hədd: vahidli və ya vahidsiz qiymət (>=20, <20%) və ya vəziyyət (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Bildiriş kanalları';
 
   @override

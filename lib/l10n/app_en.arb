@@ -2566,6 +2566,17 @@
   "@ruleTip": {
     "description": "Help text for the rule setting or action."
   },
+  "rulePluginTip": "Matcher: the key of a metric a plugin publishes, such as {metric}, or {series} for one series of it. Threshold: a value with or without a unit (>=20, <20%), or a state (=offline, !=online).",
+  "@rulePluginTip": {
+    "placeholders": {
+      "metric": {
+        "type": "String"
+      },
+      "series": {
+        "type": "String"
+      }
+    }
+  },
   "pushChannels": "Notification channels",
   "@pushChannels": {
     "description": "User-facing label or message for push channels."

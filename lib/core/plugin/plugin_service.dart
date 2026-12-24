@@ -248,6 +248,16 @@ abstract interface class PluginFfiAdapter {
     String? locale,
   });
 
+  /// Tells the plugins that watch metrics of those that changed on [targetId];
+  /// the rest is as for [dispatchHook].
+  Future<List<String>> tellMetricChanges(
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  });
+
   /// Asks the plugins that guard [action]; the rest is as for [dispatchHook].
   Future<List<ffi.PluginObjection>> guard(
     ffi.PluginGuardedAction action,
@@ -481,6 +491,20 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   }) => ffi.pluginDispatchHook(
     event: event,
     only: only,
+    targetId: targetId,
+    excludedPlugins: excludedPlugins,
+    locale: locale,
+    hostCall: hostCall,
+  );
+
+  @override
+  Future<List<String>> tellMetricChanges(
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) => ffi.pluginTellMetricChanges(
     targetId: targetId,
     excludedPlugins: excludedPlugins,
     locale: locale,
@@ -1619,19 +1643,7 @@ final class PluginService {
     try {
       return await _ffi.guard(
         action,
-        (pluginId, call) async {
-          if (_runsCommand(call) && !_isConnected(container, serverId)) {
-            return const ffi.PluginHostReply.unavailable(
-              detail: 'serverNotConnected',
-            );
-          }
-          return handleHostCall(
-            container: container,
-            pluginId: pluginId,
-            serverId: serverId,
-            call: call,
-          );
-        },
+        _whileConnected(container, serverId),
         targetId: serverId,
         excludedPlugins: denied.isEmpty ? null : denied,
         locale: _resolveHostLocale(null),
@@ -1640,6 +1652,43 @@ final class PluginService {
       _syncMetricRevision(container, serverId);
     }
   }
+
+  /// Tells the plugins allowed on [serverId] that watch metrics of those that
+  /// changed there.
+  Future<void> tellMetricChanges({
+    required ProviderContainer container,
+    required String serverId,
+  }) async {
+    final denied = _deniedPluginsFor(serverId);
+    try {
+      await _ffi.tellMetricChanges(
+        _whileConnected(container, serverId),
+        targetId: serverId,
+        excludedPlugins: denied.isEmpty ? null : denied,
+        locale: _resolveHostLocale(null),
+      );
+    } finally {
+      _syncMetricRevision(container, serverId);
+    }
+  }
+
+  /// Answers what a plugin asks of [serverId], commands only while it is
+  /// connected: one would dial.
+  Future<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+  _whileConnected(ProviderContainer container, String serverId) =>
+      (pluginId, call) async {
+        if (_runsCommand(call) && !_isConnected(container, serverId)) {
+          return const ffi.PluginHostReply.unavailable(
+            detail: 'serverNotConnected',
+          );
+        }
+        return handleHostCall(
+          container: container,
+          pluginId: pluginId,
+          serverId: serverId,
+          call: call,
+        );
+      };
 
   static bool _isConnected(ProviderContainer container, String serverId) =>
       container.read(serversProvider).servers.containsKey(serverId) &&

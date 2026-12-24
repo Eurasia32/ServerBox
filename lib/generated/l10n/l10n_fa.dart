@@ -1990,6 +1990,11 @@ class AppLocalizationsFa extends AppLocalizations {
       'معیار: cpu / memory / swap / disk / network / temperature. تطبیق‌دهنده: cpu0 برای یک هسته، used / free / avail برای حافظه، rx / tx برای شبکه؛ دیسک و دما آن را نادیده می‌گیرند. آستانه: یک عملگر مقایسه‌ای و یک مقدار، مانند >=80%، >=70c یا >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'تطبیق‌دهنده: کلید معیاری که یک افزونه منتشر می‌کند، مانند $metric، یا $series برای یکی از سری‌های آن. آستانه: مقداری با واحد یا بدون آن (>=20، <20%)، یا یک وضعیت (=offline، !=online).';
+  }
+
+  @override
   String get pushChannels => 'کانال‌های اعلان';
 
   @override

@@ -1891,6 +1891,11 @@ class AppLocalizationsKo extends AppLocalizations {
       '지표: cpu / memory / swap / disk / network / temperature. 대상: 단일 코어는 cpu0, memory는 used / free / avail, network는 rx / tx를 사용하며 disk와 temperature는 이 필드를 무시합니다. 임계값은 >=80%, >=70c, >10m/s처럼 비교 연산자와 값을 입력합니다.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return '대상: 플러그인이 게시하는 지표의 키(예: $metric), 또는 그중 한 계열은 $series. 임계값: 단위가 있거나 없는 값(>=20, <20%), 또는 상태(=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => '알림 채널';
 
   @override

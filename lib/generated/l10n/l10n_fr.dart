@@ -2006,6 +2006,11 @@ class AppLocalizationsFr extends AppLocalizations {
       'Métrique : cpu / memory / swap / disk / network / temperature. Cible : cpu0 pour un cœur, used / free / avail pour la mémoire, rx / tx pour le réseau ; disk et temperature ignorent ce champ. Seuil : un comparateur et une valeur, comme >=80%, >=70c ou >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Cible : la clé d’une métrique publiée par une extension, comme $metric, ou $series pour une de ses séries. Seuil : une valeur avec ou sans unité (>=20, <20%), ou un état (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Canaux de notification';
 
   @override

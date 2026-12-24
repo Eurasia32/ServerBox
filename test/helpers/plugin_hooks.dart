@@ -115,6 +115,22 @@ class RecordingHooks implements PluginFfiAdapter {
     return const [];
   }
 
+  /// The servers whose metrics it was to be told the changes of.
+  final metricsOf = <String>[];
+
+  @override
+  Future<List<String>> tellMetricChanges(
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) async {
+    metricsOf.add(targetId);
+    await hold;
+    return const [];
+  }
+
   @override
   Future<List<ffi.PluginObjection>> guard(
     ffi.PluginGuardedAction action,

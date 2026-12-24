@@ -1847,6 +1847,11 @@ class AppLocalizationsZh extends AppLocalizations {
       '指标：cpu / memory / swap / disk / network / temperature。匹配对象：cpu0 指定单核，memory 用 used / free / avail，network 用 rx / tx；disk 和 temperature 忽略此项。阈值：比较符加数值，例如 >=80%、>=70c 或 >10m/s。';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return '匹配对象：插件上报的指标 key，例如 $metric，或用 $series 指定其中一个序列。阈值：带或不带单位的数值（>=20、<20%），或状态（=offline、!=online）。';
+  }
+
+  @override
   String get pushChannels => '通知渠道';
 
   @override
@@ -9207,6 +9212,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String get ruleTip =>
       '指標：cpu / memory / swap / disk / network / temperature。比對對象：cpu0 指定單核，memory 用 used / free / avail，network 用 rx / tx；disk 與 temperature 會忽略此項。閾值：比較符加數值，例如 >=80%、>=70c 或 >10m/s。';
+
+  @override
+  String rulePluginTip(String metric, String series) {
+    return '比對對象：外掛回報的指標 key，例如 $metric，或用 $series 指定其中一個序列。閾值：帶或不帶單位的數值（>=20、<20%），或狀態（=offline、!=online）。';
+  }
 
   @override
   String get pushChannels => '通知管道';

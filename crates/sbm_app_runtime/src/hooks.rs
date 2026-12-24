@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use wasmtime::component::Val;
 
 use crate::runtime::{AppError, InvokeError};
+use crate::watch::WATCH_PERMISSION;
 
 /// First wait before `hooks.subscribed()` is asked again after a transient
 /// failure; doubled per consecutive failure up to [`DISCOVERY_MAX_BACKOFF`].
@@ -37,13 +38,14 @@ pub enum HookKind {
     PluginUpdated,
     PluginDisabling,
     SettingsChanged,
+    MetricsChanged,
 }
 
 /// The permission a plugin needs to hear what people do on their servers.
 pub const EVENTS_PERMISSION: &str = "events";
 
 impl HookKind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ServerConnected,
         Self::ServerStatus,
         Self::ServerDisconnected,
@@ -64,6 +66,7 @@ impl HookKind {
         Self::PluginUpdated,
         Self::PluginDisabling,
         Self::SettingsChanged,
+        Self::MetricsChanged,
     ];
 
     /// The case both `hook-kind` and `hook-event` give it.
@@ -89,6 +92,7 @@ impl HookKind {
             Self::PluginUpdated => "plugin-updated",
             Self::PluginDisabling => "plugin-disabling",
             Self::SettingsChanged => "settings-changed",
+            Self::MetricsChanged => "metrics-changed",
         }
     }
 
@@ -108,6 +112,7 @@ impl HookKind {
             | Self::StackChanged
             | Self::AlertFiring
             | Self::AlertResolved => Some(EVENTS_PERMISSION),
+            Self::MetricsChanged => Some(WATCH_PERMISSION),
             Self::ServerConnected
             | Self::ServerStatus
             | Self::ServerDisconnected
@@ -234,6 +239,7 @@ pub enum HookEvent {
     PluginUpdated(VersionChange),
     PluginDisabling(VersionChange),
     SettingsChanged { keys: Vec<String> },
+    MetricsChanged { server_id: String, keys: Vec<String> },
 }
 
 impl HookEvent {
@@ -259,6 +265,7 @@ impl HookEvent {
             Self::PluginUpdated(_) => HookKind::PluginUpdated,
             Self::PluginDisabling(_) => HookKind::PluginDisabling,
             Self::SettingsChanged { .. } => HookKind::SettingsChanged,
+            Self::MetricsChanged { .. } => HookKind::MetricsChanged,
         }
     }
 }
@@ -268,14 +275,15 @@ impl HookEvent {
 pub const RATE_MAX: usize = 30;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 
-/// Holds the kinds that need a permission to [`RATE_MAX`], by plugin and kind.
+/// Holds what people do ([`EVENTS_PERMISSION`]) to [`RATE_MAX`], by plugin and
+/// kind. The other kinds have bounds of their own.
 #[derive(Debug, Default)]
 pub struct HookRate(HashMap<(String, HookKind), VecDeque<Instant>>);
 
 impl HookRate {
     /// Whether [plugin] may be told of another [kind] at [now], counted when so.
     pub fn allow(&mut self, plugin: &str, kind: HookKind, now: Instant) -> bool {
-        if kind.permission().is_none() {
+        if kind.permission() != Some(EVENTS_PERMISSION) {
             return true;
         }
         let told = self.0.entry((plugin.to_string(), kind)).or_default();
@@ -357,6 +365,7 @@ pub fn encode_hook_event_val(event: &HookEvent) -> Val {
             ("threshold", text(&a.threshold)),
         ]
     };
+    let list = |items: &[String]| Val::List(items.iter().map(|item| text(item)).collect());
     let version = |v: &VersionChange| vec![("previous", maybe(&v.previous)), ("version", text(&v.version))];
     // In the records' own order.
     let fields = match event {
@@ -393,8 +402,9 @@ pub fn encode_hook_event_val(event: &HookEvent) -> Val {
         }
         HookEvent::PluginEnabled(v) | HookEvent::PluginUpdated(v) | HookEvent::PluginDisabling(v) => version(v),
         HookEvent::SettingsChanged { keys } => {
-            vec![("keys", Val::List(keys.iter().map(|k| text(k)).collect()))]
+            vec![("keys", list(keys))]
         }
+        HookEvent::MetricsChanged { server_id, keys } => vec![("server-id", text(server_id)), ("keys", list(keys))],
     };
     let fields = fields.into_iter().map(|(name, val)| (name.to_string(), val)).collect();
     Val::Variant(event.kind().wit_name().into(), Some(Box::new(Val::Record(fields))))
@@ -461,7 +471,10 @@ mod tests {
         // Another kind, another plugin and a kind of the host's own go on.
         assert!(rate.allow("a.b", HookKind::SessionOpened, t0));
         assert!(rate.allow("c.d", HookKind::CommandFinished, t0));
-        assert!((0..RATE_MAX * 2).all(|_| rate.allow("a.b", HookKind::ServerStatus, t0)));
+        // Bounded for each server where they come from, so not by how many there are.
+        for kind in [HookKind::ServerStatus, HookKind::MetricsChanged] {
+            assert!((0..RATE_MAX * 2).all(|_| rate.allow("a.b", kind, t0)));
+        }
         assert!(rate.allow("a.b", HookKind::CommandFinished, t0 + RATE_WINDOW));
     }
 
