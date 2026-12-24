@@ -121,6 +121,47 @@ void main() {
     expect(find.text('home'), findsOneWidget);
   });
 
+  testWidgets('nor the one it was opened from while it is leaving', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    final shell = FakeShellSession();
+    final session = TerminalSession(
+      source: ConsoleSource(
+        id: 'virt-console:s:g',
+        label: 'web-01',
+        connect: () async => FakeShellBackend(),
+      ),
+      backend: FakeShellBackend(),
+    )..bindForeground(shell);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          navigatorKey: navigator,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: Text('home')),
+        ),
+      ),
+    );
+    void push(Widget page) => unawaited(
+      navigator.currentState!.push(AppPageRoute<void>(builder: (_) => page)),
+    );
+    push(const Scaffold(body: Text('servers')));
+    await frames(tester);
+    push(SSHPage(args: SshPageArgs(source: session.source, session: session)));
+    await frames(tester);
+
+    navigator.currentState!.pop();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(SSHPage, skipOffstage: false), findsOneWidget);
+    shell.finish();
+    await frames(tester);
+    expect(find.byType(SSHPage, skipOffstage: false), findsNothing);
+    expect(find.text('servers'), findsOneWidget);
+  });
+
   testWidgets('with onLeave: handed on, still running', (tester) async {
     TerminalSession? left;
     final (session, shell, shellClosed) = await showThenLeave(

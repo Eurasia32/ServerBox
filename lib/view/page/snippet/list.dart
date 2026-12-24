@@ -177,6 +177,9 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
       _ => null,
     };
     final hasDetail = editingKey == _newSnippet || editing != null;
+    // The next one is another, also of the same target: a closed pane is still
+    // on its way out with this one.
+    if (!hasDetail) _editorTarget = null;
     final byId = {for (final s in snippets) s.id: s};
     final selectedSnippets = [for (final id in _selectedIds) ?byId[id]];
     // A snippet deleted from under the pane. Cleared next frame rather than
@@ -235,19 +238,21 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
               editingKey,
               selectedSnippets,
             );
-            if (split || !hasDetail) return list;
+            // A Stack also without a draft, so that the list keeps its place
+            // when there is one or no longer.
             return Stack(
               children: [
                 list,
-                Offstage(
-                  child: ExcludeFocus(
-                    child: SizedBox(
-                      width: 600,
-                      height: 600,
-                      child: _editor(editingKey!, editing),
+                if (!split && hasDetail)
+                  Offstage(
+                    child: ExcludeFocus(
+                      child: SizedBox(
+                        width: 600,
+                        height: 600,
+                        child: _editor(editingKey!, editing),
+                      ),
                     ),
                   ),
-                ),
               ],
             );
           },

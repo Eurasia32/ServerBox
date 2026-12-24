@@ -13,6 +13,7 @@ import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
+import 'package:server_box/view/page/snippet/edit.dart';
 import 'package:server_box/view/page/snippet/list.dart';
 import 'package:xterm_plus/core.dart'
     show
@@ -157,6 +158,32 @@ void main() {
     await frames();
     expect(find.widgetWithText(TextField, 'echo hi --all'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('one added right after another starts empty', (tester) async {
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.byIcon(Icons.add));
+    await frames();
+    await tester.enterText(find.byType(TextField).at(0), 'first');
+    await tester.enterText(find.byType(TextField).at(1), 'echo first');
+    await frames();
+    PaneScope.closeDetailOf(tester.element(find.byType(SnippetEditPage)))!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    // The pane that closed is still on its way out.
+    expect(find.byType(SnippetEditPage), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.add));
+    await frames();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SnippetEditPage), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'echo first'), findsNothing);
   });
 
   testWidgets('selecting a snippet opens workbench and inserts token chips', (
