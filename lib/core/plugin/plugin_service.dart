@@ -1240,15 +1240,21 @@ final class PluginService {
     return platform.isNotEmpty ? platform : 'en';
   }
 
+  /// Snapshots plugin IDs excluded from [serverId] by per-server scope so
+  /// queued lifecycle hooks observe the scope that existed when the event fired.
+  List<String> excludedPluginsForServer(String? serverId) =>
+      _deniedPluginsFor(serverId);
+
   /// Dispatches a typed lifecycle [event] to all enabled plugins subscribed to
   /// its kind.
   Future<List<String>> dispatchHook({
     required ProviderContainer container,
     required ffi.PluginHookEvent event,
     String? serverId,
+    List<String>? excludedPlugins,
     String? locale,
   }) async {
-    final denied = _deniedPluginsFor(serverId);
+    final denied = excludedPlugins ?? _deniedPluginsFor(serverId);
     // A removed server has no store or metrics left to write to.
     final targetId = event is ffi.PluginHookEvent_ServerRemoved ? null : serverId;
     final connected = switch (event) {

@@ -80,9 +80,9 @@ class _Pane extends ConsumerWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ValueListenableBuilder(
-              valueListenable: activeRt.actions,
-              builder: (context, actions, _) => _strip
+            ValBuilder(
+              listenable: activeRt.actions,
+              builder: (actions) => _strip
                   ? _StripHead(pane: this, servers: servers, actions: actions)
                   : _BarHead(pane: this, servers: servers, actions: actions),
             ),
@@ -256,9 +256,9 @@ class _SyncBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return ValueListenableBuilder<WsSyncSnapshot>(
-      valueListenable: host._mirror.status,
-      builder: (context, snap, _) {
+    return ValBuilder<WsSyncSnapshot>(
+      listenable: host._mirror.status,
+      builder: (snap) {
         final total = snap.total > 0
             ? snap.total
             : ws.tabs.where((t) => t.view == WorkspaceView.term).length;
@@ -839,9 +839,9 @@ class _StripTabState extends ConsumerState<_StripTab> {
           if (!tab.live) ...[const SizedBox(width: 5), _offMark(context)],
           if (sync) ...[
             const SizedBox(width: 5),
-            ValueListenableBuilder<WsSyncSnapshot>(
-              valueListenable: pane.host._mirror.status,
-              builder: (_, snap, _) {
+            ValBuilder<WsSyncSnapshot>(
+              listenable: pane.host._mirror.status,
+              builder: (snap) {
                 final target = snap.targetOf(tab.id);
                 if (target != null && !target.synced) {
                   return Icon(
@@ -937,9 +937,9 @@ class _DropZones extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final paneId = pane.pane.id;
     final hover = ref.watch(_wsDropZoneHoverProvider(paneId));
-    return ValueListenableBuilder(
-      valueListenable: pane.host._drag,
-      builder: (context, drag, _) {
+    return ValBuilder(
+      listenable: pane.host._drag,
+      builder: (drag) {
         if (drag == null) return const SizedBox.shrink();
         return LayoutBuilder(
           builder: (context, c) {

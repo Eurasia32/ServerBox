@@ -230,8 +230,7 @@ final class BmcLogsPage extends ConsumerWidget {
     LogService? picked,
     _BmcLogsNotifier notifier,
   ) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return EdgeFadeRow(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
       child: Row(
         spacing: 7,

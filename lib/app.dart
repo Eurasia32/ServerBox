@@ -35,8 +35,10 @@ import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/widget/session_keep_alive_notice.dart';
 import 'package:server_box/view/widget/column_inset.dart';
 import 'package:server_box/view/widget/diagnostics_level_picker.dart';
+import 'package:server_box/view/widget/linux_renderer_warmup.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
+import 'package:server_box/view/widget/surface_widgets.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
 
 part 'intro.dart';
@@ -262,7 +264,11 @@ class _MyAppState extends ConsumerState<MyApp> {
         // ignore: deprecated_member_use
         return MaterialUiCompatibilityBridge(
           child: MotionScope(
-            child: ThemeSplashGate(child: AppBackground(child: content)),
+            child: ThemeSplashGate(
+              child: AppBackground(
+                child: isLinux ? LinuxRendererWarmup(child: content) : content,
+              ),
+            ),
           ),
         );
       },
@@ -295,7 +301,7 @@ class _MyAppState extends ConsumerState<MyApp> {
                 var hasWindowFrame = false;
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   child = const Scaffold(
-                    body: Center(child: CircularProgressIndicator()),
+                    body: Center(child: LoadingRing.medium),
                   );
                 } else {
                   final intros = snapshot.data ?? [];

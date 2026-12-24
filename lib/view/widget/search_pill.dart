@@ -92,9 +92,9 @@ class SearchPill extends StatelessWidget {
               ),
             ),
           ),
-          ValueListenableBuilder(
-            valueListenable: controller,
-            builder: (_, value, _) {
+          ValBuilder(
+            listenable: controller,
+            builder: (value) {
               if (value.text.isEmpty) {
                 return emptyTrailing ?? UIs.placeholder;
               }

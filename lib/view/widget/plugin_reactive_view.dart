@@ -673,7 +673,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     _configurePoll();
     try {
       await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
+        AppPageRoute<void>(
           builder: (_) => Scaffold(
             appBar: CustomAppBar(title: Text(title)),
             body: _PluginTargetScope(
@@ -2357,8 +2357,7 @@ final class _BoundChipGroup extends ConsumerWidget {
       return Align(
         alignment: AlignmentDirectional.centerStart,
         widthFactor: 1.0,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: EdgeFadeRow(
           child: SegmentedTabs<String?>(
             selected: currentSingle,
             segments: [

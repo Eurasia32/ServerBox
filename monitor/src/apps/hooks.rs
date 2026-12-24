@@ -163,6 +163,12 @@ impl Hooks {
         due
     }
 
+    fn mark_status_sent(&mut self, app_id: &str, sent_at: Instant) {
+        if let Some(app) = self.apps.get_mut(app_id) {
+            app.status_at = Some(app.status_at.map_or(sent_at, |prev| prev.max(sent_at)));
+        }
+    }
+
     fn learned(&mut self, app_id: &str, kinds: Option<Vec<HookKind>>, now: Instant) {
         // A connection lost before the app was here is not its to hear of.
         let losses = self.turns.losses;
@@ -252,6 +258,10 @@ impl Visit {
                 return;
             }
             let Some(event) = event(kind) else { continue };
+            if kind == HookKind::ServerStatus {
+                let sent_at = now.max(Instant::now());
+                self.update(|h| h.mark_status_sent(&self.app_id, sent_at));
+            }
             let ctx = Ctx::for_hook(self.grant(&app), self.epoch);
             if let Err(e) = backend.invoke_hook(&event, ctx, cancel.clone()).await {
                 tracing::warn!(app = %self.app_id, hook = ?kind, "hook failed: {e:?}");
