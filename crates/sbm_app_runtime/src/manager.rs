@@ -791,7 +791,8 @@ pub struct PluginManager {
     metrics: Arc<MetricStore>,
     probe_scheduler: Mutex<ProbeScheduler>,
     dev_watch_notify: Arc<tokio::sync::Notify>,
-    revocations: Mutex<Revocations>,
+    /// Active revocation list and whether it has been persisted to `revoked.json`.
+    revocations: Mutex<(Revocations, bool)>,
     hook_rate: Mutex<HookRate>,
 }
 
@@ -800,6 +801,7 @@ pub struct PluginManager {
 /// removed or changed in any tracked field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedInstallState {
+    pub reg_id: Option<u64>,
     pub generation: u64,
     pub version: String,
     pub wasm_digest: String,
@@ -816,7 +818,8 @@ fn check_expected_state(
     let Some(prev) = st.plugins.get(id) else {
         return Err(ManagerError::Superseded(id.to_string()));
     };
-    if prev.generation != expected.generation
+    if expected.reg_id.is_some_and(|reg_id| prev.reg_id != reg_id)
+        || prev.generation != expected.generation
         || prev.manifest.version != expected.version
         || !prev.wasm_digest.eq_ignore_ascii_case(&expected.wasm_digest)
     {
@@ -862,12 +865,12 @@ impl PluginManager {
             metrics,
             probe_scheduler: Mutex::new(ProbeScheduler::new()),
             dev_watch_notify: Arc::new(tokio::sync::Notify::new()),
-            revocations: Mutex::default(),
+            revocations: Mutex::new((Revocations::default(), true)),
             hook_rate: Mutex::default(),
         };
         match std::fs::read_to_string(mgr.revocations_path()) {
             Ok(raw) => match Revocations::read(&raw) {
-                Ok(list) => *mgr.revocations.lock().unwrap_or_else(|e| e.into_inner()) = list,
+                Ok(list) => *mgr.revocations.lock().unwrap_or_else(|e| e.into_inner()) = (list, true),
                 Err(e) => eprintln!("[sbm_app_runtime] ignoring invalid revoked.json: {e}"),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -896,7 +899,7 @@ impl PluginManager {
         type RevocationSummary = (Option<serde_json::Value>, Option<String>, Option<Tripped>);
         let state_summary = || -> BTreeMap<String, RevocationSummary> {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+            let (ref list, _) = *self.revocations.lock().unwrap_or_else(|e| e.into_inner());
             st.plugins
                 .iter()
                 .map(|(id, p)| {
@@ -909,16 +912,27 @@ impl PluginManager {
                 .collect()
         };
         let before = state_summary();
-        let kept = {
-            let mut current = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
-            if !current.is_older_than(&list) {
+        let (changed, kept) = {
+            let mut guard = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+            let (ref mut current, ref mut persisted) = *guard;
+            if current.is_older_than(&list) {
+                let kept = list.raw().map_or(Ok(()), |raw| atomic_write_unique(&self.revocations_path(), raw.as_bytes()));
+                // In force now, also where it could not be kept.
+                *current = list;
+                *persisted = kept.is_ok();
+                (true, kept)
+            } else if !*persisted && current.is_same_as(&list) {
+                let kept = list.raw().map_or(Ok(()), |raw| atomic_write_unique(&self.revocations_path(), raw.as_bytes()));
+                *persisted = kept.is_ok();
+                (false, kept)
+            } else {
                 return Ok(Vec::new());
             }
-            let kept = list.raw().map_or(Ok(()), |raw| atomic_write_unique(&self.revocations_path(), raw.as_bytes()));
-            // In force now, also where it could not be kept.
-            *current = list;
-            kept
         };
+        if !changed {
+            kept?;
+            return Ok(Vec::new());
+        }
         let off = self.hold_to_revocations()?;
         for id in &off {
             eprintln!("[sbm_app_runtime] {id} turned off: withdrawn");
@@ -942,7 +956,8 @@ impl PluginManager {
     fn hold_to_revocations(&self) -> Result<Vec<String>, ManagerError> {
         let (records, off, tripped_withdrawn, stale) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+            let rev_guard = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+            let list = &rev_guard.0;
             let mut stale = Vec::new();
             let mut off = Vec::new();
             let mut tripped_withdrawn = Vec::new();
@@ -962,7 +977,7 @@ impl PluginManager {
                     }
                 }
             }
-            drop(list);
+            drop(rev_guard);
             if off.is_empty() && tripped_withdrawn.is_empty() && stale.is_empty() {
                 return Ok(off);
             }
@@ -1006,8 +1021,8 @@ impl PluginManager {
     }
 
     fn revoked_reason(&self, manifest: &Manifest, publisher_key: Option<&str>, locale: &str) -> Option<String> {
-        let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
-        list.of(manifest, publisher_key).map(|entry| entry.reason_for(locale))
+        let guard = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+        guard.0.of(manifest, publisher_key).map(|entry| entry.reason_for(locale))
     }
 
     /// [plugin] as the clients see it.
@@ -1604,16 +1619,32 @@ impl PluginManager {
     /// approved for it then; the version it replaces can be gone back to the
     /// same way. [`ManagerError::NotFound`] when there is none.
     pub fn rollback(&self, id: &str, locale: &str) -> Result<PluginSnapshot, ManagerError> {
+        self.rollback_version(id, None, locale)
+    }
+
+    /// Like [`Self::rollback`], failing with [`ManagerError::Superseded`] when
+    /// [expected_version] is provided and no longer matches the retained version.
+    pub fn rollback_version(
+        &self,
+        id: &str,
+        expected_version: Option<&str>,
+        locale: &str,
+    ) -> Result<PluginSnapshot, ManagerError> {
         let not_found = || ManagerError::NotFound(id.to_string());
         let (previous, expected) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st.plugins.get(id).ok_or_else(not_found)?;
+            let previous = entry.previous.clone().ok_or_else(not_found)?;
+            if expected_version.is_some_and(|want| previous.version != want) {
+                return Err(ManagerError::Superseded(id.to_string()));
+            }
             let expected = ExpectedInstallState {
+                reg_id: Some(entry.reg_id),
                 generation: entry.generation,
                 version: entry.manifest.version.clone(),
                 wasm_digest: entry.wasm_digest.clone(),
             };
-            (entry.previous.clone().ok_or_else(not_found)?, expected)
+            (previous, expected)
         };
         let bytes = read_bounded(&previous.file, MAX_PACKAGE_BYTES, true)?;
         let pkg = load_fsba(&bytes)?;
@@ -1999,7 +2030,13 @@ impl PluginManager {
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &pkg, matches!(source, PluginSource::DevDir { .. }))?;
             let previous = prev.and_then(|p| match (&p.source, &source) {
-                (PluginSource::Installed { file: old }, PluginSource::Installed { file: new }) if old == new => {
+                (PluginSource::Installed { file: old }, PluginSource::Installed { file: new })
+                    if old == new
+                        || (p.content_digest == pkg.content_digest
+                            && p.wasm_digest == pkg.wasm_digest
+                            && p.signer == pkg.signer
+                            && p.publisher_key == pkg.publisher_key) =>
+                {
                     p.previous.clone()
                 }
                 // One it could not go back to (its publisher changed) is not kept.
@@ -2010,7 +2047,13 @@ impl PluginManager {
                     // Nor one that was withdrawn: the version before it is, unless
                     // that is what takes its place.
                     if self.revoked(p, locale).is_some() {
-                        p.previous.clone().filter(|old| old.file != *new)
+                        p.previous.clone().filter(|old| {
+                            old.file != *new
+                                && !(old.content_digest == pkg.content_digest
+                                    && old.wasm_digest == pkg.wasm_digest
+                                    && old.signer == pkg.signer
+                                    && old.publisher_key == pkg.publisher_key)
+                        })
                     } else {
                         Some(PreviousPackage {
                             version: p.manifest.version.clone(),
@@ -2495,9 +2538,16 @@ impl PluginManager {
         }
     }
 
-    /// Turns [id] on or off, for [why]. Only [identity] when one is named:
-    /// nothing for a later registration, reload, or re-enable.
-    fn switch(&self, id: &str, enabled: bool, why: Off, identity: Option<CallIdentity>, locale: &str) -> Result<(), ManagerError> {
+    /// Turns [id] on or off, for [why]. Only [identity] when named: nothing
+    /// for a later registration, reload, or re-enable.
+    fn switch(
+        &self,
+        id: &str,
+        enabled: bool,
+        why: Off,
+        identity: Option<CallIdentity>,
+        locale: &str,
+    ) -> Result<(), ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2520,16 +2570,21 @@ impl PluginManager {
             }
             records
         };
-        let written = self.write_registry_records(records);
-        // One that keeps failing is off also where that could not be written
-        // down (a full disk); its owner's choice is one that was.
-        if written.is_err() && why.tripped().is_none() {
-            return written;
-        }
+        // Ordinary user toggles persist before mutating live state. An
+        // automatic circuit-breaker trip must still halt the live plugin even
+        // if disk persistence fails (e.g. disk full), so a failing plugin
+        // cannot keep running; subsequent writes persist the updated state.
+        let persist_err = match self.write_registry_records(records) {
+            Ok(()) => None,
+            Err(e) if why.tripped().is_some() && !enabled => Some(e),
+            Err(e) => return Err(e),
+        };
         self.apply_switch(id, enabled, why);
-        written
+        match persist_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
-
 
     /// [`Self::switch`] for the running plugin, once it is written.
     fn apply_switch(&self, id: &str, enabled: bool, why: Off) {
@@ -3725,8 +3780,10 @@ mod archive_safety_tests {
                 wasm_digest: "cafebabe".into(),
             });
         }
-        *mgr.revocations.lock().unwrap() =
-            Revocations::unsigned(1, serde_json::json!([{ "id": "example.hooked", "reason": "Leaks keys" }]));
+        *mgr.revocations.lock().unwrap() = (
+            Revocations::unsigned(1, serde_json::json!([{ "id": "example.hooked", "reason": "Leaks keys" }])),
+            true,
+        );
 
         assert_eq!(mgr.hold_to_revocations().unwrap(), ["example.hooked"]);
         let disk: RegistryDisk = serde_json::from_slice(&std::fs::read(mgr.registry_path()).unwrap()).unwrap();
@@ -3791,6 +3848,25 @@ mod archive_safety_tests {
             mgr.approve_permissions("example.hooked", "en"),
             Err(ManagerError::Revoked { .. })
         ));
+    }
+
+    #[test]
+    fn set_revocations_retries_persistence_for_same_unpersisted_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = hooked_manager(dir.path());
+        // Block persistence by placing a directory at revoked.json.
+        let revoked_path = mgr.revocations_path();
+        std::fs::create_dir_all(&revoked_path).unwrap();
+        let list = Revocations::unsigned(
+            1,
+            serde_json::json!([{ "id": "other.app", "versions": ["1.0.0"], "reason": "Bad" }]),
+        );
+        assert!(mgr.set_revocations(list.clone()).is_err());
+
+        // Clear the obstruction and submit the exact same list again: it must persist now.
+        std::fs::remove_dir_all(&revoked_path).unwrap();
+        mgr.set_revocations(list).unwrap();
+        assert!(revoked_path.is_file());
     }
 
     #[test]

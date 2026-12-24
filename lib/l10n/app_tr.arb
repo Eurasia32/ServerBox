@@ -1996,7 +1996,7 @@
   "pluginErrBadSignature": "Geçersiz paket imzası",
   "pluginErrReservedPublisher": "Ayrılmış yayıncı resmi imza gerektirir",
   "pluginErrPublisherChanged": "İmzalı eklenti farklı bir yayıncıyla değiştirilemez",
-  "pluginErrPublisherKeyChanged": "{publisher} yayıncısının diğer eklentilerinin anahtarıyla imzalanmamış. {publisher} anahtarını gerçekten değiştirdiyse önce o eklentileri kaldırın.",
+  "pluginErrPublisherKeyChanged": "{publisher} yayıncısının yüklü eklentilerinin anahtarıyla imzalanmamış. {publisher} anahtarını gerçekten değiştirdiyse önce o yüklü eklentileri kaldırın.",
   "pluginPublisherKey": "Yayıncı anahtarı {key}",
   "pluginErrIdMismatch": "Bildirim kimliği `{actual}`, `{expected}` ile eşleşmiyor",
   "pluginErrCompileFailed": "Derleme başarısız: {detail}",

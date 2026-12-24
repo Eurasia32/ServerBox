@@ -213,8 +213,9 @@ pub struct Apps {
     /// Each app's faults in a row, and why it is stopped once it is. In memory:
     /// a restarted agent gives it another try.
     breakers: Mutex<HashMap<String, (Breaker, Option<Tripped>)>>,
-    /// The packages ServerBox withdrew, kept in `<apps>/revoked.json`.
-    revocations: Mutex<Revocations>,
+    /// The packages ServerBox withdrew, kept in `<apps>/revoked.json`, paired
+    /// with whether the active list has been persisted.
+    revocations: Mutex<(Revocations, bool)>,
     /// Which installed apps that means, and why (a text, or one by locale).
     revoked: Mutex<HashMap<String, Value>>,
     /// One look over the installed apps at a time (`api::apps::check_revoked`).
@@ -270,20 +271,23 @@ impl Apps {
             background_in_flight: Mutex::default(),
             hooks: Mutex::default(),
             breakers: Mutex::default(),
-            revocations: Mutex::new(match std::fs::read_to_string(dir.join("revoked.json")) {
-                Ok(raw) => match Revocations::read(&raw) {
-                    Ok(list) => list,
+            revocations: Mutex::new((
+                match std::fs::read_to_string(dir.join("revoked.json")) {
+                    Ok(raw) => match Revocations::read(&raw) {
+                        Ok(list) => list,
+                        Err(e) => {
+                            tracing::warn!("ignoring invalid revoked.json: {e}");
+                            Revocations::default()
+                        }
+                    },
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Revocations::default(),
                     Err(e) => {
-                        tracing::warn!("ignoring invalid revoked.json: {e}");
+                        tracing::warn!("failed to read revoked.json: {e}");
                         Revocations::default()
                     }
                 },
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Revocations::default(),
-                Err(e) => {
-                    tracing::warn!("failed to read revoked.json: {e}");
-                    Revocations::default()
-                }
-            }),
+                true,
+            )),
             revoked: Mutex::default(),
             revoking: tokio::sync::Mutex::new(()),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
@@ -400,13 +404,20 @@ impl Apps {
 
     /// Why a package was withdrawn, when it was, installed or not.
     pub fn withdrawn(&self, app_id: &str, version: &str, publisher_key: Option<&str>) -> Option<Value> {
-        self.revocations.locked().find(app_id, version, publisher_key).map(|entry| entry.reason.clone())
+        self.revocations
+            .locked()
+            .0
+            .find(app_id, version, publisher_key)
+            .map(|entry| entry.reason.clone())
     }
 
-    /// Takes in [list] when it is newer than the one in force.
+    /// Takes in [list] when it is newer than the one in force, or retries
+    /// writing `revoked.json` when the active list has not yet been persisted.
     pub fn set_revocations(&self, list: Revocations) -> std::io::Result<()> {
-        let mut current = self.revocations.locked();
-        if !current.is_older_than(&list) {
+        let mut guard = self.revocations.locked();
+        let (ref mut current, ref mut persisted) = *guard;
+        let is_newer = current.is_older_than(&list);
+        if !is_newer && (*persisted || !current.is_same_as(&list)) {
             return Ok(());
         }
         let kept = list.raw().map_or(Ok(()), |raw| {
@@ -434,7 +445,10 @@ impl Apps {
             write_res
         });
         // In force now, also where it could not be kept.
-        *current = list;
+        if is_newer {
+            *current = list;
+        }
+        *persisted = kept.is_ok();
         kept
     }
 
@@ -815,5 +829,25 @@ mod tests {
             apps.begin_if_epoch(app, "run", old_epoch).err(),
             Some(BeginError::StaleEpoch)
         );
+    }
+
+    #[test]
+    fn set_revocations_retries_persistence_for_same_unpersisted_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_file = tmp.path().join("agent.db");
+        let apps = Apps::new(Some(&db_file));
+        let revoked_path = Apps::dir_beside(&db_file).join("revoked.json");
+        std::fs::create_dir_all(&revoked_path).unwrap();
+
+        let list = Revocations::unsigned(
+            1,
+            serde_json::json!([{ "id": "acme.test", "versions": ["1.0.0"], "reason": "Bad" }]),
+        );
+        assert!(apps.set_revocations(list.clone()).is_err());
+        assert!(apps.withdrawn("acme.test", "1.0.0", None).is_some());
+
+        std::fs::remove_dir_all(&revoked_path).unwrap();
+        apps.set_revocations(list).unwrap();
+        assert!(revoked_path.is_file());
     }
 }

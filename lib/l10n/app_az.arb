@@ -1996,7 +1996,7 @@
   "pluginErrBadSignature": "Yanlış paket imzası",
   "pluginErrReservedPublisher": "Qorunan naşir üçün rəsmi imza tələb olunur",
   "pluginErrPublisherChanged": "İmzalanmış plagin başqa naşirlə əvəz edilə bilməz",
-  "pluginErrPublisherKeyChanged": "{publisher} naşirinin digər plaginlərinin açarı ilə imzalanmayıb. {publisher} açarını həqiqətən dəyişibsə, əvvəlcə həmin plaginləri silin.",
+  "pluginErrPublisherKeyChanged": "{publisher} naşirinin quraşdırılmış plaginlərinin açarı ilə imzalanmayıb. {publisher} açarını həqiqətən dəyişibsə, əvvəlcə həmin quraşdırılmış plaginləri silin.",
   "pluginPublisherKey": "Naşir açarı {key}",
   "pluginErrIdMismatch": "Manifest ID `{actual}` dəyəri `{expected}` ilə uyğun gəlmir",
   "pluginErrCompileFailed": "Kompilyasiya uğursuz oldu: {detail}",

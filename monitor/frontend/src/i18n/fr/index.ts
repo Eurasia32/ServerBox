@@ -1174,7 +1174,7 @@ const fr = {
 	settingsAppRollback: 'Revenir à {version}',
 	settingsAppRollbackMessage: 'Remplacer {name} {current} par {version}, avec les autorisations accordées à l’époque ?',
 	settingsAppPublisherKey: 'clé de l’éditeur {key}',
-	settingsAppKeyChanged: 'Cette application n’est pas signée avec la clé des autres applications de cet éditeur. S’il a vraiment changé de clé, supprimez d’abord ces applications.',
+	settingsAppKeyChanged: 'Cette application n’est pas signée avec la clé des applications installées de cet éditeur. S’il a vraiment changé de clé, supprimez d’abord toutes les applications installées de cet éditeur.',
 	appFaultTrap: 'Elle a planté plusieurs fois de suite.',
 	appFaultCpu: 'Elle a trop sollicité le processeur plusieurs fois de suite.',
 	appFaultTimeout: 'Elle a dépassé le délai plusieurs fois de suite.',
