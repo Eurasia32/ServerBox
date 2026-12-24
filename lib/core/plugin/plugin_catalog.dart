@@ -796,6 +796,9 @@ final class PluginCatalog {
     if (!isUpdateAvailable(preview.version, installed.version)) {
       return false;
     }
+    if (installed.rolledBackFrom == preview.version) {
+      return false;
+    }
     final approvedPerms = installed.approvedPermissions.toSet();
     if (!approvedPerms.containsAll(preview.permissions)) {
       return false;

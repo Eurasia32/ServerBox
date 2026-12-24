@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 
 pub const SIGNATURE_FILE: &str = "SIGNATURE";
 
-/// Upper bound on raw `SIGNATURE` JSON bytes (~6.2 KiB for ML-DSA-87).
+/// Upper bound on raw `SIGNATURE` JSON bytes (~6.2 KiB for first-party or
+/// ~9.7 KiB with an embedded ML-DSA-87 publisher public key).
 const MAX_SIGNATURE_FILE_BYTES: usize = 16 * 1024;
 
 /// Active first-party ML-DSA-87 (FIPS 204) public keys trusted for
@@ -100,6 +101,13 @@ pub fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Signer, &'static str>
     };
     let key = engine.decode(encoded).map_err(|_| "badSignature")?;
     if key.len() != PUBLIC_KEY_BYTES {
+        return Err("badSignature");
+    }
+    if first_party.is_none()
+        && FIRST_PARTY_KEYS
+            .iter()
+            .any(|(_, fp)| engine.decode(fp).is_ok_and(|fp_key| fp_key == key))
+    {
         return Err("badSignature");
     }
     let signature = engine.decode(sig.signature.trim()).map_err(|_| "badSignature")?;
@@ -221,6 +229,10 @@ mod tests {
             files.insert(SIGNATURE_FILE.to_string(), serde_json::json!({ "key": key, "signature": "AAAA" }).to_string().into_bytes());
             assert_eq!(verify(&files), Err("badSignature"), "{key}");
         }
+        // Embedded first-party public key must not masquerade as a Publisher key.
+        let disguised = format!("{PUBLISHER_KEY_PREFIX}{}", FIRST_PARTY_KEYS[0].1);
+        files.insert(SIGNATURE_FILE.to_string(), serde_json::json!({ "key": disguised, "signature": "AAAA" }).to_string().into_bytes());
+        assert_eq!(verify(&files), Err("badSignature"));
 
         assert!(same_publisher_key(None, None) && same_publisher_key(None, Some("a")) && same_publisher_key(Some("a"), Some("a")));
         assert!(!same_publisher_key(Some("a"), None) && !same_publisher_key(Some("a"), Some("b")));

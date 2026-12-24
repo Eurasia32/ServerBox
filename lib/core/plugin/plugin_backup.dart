@@ -188,7 +188,7 @@ abstract final class PluginBackup {
           installed.add({
             'id': p.id,
             'version': p.version,
-            'enabled': p.enabled,
+            if (p.revoked == null) 'enabled': p.enabled,
             if (p.signer != null) 'signer': p.signer,
           });
         }

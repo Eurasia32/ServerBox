@@ -97,3 +97,33 @@ fn an_update_can_be_rolled_back_and_forward() {
     mgr.remove("example.probe").unwrap();
     assert_eq!(archives(root.path()), 0);
 }
+
+#[test]
+fn rollback_rejects_tampered_previous_archive_and_reload_rejects_revoked_plugin() {
+    let wasm = probe_wasm();
+    let root = tempdir().unwrap();
+    let mgr = manager(root.path());
+    mgr.install_fsba(&package(&wasm, "1.0.0", &["status"]), "en", true).unwrap();
+    mgr.install_fsba(&package(&wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
+
+    // Overwrite the saved previous archive with a modified package claiming wider permissions.
+    let reg: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("registry.json")).unwrap()).unwrap();
+    let prev_file = reg["plugins"][0]["previous"]["file"].as_str().unwrap();
+    std::fs::write(prev_file, package(&wasm, "1.0.0", &["status", "exec-argv"])).unwrap();
+    assert!(matches!(
+        mgr.rollback("example.probe", "en"),
+        Err(ManagerError::Compile(_))
+    ));
+
+    // A revoked installed plugin cannot be revived by reload().
+    mgr.set_revocations(sbm_app_runtime::revocation::Revocations::unsigned(
+        1,
+        json!([{ "id": "example.probe", "versions": ["2.0.0"], "reason": "Revoked" }]),
+    ))
+    .unwrap();
+    assert!(matches!(
+        mgr.reload("example.probe", "en"),
+        Err(ManagerError::Revoked { .. })
+    ));
+}

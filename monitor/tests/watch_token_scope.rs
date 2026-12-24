@@ -353,7 +353,7 @@ fn forbidden_routes() -> Vec<(Method, &'static str, Option<serde_json::Value>)> 
         (Method::GET, "/api/v1/agent/memory/file?path=a.md", None),
         (Method::PUT, "/api/v1/agent/memory/file", Some(json!({ "path": "a.md", "content": "x" }))),
         (Method::DELETE, "/api/v1/agent/memory/file?path=a.md", None),
-        // Plugin background schedules: require full acting caller, never watch tokens.
+        // Plugin background schedules & rollback: require full acting caller, never watch tokens.
         (Method::GET, "/api/v1/apps/absent/schedules", None),
         (
             Method::PUT,
@@ -361,6 +361,8 @@ fn forbidden_routes() -> Vec<(Method, &'static str, Option<serde_json::Value>)> 
             Some(json!({ "taskId": "scrub", "cadence": null })),
         ),
         (Method::POST, "/api/v1/apps/absent/schedules/scrub/run", None),
+        (Method::POST, "/api/v1/apps/absent/rollback", Some(json!({}))),
+        (Method::POST, "/api/v1/apps/absent/resume", None),
     ]
 }
 
