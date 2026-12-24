@@ -247,6 +247,19 @@ abstract interface class PluginFfiAdapter {
     List<String>? excludedPlugins,
     String? locale,
   });
+  /// Runs [command] of plugin [id]; the rest is as for [invokeCancellable].
+  Future<ffi.PluginCommandAnswer> runCommand(
+    String id,
+    String command,
+    ffi.PluginCommandTarget target,
+    String args,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
+    String? targetId,
+    String? locale,
+  });
+
   /// [id]'s settings form, filled in from [stored], a JSON object.
   Future<List<ffi.PluginSetting>> settings(
     String id,
@@ -444,6 +457,39 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     locale: locale,
     hostCall: hostCall,
   );
+
+  @override
+  Future<ffi.PluginCommandAnswer> runCommand(
+    String id,
+    String command,
+    ffi.PluginCommandTarget target,
+    String args,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
+    String? targetId,
+    String? locale,
+  }) async {
+    final ffiCancel = cancel as _FfiPluginCancelHandle;
+    if (!ffiCancel.acquireForFfi()) {
+      throw const ffi.PluginBridgeError.cancelled();
+    }
+    try {
+      return await ffi.pluginRunCommand(
+        id: id,
+        command: command,
+        target: target,
+        args: args,
+        scope: scope,
+        targetId: targetId,
+        locale: locale,
+        cancel: ffiCancel.token,
+        hostCall: hostCall,
+      );
+    } finally {
+      ffiCancel.releaseFromFfi();
+    }
+  }
 
   @override
   Future<List<ffi.PluginSetting>> settings(
@@ -1168,6 +1214,73 @@ final class PluginService {
     String? serverId,
     String? locale,
     PluginSudoPrompt? sudoPrompt,
+  }) => _recorded(
+    container: container,
+    pluginId: pluginId,
+    serverId: serverId,
+    entryPoint: '${kind.name}.$method',
+    sudoPrompt: sudoPrompt,
+    call: (hostCall) => _ffi.invoke(
+      ffi.PluginInvokeRequest(
+        pluginId: pluginId,
+        kind: kind,
+        method: method,
+        argsJson: jsonEncode(args),
+        scope: _residentScopeFor(container, serverId),
+        targetId: serverId,
+        locale: locale,
+      ),
+      hostCall,
+    ),
+  );
+
+  PluginCancelHandle createCancelHandle() => _ffi.createCancelHandle();
+
+  /// Runs [command] of [pluginId] on [target], of server [serverId] when it has
+  /// one, until it answers or [cancel] is.
+  Future<ffi.PluginCommandAnswer> runCommand({
+    required ProviderContainer container,
+    required String pluginId,
+    required String command,
+    required ffi.PluginCommandTarget target,
+    required PluginCancelHandle cancel,
+    Map<String, Object?> args = const {},
+    String? serverId,
+    String? locale,
+    PluginSudoPrompt? sudoPrompt,
+  }) => _recorded(
+    container: container,
+    pluginId: pluginId,
+    serverId: serverId,
+    entryPoint: 'command.$command',
+    sudoPrompt: sudoPrompt,
+    cancel: cancel,
+    call: (hostCall) => _ffi.runCommand(
+      pluginId,
+      command,
+      target,
+      jsonEncode(args),
+      cancel,
+      hostCall,
+      scope: _residentScopeFor(container, serverId),
+      targetId: serverId,
+      locale: _resolveHostLocale(locale),
+    ),
+  );
+
+  /// Makes [call], refused for a server [pluginId] is kept from, and records
+  /// how it went.
+  Future<T> _recorded<T>({
+    required ProviderContainer container,
+    required String pluginId,
+    required String? serverId,
+    required String entryPoint,
+    required Future<T> Function(
+      FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
+    )
+    call,
+    PluginSudoPrompt? sudoPrompt,
+    PluginCancelHandle? cancel,
   }) async {
     if (serverId != null &&
         serverId.isNotEmpty &&
@@ -1178,46 +1291,37 @@ final class PluginService {
       diagnostics.recordCall(
         pluginId: pluginId,
         serverId: serverId,
-        entryPoint: '${kind.name}.$method',
+        entryPoint: entryPoint,
         durationMs: 0,
         errorKind: err.runtimeType.toString(),
       );
       throw err;
     }
-    final req = ffi.PluginInvokeRequest(
-      pluginId: pluginId,
-      kind: kind,
-      method: method,
-      argsJson: jsonEncode(args),
-      scope: _residentScopeFor(container, serverId),
-      targetId: serverId,
-      locale: locale,
-    );
     final sw = Stopwatch()..start();
     final hostCalls = <String, int>{};
     String? errorKind;
     try {
-      return await _ffi.invoke(
-        req,
-        (call) => handleHostCall(
+      return await call(
+        (hostCall) => handleHostCall(
           container: container,
           pluginId: pluginId,
           serverId: serverId,
-          call: call,
+          call: hostCall,
           sudoPrompt: sudoPrompt,
+          cancel: cancel,
           hostCallCounts: hostCalls,
         ),
       );
     } catch (e) {
       errorKind = e.runtimeType.toString();
-      _emitDevLog(pluginId, 'error', '${kind.name}.$method failed: $e');
+      _emitDevLog(pluginId, 'error', '$entryPoint failed: $e');
       rethrow;
     } finally {
       sw.stop();
       diagnostics.recordCall(
         pluginId: pluginId,
         serverId: serverId,
-        entryPoint: '${kind.name}.$method',
+        entryPoint: entryPoint,
         durationMs: sw.elapsedMilliseconds,
         errorKind: errorKind,
         hostCalls: hostCalls,

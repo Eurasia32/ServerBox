@@ -61,6 +61,7 @@ pub enum Kind {
     Hook,
     Probe,
     Background,
+    Command,
 }
 
 impl From<Kind> for ExportKind {
@@ -72,6 +73,7 @@ impl From<Kind> for ExportKind {
             Kind::Hook => Self::Hook,
             Kind::Probe => Self::Probe,
             Kind::Background => Self::Background,
+            Kind::Command => Self::Command,
         }
     }
 }
@@ -248,6 +250,11 @@ impl Backend {
         settled(&state, &app_id, expected_epoch, ExportKind::Probe, outcome).await
     }
 
+    /// Whether the component runs commands (`sbm:app/commands`).
+    pub fn has_commands(&self) -> bool {
+        self.inner.has_commands()
+    }
+
     /// Whether the component exports typed lifecycle hooks (`sbm:app/hooks`).
     pub fn has_hooks(&self) -> bool {
         self.inner.has_hooks()
@@ -368,7 +375,7 @@ impl Backend {
             Kind::Hook => Some(HOOK_WALL),
             Kind::Probe => Some(sbm_app_runtime::runtime::PROBE_WALL),
             Kind::Background => Some(sbm_app_runtime::runtime::BACKGROUND_SPEC_WALL),
-            Kind::Call | Kind::Ui => Some(CALL_WALL),
+            Kind::Call | Kind::Ui | Kind::Command => Some(CALL_WALL),
         };
         let outcome = self
             .inner

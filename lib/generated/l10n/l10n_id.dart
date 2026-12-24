@@ -4963,6 +4963,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get kbAppSettings => 'Buka pengaturan';
 
   @override
+  String get kbAppCommands => 'Plugin dan perintah';
+
+  @override
   String get kbSettingsSearch => 'Pengaturan: cari';
 
   @override

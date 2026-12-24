@@ -4752,6 +4752,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get kbAppSettings => '設定を開く';
 
   @override
+  String get kbAppCommands => 'プラグインとコマンド';
+
+  @override
   String get kbSettingsSearch => '設定: 検索';
 
   @override

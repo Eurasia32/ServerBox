@@ -4250,6 +4250,10 @@ type RootTranslation = {
 	 */
 	deskWindows: string
 	/**
+	 * C​o​m​m​a​n​d​s
+	 */
+	deskCommands: string
+	/**
 	 * S​e​r​v​e​r​s
 	 */
 	deskServers: string
@@ -12647,6 +12651,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Windows
 	 */
 	deskWindows: () => LocalizedString
+	/**
+	 * Commands
+	 */
+	deskCommands: () => LocalizedString
 	/**
 	 * Servers
 	 */

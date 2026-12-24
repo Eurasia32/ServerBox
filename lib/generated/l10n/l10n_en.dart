@@ -4966,6 +4966,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get kbAppSettings => 'Open settings';
 
   @override
+  String get kbAppCommands => 'Plugins and commands';
+
+  @override
   String get kbSettingsSearch => 'Settings: search';
 
   @override

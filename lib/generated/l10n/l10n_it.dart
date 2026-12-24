@@ -5013,6 +5013,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get kbAppSettings => 'Apri impostazioni';
 
   @override
+  String get kbAppCommands => 'Plugin e comandi';
+
+  @override
   String get kbSettingsSearch => 'Impostazioni: cerca';
 
   @override

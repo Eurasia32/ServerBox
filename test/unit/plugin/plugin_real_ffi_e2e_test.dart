@@ -302,6 +302,70 @@ void main() {
         '"settings: token, summaryTitle; a token of 6"',
       );
 
+      // Its commands, on what each is for.
+      expect(info1.commands.map((c) => (c.id, c.shortcut)), const [
+        ('note', 'Mod+Shift+N'),
+        ('note_this', null),
+        ('clear', null),
+      ]);
+      Future<ffi.PluginCommandAnswer> run(
+        String command,
+        ffi.PluginCommandTarget target, [
+        Map<String, Object?> args = const {},
+      ]) async {
+        final cancel = svc.createCancelHandle();
+        try {
+          return await svc.runCommand(
+            container: container,
+            pluginId: 'example.native_demo',
+            command: command,
+            target: target,
+            args: args,
+            serverId: 'local-e2e',
+            cancel: cancel,
+          );
+        } finally {
+          cancel.dispose();
+        }
+      }
+
+      expect(
+        await run('note', const ffi.PluginCommandTarget.server()),
+        const ffi.PluginCommandAnswer.refused(
+          problems: [
+            ffi.PluginSettingProblem(
+              key: 'text',
+              error: ffi.PluginSettingError.required_,
+            ),
+          ],
+        ),
+      );
+      expect(
+        await run('note', const ffi.PluginCommandTarget.server(), {
+          'text': 'hi',
+        }),
+        const ffi.PluginCommandAnswer.done(text: 'Noted: hi'),
+      );
+      for (final (target, noted) in const [
+        (ffi.PluginCommandTarget.file(path: '/a b', directory: true), '/a b'),
+        (ffi.PluginCommandTarget.container(id: 'c1', name: 'web'), 'web'),
+        (ffi.PluginCommandTarget.process(pid: 7, name: 'sh'), 'sh (7)'),
+      ]) {
+        expect(
+          await run('note_this', target),
+          ffi.PluginCommandAnswer.done(text: 'Noted: $noted'),
+        );
+      }
+      expect(
+        await run('clear', const ffi.PluginCommandTarget.global()),
+        const ffi.PluginCommandAnswer.done(),
+      );
+      // Not where it applies.
+      await expectLater(
+        run('clear', const ffi.PluginCommandTarget.container(id: 'c', name: 'c')),
+        throwsA(isA<ffi.PluginBridgeError_UnknownMethod>()),
+      );
+
       // Another plugin's own affair is not this one's, and neither is what
       // needs a permission it was not given.
       expect(

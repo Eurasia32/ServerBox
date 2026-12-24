@@ -8549,6 +8549,12 @@ abstract class AppLocalizations {
   /// **'Open settings'**
   String get kbAppSettings;
 
+  /// No description provided for @kbAppCommands.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugins and commands'**
+  String get kbAppCommands;
+
   /// Command.
   ///
   /// In en, this message translates to:

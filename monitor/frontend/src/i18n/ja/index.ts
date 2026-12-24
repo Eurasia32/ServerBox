@@ -1084,6 +1084,7 @@ const ja = {
 	deskUnreachable: 'そのアドレスからサーバーの応答がありません',
 	deskWallpaper: '壁紙',
 	deskWindows: 'ウィンドウ',
+	deskCommands: 'コマンド',
 	deskZoom: 'ズーム',
 	deskUnzoom: '元のサイズに戻す',
 	filesForward: '進む',

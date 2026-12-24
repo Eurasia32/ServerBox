@@ -114,6 +114,18 @@ impl SettingDef {
         self.description.as_ref().and_then(|d| localized_text(d, locale))
     }
 
+    /// The same with its texts in [locale].
+    pub fn localized(mut self, locale: &str) -> Self {
+        self.title = self.title_for(locale).into();
+        self.description = self.description_for(locale).map(Value::from);
+        if let SettingKind::Select { options, .. } = &mut self.kind {
+            for option in options {
+                option.title = localized_text(&option.title, locale).unwrap_or_else(|| option.value.clone()).into();
+            }
+        }
+        self
+    }
+
     /// [value] as this setting takes it. An empty text and null are none, for the
     /// default to stand: refused when a value is required and there is none.
     pub fn check(&self, value: &Value) -> Result<Option<SettingValue>, SettingError> {

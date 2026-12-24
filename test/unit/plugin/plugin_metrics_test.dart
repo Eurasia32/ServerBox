@@ -410,6 +410,7 @@ void main() {
       subscribedHooks: const [],
       hasWebUi: false,
       hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );

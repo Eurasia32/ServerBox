@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tar::Archive;
 use thiserror::Error;
 
+use crate::commands::{CommandDef, validate_commands};
 use crate::image::{
     MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
     validate_packaged_image,
@@ -346,6 +347,9 @@ pub struct Manifest {
     /// What the user may set, drawn and kept by the host (`sbm:app/settings`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingDef>,
+    /// What the host offers to run where it applies (`sbm:app/commands`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<CommandDef>,
 }
 
 impl Manifest {
@@ -452,6 +456,7 @@ impl Manifest {
         validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
         validate_settings(&self.settings).map_err(PackageError::InvalidManifest)?;
+        validate_commands(&self.commands).map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }

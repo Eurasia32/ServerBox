@@ -1020,6 +1020,7 @@ const tr = {
 	deskApps: 'Uygulamalar',
 	deskAllApps: 'Tüm uygulamalar',
 	deskWindows: 'Pencereler',
+	deskCommands: 'Komutlar',
 	deskServers: 'Sunucular',
 	deskClose: 'Kapat',
 	deskCloseAll: 'Tüm pencereleri kapat',

@@ -1364,6 +1364,7 @@
   "kbWsSwitcher": "ワークスペース: ワークスペースを切り替え",
   "kbHomeTab": "ホーム: タブ 1–9 に移動",
   "kbAppSettings": "設定を開く",
+  "kbAppCommands": "プラグインとコマンド",
   "kbSettingsSearch": "設定: 検索",
   "kbServerPrev": "サーバー: 前のサーバー",
   "kbServerNext": "サーバー: 次のサーバー",

@@ -27,6 +27,7 @@ import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/floating_panels.dart';
 import 'package:server_box/view/page/home/android_system.dart';
@@ -44,6 +45,7 @@ import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/tray.dart';
 import 'package:server_box/view/widget/nav_bar.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
+import 'package:server_box/view/widget/plugin_command.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 
 part 'home/lifecycle.dart';
@@ -426,6 +428,37 @@ class _HomePageState extends ConsumerState<HomePage>
     _handleMobileLifecycle(state);
   }
 
+  bool _pluginsUp = false;
+
+  /// The palette's chord, and those plugins ask for: the first plugin to name
+  /// one has it.
+  Map<ShortcutActivator, VoidCallback> _pluginShortcuts() {
+    final keys = ref.watch(keybindingsProvider);
+    // Not what starts the plugin runtime: that waits for the first layout.
+    final plugins = _pluginsUp
+        ? ref.watch(pluginsProvider).asData?.value
+        : null;
+    final commands = plugins?.commandsIn(const {
+      ffi_plugin.PluginCommandContext.global,
+      ffi_plugin.PluginCommandContext.server,
+    });
+    final byChord = <String, OfferedCommand>{};
+    for (final offered in commands ?? const <OfferedCommand>[]) {
+      if (offered.command.shortcut case final shortcut?) {
+        if (keys.pluginChord(shortcut) case final chord?) {
+          byChord.putIfAbsent(chord, () => offered);
+        }
+      }
+    }
+    return {
+      ?keys.activatorOf(KbCommand.appCommands): () =>
+          unawaited(showPluginPalette(context)),
+      for (final MapEntry(key: chord, value: offered) in byChord.entries)
+        ?KbChord.activator(chord): () =>
+            unawaited(runPluginCommandAnywhere(context, offered)),
+    };
+  }
+
   void _tellPluginsForeground(bool foreground) => unawaited(
     ref.read(pluginHookDispatcherProvider).onForeground(
       container: ProviderScope.containerOf(context, listen: false),
@@ -627,7 +660,7 @@ class _HomePageState extends ConsumerState<HomePage>
               settingsChord: (_) => ref
                   .watch(keybindingsProvider)
                   .activatorOf(KbCommand.appSettings),
-            ),
+            )..addAll(_pluginShortcuts()),
             // Focused so the bindings are reachable without clicking
             // something first, and skipping traversal so Tab still walks the
             // actual controls.
@@ -640,7 +673,13 @@ class _HomePageState extends ConsumerState<HomePage>
       actions: {
         GlobalKbIntent: CallbackAction<GlobalKbIntent>(
           onInvoke: (intent) {
-            if (intent.command == KbCommand.appSettings) _openSettings();
+            switch (intent.command) {
+              case KbCommand.appSettings:
+                _openSettings();
+              case KbCommand.appCommands:
+                unawaited(showPluginPalette(context));
+              default:
+            }
             return null;
           },
         ),
@@ -720,6 +759,7 @@ class _HomePageState extends ConsumerState<HomePage>
     // Warm the plugin runtime after the first frame so ServerFuncBar and
     // ServerDetail cards do not pay cold-start latency when opening a server.
     ref.read(pluginsProvider);
+    if (mounted) setState(() => _pluginsUp = true);
 
     bakSync.syncSoon();
   }

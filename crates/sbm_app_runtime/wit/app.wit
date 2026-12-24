@@ -444,6 +444,44 @@ interface settings {
   get: func(key: string) -> result<option<value>, error>;
 }
 
+/// The commands the manifest declares (`commands`), run from where the host
+/// shows them: its palette, a shortcut, or the menu of a file, a container or a
+/// process (`export sbm:app/commands@0.1.0;`).
+interface commands {
+  use types.{error};
+
+  record file-target {
+    path: string,
+    directory: bool,
+  }
+
+  record container-target {
+    id: string,
+    name: string,
+  }
+
+  record process-target {
+    pid: u32,
+    name: string,
+  }
+
+  /// What the command was asked for on: one of the `contexts` it declares.
+  variant command-target {
+    /// The App or the panel itself: there may be no server.
+    global,
+    /// The server the calls made here are on.
+    server,
+    file(file-target),
+    container(container-target),
+    process(process-target),
+  }
+
+  /// Runs [command]. [args] is a JSON object of what its `args` declare,
+  /// checked, the defaults filled in. The text it answers is shown to whoever
+  /// ran it; none when there is nothing to say.
+  run: func(command: string, server-id: option<string>, target: command-target, args: string) -> result<option<string>, error>;
+}
+
 /// Declarative telemetry probes scheduled and batched by the host
 /// (`export sbm:app/probes@0.1.0;`).
 interface probes {

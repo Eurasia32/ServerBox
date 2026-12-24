@@ -1029,6 +1029,7 @@ const zh_CN = {
 	deskApps: '应用',
 	deskAllApps: '所有应用',
 	deskWindows: '窗口',
+	deskCommands: '命令',
 	deskServers: '服务器',
 	deskClose: '关闭',
 	deskCloseAll: '关闭所有窗口',

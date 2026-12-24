@@ -1084,6 +1084,7 @@ const ko = {
 	deskUnreachable: '해당 주소에서 서버 응답이 없습니다',
 	deskWallpaper: '배경화면',
 	deskWindows: '창',
+	deskCommands: '명령',
 	deskZoom: '확대',
 	deskUnzoom: '복원',
 	filesForward: '앞으로',

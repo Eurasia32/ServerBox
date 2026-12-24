@@ -17,6 +17,31 @@
   "permissions": [
     "status"
   ],
+  "commands": [
+    {
+      "id": "note",
+      "title": { "en": "Save a note", "zh-CN": "保存备注" },
+      "icon": "edit_note",
+      "contexts": ["server"],
+      "shortcut": "Mod+Shift+N",
+      "args": [
+        { "key": "text", "type": "string", "title": { "en": "Note", "zh-CN": "备注" }, "required": true, "maxLength": 200 }
+      ]
+    },
+    {
+      "id": "note_this",
+      "title": { "en": "Note this one", "zh-CN": "记下此项" },
+      "icon": "bookmark_add",
+      "contexts": ["file", "container", "process"]
+    },
+    {
+      "id": "clear",
+      "title": { "en": "Clear the note", "zh-CN": "清除备注" },
+      "icon": "delete",
+      "contexts": ["global", "server"],
+      "destructive": true
+    }
+  ],
   "settings": [
     {
       "key": "summaryTitle",

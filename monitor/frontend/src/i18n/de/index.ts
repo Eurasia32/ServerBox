@@ -1020,6 +1020,7 @@ const de = {
 	deskApps: 'Apps',
 	deskAllApps: 'Alle Apps',
 	deskWindows: 'Fenster',
+	deskCommands: 'Befehle',
 	deskServers: 'Server',
 	deskClose: 'Schließen',
 	deskCloseAll: 'Alle Fenster schließen',

@@ -177,6 +177,9 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     if sbm_app_runtime::settings::validate_settings(&m.settings).is_err() || (m.kind == "web" && !m.settings.is_empty()) {
         return Err(refused("invalidSettings"));
     }
+    if sbm_app_runtime::commands::validate_commands(&m.commands).is_err() || (m.kind == "web" && !m.commands.is_empty()) {
+        return Err(refused("invalidCommands"));
+    }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
     }
@@ -523,7 +526,7 @@ macro_rules! select {
     };
 }
 
-async fn load(db: &sqlx::SqlitePool, id: &str) -> Result<Option<Installed>, sqlx::Error> {
+pub(super) async fn load(db: &sqlx::SqlitePool, id: &str) -> Result<Option<Installed>, sqlx::Error> {
     let row = sqlx::query_as::<_, Row>(select!("WHERE app_id = ?")).bind(id).fetch_optional(db).await?;
     Ok(row.and_then(installed))
 }
@@ -930,7 +933,8 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
             Ok(backend) => {
                 let missing = backend.missing_permissions(&package.manifest.permissions);
                 let no_ui = !package.files.contains_key("ui/index.html") && !backend.has_native_ui();
-                if !missing.is_empty() || no_ui {
+                let no_commands = !package.manifest.commands.is_empty() && !backend.has_commands();
+                if !missing.is_empty() || no_ui || no_commands {
                     if before.as_deref() != Some(sha.as_str()) {
                         forget_if_unused(state, &sha).await;
                     }
@@ -939,6 +943,9 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
                             "missing permissions required by component imports: {}",
                             missing.join(", ")
                         )));
+                    }
+                    if no_commands {
+                        return Err(PutError::InvalidBackend("commands declared and no exported sbm:app/commands".into()));
                     }
                     return Err(PutError::InvalidBackend(
                         "no ui/index.html and no exported sbm:app/ui".into(),
@@ -1815,6 +1822,7 @@ mod tests {
             exec_allow: Vec::new(),
             http_allow: Vec::new(),
             settings: Vec::new(),
+            commands: Vec::new(),
         }
     }
 

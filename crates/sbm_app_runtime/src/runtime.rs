@@ -247,6 +247,7 @@ pub enum ExportKind {
     Hook,
     Probe,
     Background,
+    Command,
 }
 
 /// Exported method metadata surfaced to hosts and developer tools.
@@ -1546,6 +1547,7 @@ impl ComponentBackend {
                     ));
                 }
                 Some(("sbm:app", "probes")) => ExportKind::Probe,
+                Some(("sbm:app", "commands")) => ExportKind::Command,
                 Some(("sbm:app", "background")) => {
                     return Err(format!(
                         "unsupported legacy export `{name}`: migrate to `sbm:monitor/background@0.1.0`"
@@ -1634,6 +1636,11 @@ impl ComponentBackend {
 
     pub fn has_native_ui(&self) -> bool {
         self.methods.contains_key(&(ExportKind::Ui, "spec".into()))
+    }
+
+    /// Whether the component runs commands (`sbm:app/commands`).
+    pub fn has_commands(&self) -> bool {
+        self.methods.contains_key(&(ExportKind::Command, "run".into()))
     }
 
     /// Whether the component exports a compact server-detail card (`sbm:app/ui.card`).
@@ -1867,7 +1874,7 @@ impl ComponentBackend {
             ExportKind::Hook => Some(HOOK_WALL),
             ExportKind::Probe => Some(PROBE_WALL),
             ExportKind::Background => Some(BACKGROUND_SPEC_WALL),
-            ExportKind::Api | ExportKind::Ui => Some(CALL_WALL),
+            ExportKind::Api | ExportKind::Ui | ExportKind::Command => Some(CALL_WALL),
         };
         self.invoke_with_timeout(kind, name, args, permissions, host, cancel, wall).await
     }

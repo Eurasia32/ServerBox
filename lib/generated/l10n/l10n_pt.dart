@@ -4998,6 +4998,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String get kbAppSettings => 'Abrir configurações';
 
   @override
+  String get kbAppCommands => 'Plugins e comandos';
+
+  @override
   String get kbSettingsSearch => 'Configurações: pesquisar';
 
   @override

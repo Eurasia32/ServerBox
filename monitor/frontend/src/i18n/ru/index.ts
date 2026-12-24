@@ -1084,6 +1084,7 @@ const ru = {
 	deskUnreachable: 'По этому адресу сервер не ответил',
 	deskWallpaper: 'Обои',
 	deskWindows: 'Окна',
+	deskCommands: 'Команды',
 	deskZoom: 'Масштаб',
 	deskUnzoom: 'Восстановить',
 	filesForward: 'Вперёд',

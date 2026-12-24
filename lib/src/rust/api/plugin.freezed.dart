@@ -2101,6 +2101,760 @@ as String,
 }
 
 /// @nodoc
+mixin _$PluginCommandAnswer {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandAnswer()';
+}
+
+
+}
+
+/// @nodoc
+class $PluginCommandAnswerCopyWith<$Res>  {
+$PluginCommandAnswerCopyWith(PluginCommandAnswer _, $Res Function(PluginCommandAnswer) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginCommandAnswer].
+extension PluginCommandAnswerPatterns on PluginCommandAnswer {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginCommandAnswer_Done value)?  done,TResult Function( PluginCommandAnswer_Refused value)?  refused,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginCommandAnswer_Done value)  done,required TResult Function( PluginCommandAnswer_Refused value)  refused,}){
+final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done():
+return done(_that);case PluginCommandAnswer_Refused():
+return refused(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginCommandAnswer_Done value)?  done,TResult? Function( PluginCommandAnswer_Refused value)?  refused,}){
+final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String? text)?  done,TResult Function( List<PluginSettingProblem> problems)?  refused,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that.text);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that.problems);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String? text)  done,required TResult Function( List<PluginSettingProblem> problems)  refused,}) {final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done():
+return done(_that.text);case PluginCommandAnswer_Refused():
+return refused(_that.problems);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String? text)?  done,TResult? Function( List<PluginSettingProblem> problems)?  refused,}) {final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that.text);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that.problems);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginCommandAnswer_Done extends PluginCommandAnswer {
+  const PluginCommandAnswer_Done({this.text}): super._();
+  
+
+ final  String? text;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandAnswer_DoneCopyWith<PluginCommandAnswer_Done> get copyWith => _$PluginCommandAnswer_DoneCopyWithImpl<PluginCommandAnswer_Done>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer_Done&&(identical(other.text, text) || other.text == text));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,text);
+}
+
+@override
+String toString() {
+    return 'PluginCommandAnswer.done(text: $text)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandAnswer_DoneCopyWith<$Res> implements $PluginCommandAnswerCopyWith<$Res> {
+  factory $PluginCommandAnswer_DoneCopyWith(PluginCommandAnswer_Done value, $Res Function(PluginCommandAnswer_Done) _then) = _$PluginCommandAnswer_DoneCopyWithImpl;
+@useResult
+$Res call({
+ String? text
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandAnswer_DoneCopyWithImpl<$Res>
+    implements $PluginCommandAnswer_DoneCopyWith<$Res> {
+  _$PluginCommandAnswer_DoneCopyWithImpl(this._self, this._then);
+
+  final PluginCommandAnswer_Done _self;
+  final $Res Function(PluginCommandAnswer_Done) _then;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? text = freezed,}) {
+  return _then(PluginCommandAnswer_Done(
+text: freezed == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginCommandAnswer_Refused extends PluginCommandAnswer {
+  const PluginCommandAnswer_Refused({required  List<PluginSettingProblem> problems}): _problems = problems,super._();
+  
+
+ final  List<PluginSettingProblem> _problems;
+ List<PluginSettingProblem> get problems {
+  if (_problems is EqualUnmodifiableListView) return _problems;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_problems);
+}
+
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandAnswer_RefusedCopyWith<PluginCommandAnswer_Refused> get copyWith => _$PluginCommandAnswer_RefusedCopyWithImpl<PluginCommandAnswer_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer_Refused&&const DeepCollectionEquality().equals(other.problems, _problems));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_problems));
+}
+
+@override
+String toString() {
+    return 'PluginCommandAnswer.refused(problems: $problems)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandAnswer_RefusedCopyWith<$Res> implements $PluginCommandAnswerCopyWith<$Res> {
+  factory $PluginCommandAnswer_RefusedCopyWith(PluginCommandAnswer_Refused value, $Res Function(PluginCommandAnswer_Refused) _then) = _$PluginCommandAnswer_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ List<PluginSettingProblem> problems
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandAnswer_RefusedCopyWithImpl<$Res>
+    implements $PluginCommandAnswer_RefusedCopyWith<$Res> {
+  _$PluginCommandAnswer_RefusedCopyWithImpl(this._self, this._then);
+
+  final PluginCommandAnswer_Refused _self;
+  final $Res Function(PluginCommandAnswer_Refused) _then;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? problems = null,}) {
+  return _then(PluginCommandAnswer_Refused(
+problems: null == problems ? _self._problems : problems // ignore: cast_nullable_to_non_nullable
+as List<PluginSettingProblem>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$PluginCommandTarget {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandTarget()';
+}
+
+
+}
+
+/// @nodoc
+class $PluginCommandTargetCopyWith<$Res>  {
+$PluginCommandTargetCopyWith(PluginCommandTarget _, $Res Function(PluginCommandTarget) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginCommandTarget].
+extension PluginCommandTargetPatterns on PluginCommandTarget {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginCommandTarget_Global value)?  global,TResult Function( PluginCommandTarget_Server value)?  server,TResult Function( PluginCommandTarget_File value)?  file,TResult Function( PluginCommandTarget_Container value)?  container,TResult Function( PluginCommandTarget_Process value)?  process,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global(_that);case PluginCommandTarget_Server() when server != null:
+return server(_that);case PluginCommandTarget_File() when file != null:
+return file(_that);case PluginCommandTarget_Container() when container != null:
+return container(_that);case PluginCommandTarget_Process() when process != null:
+return process(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginCommandTarget_Global value)  global,required TResult Function( PluginCommandTarget_Server value)  server,required TResult Function( PluginCommandTarget_File value)  file,required TResult Function( PluginCommandTarget_Container value)  container,required TResult Function( PluginCommandTarget_Process value)  process,}){
+final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global():
+return global(_that);case PluginCommandTarget_Server():
+return server(_that);case PluginCommandTarget_File():
+return file(_that);case PluginCommandTarget_Container():
+return container(_that);case PluginCommandTarget_Process():
+return process(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginCommandTarget_Global value)?  global,TResult? Function( PluginCommandTarget_Server value)?  server,TResult? Function( PluginCommandTarget_File value)?  file,TResult? Function( PluginCommandTarget_Container value)?  container,TResult? Function( PluginCommandTarget_Process value)?  process,}){
+final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global(_that);case PluginCommandTarget_Server() when server != null:
+return server(_that);case PluginCommandTarget_File() when file != null:
+return file(_that);case PluginCommandTarget_Container() when container != null:
+return container(_that);case PluginCommandTarget_Process() when process != null:
+return process(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  global,TResult Function()?  server,TResult Function( String path,  bool directory)?  file,TResult Function( String id,  String name)?  container,TResult Function( int pid,  String name)?  process,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global();case PluginCommandTarget_Server() when server != null:
+return server();case PluginCommandTarget_File() when file != null:
+return file(_that.path,_that.directory);case PluginCommandTarget_Container() when container != null:
+return container(_that.id,_that.name);case PluginCommandTarget_Process() when process != null:
+return process(_that.pid,_that.name);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  global,required TResult Function()  server,required TResult Function( String path,  bool directory)  file,required TResult Function( String id,  String name)  container,required TResult Function( int pid,  String name)  process,}) {final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global():
+return global();case PluginCommandTarget_Server():
+return server();case PluginCommandTarget_File():
+return file(_that.path,_that.directory);case PluginCommandTarget_Container():
+return container(_that.id,_that.name);case PluginCommandTarget_Process():
+return process(_that.pid,_that.name);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  global,TResult? Function()?  server,TResult? Function( String path,  bool directory)?  file,TResult? Function( String id,  String name)?  container,TResult? Function( int pid,  String name)?  process,}) {final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global();case PluginCommandTarget_Server() when server != null:
+return server();case PluginCommandTarget_File() when file != null:
+return file(_that.path,_that.directory);case PluginCommandTarget_Container() when container != null:
+return container(_that.id,_that.name);case PluginCommandTarget_Process() when process != null:
+return process(_that.pid,_that.name);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginCommandTarget_Global extends PluginCommandTarget {
+  const PluginCommandTarget_Global(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Global);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandTarget.global()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginCommandTarget_Server extends PluginCommandTarget {
+  const PluginCommandTarget_Server(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Server);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandTarget.server()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginCommandTarget_File extends PluginCommandTarget {
+  const PluginCommandTarget_File({required this.path, required this.directory}): super._();
+  
+
+ final  String path;
+ final  bool directory;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandTarget_FileCopyWith<PluginCommandTarget_File> get copyWith => _$PluginCommandTarget_FileCopyWithImpl<PluginCommandTarget_File>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_File&&(identical(other.path, path) || other.path == path)&&(identical(other.directory, directory) || other.directory == directory));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,path,directory);
+}
+
+@override
+String toString() {
+    return 'PluginCommandTarget.file(path: $path, directory: $directory)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandTarget_FileCopyWith<$Res> implements $PluginCommandTargetCopyWith<$Res> {
+  factory $PluginCommandTarget_FileCopyWith(PluginCommandTarget_File value, $Res Function(PluginCommandTarget_File) _then) = _$PluginCommandTarget_FileCopyWithImpl;
+@useResult
+$Res call({
+ String path, bool directory
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandTarget_FileCopyWithImpl<$Res>
+    implements $PluginCommandTarget_FileCopyWith<$Res> {
+  _$PluginCommandTarget_FileCopyWithImpl(this._self, this._then);
+
+  final PluginCommandTarget_File _self;
+  final $Res Function(PluginCommandTarget_File) _then;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? path = null,Object? directory = null,}) {
+  return _then(PluginCommandTarget_File(
+path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
+as String,directory: null == directory ? _self.directory : directory // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginCommandTarget_Container extends PluginCommandTarget {
+  const PluginCommandTarget_Container({required this.id, required this.name}): super._();
+  
+
+ final  String id;
+ final  String name;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandTarget_ContainerCopyWith<PluginCommandTarget_Container> get copyWith => _$PluginCommandTarget_ContainerCopyWithImpl<PluginCommandTarget_Container>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Container&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,name);
+}
+
+@override
+String toString() {
+    return 'PluginCommandTarget.container(id: $id, name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandTarget_ContainerCopyWith<$Res> implements $PluginCommandTargetCopyWith<$Res> {
+  factory $PluginCommandTarget_ContainerCopyWith(PluginCommandTarget_Container value, $Res Function(PluginCommandTarget_Container) _then) = _$PluginCommandTarget_ContainerCopyWithImpl;
+@useResult
+$Res call({
+ String id, String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandTarget_ContainerCopyWithImpl<$Res>
+    implements $PluginCommandTarget_ContainerCopyWith<$Res> {
+  _$PluginCommandTarget_ContainerCopyWithImpl(this._self, this._then);
+
+  final PluginCommandTarget_Container _self;
+  final $Res Function(PluginCommandTarget_Container) _then;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,}) {
+  return _then(PluginCommandTarget_Container(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginCommandTarget_Process extends PluginCommandTarget {
+  const PluginCommandTarget_Process({required this.pid, required this.name}): super._();
+  
+
+ final  int pid;
+ final  String name;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandTarget_ProcessCopyWith<PluginCommandTarget_Process> get copyWith => _$PluginCommandTarget_ProcessCopyWithImpl<PluginCommandTarget_Process>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Process&&(identical(other.pid, pid) || other.pid == pid)&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,pid,name);
+}
+
+@override
+String toString() {
+    return 'PluginCommandTarget.process(pid: $pid, name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandTarget_ProcessCopyWith<$Res> implements $PluginCommandTargetCopyWith<$Res> {
+  factory $PluginCommandTarget_ProcessCopyWith(PluginCommandTarget_Process value, $Res Function(PluginCommandTarget_Process) _then) = _$PluginCommandTarget_ProcessCopyWithImpl;
+@useResult
+$Res call({
+ int pid, String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandTarget_ProcessCopyWithImpl<$Res>
+    implements $PluginCommandTarget_ProcessCopyWith<$Res> {
+  _$PluginCommandTarget_ProcessCopyWithImpl(this._self, this._then);
+
+  final PluginCommandTarget_Process _self;
+  final $Res Function(PluginCommandTarget_Process) _then;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pid = null,Object? name = null,}) {
+  return _then(PluginCommandTarget_Process(
+pid: null == pid ? _self.pid : pid // ignore: cast_nullable_to_non_nullable
+as int,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$PluginHookEvent {
 
 

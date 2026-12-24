@@ -61,6 +61,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
                     .service(web::resource("/apps/{id}/rollback").route(web::post().to(apps::rollback)))
+                    .service(web::resource("/apps/{id}/commands/{command}").route(web::post().to(app_backend::command)))
                     .service(
                         web::resource("/apps/{id}/settings")
                             .route(web::get().to(app_settings::get))
@@ -771,6 +772,36 @@ async fn an_app_reads_what_is_set_and_no_one_reads_a_secret_back() {
     assert_eq!(call(&srv, true, Method::DELETE, "/api/v1/apps/acme.notes", Some((body, "application/json"))).await.status, 204);
     install(&srv, version("2.0.0")).await;
     assert!(get().await.json["settings"].as_array().unwrap().iter().all(|f| f["set"] == json!(false)));
+}
+
+#[ntex::test]
+async fn a_command_of_the_manifest_runs_on_this_machine_and_is_audited() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let mut m = manifest(PROBE_REQUIRED_PERMS);
+    (m["kind"], m["api"]) = (json!("wasm"), json!(2));
+    m["commands"] = json!([
+        { "id": "clean", "title": "Clean", "contexts": ["container"],
+          "args": [{ "key": "days", "title": "Days", "type": "number", "default": 7, "min": 1 }] },
+    ]);
+    let run = async |command: &str, body: serde_json::Value| {
+        let path = format!("/api/v1/apps/acme.notes/commands/{command}");
+        call(&srv, true, Method::POST, &path, Some((body.to_string().into_bytes(), "application/json"))).await
+    };
+    let web = json!({ "tag": "container", "val": { "id": "c1", "name": "web" } });
+    assert_eq!(run("clean", json!({ "target": web })).await.status, 404);
+    install(&srv, package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])).await;
+    // Installed and not approved.
+    assert_eq!(run("clean", json!({ "target": web })).await.status, 404);
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+
+    let ran = run("clean", json!({ "target": web })).await;
+    assert_eq!((ran.status, &ran.json), (200, &json!({ "text": r#"clean local container c1 web {"days":7.0}"# })));
+    let refused = run("clean", json!({ "target": web, "args": { "days": 0, "x": 1 } })).await;
+    assert_eq!((refused.status, &refused.json["problems"]), (422, &json!({ "days": "outOfRange", "x": "unknown" })));
+    assert_eq!(run("clean", json!({ "target": { "tag": "server" } })).await.json["error"], "wrongContext");
+    assert_eq!(run("silent", json!({ "target": { "tag": "server" } })).await.json["error"], "unknownCommand");
+    let audited: Vec<String> = sqlx::query_scalar("SELECT detail FROM access_log WHERE detail LIKE '%command%'").fetch_all(&state.db).await.unwrap();
+    assert_eq!(audited, ["app acme.notes command clean"]);
 }
 
 #[ntex::test]

@@ -1084,6 +1084,7 @@ const uk = {
 	deskUnreachable: 'За цією адресою сервер не відповів',
 	deskWallpaper: 'Шпалери',
 	deskWindows: 'Вікна',
+	deskCommands: 'Команди',
 	deskZoom: 'Масштаб',
 	deskUnzoom: 'Відновити',
 	filesForward: 'Уперед',

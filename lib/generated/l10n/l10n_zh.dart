@@ -4667,6 +4667,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get kbAppSettings => '打开设置';
 
   @override
+  String get kbAppCommands => '插件与命令';
+
+  @override
   String get kbSettingsSearch => '设置：搜索';
 
   @override
@@ -11974,6 +11977,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get kbAppSettings => '開啟設定';
+
+  @override
+  String get kbAppCommands => '外掛與指令';
 
   @override
   String get kbSettingsSearch => '設定：搜尋';

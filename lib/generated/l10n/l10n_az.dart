@@ -4964,6 +4964,9 @@ class AppLocalizationsAz extends AppLocalizations {
   String get kbAppSettings => 'Parametrləri aç';
 
   @override
+  String get kbAppCommands => 'Plaginlər və əmrlər';
+
+  @override
   String get kbSettingsSearch => 'Parametrlər: axtar';
 
   @override

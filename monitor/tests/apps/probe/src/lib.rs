@@ -1,5 +1,6 @@
 wit_bindgen::generate!({ path: ["../../../wit", "../../../wit-monitor", "wit"], world: "test:probe/probe", generate_all });
 
+use exports::sbm::app::commands::{self, CommandTarget};
 use exports::sbm::app::hooks::{self, DisconnectReason, HookEvent, HookKind, ServerErrorKind};
 use exports::test::probe::api::{self, Echoed, Shade, Shape};
 use exports::test::probe::jobs;
@@ -174,6 +175,22 @@ impl jobs::Guest for Probe {
             job::line("still here");
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+    }
+}
+
+impl commands::Guest for Probe {
+    fn run(command: String, server_id: Option<String>, target: CommandTarget, args: String) -> Result<Option<String>, Error> {
+        if command == "silent" {
+            return Ok(None);
+        }
+        let on = match target {
+            CommandTarget::Global => "global".to_string(),
+            CommandTarget::Server => "server".to_string(),
+            CommandTarget::File(f) => format!("{}{}", if f.directory { "folder " } else { "file " }, f.path),
+            CommandTarget::Container(c) => format!("container {} {}", c.id, c.name),
+            CommandTarget::Process(p) => format!("process {} {}", p.pid, p.name),
+        };
+        Ok(Some(format!("{command} {} {on} {args}", server_id.as_deref().unwrap_or("-"))))
     }
 }
 

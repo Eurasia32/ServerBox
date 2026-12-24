@@ -1364,6 +1364,7 @@
   "kbWsSwitcher": "작업 공간: 작업 공간 전환",
   "kbHomeTab": "홈: 탭 1–9로 이동",
   "kbAppSettings": "설정 열기",
+  "kbAppCommands": "플러그인 및 명령",
   "kbSettingsSearch": "설정: 검색",
   "kbServerPrev": "서버: 이전 서버",
   "kbServerNext": "서버: 다음 서버",

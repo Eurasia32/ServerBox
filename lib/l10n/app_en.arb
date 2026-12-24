@@ -6458,6 +6458,7 @@
   "@kbAppSettings": {
     "description": "Command."
   },
+  "kbAppCommands": "Plugins and commands",
   "kbSettingsSearch": "Settings: search",
   "@kbSettingsSearch": {
     "description": "Command."

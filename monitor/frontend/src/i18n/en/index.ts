@@ -1029,6 +1029,7 @@ const en = {
 	deskApps: 'Apps',
 	deskAllApps: 'All Apps',
 	deskWindows: 'Windows',
+	deskCommands: 'Commands',
 	deskServers: 'Servers',
 	deskClose: 'Close',
 	deskCloseAll: 'Close all windows',

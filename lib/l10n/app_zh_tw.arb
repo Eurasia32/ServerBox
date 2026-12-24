@@ -1402,6 +1402,7 @@
   "kbWsSwitcher": "工作區：切換工作區",
   "kbHomeTab": "主頁：切換到第 1–9 個分頁",
   "kbAppSettings": "開啟設定",
+  "kbAppCommands": "外掛與指令",
   "kbSettingsSearch": "設定：搜尋",
   "kbServerPrev": "伺服器：上一台",
   "kbServerNext": "伺服器：下一台",

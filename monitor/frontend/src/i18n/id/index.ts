@@ -1020,6 +1020,7 @@ const id = {
 	deskApps: 'Aplikasi',
 	deskAllApps: 'Semua aplikasi',
 	deskWindows: 'Jendela',
+	deskCommands: 'Perintah',
 	deskServers: 'Server',
 	deskClose: 'Tutup',
 	deskCloseAll: 'Tutup semua jendela',

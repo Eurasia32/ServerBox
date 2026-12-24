@@ -4757,6 +4757,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get kbAppSettings => '설정 열기';
 
   @override
+  String get kbAppCommands => '플러그인 및 명령';
+
+  @override
   String get kbSettingsSearch => '설정: 검색';
 
   @override

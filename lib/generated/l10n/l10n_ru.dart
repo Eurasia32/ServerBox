@@ -5005,6 +5005,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get kbAppSettings => 'Открыть настройки';
 
   @override
+  String get kbAppCommands => 'Плагины и команды';
+
+  @override
   String get kbSettingsSearch => 'Настройки: поиск';
 
   @override

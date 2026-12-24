@@ -1084,6 +1084,7 @@ const zh_TW = {
 	deskUnreachable: '該位址沒有伺服器回應',
 	deskWallpaper: '桌布',
 	deskWindows: '視窗',
+	deskCommands: '指令',
 	deskZoom: '縮放',
 	deskUnzoom: '還原',
 	filesForward: '前進',

@@ -1364,6 +1364,7 @@
   "kbWsSwitcher": "Area di lavoro: cambia area di lavoro",
   "kbHomeTab": "Home: vai alla scheda 1–9",
   "kbAppSettings": "Apri impostazioni",
+  "kbAppCommands": "Plugin e comandi",
   "kbSettingsSearch": "Impostazioni: cerca",
   "kbServerPrev": "Server: server precedente",
   "kbServerNext": "Server: server successivo",

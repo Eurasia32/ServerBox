@@ -710,6 +710,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginCommandTarget dco_decode_box_autoadd_plugin_command_target(dynamic raw);
+
+  @protected
   PluginExpectedInstall dco_decode_box_autoadd_plugin_expected_install(
     dynamic raw,
   );
@@ -1236,6 +1239,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PendingField> dco_decode_list_pending_field(dynamic raw);
 
   @protected
+  List<PluginCommand> dco_decode_list_plugin_command(dynamic raw);
+
+  @protected
+  List<PluginCommandContext> dco_decode_list_plugin_command_context(
+    dynamic raw,
+  );
+
+  @protected
   List<PluginHookKind> dco_decode_list_plugin_hook_kind(dynamic raw);
 
   @protected
@@ -1753,6 +1764,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginBridgeError dco_decode_plugin_bridge_error(dynamic raw);
+
+  @protected
+  PluginCommand dco_decode_plugin_command(dynamic raw);
+
+  @protected
+  PluginCommandAnswer dco_decode_plugin_command_answer(dynamic raw);
+
+  @protected
+  PluginCommandContext dco_decode_plugin_command_context(dynamic raw);
+
+  @protected
+  PluginCommandTarget dco_decode_plugin_command_target(dynamic raw);
 
   @protected
   PluginDisconnectReason dco_decode_plugin_disconnect_reason(dynamic raw);
@@ -2844,6 +2867,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginCommandTarget sse_decode_box_autoadd_plugin_command_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginExpectedInstall sse_decode_box_autoadd_plugin_expected_install(
     SseDeserializer deserializer,
   );
@@ -3482,6 +3510,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PendingField> sse_decode_list_pending_field(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginCommand> sse_decode_list_plugin_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginCommandContext> sse_decode_list_plugin_command_context(
     SseDeserializer deserializer,
   );
 
@@ -4159,6 +4197,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginBridgeError sse_decode_plugin_bridge_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommand sse_decode_plugin_command(SseDeserializer deserializer);
+
+  @protected
+  PluginCommandAnswer sse_decode_plugin_command_answer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommandContext sse_decode_plugin_command_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommandTarget sse_decode_plugin_command_target(
     SseDeserializer deserializer,
   );
 
@@ -5479,6 +5535,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_plugin_command_target(
+    PluginCommandTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_plugin_expected_install(
     PluginExpectedInstall self,
     SseSerializer serializer,
@@ -6273,6 +6335,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_pending_field(
     List<PendingField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_command(
+    List<PluginCommand> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_command_context(
+    List<PluginCommandContext> self,
     SseSerializer serializer,
   );
 
@@ -7136,6 +7210,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_bridge_error(
     PluginBridgeError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_command(PluginCommand self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_command_answer(
+    PluginCommandAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_command_context(
+    PluginCommandContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_command_target(
+    PluginCommandTarget self,
     SseSerializer serializer,
   );
 

@@ -10,6 +10,7 @@ ffi.PluginInfo hookedPlugin(
   List<ffi.PluginHookKind> kinds, {
   String version = '1.0.0',
   bool enabled = true,
+  List<ffi.PluginCommand> commands = const [],
 }) => ffi.PluginInfo(
   id: 'example.hooked',
   version: version,
@@ -35,6 +36,7 @@ ffi.PluginInfo hookedPlugin(
   subscribedHooks: kinds,
   hasWebUi: false,
   hasSettings: false,
+  commands: commands,
   methods: const [],
   sourcePath: '/tmp/h',
 );
@@ -44,6 +46,9 @@ class RecordingHooks implements PluginFfiAdapter {
   RecordingHooks(this.kinds);
 
   final List<ffi.PluginHookKind> kinds;
+
+  /// What the plugin offers to run.
+  List<ffi.PluginCommand> get commands => const [];
 
   final events = <ffi.PluginHookEvent>[];
 
@@ -65,7 +70,9 @@ class RecordingHooks implements PluginFfiAdapter {
 
   List<Override> get overrides => [
     pluginServiceProvider.overrideWithValue(service),
-    pluginsProvider.overrideWith(() => _Loaded(hookedPlugin(kinds))),
+    pluginsProvider.overrideWith(
+      () => _Loaded(hookedPlugin(kinds, commands: commands)),
+    ),
   ];
 
   /// What was told since this was last asked.

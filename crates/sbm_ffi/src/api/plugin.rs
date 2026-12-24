@@ -10,15 +10,16 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
+use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
 };
 use sbm_app_runtime::manager::{
-    ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
+    CommandFailure, ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
 };
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
-use sbm_app_runtime::package::{Host, HostVersion, PackageError};
+use sbm_app_runtime::package::{Host, HostVersion, PackageError, localized_text};
 use sbm_app_runtime::probes::{
     CompiledSshBatch, MAX_CMD_OUTPUT_BYTES, MIN_PROBE_TIMEOUT_MS, ProbeCmdOutput, ProbePayload,
     ProbePlan, ProbeSource, compile_ssh_batch, monotonic_ms, parse_ssh_batch_output,
@@ -182,6 +183,7 @@ pub enum PluginExportKind {
     Hook,
     Probe,
     Background,
+    Command,
 }
 
 impl From<ExportKind> for PluginExportKind {
@@ -193,6 +195,7 @@ impl From<ExportKind> for PluginExportKind {
             ExportKind::Hook => Self::Hook,
             ExportKind::Probe => Self::Probe,
             ExportKind::Background => Self::Background,
+            ExportKind::Command => Self::Command,
         }
     }
 }
@@ -206,6 +209,7 @@ impl From<PluginExportKind> for ExportKind {
             PluginExportKind::Hook => Self::Hook,
             PluginExportKind::Probe => Self::Probe,
             PluginExportKind::Background => Self::Background,
+            PluginExportKind::Command => Self::Command,
         }
     }
 }
@@ -478,7 +482,7 @@ impl From<Tripped> for PluginTripped {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PluginInfo {
     pub id: String,
     pub version: String,
@@ -516,6 +520,8 @@ pub struct PluginInfo {
     pub has_web_ui: bool,
     /// Whether it has settings to fill in ([`plugin_settings`]).
     pub has_settings: bool,
+    /// What it offers to run ([`plugin_run_command`]).
+    pub commands: Vec<PluginCommand>,
     pub methods: Vec<PluginMethodInfo>,
     pub source_path: String,
 }
@@ -554,6 +560,7 @@ impl From<PluginSnapshot> for PluginInfo {
             subscribed_hooks: s.subscribed_hooks.into_iter().map(Into::into).collect(),
             has_web_ui: s.has_web_ui,
             has_settings: s.has_settings,
+            commands: s.commands.into_iter().map(Into::into).collect(),
             methods: s.methods.into_iter().map(Into::into).collect(),
             source_path: s.source_path,
         }
@@ -1625,6 +1632,147 @@ pub async fn plugin_invoke_cancellable(
     invoke_inner(req, Some(cancel.tx.subscribe()), host_call).await
 }
 
+/// Where a command is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginCommandContext {
+    Global,
+    Server,
+    File,
+    Container,
+    Process,
+}
+
+impl From<CommandContext> for PluginCommandContext {
+    fn from(c: CommandContext) -> Self {
+        match c {
+            CommandContext::Global => Self::Global,
+            CommandContext::Server => Self::Server,
+            CommandContext::File => Self::File,
+            CommandContext::Container => Self::Container,
+            CommandContext::Process => Self::Process,
+        }
+    }
+}
+
+/// A command a plugin offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginCommand {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub icon: Option<String>,
+    pub contexts: Vec<PluginCommandContext>,
+    /// Asked about before it runs.
+    pub destructive: bool,
+    /// Asked for before it runs, each at its default.
+    pub args: Vec<PluginSetting>,
+    /// `Mod+Shift+K`: `Mod` is Command on Apple's keyboards, else Control.
+    pub shortcut: Option<String>,
+}
+
+impl From<CommandDef> for PluginCommand {
+    /// [def] is in one language already ([`CommandDef::localized`]).
+    fn from(def: CommandDef) -> Self {
+        Self {
+            title: def.title_for(""),
+            description: def.description_for(""),
+            id: def.id,
+            icon: def.icon,
+            contexts: def.contexts.into_iter().map(Into::into).collect(),
+            destructive: def.destructive,
+            args: def.args.into_iter().map(|arg| field_of(arg, &serde_json::Map::new(), "")).collect(),
+            shortcut: def.shortcut,
+        }
+    }
+}
+
+/// What a command is run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginCommandTarget {
+    Global,
+    Server,
+    File { path: String, directory: bool },
+    Container { id: String, name: String },
+    Process { pid: u32, name: String },
+}
+
+impl From<PluginCommandTarget> for CommandTarget {
+    fn from(t: PluginCommandTarget) -> Self {
+        match t {
+            PluginCommandTarget::Global => Self::Global,
+            PluginCommandTarget::Server => Self::Server,
+            PluginCommandTarget::File { path, directory } => Self::File { path, directory },
+            PluginCommandTarget::Container { id, name } => Self::Container { id, name },
+            PluginCommandTarget::Process { pid, name } => Self::Process { pid, name },
+        }
+    }
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginCommandAnswer {
+    /// What it has to say, when it has something.
+    Done { text: Option<String> },
+    /// Not run: what is wrong with its arguments.
+    Refused { problems: Vec<PluginSettingProblem> },
+}
+
+/// Runs [command] of plugin [id] on [target], of server [target_id] when it has
+/// one, with [args], a JSON object. The rest is as for
+/// [`plugin_invoke_cancellable`].
+#[allow(clippy::too_many_arguments)]
+pub async fn plugin_run_command(
+    id: String,
+    command: String,
+    target: PluginCommandTarget,
+    args: String,
+    scope: Option<String>,
+    target_id: Option<String>,
+    locale: Option<String>,
+    cancel: &PluginCancelToken,
+    host_call: impl Fn(PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<PluginCommandAnswer, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let call = CommandCall { command, server_id: target_id.clone(), target: target.into(), args: setting_values(&args)? };
+    let plugin_id = id.clone();
+    let ran = mgr
+        .run_command(
+            &id,
+            &call,
+            move |policy, effective_cancel| {
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(host_call),
+                    plugin_id,
+                    scope,
+                    target_id,
+                    locale,
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    settings: policy.settings.clone(),
+                    cancel: Some(effective_cancel),
+                    metrics,
+                })
+            },
+            Some(cancel.tx.subscribe()),
+        )
+        .await;
+    match ran {
+        Ok(text) => Ok(PluginCommandAnswer::Done { text }),
+        Err(CommandFailure::Refused(CommandError::Arguments(refused))) => Ok(PluginCommandAnswer::Refused {
+            problems: refused
+                .into_iter()
+                .map(|(key, e)| PluginSettingProblem { key, error: e.map_or(PluginSettingError::Unknown, Into::into) })
+                .collect(),
+        }),
+        // Neither is offered: an update since it was.
+        Err(CommandFailure::Refused(CommandError::Unknown | CommandError::WrongContext)) => {
+            Err(PluginBridgeError::UnknownMethod { method: call.command })
+        }
+        Err(CommandFailure::Invoke(e)) => Err(e.into()),
+    }
+}
+
 /// What a plugin's setting is set to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PluginSettingValue {
@@ -1706,18 +1854,12 @@ fn setting_values(json: &str) -> Result<serde_json::Map<String, serde_json::Valu
     serde_json::from_str(json).map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })
 }
 
-/// [id]'s settings form, filled in from [stored]: the JSON object of what the
-/// user set, a secret left out.
-pub async fn plugin_settings(
-    id: String,
-    stored: String,
-    locale: String,
-) -> Result<Vec<PluginSetting>, PluginBridgeError> {
-    let stored = setting_values(&stored)?;
+/// [def] as a form's field, filled in from [stored].
+fn field_of(def: SettingDef, stored: &serde_json::Map<String, serde_json::Value>, locale: &str) -> PluginSetting {
     let max = |n: Option<u32>| n.unwrap_or(MAX_TEXT_CHARS);
-    let field = |def: SettingDef| PluginSetting {
-        title: def.title_for(&locale),
-        description: def.description_for(&locale),
+    PluginSetting {
+        title: def.title_for(locale),
+        description: def.description_for(locale),
         required: def.required,
         value: if def.is_secret() { None } else { def.effective(stored.get(&def.key)).map(Into::into) },
         key: def.key,
@@ -1730,14 +1872,25 @@ pub async fn plugin_settings(
                 options: options
                     .into_iter()
                     .map(|o| PluginSettingOption {
-                        title: sbm_app_runtime::package::localized_text(&o.title, &locale).unwrap_or_else(|| o.value.clone()),
+                        title: localized_text(&o.title, locale).unwrap_or_else(|| o.value.clone()),
                         value: o.value,
                     })
                     .collect(),
             },
         },
-    };
-    Ok(get_manager().await?.settings(&id)?.into_iter().map(field).collect())
+    }
+}
+
+/// [id]'s settings form, filled in from [stored]: the JSON object of what the
+/// user set, a secret left out.
+pub async fn plugin_settings(
+    id: String,
+    stored: String,
+    locale: String,
+) -> Result<Vec<PluginSetting>, PluginBridgeError> {
+    let stored = setting_values(&stored)?;
+    let defs = get_manager().await?.settings(&id)?;
+    Ok(defs.into_iter().map(|def| field_of(def, &stored, &locale)).collect())
 }
 
 /// Checks [values], a JSON object, against [id]'s settings: what is wrong with

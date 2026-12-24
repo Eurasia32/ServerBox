@@ -4955,6 +4955,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get kbAppSettings => 'Ayarları aç';
 
   @override
+  String get kbAppCommands => 'Eklentiler ve komutlar';
+
+  @override
   String get kbSettingsSearch => 'Ayarlar: ara';
 
   @override

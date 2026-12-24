@@ -1,10 +1,12 @@
 //! `/apps/{id}/settings`: the form an app's manifest declares, drawn by the
 //! panel and kept here (`apps::settings`).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ntex::web::{self, HttpRequest, HttpResponse};
 use sbm_app_runtime::hooks::HookEvent;
+use sbm_app_runtime::settings::SettingError;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -44,6 +46,11 @@ async fn form(state: &AppState, id: &str) -> Result<HttpResponse, WebError> {
     }
 }
 
+/// What is wrong with each value, `unknown` for one nothing declares.
+pub(super) fn problems(refused: BTreeMap<String, Option<SettingError>>) -> Map<String, Value> {
+    refused.into_iter().map(|(key, e)| (key, e.map_or_else(|| json!("unknown"), |e| json!(e)))).collect()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Values {
@@ -68,9 +75,8 @@ pub async fn put(
     let changed = match settings::save(&state.db, &state.sealer, &id, &defs, body.into_inner().values).await {
         Ok(changed) => changed,
         Err(SaveError::Refused(problems)) => {
-            let problems: Map<String, Value> =
-                problems.into_iter().map(|(key, e)| (key, e.map_or_else(|| json!("unknown"), |e| json!(e)))).collect();
-            return Ok(HttpResponse::UnprocessableEntity().json(&json!({ "error": "invalidSettings", "problems": problems })));
+            return Ok(HttpResponse::UnprocessableEntity()
+                .json(&json!({ "error": "invalidSettings", "problems": self::problems(problems) })));
         }
         Err(e) => return Ok(super::respond::internal(&e)),
     };

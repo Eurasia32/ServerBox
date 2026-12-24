@@ -1020,6 +1020,7 @@ const pt = {
 	deskApps: 'Apps',
 	deskAllApps: 'Todos os apps',
 	deskWindows: 'Janelas',
+	deskCommands: 'Comandos',
 	deskServers: 'Servidores',
 	deskClose: 'Fechar',
 	deskCloseAll: 'Fechar todas as janelas',

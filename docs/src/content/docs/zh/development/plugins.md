@@ -54,6 +54,7 @@ my-plugin/
 | `hosts` | 可选目标宿主运行时数组（`"app"`、`"monitor"`）。留空或省略时保持向后兼容（`"web"` 推断支持 `"monitor"`，`"wasm"` 推断支持两者）。包含 `hosts` 或 `cardSlot` 的包需要 Monitor >= 0.6.0。 |
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的宿主版本会忽略它。 |
 | `settings` | 可选，声明供用户填写的设置项，见[设置项](#设置项)。 |
+| `commands` | 可选，声明供用户在相应位置运行的命令，见[命令](#命令)。 |
 | `cardSlot` | 可选详情页默认槽位：`"compute"`、`"storage"`、`"network"`、`"hardware"`、`"system"` 或 `"card"`（独立卡片）。 |
 
 ## WIT 契约（`sbm:app@0.1.0` 与 `sbm:monitor@0.1.0`）
@@ -63,7 +64,7 @@ my-plugin/
 - **跨端能力（`sbm:app@0.1.0`）** — App（含纯 SSH 服务器）与 Monitor 均完整实现：
   - 共享类型（`use sbm:app/types@0.1.0.{...}`）：`error`、`os`、`output`。
   - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`root`（`exec`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）、`settings`（`get`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
-  - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`），以及可选的自定义 `api` / `jobs`。
+  - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`）、`sbm:app/commands@0.1.0`（`run`），以及可选的自定义 `api` / `jobs`。
   - 生命周期 hooks（`sbm:app/hooks`）：见[生命周期 hooks](#生命周期-hooks)。
 - **Monitor 专属能力（`sbm:monitor@0.1.0`）**：`agent`、流式下载 `http`、持久化 `series`、`notify`、`schedule` 及 `background` 导出。
 
@@ -152,6 +153,34 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - `secret` 在 App 中保存于设备的钥匙串，在 Monitor 中加密存入数据库。表单不会再次显示其内容，App 的备份与同步以及 Monitor 的 API 也不包含它。插件读取到的是明文，请勿写入日志、`store` 或界面。
 - App 中的其他设置项随插件一起备份和同步。移除插件时会一并删除其设置。
 - 导入该接口不需要权限。早于该接口的宿主版本无法加载导入了 `sbm:app/settings` 的插件，请设置 `minHostVersion`。
+
+## 命令
+
+插件在 `manifest.json` 中声明命令，并在 `sbm:app/commands` 中执行。App 与 Monitor 会在命令适用的位置显示它，收集参数，并显示返回的内容。
+
+```json
+"commands": [
+  { "id": "clean", "title": "Clean up", "icon": "cleaning_services", "contexts": ["server"], "destructive": true, "shortcut": "Mod+Shift+K",
+    "args": [{ "key": "days", "type": "number", "title": "Older than (days)", "default": 7, "min": 1, "integer": true }] },
+  { "id": "scan", "title": "Scan", "contexts": ["file", "container"] }
+]
+```
+
+| `contexts` | 显示位置 | `target` |
+|---|---|---|
+| `global` | 命令面板 | `global` |
+| `server` | 命令面板（会询问服务器），以及服务器的插件列表 | `server` |
+| `file` | 服务器上文件或文件夹的菜单 | `file`：`path`、`directory` |
+| `container` | 容器的菜单（App）或操作栏（Monitor） | `container`：`id`、`name` |
+| `process` | 服务器页面中高占用进程的菜单（仅 App） | `process`：`pid`、`name` |
+
+- 命令面板在 App 中通过 `Ctrl+Shift+P`（`⌘⇧P`）或插件页面打开，在 Monitor 中为 Spotlight（`Ctrl+K`、`⌘K`）。
+- `run(command, server-id, target, args)` 收到的 `args` 为 JSON 对象，已校验并填入默认值。它是一次普通调用：最长 60 秒，使用已批准的权限，需要 root 时会询问 sudo 密码。
+- 返回的文本会显示给用户；返回空表示没有需要显示的内容。
+- `id` 最多 32 个字符，由小写字母、数字和 `_` 组成。`args` 使用与[设置项](#设置项)相同的类型，最多 8 个。最多 32 个命令。
+- `destructive` 命令运行前会请求确认。`icon` 为 Material Symbols 图标名，未设置时使用插件的 `glyph`。
+- `shortcut` 可用于 `global` 或 `server` 命令，由 `Mod`（Control，Apple 键盘为 `⌘`）加上 `Shift`、`Alt` 或两者，再加一个字母或数字组成。宿主自身的快捷键优先；两个插件声明相同按键时，仅其中一个生效。终端获得键盘焦点时不响应；在 Monitor 中，浏览器可能占用部分按键。
+- 声明了命令但未导出 `sbm:app/commands` 的软件包会被拒绝。
 
 ## 兼容性
 

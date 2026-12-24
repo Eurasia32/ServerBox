@@ -210,6 +210,19 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }
 
   @override
+  Future<ffi.PluginCommandAnswer> runCommand(
+    String id,
+    String command,
+    ffi.PluginCommandTarget target,
+    String args,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
+    String? targetId,
+    String? locale,
+  }) async => const ffi.PluginCommandAnswer.done();
+
+  @override
   Future<List<ffi.PluginSetting>> settings(
     String id,
     String stored,
@@ -1032,6 +1045,7 @@ void main() {
         subscribedHooks: const [],
         hasWebUi: false,
         hasSettings: false,
+        commands: const [],
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.api,
@@ -1118,6 +1132,7 @@ void main() {
             subscribedHooks: const [],
             hasWebUi: false,
             hasSettings: false,
+            commands: const [],
             methods: const [],
             sourcePath: '/tmp/demo.fsba',
           );
@@ -2699,6 +2714,7 @@ ffi.PluginInfo _stubPluginInfo({
   subscribedHooks: const [],
   hasWebUi: false,
   hasSettings: false,
+  commands: const [],
   methods: const [],
   sourcePath: sourcePath ?? '/tmp/$id.fsba',
 );

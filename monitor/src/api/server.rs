@@ -340,6 +340,9 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
             .service(web::resource("/apps/{id}").route(web::delete().to(crate::api::apps::remove)))
             .service(web::resource("/apps/{id}/approval").route(web::put().to(crate::api::apps::approve)))
             .service(
+                web::resource("/apps/{id}/commands/{command}").route(web::post().to(crate::api::app_backend::command)),
+            )
+            .service(
                 web::resource("/apps/{id}/settings")
                     .route(web::get().to(crate::api::app_settings::get))
                     .route(web::put().to(crate::api::app_settings::put)),

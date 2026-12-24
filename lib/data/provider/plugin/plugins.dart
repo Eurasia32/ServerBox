@@ -406,6 +406,9 @@ final class RunnableUiPlugins {
   int get hashCode => _pluginInfoListHash(items);
 }
 
+/// A command, and the plugin that runs it.
+typedef OfferedCommand = ({ffi.PluginInfo plugin, ffi.PluginCommand command});
+
 /// Immutable snapshot of installed/mounted plugins and the latest reload status.
 final class PluginsState {
   final List<ffi.PluginInfo> plugins;
@@ -427,6 +430,15 @@ final class PluginsState {
     for (final p in plugins)
       if (p.enabled && (p.hasNativeUi || p.hasWebUi)) p,
   ]);
+
+  /// The commands offered in any of [contexts], each plugin's in its own order.
+  List<OfferedCommand> commandsIn(Set<ffi.PluginCommandContext> contexts) => [
+    for (final p in plugins)
+      if (p.enabled)
+        for (final command in p.commands)
+          if (command.contexts.any(contexts.contains))
+            (plugin: p, command: command),
+  ];
 
   ffi.PluginInfo? byId(String id) {
     for (final p in plugins) {

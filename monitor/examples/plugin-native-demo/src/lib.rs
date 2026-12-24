@@ -14,6 +14,7 @@ wit_bindgen::generate!({
 });
 
 use exports::example::native_demo::api::Guest as ApiGuest;
+use exports::sbm::app::commands::{CommandTarget, Guest as CommandsGuest};
 use exports::sbm::app::hooks::{DisconnectReason, ServerErrorKind};
 use exports::sbm::app::ui::Guest as UiGuest;
 use sbm::app::metrics;
@@ -329,6 +330,27 @@ fn told(server_id: Option<&str>, what: String) -> Result<(), Error> {
         kv::set_json(KEY_LAST_SERVER, &server_id)?;
     }
     kv::set_json(KEY_LAST_EVENT, &what)
+}
+
+impl CommandsGuest for NativeDemo {
+    fn run(command: String, _server_id: Option<String>, target: CommandTarget, args: String) -> Result<Option<String>, Error> {
+        let note = match (command.as_str(), target) {
+            ("note", _) => {
+                let args: Value = serde_json::from_str(&args).map_err(|e| Error::InvalidArgument(e.to_string()))?;
+                args["text"].as_str().unwrap_or_default().to_string()
+            }
+            ("note_this", CommandTarget::File(file)) => file.path,
+            ("note_this", CommandTarget::Container(container)) => container.name,
+            ("note_this", CommandTarget::Process(process)) => format!("{} ({})", process.name, process.pid),
+            ("clear", _) => {
+                kv::delete(KEY_NOTE)?;
+                return Ok(None);
+            }
+            _ => return Err(Error::NotFound(command)),
+        };
+        kv::set_json(KEY_NOTE, &note)?;
+        Ok(Some(format!("Noted: {note}")))
+    }
 }
 
 sbm_plugin_sdk::define_hooks!(NativeDemo, exports::sbm::app::hooks, {

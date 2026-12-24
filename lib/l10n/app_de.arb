@@ -1364,6 +1364,7 @@
   "kbWsSwitcher": "Arbeitsbereich: Arbeitsbereich wechseln",
   "kbHomeTab": "Start: zu Tab 1–9 wechseln",
   "kbAppSettings": "Einstellungen öffnen",
+  "kbAppCommands": "Plugins und Befehle",
   "kbSettingsSearch": "Einstellungen: suchen",
   "kbServerPrev": "Server: vorheriger Server",
   "kbServerNext": "Server: nächster Server",

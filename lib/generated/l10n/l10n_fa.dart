@@ -5002,6 +5002,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get kbAppSettings => 'باز کردن تنظیمات';
 
   @override
+  String get kbAppCommands => 'افزونه‌ها و دستورها';
+
+  @override
   String get kbSettingsSearch => 'تنظیمات: جستجو';
 
   @override

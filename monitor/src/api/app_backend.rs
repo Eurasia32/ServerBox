@@ -22,9 +22,10 @@ use crate::api::json::{Json, Max};
 use std::sync::Arc;
 
 use ntex::web::{self, HttpRequest, HttpResponse};
+use sbm_app_runtime::commands::{CommandCall, CommandError, CommandTarget, params_of};
 use sbm_app_runtime::settings::SettingDef;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 use super::authz;
@@ -259,6 +260,62 @@ pub async fn call(
     tracing::info!(app = %id.as_str(), "app call {}", body.function);
     match backend.invoke(Kind::Call, &body.function, &body.args, ctx).await {
         Ok(value) => Ok(HttpResponse::Ok().json(&json!({ "value": value }))),
+        Err(f) => {
+            let (status, r) = failure(f);
+            Ok(refusal(status, &r.error, r.message))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandBody {
+    target: CommandTarget,
+    #[serde(default)]
+    args: Map<String, Value>,
+    #[serde(default)]
+    sudo: Option<Sudo>,
+}
+
+/// `POST /apps/{id}/commands/{command}`: runs a command of the manifest's on
+/// this machine and answers what it has to say, `{ "text": null }` when nothing.
+pub async fn command(
+    req: HttpRequest,
+    path: web::types::Path<(String, String)>,
+    body: Json<CommandBody, Max<MAX_REQUEST>>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    let (id, command) = path.into_inner();
+    let CommandBody { target, args, sudo } = body.into_inner();
+    let Ok(_slot) = state.apps.calls.clone().try_acquire_owned() else {
+        return Ok(refusal(429, "unavailable", "busy"));
+    };
+    // Who asks comes first: what an app offers is not for everyone to try.
+    require!(authz::jwt_caller(&req, &state).await);
+    let commands = match super::apps::load(&state.db, &id).await {
+        Ok(Some(app)) => app.manifest.commands,
+        Ok(None) => return Ok(refusal(404, "notFound", "")),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let call = CommandCall { command, server_id: Some("local".into()), target, args };
+    let args = match params_of(&commands, &call) {
+        Ok(args) => args,
+        Err(CommandError::Unknown) => return Ok(refusal(404, "unknownCommand", "")),
+        Err(CommandError::WrongContext) => return Ok(refusal(409, "wrongContext", "")),
+        Err(CommandError::Arguments(problems)) => {
+            let body = json!({ "error": "invalidArguments", "problems": super::app_settings::problems(problems) });
+            return Ok(HttpResponse::UnprocessableEntity().json(&body));
+        }
+    };
+    let as_root = sudo.is_some();
+    let mut body = CallBody { function: "run".into(), args, sudo };
+    let (backend, ctx) = match prepare(&req, &state, &id, &mut body, Kind::Command).await {
+        Ok(v) => v,
+        Err(r) => return Ok(r),
+    };
+    record(&req, &state, format!("app {id} command {}{}", call.command, if as_root { " as root" } else { "" })).await;
+    match backend.invoke(Kind::Command, "run", &body.args, ctx).await {
+        Ok(text) => Ok(HttpResponse::Ok().json(&json!({ "text": text }))),
         Err(f) => {
             let (status, r) = failure(f);
             Ok(refusal(status, &r.error, r.message))

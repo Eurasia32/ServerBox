@@ -37,7 +37,7 @@ Future<void> showPluginSettingsSheet(
     title: '${plugin.title} · ${libL10n.setting}',
     child: DisposeWith(
       notifiers: [form],
-      child: SingleChildScrollView(child: _Fields(form: form, onSubmit: save)),
+      child: SingleChildScrollView(child: PluginSettingsFields(form: form, onSubmit: save)),
     ),
     actions: [
       Btn.cancel(),
@@ -168,8 +168,13 @@ final class PluginSettingsForm extends ChangeNotifier {
 String formatSettingNumber(double n) =>
     n == n.truncateToDouble() && n.abs() < 1e15 ? '${n.toInt()}' : '$n';
 
-final class _Fields extends StatelessWidget {
-  const _Fields({required this.form, required this.onSubmit});
+/// [form]'s fields, one under another.
+final class PluginSettingsFields extends StatelessWidget {
+  const PluginSettingsFields({
+    super.key,
+    required this.form,
+    required this.onSubmit,
+  });
 
   final PluginSettingsForm form;
   final VoidCallback onSubmit;

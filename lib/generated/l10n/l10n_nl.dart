@@ -5004,6 +5004,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get kbAppSettings => 'Instellingen openen';
 
   @override
+  String get kbAppCommands => 'Plug-ins en opdrachten';
+
+  @override
   String get kbSettingsSearch => 'Instellingen: zoeken';
 
   @override

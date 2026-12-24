@@ -26,6 +26,7 @@ Authoritative sources inside the repository:
 | `os` | No | Target OS filter (`"linux"`, `"macos"`, `"darwin"`, `"windows"`, `"freebsd"`, `"bsd"`, `"other"`), max 16 entries. Empty = all OSes. |
 | `hosts` | No | Target host runtimes (`"app"`, `"monitor"`). Requires Monitor >= 0.6.0 (older strict parsers reject unknown fields). Empty or omitted keeps backward compatibility. |
 | `minHostVersion`, `maxHostVersion` | No | Optional per-host range, both ends included: `{"app": "1.0.2206", "monitor": "0.7.0"}` (`major.minor.patch`). Checked before install and update |
+| `commands` | No | Up to 32 commands (`id`, `title`, `contexts`: `global`/`server`/`file`/`container`/`process`, `args`, `destructive`, `shortcut`), run by `sbm:app/commands.run`. Format: `docs/src/content/docs/development/plugins.md` ("Commands"). |
 | `settings` | No | Up to 32 user settings (`string`, `number`, `bool`, `select`, `secret`), drawn and kept by the host and read through `sbm:app/settings`. Format: `docs/src/content/docs/development/plugins.md` ("Settings"). |
 | `cardSlot` | No | One of `"card"`, `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`. Controls default `ServerDetailPage` placement (`"card"` or omitted = standalone card; named slots = inline inside that native card). Requires Monitor >= 0.6.0. |
 
@@ -70,6 +71,7 @@ Security guarantees:
   - `sbm:app/ui@0.1.0`: `spec()`, `action(action-id, payload)`, `card()`.
   - `sbm:app/probes@0.1.0`: `spec() -> list<probe-def>`, `parse(results)` (tiers: `fast`, `medium`, `slow`, `on-demand`; sources: `read-files` zero-fork allowlist or `exec-cmd`).
   - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`, `app-foreground`, `app-background`, `plugin-enabled`, `plugin-updated`, `plugin-disabling`, `settings-changed`, and with the `events` permission `session-opened`, `session-closed`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-firing`, `alert-resolved`; 10 s per event, no sudo password, not retried). Which host sends which, and where commands work, is in the table there. Monitor's are of its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
+  - `sbm:app/commands@0.1.0`: `run(command, server-id, command-target, args-json) -> result<option<string>, error>`, for the `commands` the manifest declares.
   - Plugin-named `api` and `jobs` interfaces for custom RPCs and streaming jobs.
 
 ### Monitor-only (`sbm:monitor@0.1.0`)

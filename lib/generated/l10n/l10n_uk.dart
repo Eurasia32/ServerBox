@@ -5004,6 +5004,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get kbAppSettings => 'Відкрити налаштування';
 
   @override
+  String get kbAppCommands => 'Плагіни та команди';
+
+  @override
   String get kbSettingsSearch => 'Налаштування: пошук';
 
   @override
