@@ -1734,6 +1734,36 @@ void main() {
       );
     });
 
+    test('inventory add/remove events are queued without coalescing', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      final gate = fake.hookGate = Completer<void>();
+      final first = dispatcher.onServersChanged(
+        container: container,
+        added: const ['srv-1'],
+      );
+      fake.hookGate = null;
+      final second = dispatcher.onServersChanged(
+        container: container,
+        removed: const ['srv-1'],
+      );
+      final third = dispatcher.onServersChanged(
+        container: container,
+        added: const ['srv-1'],
+      );
+      // Confirm the queued events wait behind the gated first dispatch.
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverAdded(serverId: 'srv-1'),
+      ]);
+      gate.complete();
+      await Future.wait([first, second, third]);
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverAdded(serverId: 'srv-1'),
+        ffi.PluginHookEvent.serverRemoved(serverId: 'srv-1'),
+        ffi.PluginHookEvent.serverAdded(serverId: 'srv-1'),
+      ]);
+    });
+
     test('closing tells only of a server that was answering', () async {
       final (:dispatcher, :fake, :container) = await warmDispatcher();
       Future<void> close(ffi.PluginDisconnectReason reason) =>
