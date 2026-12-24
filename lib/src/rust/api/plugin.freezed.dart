@@ -56,7 +56,7 @@ extension PluginBridgeErrorPatterns on PluginBridgeError {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginBridgeError_NotInitialized value)?  notInitialized,TResult Function( PluginBridgeError_PackageTooLarge value)?  packageTooLarge,TResult Function( PluginBridgeError_InvalidArchive value)?  invalidArchive,TResult Function( PluginBridgeError_UnsafePath value)?  unsafePath,TResult Function( PluginBridgeError_DuplicateEntry value)?  duplicateEntry,TResult Function( PluginBridgeError_MissingFile value)?  missingFile,TResult Function( PluginBridgeError_InvalidManifest value)?  invalidManifest,TResult Function( PluginBridgeError_UnsupportedKind value)?  unsupportedKind,TResult Function( PluginBridgeError_UnsupportedApi value)?  unsupportedApi,TResult Function( PluginBridgeError_HostVersion value)?  hostVersion,TResult Function( PluginBridgeError_BadSignature value)?  badSignature,TResult Function( PluginBridgeError_ReservedPublisher value)?  reservedPublisher,TResult Function( PluginBridgeError_PublisherChanged value)?  publisherChanged,TResult Function( PluginBridgeError_PublisherKeyChanged value)?  publisherKeyChanged,TResult Function( PluginBridgeError_IdMismatch value)?  idMismatch,TResult Function( PluginBridgeError_CompileFailed value)?  compileFailed,TResult Function( PluginBridgeError_NotFound value)?  notFound,TResult Function( PluginBridgeError_Disabled value)?  disabled,TResult Function( PluginBridgeError_UnknownMethod value)?  unknownMethod,TResult Function( PluginBridgeError_InvalidArguments value)?  invalidArguments,TResult Function( PluginBridgeError_PermissionDenied value)?  permissionDenied,TResult Function( PluginBridgeError_AppError value)?  appError,TResult Function( PluginBridgeError_Trap value)?  trap,TResult Function( PluginBridgeError_DeadlineExceeded value)?  deadlineExceeded,TResult Function( PluginBridgeError_Cancelled value)?  cancelled,TResult Function( PluginBridgeError_InvalidUiTree value)?  invalidUiTree,TResult Function( PluginBridgeError_PermissionsChanged value)?  permissionsChanged,TResult Function( PluginBridgeError_Superseded value)?  superseded,TResult Function( PluginBridgeError_Io value)?  io,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginBridgeError_NotInitialized value)?  notInitialized,TResult Function( PluginBridgeError_PackageTooLarge value)?  packageTooLarge,TResult Function( PluginBridgeError_InvalidArchive value)?  invalidArchive,TResult Function( PluginBridgeError_UnsafePath value)?  unsafePath,TResult Function( PluginBridgeError_DuplicateEntry value)?  duplicateEntry,TResult Function( PluginBridgeError_MissingFile value)?  missingFile,TResult Function( PluginBridgeError_InvalidManifest value)?  invalidManifest,TResult Function( PluginBridgeError_UnsupportedKind value)?  unsupportedKind,TResult Function( PluginBridgeError_UnsupportedApi value)?  unsupportedApi,TResult Function( PluginBridgeError_HostVersion value)?  hostVersion,TResult Function( PluginBridgeError_BadSignature value)?  badSignature,TResult Function( PluginBridgeError_ReservedPublisher value)?  reservedPublisher,TResult Function( PluginBridgeError_PublisherChanged value)?  publisherChanged,TResult Function( PluginBridgeError_PublisherKeyChanged value)?  publisherKeyChanged,TResult Function( PluginBridgeError_Revoked value)?  revoked,TResult Function( PluginBridgeError_IdMismatch value)?  idMismatch,TResult Function( PluginBridgeError_CompileFailed value)?  compileFailed,TResult Function( PluginBridgeError_NotFound value)?  notFound,TResult Function( PluginBridgeError_Disabled value)?  disabled,TResult Function( PluginBridgeError_UnknownMethod value)?  unknownMethod,TResult Function( PluginBridgeError_InvalidArguments value)?  invalidArguments,TResult Function( PluginBridgeError_PermissionDenied value)?  permissionDenied,TResult Function( PluginBridgeError_AppError value)?  appError,TResult Function( PluginBridgeError_Trap value)?  trap,TResult Function( PluginBridgeError_DeadlineExceeded value)?  deadlineExceeded,TResult Function( PluginBridgeError_Cancelled value)?  cancelled,TResult Function( PluginBridgeError_InvalidUiTree value)?  invalidUiTree,TResult Function( PluginBridgeError_PermissionsChanged value)?  permissionsChanged,TResult Function( PluginBridgeError_Superseded value)?  superseded,TResult Function( PluginBridgeError_Io value)?  io,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PluginBridgeError_NotInitialized() when notInitialized != null:
@@ -73,7 +73,8 @@ return hostVersion(_that);case PluginBridgeError_BadSignature() when badSignatur
 return badSignature(_that);case PluginBridgeError_ReservedPublisher() when reservedPublisher != null:
 return reservedPublisher(_that);case PluginBridgeError_PublisherChanged() when publisherChanged != null:
 return publisherChanged(_that);case PluginBridgeError_PublisherKeyChanged() when publisherKeyChanged != null:
-return publisherKeyChanged(_that);case PluginBridgeError_IdMismatch() when idMismatch != null:
+return publisherKeyChanged(_that);case PluginBridgeError_Revoked() when revoked != null:
+return revoked(_that);case PluginBridgeError_IdMismatch() when idMismatch != null:
 return idMismatch(_that);case PluginBridgeError_CompileFailed() when compileFailed != null:
 return compileFailed(_that);case PluginBridgeError_NotFound() when notFound != null:
 return notFound(_that);case PluginBridgeError_Disabled() when disabled != null:
@@ -106,7 +107,7 @@ return io(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginBridgeError_NotInitialized value)  notInitialized,required TResult Function( PluginBridgeError_PackageTooLarge value)  packageTooLarge,required TResult Function( PluginBridgeError_InvalidArchive value)  invalidArchive,required TResult Function( PluginBridgeError_UnsafePath value)  unsafePath,required TResult Function( PluginBridgeError_DuplicateEntry value)  duplicateEntry,required TResult Function( PluginBridgeError_MissingFile value)  missingFile,required TResult Function( PluginBridgeError_InvalidManifest value)  invalidManifest,required TResult Function( PluginBridgeError_UnsupportedKind value)  unsupportedKind,required TResult Function( PluginBridgeError_UnsupportedApi value)  unsupportedApi,required TResult Function( PluginBridgeError_HostVersion value)  hostVersion,required TResult Function( PluginBridgeError_BadSignature value)  badSignature,required TResult Function( PluginBridgeError_ReservedPublisher value)  reservedPublisher,required TResult Function( PluginBridgeError_PublisherChanged value)  publisherChanged,required TResult Function( PluginBridgeError_PublisherKeyChanged value)  publisherKeyChanged,required TResult Function( PluginBridgeError_IdMismatch value)  idMismatch,required TResult Function( PluginBridgeError_CompileFailed value)  compileFailed,required TResult Function( PluginBridgeError_NotFound value)  notFound,required TResult Function( PluginBridgeError_Disabled value)  disabled,required TResult Function( PluginBridgeError_UnknownMethod value)  unknownMethod,required TResult Function( PluginBridgeError_InvalidArguments value)  invalidArguments,required TResult Function( PluginBridgeError_PermissionDenied value)  permissionDenied,required TResult Function( PluginBridgeError_AppError value)  appError,required TResult Function( PluginBridgeError_Trap value)  trap,required TResult Function( PluginBridgeError_DeadlineExceeded value)  deadlineExceeded,required TResult Function( PluginBridgeError_Cancelled value)  cancelled,required TResult Function( PluginBridgeError_InvalidUiTree value)  invalidUiTree,required TResult Function( PluginBridgeError_PermissionsChanged value)  permissionsChanged,required TResult Function( PluginBridgeError_Superseded value)  superseded,required TResult Function( PluginBridgeError_Io value)  io,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginBridgeError_NotInitialized value)  notInitialized,required TResult Function( PluginBridgeError_PackageTooLarge value)  packageTooLarge,required TResult Function( PluginBridgeError_InvalidArchive value)  invalidArchive,required TResult Function( PluginBridgeError_UnsafePath value)  unsafePath,required TResult Function( PluginBridgeError_DuplicateEntry value)  duplicateEntry,required TResult Function( PluginBridgeError_MissingFile value)  missingFile,required TResult Function( PluginBridgeError_InvalidManifest value)  invalidManifest,required TResult Function( PluginBridgeError_UnsupportedKind value)  unsupportedKind,required TResult Function( PluginBridgeError_UnsupportedApi value)  unsupportedApi,required TResult Function( PluginBridgeError_HostVersion value)  hostVersion,required TResult Function( PluginBridgeError_BadSignature value)  badSignature,required TResult Function( PluginBridgeError_ReservedPublisher value)  reservedPublisher,required TResult Function( PluginBridgeError_PublisherChanged value)  publisherChanged,required TResult Function( PluginBridgeError_PublisherKeyChanged value)  publisherKeyChanged,required TResult Function( PluginBridgeError_Revoked value)  revoked,required TResult Function( PluginBridgeError_IdMismatch value)  idMismatch,required TResult Function( PluginBridgeError_CompileFailed value)  compileFailed,required TResult Function( PluginBridgeError_NotFound value)  notFound,required TResult Function( PluginBridgeError_Disabled value)  disabled,required TResult Function( PluginBridgeError_UnknownMethod value)  unknownMethod,required TResult Function( PluginBridgeError_InvalidArguments value)  invalidArguments,required TResult Function( PluginBridgeError_PermissionDenied value)  permissionDenied,required TResult Function( PluginBridgeError_AppError value)  appError,required TResult Function( PluginBridgeError_Trap value)  trap,required TResult Function( PluginBridgeError_DeadlineExceeded value)  deadlineExceeded,required TResult Function( PluginBridgeError_Cancelled value)  cancelled,required TResult Function( PluginBridgeError_InvalidUiTree value)  invalidUiTree,required TResult Function( PluginBridgeError_PermissionsChanged value)  permissionsChanged,required TResult Function( PluginBridgeError_Superseded value)  superseded,required TResult Function( PluginBridgeError_Io value)  io,}){
 final _that = this;
 switch (_that) {
 case PluginBridgeError_NotInitialized():
@@ -123,7 +124,8 @@ return hostVersion(_that);case PluginBridgeError_BadSignature():
 return badSignature(_that);case PluginBridgeError_ReservedPublisher():
 return reservedPublisher(_that);case PluginBridgeError_PublisherChanged():
 return publisherChanged(_that);case PluginBridgeError_PublisherKeyChanged():
-return publisherKeyChanged(_that);case PluginBridgeError_IdMismatch():
+return publisherKeyChanged(_that);case PluginBridgeError_Revoked():
+return revoked(_that);case PluginBridgeError_IdMismatch():
 return idMismatch(_that);case PluginBridgeError_CompileFailed():
 return compileFailed(_that);case PluginBridgeError_NotFound():
 return notFound(_that);case PluginBridgeError_Disabled():
@@ -152,7 +154,7 @@ return io(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginBridgeError_NotInitialized value)?  notInitialized,TResult? Function( PluginBridgeError_PackageTooLarge value)?  packageTooLarge,TResult? Function( PluginBridgeError_InvalidArchive value)?  invalidArchive,TResult? Function( PluginBridgeError_UnsafePath value)?  unsafePath,TResult? Function( PluginBridgeError_DuplicateEntry value)?  duplicateEntry,TResult? Function( PluginBridgeError_MissingFile value)?  missingFile,TResult? Function( PluginBridgeError_InvalidManifest value)?  invalidManifest,TResult? Function( PluginBridgeError_UnsupportedKind value)?  unsupportedKind,TResult? Function( PluginBridgeError_UnsupportedApi value)?  unsupportedApi,TResult? Function( PluginBridgeError_HostVersion value)?  hostVersion,TResult? Function( PluginBridgeError_BadSignature value)?  badSignature,TResult? Function( PluginBridgeError_ReservedPublisher value)?  reservedPublisher,TResult? Function( PluginBridgeError_PublisherChanged value)?  publisherChanged,TResult? Function( PluginBridgeError_PublisherKeyChanged value)?  publisherKeyChanged,TResult? Function( PluginBridgeError_IdMismatch value)?  idMismatch,TResult? Function( PluginBridgeError_CompileFailed value)?  compileFailed,TResult? Function( PluginBridgeError_NotFound value)?  notFound,TResult? Function( PluginBridgeError_Disabled value)?  disabled,TResult? Function( PluginBridgeError_UnknownMethod value)?  unknownMethod,TResult? Function( PluginBridgeError_InvalidArguments value)?  invalidArguments,TResult? Function( PluginBridgeError_PermissionDenied value)?  permissionDenied,TResult? Function( PluginBridgeError_AppError value)?  appError,TResult? Function( PluginBridgeError_Trap value)?  trap,TResult? Function( PluginBridgeError_DeadlineExceeded value)?  deadlineExceeded,TResult? Function( PluginBridgeError_Cancelled value)?  cancelled,TResult? Function( PluginBridgeError_InvalidUiTree value)?  invalidUiTree,TResult? Function( PluginBridgeError_PermissionsChanged value)?  permissionsChanged,TResult? Function( PluginBridgeError_Superseded value)?  superseded,TResult? Function( PluginBridgeError_Io value)?  io,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginBridgeError_NotInitialized value)?  notInitialized,TResult? Function( PluginBridgeError_PackageTooLarge value)?  packageTooLarge,TResult? Function( PluginBridgeError_InvalidArchive value)?  invalidArchive,TResult? Function( PluginBridgeError_UnsafePath value)?  unsafePath,TResult? Function( PluginBridgeError_DuplicateEntry value)?  duplicateEntry,TResult? Function( PluginBridgeError_MissingFile value)?  missingFile,TResult? Function( PluginBridgeError_InvalidManifest value)?  invalidManifest,TResult? Function( PluginBridgeError_UnsupportedKind value)?  unsupportedKind,TResult? Function( PluginBridgeError_UnsupportedApi value)?  unsupportedApi,TResult? Function( PluginBridgeError_HostVersion value)?  hostVersion,TResult? Function( PluginBridgeError_BadSignature value)?  badSignature,TResult? Function( PluginBridgeError_ReservedPublisher value)?  reservedPublisher,TResult? Function( PluginBridgeError_PublisherChanged value)?  publisherChanged,TResult? Function( PluginBridgeError_PublisherKeyChanged value)?  publisherKeyChanged,TResult? Function( PluginBridgeError_Revoked value)?  revoked,TResult? Function( PluginBridgeError_IdMismatch value)?  idMismatch,TResult? Function( PluginBridgeError_CompileFailed value)?  compileFailed,TResult? Function( PluginBridgeError_NotFound value)?  notFound,TResult? Function( PluginBridgeError_Disabled value)?  disabled,TResult? Function( PluginBridgeError_UnknownMethod value)?  unknownMethod,TResult? Function( PluginBridgeError_InvalidArguments value)?  invalidArguments,TResult? Function( PluginBridgeError_PermissionDenied value)?  permissionDenied,TResult? Function( PluginBridgeError_AppError value)?  appError,TResult? Function( PluginBridgeError_Trap value)?  trap,TResult? Function( PluginBridgeError_DeadlineExceeded value)?  deadlineExceeded,TResult? Function( PluginBridgeError_Cancelled value)?  cancelled,TResult? Function( PluginBridgeError_InvalidUiTree value)?  invalidUiTree,TResult? Function( PluginBridgeError_PermissionsChanged value)?  permissionsChanged,TResult? Function( PluginBridgeError_Superseded value)?  superseded,TResult? Function( PluginBridgeError_Io value)?  io,}){
 final _that = this;
 switch (_that) {
 case PluginBridgeError_NotInitialized() when notInitialized != null:
@@ -169,7 +171,8 @@ return hostVersion(_that);case PluginBridgeError_BadSignature() when badSignatur
 return badSignature(_that);case PluginBridgeError_ReservedPublisher() when reservedPublisher != null:
 return reservedPublisher(_that);case PluginBridgeError_PublisherChanged() when publisherChanged != null:
 return publisherChanged(_that);case PluginBridgeError_PublisherKeyChanged() when publisherKeyChanged != null:
-return publisherKeyChanged(_that);case PluginBridgeError_IdMismatch() when idMismatch != null:
+return publisherKeyChanged(_that);case PluginBridgeError_Revoked() when revoked != null:
+return revoked(_that);case PluginBridgeError_IdMismatch() when idMismatch != null:
 return idMismatch(_that);case PluginBridgeError_CompileFailed() when compileFailed != null:
 return compileFailed(_that);case PluginBridgeError_NotFound() when notFound != null:
 return notFound(_that);case PluginBridgeError_Disabled() when disabled != null:
@@ -201,7 +204,7 @@ return io(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  notInitialized,TResult Function()?  packageTooLarge,TResult Function( String detail)?  invalidArchive,TResult Function( String path)?  unsafePath,TResult Function( String path)?  duplicateEntry,TResult Function( String name)?  missingFile,TResult Function( String detail)?  invalidManifest,TResult Function( String kind)?  unsupportedKind,TResult Function( int version)?  unsupportedApi,TResult Function( String current,  String? min,  String? max)?  hostVersion,TResult Function()?  badSignature,TResult Function()?  reservedPublisher,TResult Function()?  publisherChanged,TResult Function( String publisher)?  publisherKeyChanged,TResult Function( String expected,  String actual)?  idMismatch,TResult Function( String detail)?  compileFailed,TResult Function( String id)?  notFound,TResult Function( String id)?  disabled,TResult Function( String method)?  unknownMethod,TResult Function( String detail)?  invalidArguments,TResult Function( String permission)?  permissionDenied,TResult Function( String code,  String message)?  appError,TResult Function( String detail)?  trap,TResult Function()?  deadlineExceeded,TResult Function()?  cancelled,TResult Function( String detail)?  invalidUiTree,TResult Function()?  permissionsChanged,TResult Function( String id)?  superseded,TResult Function( String detail)?  io,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  notInitialized,TResult Function()?  packageTooLarge,TResult Function( String detail)?  invalidArchive,TResult Function( String path)?  unsafePath,TResult Function( String path)?  duplicateEntry,TResult Function( String name)?  missingFile,TResult Function( String detail)?  invalidManifest,TResult Function( String kind)?  unsupportedKind,TResult Function( int version)?  unsupportedApi,TResult Function( String current,  String? min,  String? max)?  hostVersion,TResult Function()?  badSignature,TResult Function()?  reservedPublisher,TResult Function()?  publisherChanged,TResult Function( String publisher)?  publisherKeyChanged,TResult Function( String reason)?  revoked,TResult Function( String expected,  String actual)?  idMismatch,TResult Function( String detail)?  compileFailed,TResult Function( String id)?  notFound,TResult Function( String id)?  disabled,TResult Function( String method)?  unknownMethod,TResult Function( String detail)?  invalidArguments,TResult Function( String permission)?  permissionDenied,TResult Function( String code,  String message)?  appError,TResult Function( String detail)?  trap,TResult Function()?  deadlineExceeded,TResult Function()?  cancelled,TResult Function( String detail)?  invalidUiTree,TResult Function()?  permissionsChanged,TResult Function( String id)?  superseded,TResult Function( String detail)?  io,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PluginBridgeError_NotInitialized() when notInitialized != null:
 return notInitialized();case PluginBridgeError_PackageTooLarge() when packageTooLarge != null:
@@ -217,7 +220,8 @@ return hostVersion(_that.current,_that.min,_that.max);case PluginBridgeError_Bad
 return badSignature();case PluginBridgeError_ReservedPublisher() when reservedPublisher != null:
 return reservedPublisher();case PluginBridgeError_PublisherChanged() when publisherChanged != null:
 return publisherChanged();case PluginBridgeError_PublisherKeyChanged() when publisherKeyChanged != null:
-return publisherKeyChanged(_that.publisher);case PluginBridgeError_IdMismatch() when idMismatch != null:
+return publisherKeyChanged(_that.publisher);case PluginBridgeError_Revoked() when revoked != null:
+return revoked(_that.reason);case PluginBridgeError_IdMismatch() when idMismatch != null:
 return idMismatch(_that.expected,_that.actual);case PluginBridgeError_CompileFailed() when compileFailed != null:
 return compileFailed(_that.detail);case PluginBridgeError_NotFound() when notFound != null:
 return notFound(_that.id);case PluginBridgeError_Disabled() when disabled != null:
@@ -250,7 +254,7 @@ return io(_that.detail);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  notInitialized,required TResult Function()  packageTooLarge,required TResult Function( String detail)  invalidArchive,required TResult Function( String path)  unsafePath,required TResult Function( String path)  duplicateEntry,required TResult Function( String name)  missingFile,required TResult Function( String detail)  invalidManifest,required TResult Function( String kind)  unsupportedKind,required TResult Function( int version)  unsupportedApi,required TResult Function( String current,  String? min,  String? max)  hostVersion,required TResult Function()  badSignature,required TResult Function()  reservedPublisher,required TResult Function()  publisherChanged,required TResult Function( String publisher)  publisherKeyChanged,required TResult Function( String expected,  String actual)  idMismatch,required TResult Function( String detail)  compileFailed,required TResult Function( String id)  notFound,required TResult Function( String id)  disabled,required TResult Function( String method)  unknownMethod,required TResult Function( String detail)  invalidArguments,required TResult Function( String permission)  permissionDenied,required TResult Function( String code,  String message)  appError,required TResult Function( String detail)  trap,required TResult Function()  deadlineExceeded,required TResult Function()  cancelled,required TResult Function( String detail)  invalidUiTree,required TResult Function()  permissionsChanged,required TResult Function( String id)  superseded,required TResult Function( String detail)  io,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  notInitialized,required TResult Function()  packageTooLarge,required TResult Function( String detail)  invalidArchive,required TResult Function( String path)  unsafePath,required TResult Function( String path)  duplicateEntry,required TResult Function( String name)  missingFile,required TResult Function( String detail)  invalidManifest,required TResult Function( String kind)  unsupportedKind,required TResult Function( int version)  unsupportedApi,required TResult Function( String current,  String? min,  String? max)  hostVersion,required TResult Function()  badSignature,required TResult Function()  reservedPublisher,required TResult Function()  publisherChanged,required TResult Function( String publisher)  publisherKeyChanged,required TResult Function( String reason)  revoked,required TResult Function( String expected,  String actual)  idMismatch,required TResult Function( String detail)  compileFailed,required TResult Function( String id)  notFound,required TResult Function( String id)  disabled,required TResult Function( String method)  unknownMethod,required TResult Function( String detail)  invalidArguments,required TResult Function( String permission)  permissionDenied,required TResult Function( String code,  String message)  appError,required TResult Function( String detail)  trap,required TResult Function()  deadlineExceeded,required TResult Function()  cancelled,required TResult Function( String detail)  invalidUiTree,required TResult Function()  permissionsChanged,required TResult Function( String id)  superseded,required TResult Function( String detail)  io,}) {final _that = this;
 switch (_that) {
 case PluginBridgeError_NotInitialized():
 return notInitialized();case PluginBridgeError_PackageTooLarge():
@@ -266,7 +270,8 @@ return hostVersion(_that.current,_that.min,_that.max);case PluginBridgeError_Bad
 return badSignature();case PluginBridgeError_ReservedPublisher():
 return reservedPublisher();case PluginBridgeError_PublisherChanged():
 return publisherChanged();case PluginBridgeError_PublisherKeyChanged():
-return publisherKeyChanged(_that.publisher);case PluginBridgeError_IdMismatch():
+return publisherKeyChanged(_that.publisher);case PluginBridgeError_Revoked():
+return revoked(_that.reason);case PluginBridgeError_IdMismatch():
 return idMismatch(_that.expected,_that.actual);case PluginBridgeError_CompileFailed():
 return compileFailed(_that.detail);case PluginBridgeError_NotFound():
 return notFound(_that.id);case PluginBridgeError_Disabled():
@@ -295,7 +300,7 @@ return io(_that.detail);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  notInitialized,TResult? Function()?  packageTooLarge,TResult? Function( String detail)?  invalidArchive,TResult? Function( String path)?  unsafePath,TResult? Function( String path)?  duplicateEntry,TResult? Function( String name)?  missingFile,TResult? Function( String detail)?  invalidManifest,TResult? Function( String kind)?  unsupportedKind,TResult? Function( int version)?  unsupportedApi,TResult? Function( String current,  String? min,  String? max)?  hostVersion,TResult? Function()?  badSignature,TResult? Function()?  reservedPublisher,TResult? Function()?  publisherChanged,TResult? Function( String publisher)?  publisherKeyChanged,TResult? Function( String expected,  String actual)?  idMismatch,TResult? Function( String detail)?  compileFailed,TResult? Function( String id)?  notFound,TResult? Function( String id)?  disabled,TResult? Function( String method)?  unknownMethod,TResult? Function( String detail)?  invalidArguments,TResult? Function( String permission)?  permissionDenied,TResult? Function( String code,  String message)?  appError,TResult? Function( String detail)?  trap,TResult? Function()?  deadlineExceeded,TResult? Function()?  cancelled,TResult? Function( String detail)?  invalidUiTree,TResult? Function()?  permissionsChanged,TResult? Function( String id)?  superseded,TResult? Function( String detail)?  io,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  notInitialized,TResult? Function()?  packageTooLarge,TResult? Function( String detail)?  invalidArchive,TResult? Function( String path)?  unsafePath,TResult? Function( String path)?  duplicateEntry,TResult? Function( String name)?  missingFile,TResult? Function( String detail)?  invalidManifest,TResult? Function( String kind)?  unsupportedKind,TResult? Function( int version)?  unsupportedApi,TResult? Function( String current,  String? min,  String? max)?  hostVersion,TResult? Function()?  badSignature,TResult? Function()?  reservedPublisher,TResult? Function()?  publisherChanged,TResult? Function( String publisher)?  publisherKeyChanged,TResult? Function( String reason)?  revoked,TResult? Function( String expected,  String actual)?  idMismatch,TResult? Function( String detail)?  compileFailed,TResult? Function( String id)?  notFound,TResult? Function( String id)?  disabled,TResult? Function( String method)?  unknownMethod,TResult? Function( String detail)?  invalidArguments,TResult? Function( String permission)?  permissionDenied,TResult? Function( String code,  String message)?  appError,TResult? Function( String detail)?  trap,TResult? Function()?  deadlineExceeded,TResult? Function()?  cancelled,TResult? Function( String detail)?  invalidUiTree,TResult? Function()?  permissionsChanged,TResult? Function( String id)?  superseded,TResult? Function( String detail)?  io,}) {final _that = this;
 switch (_that) {
 case PluginBridgeError_NotInitialized() when notInitialized != null:
 return notInitialized();case PluginBridgeError_PackageTooLarge() when packageTooLarge != null:
@@ -311,7 +316,8 @@ return hostVersion(_that.current,_that.min,_that.max);case PluginBridgeError_Bad
 return badSignature();case PluginBridgeError_ReservedPublisher() when reservedPublisher != null:
 return reservedPublisher();case PluginBridgeError_PublisherChanged() when publisherChanged != null:
 return publisherChanged();case PluginBridgeError_PublisherKeyChanged() when publisherKeyChanged != null:
-return publisherKeyChanged(_that.publisher);case PluginBridgeError_IdMismatch() when idMismatch != null:
+return publisherKeyChanged(_that.publisher);case PluginBridgeError_Revoked() when revoked != null:
+return revoked(_that.reason);case PluginBridgeError_IdMismatch() when idMismatch != null:
 return idMismatch(_that.expected,_that.actual);case PluginBridgeError_CompileFailed() when compileFailed != null:
 return compileFailed(_that.detail);case PluginBridgeError_NotFound() when notFound != null:
 return notFound(_that.id);case PluginBridgeError_Disabled() when disabled != null:
@@ -1103,6 +1109,74 @@ class _$PluginBridgeError_PublisherKeyChangedCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? publisher = null,}) {
   return _then(PluginBridgeError_PublisherKeyChanged(
 publisher: null == publisher ? _self.publisher : publisher // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginBridgeError_Revoked extends PluginBridgeError {
+  const PluginBridgeError_Revoked({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of PluginBridgeError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginBridgeError_RevokedCopyWith<PluginBridgeError_Revoked> get copyWith => _$PluginBridgeError_RevokedCopyWithImpl<PluginBridgeError_Revoked>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginBridgeError_Revoked&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'PluginBridgeError.revoked(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginBridgeError_RevokedCopyWith<$Res> implements $PluginBridgeErrorCopyWith<$Res> {
+  factory $PluginBridgeError_RevokedCopyWith(PluginBridgeError_Revoked value, $Res Function(PluginBridgeError_Revoked) _then) = _$PluginBridgeError_RevokedCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginBridgeError_RevokedCopyWithImpl<$Res>
+    implements $PluginBridgeError_RevokedCopyWith<$Res> {
+  _$PluginBridgeError_RevokedCopyWithImpl(this._self, this._then);
+
+  final PluginBridgeError_Revoked _self;
+  final $Res Function(PluginBridgeError_Revoked) _then;
+
+/// Create a copy of PluginBridgeError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(PluginBridgeError_Revoked(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }

@@ -116,6 +116,9 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
       throw UnimplementedError();
 
   @override
+  Future<List<String>> setRevocations(String raw) async => const [];
+
+  @override
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {

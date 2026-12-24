@@ -647,6 +647,26 @@ def _publisher_public_key_der(key_der: bytes) -> bytes:
     return res.stdout
 
 
+def cmd_sign_revocations(args: argparse.Namespace) -> int:
+    """Signs the list of withdrawn packages the catalog carries
+    (`crates/sbm_app_runtime/src/revocation.rs`)."""
+    entries = json.loads(args.entries.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise RuntimeError(f"{args.entries}: a list of entries")
+    for entry in entries:
+        if not isinstance(entry, dict) or not (entry.get("id") or entry.get("publisherKey")) or not entry.get("reason"):
+            raise RuntimeError(f"{args.entries}: an entry needs `id` or `publisherKey`, and `reason`: {entry!r}")
+        unknown = set(entry) - {"id", "publisherKey", "versions", "reason"}
+        if unknown:
+            raise RuntimeError(f"{args.entries}: unknown fields {sorted(unknown)}")
+    text = json.dumps({"issued": int(time.time()), "entries": entries}, ensure_ascii=False)
+    digest = hashlib.sha256(b"serverbox-revocations\n" + text.encode("utf-8")).digest()
+    signed = json.loads(_sign_digest(digest, _load_signing_key_der(), key_id=args.key_id))
+    args.output.write_text(json.dumps({"list": text, **signed}, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {args.output} ({len(entries)} entries)")
+    return 0
+
+
 def _load_publisher_key(path: Path) -> bytes:
     if os.name == "posix" and path.stat().st_mode & 0o077:
         raise RuntimeError(f"{path} can be read by others: chmod 600 {path}")
@@ -1829,6 +1849,11 @@ def main() -> int:
     p_pack.add_argument("--key-id", default=DEFAULT_SIGNING_KEY_ID, help="Signing key id")
     p_pack.add_argument("--publisher-key", type=Path, help="Sign with a publisher's own key (see `keygen`)")
 
+    p_revoke = sub.add_parser("sign-revocations", help="Sign the catalog's list of withdrawn packages (first-party key)")
+    p_revoke.add_argument("entries", type=Path, help="JSON list of {id?, publisherKey?, versions?, reason}")
+    p_revoke.add_argument("-o", "--output", type=Path, required=True, help="e.g. plugins/revocations.json")
+    p_revoke.add_argument("--key-id", default=DEFAULT_SIGNING_KEY_ID, help="Signing key id")
+
     p_keygen = sub.add_parser("keygen", help="Make a publisher's own ML-DSA-87 signing key")
     p_keygen.add_argument("-o", "--output", type=Path, required=True)
 
@@ -1948,6 +1973,9 @@ def main() -> int:
             sp.add_argument("--no-logs", action="store_true", help="Do not stream WebSocket logs")
 
     args = parser.parse_args()
+
+    if args.cmd == "sign-revocations":
+        return cmd_sign_revocations(args)
 
     if args.cmd == "keygen":
         return cmd_keygen(args)
@@ -2464,6 +2492,9 @@ jobs:
                 "generatedAt": generated_at,
                 "plugins": sorted(store_entries, key=lambda e: e["id"]),
             }
+            revocations = args.plugins_dir / "revocations.json"
+            if revocations.is_file():
+                index_doc["revocations"] = json.loads(revocations.read_text(encoding="utf-8"))
             index_path = out_dir / "index.json"
             index_path.write_text(
                 json.dumps(index_doc, ensure_ascii=False, indent=2) + "\n",

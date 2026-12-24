@@ -1448,28 +1448,29 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             child: Column(
               spacing: 16,
               children: [
-                if (plugin.tripped case final tripped?)
+                if (pluginOffReason(plugin) case final reason?)
                   Text(
-                    formatPluginTripped(tripped),
+                    reason,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Theme.of(context).colorScheme.error),
                   ),
-                FilledButton.tonal(
-                  onPressed: () async {
-                    try {
-                      await ref
-                          .read(pluginsProvider.notifier)
-                          .setEnabled(plugin.id, enabled: true);
-                    } on ffi.PluginBridgeError catch (e) {
-                      Toast.error(formatPluginBridgeError(e));
-                    } catch (e) {
-                      Toast.error(e.toString());
-                    }
-                  },
-                  child: Text(l10n.enable),
-                ),
+                if (plugin.revoked == null)
+                  FilledButton.tonal(
+                    onPressed: () async {
+                      try {
+                        await ref
+                            .read(pluginsProvider.notifier)
+                            .setEnabled(plugin.id, enabled: true);
+                      } on ffi.PluginBridgeError catch (e) {
+                        Toast.error(formatPluginBridgeError(e));
+                      } catch (e) {
+                        Toast.error(e.toString());
+                      }
+                    },
+                    child: Text(l10n.enable),
+                  ),
                 if (plugin.previousVersion case final version?
-                    when plugin.tripped != null)
+                    when plugin.tripped != null || plugin.revoked != null)
                   TextButton(
                     onPressed: () => _rollback(plugin.id),
                     child: Text(l10n.pluginRollback(version)),

@@ -148,6 +148,7 @@ version = "0.1"
 path = "../crates/sbm_mcp"
 
 [dev-dependencies]
+sbm_app_runtime = { path = "../crates/sbm_app_runtime", features = ["test-revocations"] }
 # ntex's test server otherwise turns on every crate's trace log, which
 # makes Cranelift compiling a component take tens of seconds.
 ntex = { version = "4", features = ["no-test-logging"] }

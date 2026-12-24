@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "プラグインが見つかりません: {id}",
   "pluginErrDisabled": "プラグインは無効です: {id}",
   "pluginTripped": "失敗が続いたため無効になりました: {reason}",
+  "pluginRevoked": "ServerBox によりブロックされました: {reason}",
   "pluginFaultTrap": "クラッシュ",
   "pluginFaultCpu": "CPU の使いすぎ",
   "pluginFaultTimeout": "タイムアウト",

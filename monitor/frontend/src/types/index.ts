@@ -1837,6 +1837,8 @@ export interface InstalledApp {
   /// Why nothing of it runs, when it kept failing: until it is resumed,
   /// replaced or approved.
   stopped?: { entry: string; fault: AppFault }
+  /// Why ServerBox withdrew this version, when it did.
+  revoked?: string | LocalizedText
   /// The version its last update replaced, to go back to.
   previous_version?: string
 }

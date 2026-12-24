@@ -7155,6 +7155,11 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'Bloccato da ServerBox: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'arresto anomalo';
 
   @override

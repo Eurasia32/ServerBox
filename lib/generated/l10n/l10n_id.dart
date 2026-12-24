@@ -7077,6 +7077,11 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'Diblokir oleh ServerBox: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'mengalami crash';
 
   @override

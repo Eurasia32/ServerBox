@@ -98,6 +98,12 @@ Future<PluginInfo> pluginMountDevDir({
 Future<PluginInfo> pluginReload({required String id, required String locale}) =>
     RustLib.instance.api.crateApiPluginPluginReload(id: id, locale: locale);
 
+/// Takes in the official catalog's `revocations` ([raw], its JSON): turns off
+/// what it withdraws, whose ids are answered. One that is not signed by
+/// ServerBox, or no newer than the one in force, changes nothing.
+Future<List<String>> pluginSetRevocations({required String raw}) =>
+    RustLib.instance.api.crateApiPluginPluginSetRevocations(raw: raw);
+
 /// Puts back the version the last update replaced, with what was approved for it.
 Future<PluginInfo> pluginRollback({
   required String id,
@@ -400,6 +406,10 @@ sealed class PluginBridgeError
   const factory PluginBridgeError.publisherKeyChanged({
     required String publisher,
   }) = PluginBridgeError_PublisherKeyChanged;
+
+  /// ServerBox withdrew this version.
+  const factory PluginBridgeError.revoked({required String reason}) =
+      PluginBridgeError_Revoked;
   const factory PluginBridgeError.idMismatch({
     required String expected,
     required String actual,
@@ -664,6 +674,9 @@ class PluginInfo {
   final bool enabled;
   final PluginTripped? tripped;
 
+  /// Why ServerBox withdrew this version, when it did: it cannot be turned on.
+  final String? revoked;
+
   /// The version the last update replaced, which [`plugin_rollback`] puts back.
   final String? previousVersion;
 
@@ -700,6 +713,7 @@ class PluginInfo {
     required this.generation,
     required this.enabled,
     this.tripped,
+    this.revoked,
     this.previousVersion,
     this.rolledBackFrom,
     required this.isDev,
@@ -735,6 +749,7 @@ class PluginInfo {
       generation.hashCode ^
       enabled.hashCode ^
       tripped.hashCode ^
+      revoked.hashCode ^
       previousVersion.hashCode ^
       rolledBackFrom.hashCode ^
       isDev.hashCode ^
@@ -772,6 +787,7 @@ class PluginInfo {
           generation == other.generation &&
           enabled == other.enabled &&
           tripped == other.tripped &&
+          revoked == other.revoked &&
           previousVersion == other.previousVersion &&
           rolledBackFrom == other.rolledBackFrom &&
           isDev == other.isDev &&

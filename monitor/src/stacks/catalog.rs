@@ -12,7 +12,7 @@
 //! alone: an id of theirs elsewhere is not read. A store package replaces the shipped one whatever its
 //! version: the store is what the catalog's maintainers publish now.
 
-use crate::utils::lock::RwLockExt;
+use crate::utils::lock::{LockExt, RwLockExt};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -224,7 +224,7 @@ impl Catalog {
         let plugin_urls = self.plugin_catalog_urls.read_locked().clone();
         let primary_repo = plugin_urls.first().cloned();
         if let Some(primary) = primary_repo.clone() {
-            let fetched = fetch_plugin_index_files(&plugin_urls, &primary, fetch.clone(), self.desk.clone()).await;
+            let fetched = fetch_plugin_index_files(&plugin_urls, &primary, fetch.clone(), self.desk.clone(), Some(&self.desk.revocations)).await;
             let desk = self.desk.clone();
             let priority = vec![primary.clone()];
             if let Err(e) = tokio::task::spawn_blocking(move || desk.apply_repo_if(&primary, &fetched, &priority, || true)).await {
@@ -373,7 +373,7 @@ impl Catalog {
                     let fetched = tokio::select! {
                         res = tokio::time::timeout(
                             timeout_dur,
-                            fetch_plugin_index_files(&single, &url, fetch.clone(), desk.clone()),
+                            fetch_plugin_index_files(&single, &url, fetch.clone(), desk.clone(), None),
                         ) => match res {
                             Ok(r) => r,
                             Err(_) => {
@@ -594,12 +594,14 @@ fn accept_cached_fallback(
 /// Fetches the static plugin `index.json` catalog across [urls] in order,
 /// reusing already-cached `.fsba` bytes whenever `sha256` matches, validating
 /// newly downloaded packages with `read_package` before accepting them, and
-/// bounding total retained bytes.
+/// bounding total retained bytes. The official index's withdrawn packages go
+/// to [revocations]; another source's say nothing.
 async fn fetch_plugin_index_files(
     urls: &[String],
     primary_repo: &str,
     fetch: Arc<dyn Fetch>,
     desk: Arc<crate::apps::catalog::DeskCatalog>,
+    revocations: Option<&std::sync::Mutex<Option<String>>>,
 ) -> Result<Vec<(String, Vec<u8>)>, ()> {
     fetch_plugin_index_files_with_budget(
         urls,
@@ -608,6 +610,7 @@ async fn fetch_plugin_index_files(
         desk,
         crate::apps::catalog::MAX_PLUGIN_CATALOG_TOTAL_BYTES,
         crate::apps::catalog::MAX_PLUGIN_PACKAGE_BYTES,
+        revocations,
     )
     .await
 }
@@ -619,6 +622,7 @@ async fn fetch_plugin_index_files_with_budget(
     desk: Arc<crate::apps::catalog::DeskCatalog>,
     total_budget: usize,
     max_package_bytes: usize,
+    revocations: Option<&std::sync::Mutex<Option<String>>>,
 ) -> Result<Vec<(String, Vec<u8>)>, ()> {
     let mut parsed_entries = None;
     for url in urls {
@@ -626,6 +630,11 @@ async fn fetch_plugin_index_files_with_budget(
         match fetch.get(url, crate::apps::catalog::MAX_PLUGIN_INDEX_BYTES).await {
             Ok(bytes) => match crate::apps::catalog::parse_plugin_index(&bytes, &base) {
                 Ok(entries) => {
+                    if let Some(revocations) = revocations
+                        && let Some(raw) = crate::apps::catalog::revocations_in(&bytes)
+                    {
+                        *revocations.locked() = Some(raw);
+                    }
                     parsed_entries = Some(entries);
                     break;
                 }
@@ -1019,6 +1028,7 @@ mod tests {
             desk.clone(),
             pkg_bytes.len().saturating_sub(1),
             pkg_bytes.len(),
+            None,
         )
         .await
         .unwrap();
@@ -1044,6 +1054,7 @@ mod tests {
             desk.clone(),
             pkg_bytes.len(),
             pkg_bytes.len(),
+            None,
         )
         .await
         .unwrap();
@@ -1058,6 +1069,7 @@ mod tests {
             desk,
             pkg_bytes.len(),
             pkg_bytes.len(),
+            None,
         )
         .await
         .unwrap();

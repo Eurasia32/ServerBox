@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Plagin tapılmadı: {id}",
   "pluginErrDisabled": "Plagin söndürülüb: {id}",
   "pluginTripped": "Təkrarlanan xətalardan sonra söndürüldü: {reason}",
+  "pluginRevoked": "ServerBox tərəfindən bloklanıb: {reason}",
   "pluginFaultTrap": "çökdü",
   "pluginFaultCpu": "həddindən artıq CPU istifadəsi",
   "pluginFaultTimeout": "vaxtında bitmədi",

@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Greffon introuvable : {id}",
   "pluginErrDisabled": "Greffon désactivé : {id}",
   "pluginTripped": "Désactivé après des échecs répétés : {reason}",
+  "pluginRevoked": "Bloqué par ServerBox : {reason}",
   "pluginFaultTrap": "plantage",
   "pluginFaultCpu": "utilisation excessive du processeur",
   "pluginFaultTimeout": "délai dépassé",

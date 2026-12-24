@@ -532,6 +532,55 @@ async fn a_publisher_goes_on_signing_with_its_first_key() {
 }
 
 #[ntex::test]
+async fn a_withdrawn_version_neither_runs_nor_installs() {
+    use sbm_app_runtime::revocation::Revocations;
+
+    let (srv, state) = server_and_state(common::database().await).await;
+    installed_backend(&srv, &[]).await;
+    let launch = async || call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/launch", None).await.status;
+    assert_eq!(launch().await, 200);
+    start_job(&srv, "forever", json!(null)).await;
+
+    // A list ServerBox did not sign says nothing.
+    *state.stacks.catalog.desk.revocations.lock().unwrap() =
+        Some(json!({ "list": "{\"issued\":9,\"entries\":[{\"id\":\"acme.notes\",\"reason\":\"x\"}]}", "key": "serverbox-plugin-mldsa87-2026", "signature": "AAAA" }).to_string());
+    apps::apply_revocations(&state).await;
+    assert_eq!(launch().await, 200);
+
+    let reason = json!({ "en": "Leaks keys", "zh-CN": "泄露密钥" });
+    state.apps.set_revocations(Revocations::unsigned(1, json!([{ "id": "acme.notes", "versions": ["1.0.0"], "reason": reason }]))).unwrap();
+    apps::apply_revocations(&state).await;
+    apps::apply_revocations(&state).await;
+    let app = call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0].clone();
+    assert_eq!(app["revoked"], reason);
+    assert_eq!(launch().await, 403);
+    let r = call_fn(&srv, "refuse", json!(null)).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+    assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/jobs", None).await.status, 404, "its job was ended");
+    hooks::sampled_at(&state, true, std::time::Instant::now()).await;
+    let told: Vec<String> = sqlx::query_scalar("SELECT kind FROM desk_notification").fetch_all(&state.db).await.unwrap();
+    assert_eq!(told, ["app.revoked"], "told once");
+    let r = install(&srv, wasm_package(probe(), PROBE_REQUIRED_PERMS)).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+
+    // A version the list does not name takes its place and runs.
+    let mut m = manifest(PROBE_REQUIRED_PERMS);
+    (m["kind"], m["api"], m["version"]) = (json!("wasm"), json!(2), json!("1.0.1"));
+    let fixed = package(&[
+        ("manifest.json", m.to_string().into_bytes()),
+        ("ui/index.html", b"<p>fixed</p>".to_vec()),
+        ("backend.wasm", probe()),
+    ]);
+    assert_eq!(install(&srv, fixed).await.status, 200);
+    assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
+    assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
+    assert_eq!(get_fn(&srv, "events").await, "", "no hook ran while it was withdrawn");
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let r = call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+}
+
+#[ntex::test]
 async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
     let (srv, state) = server_and_state(common::database().await).await;
     installed_backend(&srv, &[]).await;

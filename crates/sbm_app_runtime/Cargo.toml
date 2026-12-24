@@ -10,6 +10,8 @@ default = []
 # in the macOS app (hardened runtime, see `platform_requires_pulley`) and on
 # 32-bit Android (`armv7-linux-androideabi`, unsupported by Cranelift native).
 pulley = ["wasmtime/pulley"]
+# `Revocations::unsigned`, for the tests of what depends on this crate.
+test-revocations = []
 
 [dependencies]
 async-trait = "0.1"
@@ -41,5 +43,6 @@ wasmtime-wasi = { version = "52", default-features = false, features = ["p2"] }
 libc = "0.2"
 
 [dev-dependencies]
+sbm_app_runtime = { path = ".", features = ["test-revocations"] }
 tempfile = "3.27.0"
 tokio = { version = "1", features = ["full", "test-util"] }

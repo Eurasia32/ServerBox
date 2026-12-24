@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sbm_app_runtime::breaker::{Breaker, Tripped};
+use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::runtime::{ExportKind, InvokeError};
 use serde::Serialize;
 use serde_json::Value;
@@ -207,6 +208,10 @@ pub struct Apps {
     /// Each app's faults in a row, and why it is stopped once it is. In memory:
     /// a restarted agent gives it another try.
     breakers: Mutex<HashMap<String, (Breaker, Option<Tripped>)>>,
+    /// The packages ServerBox withdrew, kept in `<apps>/revoked.json`.
+    revocations: Mutex<Revocations>,
+    /// Which installed apps that means, and why (a text, or one by locale).
+    revoked: Mutex<HashMap<String, Value>>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
     /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
@@ -257,6 +262,13 @@ impl Apps {
             background_in_flight: Mutex::default(),
             hooks: Mutex::default(),
             breakers: Mutex::default(),
+            revocations: Mutex::new(
+                std::fs::read_to_string(dir.join("revoked.json"))
+                    .ok()
+                    .and_then(|raw| Revocations::read(&raw).ok())
+                    .unwrap_or_default(),
+            ),
+            revoked: Mutex::default(),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
@@ -352,6 +364,56 @@ impl Apps {
     /// it runs until [`Self::resume`], its replacement or its approval.
     pub fn stopped(&self, app_id: &str) -> Option<Tripped> {
         self.breakers.locked().get(app_id).and_then(|(_, tripped)| *tripped)
+    }
+
+    /// Whether nothing of [app_id] may run: stopped, or withdrawn.
+    pub fn halted(&self, app_id: &str) -> bool {
+        self.stopped(app_id).is_some() || self.revoked(app_id).is_some()
+    }
+
+    /// Why ServerBox withdrew [app_id]'s installed version, when it did.
+    pub fn revoked(&self, app_id: &str) -> Option<Value> {
+        self.revoked.locked().get(app_id).cloned()
+    }
+
+    /// Why a package was withdrawn, when it was, installed or not.
+    pub fn withdrawn(&self, app_id: &str, version: &str, publisher_key: Option<&str>) -> Option<Value> {
+        self.revocations.locked().find(app_id, version, publisher_key).map(|entry| entry.reason.clone())
+    }
+
+    /// Takes in [list] when it is newer than the one in force.
+    pub fn set_revocations(&self, list: Revocations) -> std::io::Result<()> {
+        let mut current = self.revocations.locked();
+        if !current.is_older_than(&list) {
+            return Ok(());
+        }
+        if let Some(raw) = list.raw() {
+            let dir = self.cache.parent().unwrap_or(&self.cache);
+            std::fs::create_dir_all(dir)?;
+            let part = dir.join(".revoked.json.part");
+            std::fs::write(&part, raw)?;
+            std::fs::rename(part, dir.join("revoked.json"))?;
+        }
+        *current = list;
+        Ok(())
+    }
+
+    /// Holds the installed apps ([id, version, publisher key]) to the list in
+    /// force: those newly withdrawn, whose background runs and jobs are ended.
+    pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> Vec<(String, Value)> {
+        let now: HashMap<String, Value> = installed
+            .iter()
+            .filter_map(|(id, version, key)| Some((id.clone(), self.withdrawn(id, version, key.as_deref())?)))
+            .collect();
+        let before = std::mem::replace(&mut *self.revoked.locked(), now.clone());
+        let new: Vec<_> = now.into_iter().filter(|(id, _)| !before.contains_key(id)).collect();
+        for (id, _) in &new {
+            if let Some(tx) = self.background_cancels.locked().remove(id) {
+                let _ = tx.send(true);
+            }
+            self.end_jobs(id);
+        }
+        new
     }
 
     /// Lets [app_id] run again; false when it was not stopped.

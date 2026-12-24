@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "未找到插件：{id}",
   "pluginErrDisabled": "插件已禁用：{id}",
   "pluginTripped": "因连续失败已自动停用：{reason}",
+  "pluginRevoked": "已被 ServerBox 封禁：{reason}",
   "pluginFaultTrap": "运行崩溃",
   "pluginFaultCpu": "占用 CPU 过多",
   "pluginFaultTimeout": "运行超时",

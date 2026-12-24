@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Плагін не знайдено: {id}",
   "pluginErrDisabled": "Плагін вимкнено: {id}",
   "pluginTripped": "Вимкнено після повторних збоїв: {reason}",
+  "pluginRevoked": "Заблоковано ServerBox: {reason}",
   "pluginFaultTrap": "аварійне завершення",
   "pluginFaultCpu": "надмірне навантаження на процесор",
   "pluginFaultTimeout": "перевищено час очікування",

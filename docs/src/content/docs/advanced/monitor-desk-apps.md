@@ -82,6 +82,10 @@ An update keeps the approved version it replaced. **Go back to …** under
 Monitor's password; the Monitor does not install the version you left again on its
 own.
 
+ServerBox can withdraw a malicious or dangerously broken version through its
+signed catalog. The app is then blocked with the reason under **Installed**, and
+a notification says so; an approved version that is not withdrawn runs again.
+
 ## Build an app
 
 See [Developing Desk Apps](/docs/development/desk-apps/).

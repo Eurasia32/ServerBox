@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "找不到外掛：{id}",
   "pluginErrDisabled": "外掛已停用：{id}",
   "pluginTripped": "因連續失敗已自動停用：{reason}",
+  "pluginRevoked": "已被 ServerBox 封鎖：{reason}",
   "pluginFaultTrap": "執行崩潰",
   "pluginFaultCpu": "佔用過多 CPU",
   "pluginFaultTimeout": "執行逾時",

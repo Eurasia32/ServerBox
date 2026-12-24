@@ -7078,6 +7078,11 @@ class AppLocalizationsAz extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox tərəfindən bloklanıb: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'çökdü';
 
   @override

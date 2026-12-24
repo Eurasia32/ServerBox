@@ -5264,6 +5264,20 @@ type RootTranslation = {
 	 */
 	settingsAppStopped: string
 	/**
+	 * B​l​o​c​k​e​d
+	 */
+	settingsAppRevoked: string
+	/**
+	 * B​l​o​c​k​e​d​ ​b​y​ ​S​e​r​v​e​r​B​o​x​:​ ​{​r​e​a​s​o​n​}
+	 * @param {string} reason
+	 */
+	settingsAppRevokedReason: RequiredParams<'reason'>
+	/**
+	 * {​a​p​p​}​ ​w​a​s​ ​b​l​o​c​k​e​d
+	 * @param {string} app
+	 */
+	noticeAppRevoked: RequiredParams<'app'>
+	/**
 	 * R​e​s​u​m​e
 	 */
 	settingsAppResume: string
@@ -13580,6 +13594,18 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Stopped
 	 */
 	settingsAppStopped: () => LocalizedString
+	/**
+	 * Blocked
+	 */
+	settingsAppRevoked: () => LocalizedString
+	/**
+	 * Blocked by ServerBox: {reason}
+	 */
+	settingsAppRevokedReason: (arg: { reason: string }) => LocalizedString
+	/**
+	 * {app} was blocked
+	 */
+	noticeAppRevoked: (arg: { app: string }) => LocalizedString
 	/**
 	 * Resume
 	 */

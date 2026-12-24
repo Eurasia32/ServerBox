@@ -6825,6 +6825,11 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox에서 차단함: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => '비정상 종료';
 
   @override

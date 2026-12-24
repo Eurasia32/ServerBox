@@ -111,6 +111,15 @@ pub fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Signer, &'static str>
     })
 }
 
+/// Whether [signature] (base64) of [message] is the first-party key [key_id]'s.
+pub fn verify_first_party(key_id: &str, message: &[u8], signature: &str) -> Result<(), &'static str> {
+    let (_, key) = FIRST_PARTY_KEYS.iter().find(|(id, _)| *id == key_id).ok_or("badSignature")?;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let key = engine.decode(key).map_err(|_| "badSignature")?;
+    let signature = engine.decode(signature.trim()).map_err(|_| "badSignature")?;
+    UnparsedPublicKey::new(&ML_DSA_87, &key).verify(message, &signature).map_err(|_| "badSignature")
+}
+
 /// [`verify`]'s first-party key id: `None` for an unsigned package, a key this
 /// host does not know, and a publisher's own.
 pub fn signer(files: &BTreeMap<String, Vec<u8>>) -> Result<Option<&'static str>, &'static str> {

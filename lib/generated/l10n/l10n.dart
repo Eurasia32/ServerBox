@@ -12071,6 +12071,12 @@ abstract class AppLocalizations {
   /// **'Turned off after failing over and over: {reason}'**
   String pluginTripped(String reason);
 
+  /// No description provided for @pluginRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked by ServerBox: {reason}'**
+  String pluginRevoked(String reason);
+
   /// No description provided for @pluginFaultTrap.
   ///
   /// In en, this message translates to:

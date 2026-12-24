@@ -22,6 +22,7 @@ use sbm_app_runtime::probes::{
     ProbePlan, ProbeSource, compile_ssh_batch, monotonic_ms, parse_ssh_batch_output,
     read_files_local,
 };
+use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::runtime::{
     wit, AppError, AppHost, ExecOutput, ExportKind, ExportedMethod, InvokeError, StoreEntry,
     StoreUsage,
@@ -83,6 +84,8 @@ pub enum PluginBridgeError {
     PublisherChanged,
     /// Not signed with the key [publisher]'s installed plugins are.
     PublisherKeyChanged { publisher: String },
+    /// ServerBox withdrew this version.
+    Revoked { reason: String },
     IdMismatch { expected: String, actual: String },
     CompileFailed { detail: String },
     NotFound { id: String },
@@ -136,6 +139,7 @@ impl From<ManagerError> for PluginBridgeError {
             ManagerError::IdMismatch { expected, actual } => Self::IdMismatch { expected, actual },
             ManagerError::PublisherChanged => Self::PublisherChanged,
             ManagerError::PublisherKeyChanged { publisher } => Self::PublisherKeyChanged { publisher },
+            ManagerError::Revoked { reason } => Self::Revoked { reason },
             ManagerError::PermissionsChanged => Self::PermissionsChanged,
             ManagerError::Superseded(id) => Self::Superseded { id },
             ManagerError::Io(e) => Self::Io { detail: e.to_string() },
@@ -431,6 +435,8 @@ pub struct PluginInfo {
     pub generation: u64,
     pub enabled: bool,
     pub tripped: Option<PluginTripped>,
+    /// Why ServerBox withdrew this version, when it did: it cannot be turned on.
+    pub revoked: Option<String>,
     /// The version the last update replaced, which [`plugin_rollback`] puts back.
     pub previous_version: Option<String>,
     /// The version it was rolled back from: not installed again unless asked.
@@ -469,6 +475,7 @@ impl From<PluginSnapshot> for PluginInfo {
             generation: s.generation,
             enabled: s.enabled,
             tripped: s.tripped.map(Into::into),
+            revoked: s.revoked,
             previous_version: s.previous_version,
             rolled_back_from: s.rolled_back_from,
             is_dev: s.is_dev,
@@ -1308,6 +1315,19 @@ pub async fn plugin_mount_dev_dir(
 /// compilation or validation fails and never silently grants new permissions.
 pub async fn plugin_reload(id: String, locale: String) -> Result<PluginInfo, PluginBridgeError> {
     replace_with(locale, move |mgr, locale| mgr.reload(&id, locale)).await
+}
+
+/// Takes in the official catalog's `revocations` ([raw], its JSON): turns off
+/// what it withdraws, whose ids are answered. One that is not signed by
+/// ServerBox, or no newer than the one in force, changes nothing.
+pub async fn plugin_set_revocations(raw: String) -> Result<Vec<String>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    tokio::task::spawn_blocking(move || {
+        let list = Revocations::read(&raw).map_err(|_| PluginBridgeError::BadSignature)?;
+        Ok(mgr.set_revocations(list)?)
+    })
+    .await
+    .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })?
 }
 
 /// Puts back the version the last update replaced, with what was approved for it.

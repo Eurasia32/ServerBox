@@ -449,6 +449,11 @@ final class PluginCatalog {
       timeout: timeout,
     );
     final baseUri = resolveBaseUri(initialUri, res.finalUri);
+    if (isOfficial) {
+      if (revocationsIn(res.bytes) case final raw?) {
+        await service.applyRevocations(raw);
+      }
+    }
     return parseBytes(
       res.bytes,
       baseUri,
@@ -585,6 +590,18 @@ final class PluginCatalog {
       }
     }
     return bytes;
+  }
+
+  /// The `revocations` of a catalog, as the JSON Rust reads
+  /// (`sbm_app_runtime::revocation`).
+  static String? revocationsIn(List<int> bytes) {
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      final revocations = decoded is Map ? decoded['revocations'] : null;
+      return revocations is Map ? jsonEncode(revocations) : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   static List<PluginCatalogEntry> parseBytes(

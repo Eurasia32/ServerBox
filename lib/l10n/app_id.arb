@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Plugin tidak ditemukan: {id}",
   "pluginErrDisabled": "Plugin dinonaktifkan: {id}",
   "pluginTripped": "Dinonaktifkan setelah gagal berulang kali: {reason}",
+  "pluginRevoked": "Diblokir oleh ServerBox: {reason}",
   "pluginFaultTrap": "mengalami crash",
   "pluginFaultCpu": "memakai CPU terlalu banyak",
   "pluginFaultTimeout": "tidak selesai tepat waktu",

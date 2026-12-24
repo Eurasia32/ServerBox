@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Plugin niet gevonden: {id}",
   "pluginErrDisabled": "Plugin is uitgeschakeld: {id}",
   "pluginTripped": "Uitgeschakeld na herhaalde fouten: {reason}",
+  "pluginRevoked": "Geblokkeerd door ServerBox: {reason}",
   "pluginFaultTrap": "gecrasht",
   "pluginFaultCpu": "te veel CPU-gebruik",
   "pluginFaultTimeout": "niet op tijd klaar",

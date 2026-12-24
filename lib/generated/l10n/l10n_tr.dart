@@ -7077,6 +7077,11 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox tarafından engellendi: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'çöktü';
 
   @override

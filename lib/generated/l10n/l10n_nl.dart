@@ -7136,6 +7136,11 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'Geblokkeerd door ServerBox: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'gecrasht';
 
   @override

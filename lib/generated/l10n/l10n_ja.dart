@@ -6822,6 +6822,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox によりブロックされました: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'クラッシュ';
 
   @override

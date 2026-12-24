@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Eklenti bulunamadı: {id}",
   "pluginErrDisabled": "Eklenti devre dışı: {id}",
   "pluginTripped": "Art arda hatalardan sonra kapatıldı: {reason}",
+  "pluginRevoked": "ServerBox tarafından engellendi: {reason}",
   "pluginFaultTrap": "çöktü",
   "pluginFaultCpu": "aşırı CPU kullanımı",
   "pluginFaultTimeout": "zaman aşımı",

@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Plugin nicht gefunden: {id}",
   "pluginErrDisabled": "Plugin ist deaktiviert: {id}",
   "pluginTripped": "Nach wiederholten Fehlern abgeschaltet: {reason}",
+  "pluginRevoked": "Von ServerBox gesperrt: {reason}",
   "pluginFaultTrap": "Absturz",
   "pluginFaultCpu": "zu hohe CPU-Nutzung",
   "pluginFaultTimeout": "Zeitüberschreitung",

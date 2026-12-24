@@ -26,6 +26,7 @@ use crate::package::{
 use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
 };
+use crate::revocation::Revocations;
 use crate::sign::{replaces, same_publisher_key};
 use crate::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, ExportedMethod, InvokeError, PureSpecHost,
@@ -188,6 +189,15 @@ where
     Ok(raw.and_then(|v| serde_json::from_value::<CachedPluginMeta>(v).ok()))
 }
 
+/// Why a plugin is switched.
+#[derive(Clone, Copy)]
+enum Off {
+    /// Someone asked; also for switching on.
+    Asked,
+    Tripped(Tripped),
+    Withdrawn,
+}
+
 /// The version an update replaced, kept so it can be rolled back to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PreviousPackage {
@@ -207,6 +217,9 @@ struct RegistryRecord {
     /// Why it was turned off, when it was not a person who did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tripped: Option<Tripped>,
+    /// Turned off because it was withdrawn: on again once it is replaced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    withdrawn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<PreviousPackage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +305,8 @@ pub struct PluginSnapshot {
     /// Set when it was turned off for failing over and over, until it is turned
     /// on again or replaced.
     pub tripped: Option<Tripped>,
+    /// Why ServerBox withdrew this version, when it did: it cannot be turned on.
+    pub revoked: Option<String>,
     /// The version [`PluginManager::rollback`] goes back to.
     pub previous_version: Option<String>,
     /// The version it was rolled back from, not to be installed again unasked.
@@ -335,6 +350,9 @@ pub enum ManagerError {
     /// Not signed with the key [publisher]'s installed plugins are.
     #[error("not signed with the key of the other plugins from {publisher}")]
     PublisherKeyChanged { publisher: String },
+    /// ServerBox withdrew this version (`revocation`).
+    #[error("withdrawn: {reason}")]
+    Revoked { reason: String },
     #[error("manifest permissions changed since review; review again before approving")]
     PermissionsChanged,
     #[error("reload superseded by a newer registration for `{0}`")]
@@ -509,6 +527,7 @@ struct LivePlugin {
     enabled: bool,
     breaker: Breaker,
     tripped: Option<Tripped>,
+    withdrawn: bool,
     previous: Option<PreviousPackage>,
     rolled_back_from: Option<String>,
     approved_permissions: Vec<String>,
@@ -556,6 +575,7 @@ impl LivePlugin {
             source: self.source.clone(),
             enabled: self.enabled,
             tripped: self.tripped,
+            withdrawn: self.withdrawn,
             previous: self.previous.clone(),
             rolled_back_from: self.rolled_back_from.clone(),
             approved_permissions: self.approved_permissions.clone(),
@@ -610,6 +630,7 @@ impl LivePlugin {
             generation: self.generation,
             enabled: self.enabled,
             tripped: self.tripped,
+            revoked: None,
             previous_version: self.previous.as_ref().map(|p| p.version.clone()),
             rolled_back_from: self.rolled_back_from.clone(),
             is_dev,
@@ -695,6 +716,7 @@ pub struct PluginManager {
     metrics: Arc<MetricStore>,
     probe_scheduler: Mutex<ProbeScheduler>,
     dev_watch_notify: Arc<tokio::sync::Notify>,
+    revocations: Mutex<Revocations>,
 }
 
 /// Precondition checked atomically under `commit_lock` before replacing an
@@ -754,7 +776,13 @@ impl PluginManager {
             metrics,
             probe_scheduler: Mutex::new(ProbeScheduler::new()),
             dev_watch_notify: Arc::new(tokio::sync::Notify::new()),
+            revocations: Mutex::default(),
         };
+        if let Ok(raw) = std::fs::read_to_string(mgr.revocations_path())
+            && let Ok(list) = Revocations::read(&raw)
+        {
+            *mgr.revocations.lock().unwrap_or_else(|e| e.into_inner()) = list;
+        }
         mgr.restore_from_disk();
         Ok(mgr)
     }
@@ -763,6 +791,52 @@ impl PluginManager {
     pub fn with_host(mut self, host: Host) -> Self {
         self.host = Some(host);
         self
+    }
+
+    fn revocations_path(&self) -> PathBuf {
+        self.root.join("revoked.json")
+    }
+
+    /// Takes in the catalog's list of withdrawn packages, if it is newer than the
+    /// one in force: turns off what it names. The ids turned off.
+    pub fn set_revocations(&self, list: Revocations) -> Result<Vec<String>, ManagerError> {
+        {
+            let mut current = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+            if !current.is_older_than(&list) {
+                return Ok(Vec::new());
+            }
+            if let Some(raw) = list.raw() {
+                atomic_write_unique(&self.revocations_path(), raw.as_bytes())?;
+            }
+            *current = list;
+        }
+        let named: Vec<String> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.plugins.iter().filter(|(_, p)| p.enabled && self.revoked(p, "en").is_some()).map(|(id, _)| id.clone()).collect()
+        };
+        for id in &named {
+            eprintln!("[sbm_app_runtime] {id} turned off: withdrawn");
+            self.switch(id, false, Off::Withdrawn)?;
+        }
+        Ok(named)
+    }
+
+    /// Why [plugin] was withdrawn, when it was. One being developed never is.
+    fn revoked(&self, plugin: &LivePlugin, locale: &str) -> Option<String> {
+        if matches!(plugin.source, PluginSource::DevDir { .. }) {
+            return None;
+        }
+        self.revoked_reason(&plugin.manifest, plugin.publisher_key.as_deref(), locale)
+    }
+
+    fn revoked_reason(&self, manifest: &Manifest, publisher_key: Option<&str>, locale: &str) -> Option<String> {
+        let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+        list.of(manifest, publisher_key).map(|entry| entry.reason_for(locale))
+    }
+
+    /// [plugin] as the clients see it.
+    fn snapshot_of(&self, plugin: &LivePlugin, locale: &str) -> PluginSnapshot {
+        PluginSnapshot { revoked: self.revoked(plugin, locale), ..plugin.snapshot(locale) }
     }
 
     fn check_host(host: Option<Host>, pkg: &LoadedPackage) -> Result<(), PackageError> {
@@ -859,6 +933,7 @@ impl PluginManager {
                         enabled: rec.enabled,
                         breaker: Breaker::default(),
                         tripped: rec.tripped,
+                        withdrawn: rec.withdrawn,
                         previous: rec.previous,
                         rolled_back_from: rec.rolled_back_from,
                         approved_permissions: rec.approved_permissions,
@@ -1049,6 +1124,7 @@ impl PluginManager {
                                 enabled: rec.enabled,
                                 breaker: Breaker::default(),
                                 tripped: rec.tripped,
+                                withdrawn: rec.withdrawn,
                                 previous: rec.previous,
                                 rolled_back_from: rec.rolled_back_from,
                                 approved_permissions: rec.approved_permissions,
@@ -1375,6 +1451,9 @@ impl PluginManager {
         expected_state: Option<&ExpectedInstallState>,
         rollback: Option<&[String]>,
     ) -> Result<PluginSnapshot, ManagerError> {
+        if let Some(reason) = self.revoked_reason(&pkg.manifest, pkg.publisher_key.as_deref(), locale) {
+            return Err(ManagerError::Revoked { reason });
+        }
         let id = pkg.manifest.id();
         // Fast pre-check before compiling Wasm.
         {
@@ -1617,7 +1696,7 @@ impl PluginManager {
                 .get_mut(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
             entry.approved_permissions = next_approved;
-            entry.snapshot(locale)
+            self.snapshot_of(entry, locale)
         };
         self.probe_scheduler
             .lock()
@@ -1718,7 +1797,7 @@ impl PluginManager {
             let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow) = match prev {
                 Some(p) => (
                     p.generation + 1,
-                    p.enabled || p.tripped.is_some(),
+                    p.enabled || p.tripped.is_some() || p.withdrawn,
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
                     Some(p.manifest.http_allow.as_slice()),
@@ -1726,7 +1805,7 @@ impl PluginManager {
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
                         1,
-                        u.record.enabled || u.record.tripped.is_some(),
+                        u.record.enabled || u.record.tripped.is_some() || u.record.withdrawn,
                         if u.signer_verified {
                             u.record.approved_permissions.clone()
                         } else {
@@ -1811,6 +1890,7 @@ impl PluginManager {
                     source: source.clone(),
                     enabled,
                     tripped: None,
+                    withdrawn: false,
                     previous: previous.clone(),
                     rolled_back_from: rolled_back_from.clone(),
                     approved_permissions: approved_permissions.clone(),
@@ -1911,6 +1991,7 @@ impl PluginManager {
                 enabled,
                 breaker: Breaker::default(),
                 tripped: None,
+                withdrawn: false,
                 previous,
                 rolled_back_from,
                 approved_permissions,
@@ -1922,7 +2003,7 @@ impl PluginManager {
                 hook_failures: 0,
                 scope_cancel: tx,
             };
-            snapshot = entry.snapshot(locale);
+            snapshot = self.snapshot_of(&entry, locale);
             st.plugins.insert(id, entry);
 
             if let Some(old) = old_digest
@@ -2078,6 +2159,7 @@ impl PluginManager {
                 enabled: prev.enabled || prev.tripped.is_some(),
                 breaker: Breaker::default(),
                 tripped: None,
+                withdrawn: prev.withdrawn,
                 previous: prev.previous,
                 rolled_back_from: prev.rolled_back_from,
                 approved_permissions,
@@ -2089,7 +2171,7 @@ impl PluginManager {
                 hook_failures: 0,
                 scope_cancel: tx,
             };
-            snapshot = entry.snapshot(locale);
+            snapshot = self.snapshot_of(&entry, locale);
             st.plugins.insert(id.to_string(), entry);
 
             if !st.plugins.values().any(|p| p.wasm_digest == old_digest) {
@@ -2115,7 +2197,13 @@ impl PluginManager {
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), ManagerError> {
-        self.switch(id, enabled, None)
+        if enabled {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(reason) = st.plugins.get(id).and_then(|p| self.revoked(p, "en")) {
+                return Err(ManagerError::Revoked { reason });
+            }
+        }
+        self.switch(id, enabled, Off::Asked)
     }
 
     /// Counts how a call of [id]'s registration [reg_id] ended, and turns the
@@ -2130,14 +2218,19 @@ impl PluginManager {
         };
         if let Some(tripped) = tripped {
             eprintln!("[sbm_app_runtime] {id} turned off: {tripped:?}");
-            if let Err(e) = self.switch(id, false, Some(tripped)) {
+            if let Err(e) = self.switch(id, false, Off::Tripped(tripped)) {
                 eprintln!("[sbm_app_runtime] turning {id} off failed: {e}");
             }
         }
     }
 
-    /// Turns [id] on or off; [tripped] is why, when it is the host's doing.
-    fn switch(&self, id: &str, enabled: bool, tripped: Option<Tripped>) -> Result<(), ManagerError> {
+    /// Turns [id] on or off, for [why].
+    fn switch(&self, id: &str, enabled: bool, why: Off) -> Result<(), ManagerError> {
+        let tripped = match why {
+            Off::Tripped(tripped) => Some(tripped),
+            Off::Asked | Off::Withdrawn => None,
+        };
+        let withdrawn = matches!(why, Off::Withdrawn);
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2152,6 +2245,7 @@ impl PluginManager {
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
                 rec.enabled = enabled;
                 rec.tripped = tripped;
+                rec.withdrawn = withdrawn;
             }
             records
         };
@@ -2165,6 +2259,7 @@ impl PluginManager {
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
             entry.enabled = enabled;
             entry.tripped = tripped;
+            entry.withdrawn = withdrawn;
             entry.breaker = Breaker::default();
             if !enabled {
                 Some((entry.scope_cancel.clone(), entry.backend.get_loaded()))
@@ -2284,7 +2379,7 @@ impl PluginManager {
     /// Returns a snapshot of a single loaded plugin by [id], if present.
     pub fn get(&self, id: &str, locale: &str) -> Option<PluginSnapshot> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.plugins.get(id).map(|entry| entry.snapshot(locale))
+        st.plugins.get(id).map(|entry| self.snapshot_of(entry, locale))
     }
 
     pub fn list(&self, locale: &str) -> Vec<PluginSnapshot> {
@@ -2293,7 +2388,7 @@ impl PluginManager {
             .unwrap_or_else(|e| e.into_inner())
             .plugins
             .values()
-            .map(|p| p.snapshot(locale))
+            .map(|p| self.snapshot_of(p, locale))
             .collect()
     }
 
@@ -3134,6 +3229,7 @@ mod archive_safety_tests {
                     enabled: true,
                     breaker: Breaker::default(),
                     tripped: None,
+                    withdrawn: false,
                     previous: None,
                     rolled_back_from: None,
                     approved_permissions: Vec::new(),
@@ -3252,6 +3348,7 @@ mod archive_safety_tests {
             source: PluginSource::Installed { file: pkg_path },
             enabled: true,
             tripped: None,
+            withdrawn: false,
             previous: None,
             rolled_back_from: None,
             approved_permissions: vec!["status".into()],

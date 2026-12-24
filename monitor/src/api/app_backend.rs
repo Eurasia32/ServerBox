@@ -176,6 +176,9 @@ async fn prepare(
     if !(1..=64).contains(&body.function.len()) {
         return Err(refusal(400, "invalidArgument", "function"));
     }
+    if state.apps.revoked(id).is_some() {
+        return Err(refusal(403, "appRevoked", ""));
+    }
     if state.apps.stopped(id).is_some() {
         return Err(refusal(503, "appStopped", ""));
     }

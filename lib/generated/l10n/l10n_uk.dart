@@ -7135,6 +7135,11 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'Заблоковано ServerBox: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'аварійне завершення';
 
   @override

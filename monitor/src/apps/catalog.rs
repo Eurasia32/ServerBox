@@ -203,6 +203,12 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
     Ok(out)
 }
 
+/// The `revocations` of an index, as the JSON `revocation::Revocations` reads.
+pub fn revocations_in(index: &[u8]) -> Option<String> {
+    let index: serde_json::Value = serde_json::from_slice(index).ok()?;
+    index.get("revocations").filter(|r| r.is_object()).map(serde_json::Value::to_string)
+}
+
 /// Returns true when [bytes]'s lowercase SHA-256 hex equals [expected].
 pub fn verify_sha256(bytes: &[u8], expected: &str) -> bool {
     hex::encode(Sha256::digest(bytes)).eq_ignore_ascii_case(expected)
@@ -340,6 +346,9 @@ pub struct DeskCatalog {
     /// Set whenever a cache write fails so the next refresh performs a full
     /// reconciliation even if no in-memory IDs changed.
     cache_dirty: std::sync::atomic::AtomicBool,
+    /// The official index's `revocations`, as last read and not yet checked
+    /// (`api::apps::apply_revocations`).
+    pub revocations: std::sync::Mutex<Option<String>>,
 }
 
 impl DeskCatalog {
@@ -359,6 +368,7 @@ impl DeskCatalog {
             store: RwLock::new(store),
             write_lock: std::sync::Mutex::new(()),
             cache_dirty: std::sync::atomic::AtomicBool::new(false),
+            revocations: std::sync::Mutex::default(),
         }
     }
 
@@ -373,6 +383,7 @@ impl DeskCatalog {
             store: RwLock::new(store),
             write_lock: std::sync::Mutex::new(()),
             cache_dirty: std::sync::atomic::AtomicBool::new(false),
+            revocations: std::sync::Mutex::default(),
         }
     }
 
@@ -808,6 +819,7 @@ mod tests {
             store: RwLock::new(BTreeMap::from([("serverbox.cleanup".to_string(), store)])),
             write_lock: std::sync::Mutex::new(()),
             cache_dirty: std::sync::atomic::AtomicBool::new(false),
+            revocations: std::sync::Mutex::default(),
         };
         let pick = |c: &DeskCatalog, signer: Option<&str>| {
             let o = c.resolve("serverbox.cleanup", signer).unwrap();

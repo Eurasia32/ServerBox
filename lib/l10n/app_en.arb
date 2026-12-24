@@ -8436,6 +8436,14 @@
       }
     }
   },
+  "pluginRevoked": "Blocked by ServerBox: {reason}",
+  "@pluginRevoked": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "pluginFaultTrap": "it crashed",
   "pluginFaultCpu": "it used too much CPU",
   "pluginFaultTimeout": "it did not finish in time",

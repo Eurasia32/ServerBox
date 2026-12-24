@@ -115,3 +115,37 @@ fn the_first_key_of_a_publisher_is_the_one_it_keeps() {
     }
     install(&mgr, "acme.one", "3.0.0", Some(&other)).unwrap();
 }
+
+#[test]
+fn a_withdrawn_version_is_turned_off_until_it_is_replaced() {
+    use sbm_app_runtime::revocation::Revocations;
+
+    let wasm = probe_wasm();
+    let root = tempdir().unwrap();
+    let mgr = PluginManager::with_engine(root.path().to_path_buf(), build_engine(cfg!(feature = "pulley")).unwrap()).unwrap();
+    let install = |id: &str, version: &str| mgr.install_fsba(&package(&wasm, id, version, None), "en", true);
+    install("acme.one", "1.0.0").unwrap();
+    install("acme.two", "1.0.0").unwrap();
+    let list = |issued, versions: &[&str]| {
+        Revocations::unsigned(issued, json!([{ "id": "acme.one", "versions": versions, "reason": { "en": "Leaks keys", "zh": "泄露密钥" } }]))
+    };
+
+    assert_eq!(mgr.set_revocations(list(2, &["1.0.0"])).unwrap(), ["acme.one"]);
+    let off = mgr.get("acme.one", "zh").unwrap();
+    assert_eq!((off.enabled, off.revoked.as_deref()), (false, Some("泄露密钥")));
+    assert!(mgr.get("acme.two", "en").unwrap().enabled);
+    assert!(matches!(mgr.set_enabled("acme.one", true), Err(ManagerError::Revoked { ref reason }) if reason == "Leaks keys"));
+    // An older list takes nothing back.
+    assert!(mgr.set_revocations(list(1, &["9.9.9"])).unwrap().is_empty());
+    assert!(matches!(install("acme.one", "1.0.0"), Err(ManagerError::Revoked { .. })));
+
+    // A version it does not name runs at once; going back to the withdrawn one is refused.
+    let fixed = install("acme.one", "1.0.1").unwrap();
+    assert_eq!((fixed.enabled, fixed.revoked), (true, None));
+    assert!(matches!(mgr.rollback("acme.one", "en"), Err(ManagerError::Revoked { .. })));
+
+    // One turned off by its owner stays off.
+    mgr.set_enabled("acme.two", false).unwrap();
+    install("acme.two", "1.0.1").unwrap();
+    assert!(!mgr.get("acme.two", "en").unwrap().enabled);
+}

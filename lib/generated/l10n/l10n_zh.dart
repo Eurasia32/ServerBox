@@ -6718,6 +6718,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return '已被 ServerBox 封禁：$reason';
+  }
+
+  @override
   String get pluginFaultTrap => '运行崩溃';
 
   @override
@@ -13989,6 +13994,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String pluginTripped(String reason) {
     return '因連續失敗已自動停用：$reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return '已被 ServerBox 封鎖：$reason';
   }
 
   @override

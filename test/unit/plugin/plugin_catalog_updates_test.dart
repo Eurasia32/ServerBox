@@ -96,6 +96,16 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
   final Map<String, ffi.PluginPreview> previews;
   final List<String> installedIds = [];
   final List<bool> approvePermissionsArgs = [];
+  final List<String> revocations = [];
+
+  @override
+  Future<void> init(String rootDir) async {}
+
+  @override
+  Future<List<String>> setRevocations(String raw) async {
+    revocations.add(raw);
+    return const [];
+  }
   final List<ffi.PluginExpectedInstall?> expectedStateArgs = [];
   final Set<String> supersedeIds;
   List<ffi.PluginInfo> livePlugins;
@@ -824,6 +834,42 @@ void main() {
     );
     expect(seeds('2.0.0'), isFalse);
     expect(seeds(null), isTrue);
+  });
+
+  test('only the official catalog withdraws plugins', () async {
+    final index = utf8.encode(
+      jsonEncode({
+        'plugins': <Object?>[],
+        'revocations': {'list': '{}', 'key': 'k', 'signature': 's'},
+      }),
+    );
+    final adapter = _StubFfiAdapter(const {});
+    final service = PluginService(
+      ffiAdapter: adapter,
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          'https://official.example/index.json': index,
+          'https://custom.example/index.json': index,
+        }),
+    );
+    final tmp = await Directory.systemTemp.createTemp('sbm_revocations_');
+    addTearDown(() => tmp.delete(recursive: true));
+    await service.init(rootDir: tmp);
+    await PluginCatalog.fetchAll(
+      service,
+      officialUrls: const [],
+      customUrls: const ['https://custom.example/index.json'],
+    );
+    expect(adapter.revocations, isEmpty);
+    await PluginCatalog.fetchAll(
+      service,
+      officialUrls: const ['https://official.example/index.json'],
+    );
+    expect(adapter.revocations, [
+      '{"list":"{}","key":"k","signature":"s"}',
+    ]);
+    expect(PluginCatalog.revocationsIn(utf8.encode('[]')), isNull);
+    expect(PluginCatalog.revocationsIn(utf8.encode('not json')), isNull);
   });
 
   test('this app names the version pubspec.yaml does', () {

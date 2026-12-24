@@ -212,6 +212,7 @@ abstract interface class PluginFfiAdapter {
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
   Future<ffi.PluginInfo> rollback(String id, String locale);
+  Future<List<String>> setRevocations(String raw);
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
@@ -344,6 +345,10 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginInfo> rollback(String id, String locale) =>
       ffi.pluginRollback(id: id, locale: locale);
+
+  @override
+  Future<List<String>> setRevocations(String raw) =>
+      ffi.pluginSetRevocations(raw: raw);
 
   @override
   Future<ffi.PluginInfo> approvePermissions(
@@ -925,6 +930,18 @@ final class PluginService {
 
   Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) =>
       _ffi.reload(id, locale);
+
+  /// Takes in the official catalog's list of withdrawn plugins ([raw], its
+  /// JSON), which Rust checks: one that does not hold changes nothing.
+  Future<void> applyRevocations(String raw) async {
+    try {
+      await init();
+      final off = await _ffi.setRevocations(raw);
+      if (off.isNotEmpty) _log.warning('Withdrawn, turned off: $off');
+    } on ffi.PluginBridgeError catch (e) {
+      _log.warning('Catalog revocations refused: $e');
+    }
+  }
 
   /// Puts back the version the last update of [id] replaced.
   Future<ffi.PluginInfo> rollback(String id, {String locale = 'en'}) async {

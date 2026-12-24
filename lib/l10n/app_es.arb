@@ -1989,6 +1989,7 @@
   "pluginErrNotFound": "Complemento no encontrado: {id}",
   "pluginErrDisabled": "El complemento está desactivado: {id}",
   "pluginTripped": "Desactivado tras fallos repetidos: {reason}",
+  "pluginRevoked": "Bloqueado por ServerBox: {reason}",
   "pluginFaultTrap": "se bloqueó",
   "pluginFaultCpu": "usó demasiada CPU",
   "pluginFaultTimeout": "no terminó a tiempo",

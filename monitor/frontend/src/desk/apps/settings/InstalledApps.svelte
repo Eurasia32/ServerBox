@@ -7,7 +7,8 @@
   import { AppIcon, Badge, Button, Group, Input, Row } from '../../lk'
   import { accessProblem } from '../../../lib/access'
   import { errorText } from '../../../lib/errorText'
-  import { LL } from '../../../i18n/i18n-svelte'
+  import { LL, locale } from '../../../i18n/i18n-svelte'
+  import { pick } from '../../../components/stack/text'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
   import { api, ApiError } from '../../../lib/api'
   import { appFaultText } from '../../../lib/appFault'
@@ -76,6 +77,15 @@
   $effect(() => {
     if (canCatalogSources) void loadSources()
   })
+
+  /// Why nothing of [app] runs, when it does not.
+  function offText(app: InstalledApp): string | undefined {
+    if (app.revoked) {
+      const reason = typeof app.revoked === 'string' ? app.revoked : pick(app.revoked, $locale)
+      return $LL.settingsAppRevokedReason({ reason })
+    }
+    return app.stopped && appFaultText(app.stopped.fault, $LL)
+  }
 
   /// Enough of a fingerprint to compare with the one its publisher shows.
   const keyText = (key: string) => $LL.settingsAppPublisherKey({ key: key.replace('mldsa87:', '').slice(0, 16) })
@@ -199,9 +209,11 @@
   {#each apps as app (app.id)}
     {@const title = titleOf(app)}
     {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}${app.publisher_key ? ` · ${keyText(app.publisher_key)}` : ''}`}
-    <Row label={title} sub={app.stopped ? appFaultText(app.stopped.fault, $LL) : about}>
+    <Row label={title} sub={offText(app) ?? about}>
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
-      {#if !app.approved_permissions}
+      {#if app.revoked}
+        <Badge tone="danger" dot>{$LL.settingsAppRevoked()}</Badge>
+      {:else if !app.approved_permissions}
         <Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>
         <Button size="sm" variant="tinted" onclick={() => (asking = { kind: 'approve', app })}>{$LL.settingsAppApprove()}</Button>
       {:else if app.stopped}

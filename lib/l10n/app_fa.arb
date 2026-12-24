@@ -2000,6 +2000,7 @@
   "pluginErrNotFound": "افزونه پیدا نشد: {id}",
   "pluginErrDisabled": "افزونه غیرفعال است: {id}",
   "pluginTripped": "پس از خطاهای پیاپی غیرفعال شد: {reason}",
+  "pluginRevoked": "ServerBox آن را مسدود کرده است: {reason}",
   "pluginFaultTrap": "از کار افتاد",
   "pluginFaultCpu": "مصرف بیش از حد CPU",
   "pluginFaultTimeout": "به‌موقع تمام نشد",

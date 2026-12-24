@@ -7119,6 +7119,11 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox آن را مسدود کرده است: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'از کار افتاد';
 
   @override

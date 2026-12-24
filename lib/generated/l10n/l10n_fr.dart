@@ -7179,6 +7179,11 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'Bloqué par ServerBox : $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'plantage';
 
   @override

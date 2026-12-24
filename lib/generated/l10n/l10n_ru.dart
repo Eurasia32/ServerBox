@@ -7138,6 +7138,11 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String pluginRevoked(String reason) {
+    return 'Заблокировано ServerBox: $reason';
+  }
+
+  @override
   String get pluginFaultTrap => 'аварийное завершение';
 
   @override

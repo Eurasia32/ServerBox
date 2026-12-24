@@ -2060,7 +2060,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     ? _SelectionCheck(selected: isSelected)
                     : SwitchX(
                         value: plugin.enabled,
-                        onChanged: _togglingIds.contains(plugin.id) || _opBusy
+                        onChanged:
+                            _togglingIds.contains(plugin.id) ||
+                                _opBusy ||
+                                plugin.revoked != null
                             ? null
                             : (v) async {
                                 if (!_togglingIds.add(plugin.id)) return;
@@ -2090,7 +2093,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     : () => _enterSelectMode(plugin.id),
               ),
               ),
-              if (plugin.tripped case final tripped?)
+              if (pluginOffReason(plugin) case final reason?)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -2107,7 +2110,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                       ),
                       Expanded(
                         child: Text(
-                          formatPluginTripped(tripped),
+                          reason,
                           style: TextStyle(
                             fontSize: 12,
                             color: scheme.onErrorContainer,

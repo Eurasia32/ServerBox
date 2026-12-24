@@ -39,6 +39,7 @@ use ntex::http::StatusCode;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 use sbm_app_runtime::breaker::Tripped;
+use sbm_app_runtime::revocation::Revocations;
 use sha2::{Digest, Sha256};
 
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
@@ -48,7 +49,8 @@ use crate::core::blobs::Blobs;
 use super::admin::{Reauth, reauth};
 use super::authz;
 use super::server::AppState;
-use super::desk::DeskEvent;
+use crate::utils::lock::LockExt;
+use super::desk::{DeskEvent, Level, Source};
 use super::ws::audit::{Action, Event, Kind, Outcome};
 
 /// The upload, compressed.
@@ -437,6 +439,10 @@ pub struct Installed {
     /// (`POST /apps/{id}/resume`), replaced or approved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Tripped>,
+    /// Why ServerBox withdrew this version, when it did (a text, or one by
+    /// locale): nothing of it runs until it is replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked: Option<serde_json::Value>,
     /// The version `POST /apps/{id}/rollback` puts back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_version: Option<String>,
@@ -492,6 +498,7 @@ fn installed(row: Row) -> Option<Installed> {
         publisher_key,
         native_ui,
         stopped: None,
+        revoked: None,
         previous_version,
         rolled_back_from,
     })
@@ -751,7 +758,7 @@ pub async fn list(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse
             let apps: Vec<Installed> = rows
                 .into_iter()
                 .filter_map(installed)
-                .map(|app| Installed { stopped: state.apps.stopped(&app.id), ..app })
+                .map(|app| Installed { stopped: state.apps.stopped(&app.id), revoked: state.apps.revoked(&app.id), ..app })
                 .collect();
             Ok(HttpResponse::Ok().json(&serde_json::json!({ "apps": apps })))
         }
@@ -789,14 +796,58 @@ enum PutError {
     PublisherChanged,
     /// The publisher's installed apps are signed with another key.
     PublisherKeyChanged,
+    /// ServerBox withdrew this version.
+    Revoked,
     InvalidBackend(String),
     Internal(String),
+}
+
+/// Takes in the official catalog's list of withdrawn packages, as last read, and
+/// holds the installed apps to it.
+pub async fn apply_revocations(state: &AppState) {
+    let raw = state.stacks.catalog.desk.revocations.locked().take();
+    if let Some(raw) = raw {
+        match Revocations::read(&raw) {
+            Ok(list) => {
+                if let Err(e) = state.apps.set_revocations(list) {
+                    tracing::error!("app revocations: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("app revocations refused: {e}"),
+        }
+    }
+    check_revoked(state).await;
+}
+
+/// Ends what ServerBox withdrew of the installed apps, and tells the owner of
+/// each once.
+async fn check_revoked(state: &AppState) {
+    let installed = sqlx::query_as("SELECT app_id, version, publisher_key FROM desk_app_package").fetch_all(&state.db).await;
+    let installed: Vec<(String, String, Option<String>)> = match installed {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!("app revocations: {e}");
+            return;
+        }
+    };
+    for (app, reason) in state.apps.check_revoked(&installed) {
+        tracing::warn!(%app, "app withdrawn by ServerBox, stopped");
+        let text = reason.as_str().or_else(|| reason.get("en")?.as_str()).unwrap_or_default().to_string();
+        let params = serde_json::json!({ "app": app, "reason": reason });
+        let source = Source::App(app.clone());
+        let subject = format!("{app} was blocked");
+        if let Err(e) = state.desk.notify(&state.db, Level::Critical, source, &subject, &text, Some(("app.revoked", &params))).await {
+            tracing::warn!(%app, "app revoked notice: {e}");
+        }
+        state.desk.send(DeskEvent::Apps);
+    }
 }
 
 /// [app]'s code or grant is another than before: what the old one published
 /// without the permission it now lacks, and what it had running, goes. [backend]
 /// is the old backend's digest, when it is another.
 async fn replaced(state: &AppState, app: &Installed, backend: Option<String>) {
+    check_revoked(state).await;
     if let Some(sha) = backend {
         forget_if_unused(state, &sha).await;
     }
@@ -823,6 +874,10 @@ async fn replaced(state: &AppState, app: &Installed, backend: Option<String>) {
 /// Stores [package] as [how] says (`store`); none when the agent's own
 /// install finds the app declined.
 async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option<Installed>, PutError> {
+    let m = &package.manifest;
+    if state.apps.withdrawn(&m.id(), &m.version, package.publisher_key.as_deref()).is_some() {
+        return Err(PutError::Revoked);
+    }
     let signed: Option<Option<String>> = sqlx::query_scalar("SELECT signed_by FROM desk_app_package WHERE app_id = ?")
         .bind(package.manifest.id())
         .fetch_optional(&state.db)
@@ -908,6 +963,7 @@ async fn install_package(req: &HttpRequest, state: &AppState, package: Package, 
         Ok(None) => Ok(super::respond::internal(&"an admin install was refused as declined")),
         Err(PutError::PublisherChanged) => Ok(HttpResponse::Conflict().json(&refused("publisherChanged"))),
         Err(PutError::PublisherKeyChanged) => Ok(HttpResponse::Conflict().json(&refused("publisherKeyChanged"))),
+        Err(PutError::Revoked) => Ok(HttpResponse::Forbidden().json(&refused("appRevoked"))),
         Err(PutError::InvalidBackend(e)) => {
             tracing::info!("app backend refused: {e}");
             Ok(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "invalidBackend", "detail": e.chars().take(300).collect::<String>() })))
@@ -994,6 +1050,7 @@ fn select_first_party_offer(
 /// Run at start and after the catalog is read.
 pub async fn keep_first_party(state: &AppState) {
     let _one = state.apps.first_party.lock().await;
+    apply_revocations(state).await;
     let systems = super::machine::systems();
     let catalog = &state.stacks.catalog.desk;
     for id in catalog.ids() {
@@ -1047,7 +1104,7 @@ pub async fn keep_first_party(state: &AppState) {
                     .await;
             }
             // Uninstalled by the admin.
-            Ok(None) | Err(PutError::PublisherChanged | PutError::PublisherKeyChanged) => {}
+            Ok(None) | Err(PutError::PublisherChanged | PutError::PublisherKeyChanged | PutError::Revoked) => {}
             Err(PutError::InvalidBackend(e) | PutError::Internal(e)) => tracing::error!("desk app {id}: {e}"),
         }
     }
@@ -1406,6 +1463,14 @@ pub async fn rollback(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    let previous: Option<(String, Option<String>)> =
+        match sqlx::query_as("SELECT version, publisher_key FROM desk_app_previous WHERE app_id = ?").bind(id.as_str()).fetch_optional(&state.db).await {
+            Ok(v) => v,
+            Err(e) => return Ok(super::respond::internal(&e)),
+        };
+    if previous.is_some_and(|(version, key)| state.apps.withdrawn(&id, &version, key.as_deref()).is_some()) {
+        return Ok(HttpResponse::Forbidden().json(&refused("appRevoked")));
+    }
     let before = backend_sha(&state.db, &id).await;
     let app = match roll_back(&state.db, &id).await {
         Ok(Some(app)) => app,
@@ -1546,6 +1611,9 @@ pub async fn launch(
         Ok(_) => return Ok(not_found()),
         Err(e) => return Ok(super::respond::internal(&e)),
     };
+    if state.apps.revoked(&app.id).is_some() {
+        return Ok(HttpResponse::Forbidden().json(&refused("appRevoked")));
+    }
     let ticket = mint_ticket(&state, &app.id, &app.sha256, caller.since, chrono::Utc::now().timestamp());
     Ok(HttpResponse::Ok().json(&serde_json::json!({
         "url": format!("/api/v1/apps/{}/ui/{ticket}/index.html", app.id),
@@ -1577,6 +1645,9 @@ pub async fn ui(
     let Some((sha256, Some(_))) = package else { return Ok(not_found()) };
     if !ticket_ok(&state, &ticket, &id, &sha256, owner.since, chrono::Utc::now().timestamp()) {
         return Ok(HttpResponse::Forbidden().json(&refused("ticket")));
+    }
+    if state.apps.revoked(&id).is_some() {
+        return Ok(HttpResponse::Forbidden().json(&refused("appRevoked")));
     }
     let file = format!("ui/{file}");
     if !valid_entry_path(&file) {
@@ -1857,6 +1928,7 @@ mod tests {
             publisher_key: None,
             native_ui: true,
             stopped: None,
+            revoked: None,
             previous_version: None,
             rolled_back_from: None,
         };
