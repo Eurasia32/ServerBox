@@ -35,14 +35,18 @@ Future<void> showPluginServerScopeSheet(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.pluginAllServers),
-              trailing: SwitchX(
-                value: allowAll,
-                onChanged: (v) => setAllowAll(setModalState, v),
+            MergeSemantics(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.pluginAllServers),
+                trailing: ExcludeFocus(
+                  child: SwitchX(
+                    value: allowAll,
+                    onChanged: (v) => setAllowAll(setModalState, v),
+                  ),
+                ),
+                onTap: () => setAllowAll(setModalState, !allowAll),
               ),
-              onTap: () => setAllowAll(setModalState, !allowAll),
             ),
             if (!allowAll) ...[
               const Divider(height: 12),

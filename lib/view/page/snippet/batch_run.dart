@@ -357,18 +357,22 @@ Future<({bool stopOnError})?> _showBatchConfirmSheet(
                 const SizedBox(height: 12),
                 ValBuilder(
                   listenable: stopOnError,
-                  builder: (stop) => ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    dense: true,
-                    title: Text(
-                      l10n.snippetBatchStopOnError,
-                      style: const TextStyle(fontSize: 13),
+                  builder: (stop) => MergeSemantics(
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      dense: true,
+                      title: Text(
+                        l10n.snippetBatchStopOnError,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      trailing: ExcludeFocus(
+                        child: SwitchX(
+                          value: stop,
+                          onChanged: (v) => stopOnError.value = v,
+                        ),
+                      ),
+                      onTap: () => stopOnError.value = !stop,
                     ),
-                    trailing: SwitchX(
-                      value: stop,
-                      onChanged: (v) => stopOnError.value = v,
-                    ),
-                    onTap: () => stopOnError.value = !stop,
                   ),
                 ),
               ],
