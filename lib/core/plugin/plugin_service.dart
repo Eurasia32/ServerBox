@@ -211,7 +211,11 @@ abstract interface class PluginFfiAdapter {
     List<String>? reviewedHttpAllow,
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
-  Future<ffi.PluginInfo> rollback(String id, String locale);
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  });
   Future<List<String>> setRevocations(String raw);
   Future<ffi.PluginInfo> approvePermissions(
     String id,
@@ -343,8 +347,15 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
       ffi.pluginReload(id: id, locale: locale);
 
   @override
-  Future<ffi.PluginInfo> rollback(String id, String locale) =>
-      ffi.pluginRollback(id: id, locale: locale);
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  }) => ffi.pluginRollback(
+    id: id,
+    locale: locale,
+    expectedVersion: expectedVersion,
+  );
 
   @override
   Future<List<String>> setRevocations(String raw) =>
@@ -944,8 +955,16 @@ final class PluginService {
   }
 
   /// Puts back the version the last update of [id] replaced.
-  Future<ffi.PluginInfo> rollback(String id, {String locale = 'en'}) async {
-    final info = await _ffi.rollback(id, locale);
+  Future<ffi.PluginInfo> rollback(
+    String id, {
+    String locale = 'en',
+    String? expectedVersion,
+  }) async {
+    final info = await _ffi.rollback(
+      id,
+      locale,
+      expectedVersion: expectedVersion,
+    );
     PluginBackup.touchUpdatedAt();
     return info;
   }

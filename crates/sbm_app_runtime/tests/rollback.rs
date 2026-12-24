@@ -78,7 +78,11 @@ fn an_update_can_be_rolled_back_and_forward() {
     // Known after a restart too.
     drop(mgr);
     let mgr = manager(root.path());
-    let back = mgr.rollback("example.probe", "en").unwrap();
+    assert!(matches!(
+        mgr.rollback_version("example.probe", Some("9.9.9"), "en"),
+        Err(ManagerError::Superseded(_))
+    ));
+    let back = mgr.rollback_version("example.probe", Some("1.0.0"), "en").unwrap();
     assert_eq!(versions(&back), ("1.0.0", Some("2.0.0"), Some("2.0.0")));
     assert_eq!(back.approved_permissions, ["process", "root", "network", "status"]);
     assert!(back.pending_permissions.is_empty() && back.enabled);

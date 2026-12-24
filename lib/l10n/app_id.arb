@@ -1983,7 +1983,7 @@
   "pluginErrBadSignature": "Tanda tangan paket tidak valid",
   "pluginErrReservedPublisher": "Penerbit khusus memerlukan tanda tangan resmi",
   "pluginErrPublisherChanged": "Plugin bertanda tangan tidak dapat diganti oleh penerbit lain",
-  "pluginErrPublisherKeyChanged": "Tidak ditandatangani dengan kunci plugin lain dari {publisher}. Jika {publisher} memang mengganti kuncinya, hapus dahulu plugin tersebut.",
+  "pluginErrPublisherKeyChanged": "Tidak ditandatangani dengan kunci plugin terpasang dari {publisher}. Jika {publisher} memang mengganti kuncinya, hapus dahulu plugin yang terpasang tersebut.",
   "pluginPublisherKey": "Kunci penerbit {key}",
   "pluginErrIdMismatch": "ID manifes `{actual}` tidak cocok dengan `{expected}`",
   "pluginErrCompileFailed": "Kompilasi gagal: {detail}",

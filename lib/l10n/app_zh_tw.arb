@@ -1983,7 +1983,7 @@
   "pluginErrBadSignature": "套件簽章無效",
   "pluginErrReservedPublisher": "保留的發佈者需要官方簽章",
   "pluginErrPublisherChanged": "已簽章外掛不可由不同發佈者取代",
-  "pluginErrPublisherKeyChanged": "簽章金鑰與 {publisher} 的其他外掛不一致。如果 {publisher} 確實更換了金鑰，請先移除這些外掛。",
+  "pluginErrPublisherKeyChanged": "簽章金鑰與 {publisher} 已安裝的外掛不一致。如果 {publisher} 確實更換了金鑰，請先移除該發佈者已安裝的外掛。",
   "pluginPublisherKey": "發佈者金鑰 {key}",
   "pluginErrIdMismatch": "資訊清單 ID `{actual}` 與 `{expected}` 不符",
   "pluginErrCompileFailed": "編譯失敗：{detail}",

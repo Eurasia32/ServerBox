@@ -1173,7 +1173,7 @@ const ja = {
 	settingsAppRollback: '{version} に戻す',
 	settingsAppRollbackMessage: '{name} {current} を {version} に置き換え、当時承認した権限に戻しますか？',
 	settingsAppPublisherKey: '発行者の鍵 {key}',
-	settingsAppKeyChanged: 'この発行者の他のアプリと同じ鍵で署名されていません。発行者が実際に鍵を変更した場合は、先にそれらのアプリを削除してください。',
+	settingsAppKeyChanged: 'この発行者のインストール済みアプリと同じ鍵で署名されていません。発行者が実際に鍵を変更した場合は、現在インストールされているアプリを含め、この発行者のすべてのアプリを先に削除してください。',
 	appFaultTrap: '続けて何度もクラッシュしました。',
 	appFaultCpu: '続けて何度も CPU を使いすぎました。',
 	appFaultTimeout: '続けて何度もタイムアウトしました。',

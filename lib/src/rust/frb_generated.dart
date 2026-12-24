@@ -1462,6 +1462,7 @@ abstract class RustLibApi extends BaseApi {
   Future<PluginInfo> crateApiPluginPluginRollback({
     required String id,
     required String locale,
+    String? expectedVersion,
   });
 
   Future<PluginProbeRunSummary> crateApiPluginPluginRunLocalProbes({
@@ -12880,6 +12881,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<PluginInfo> crateApiPluginPluginRollback({
     required String id,
     required String locale,
+    String? expectedVersion,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -12887,6 +12889,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(id, serializer);
           sse_encode_String(locale, serializer);
+          sse_encode_opt_String(expectedVersion, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12899,7 +12902,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginRollbackConstMeta,
-        argValues: [id, locale],
+        argValues: [id, locale, expectedVersion],
         apiImpl: this,
       ),
     );
@@ -12908,7 +12911,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginRollbackConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_rollback",
-        argNames: ["id", "locale"],
+        argNames: ["id", "locale", "expectedVersion"],
       );
 
   @override

@@ -7134,7 +7134,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return 'Nicht mit dem Schlüssel der anderen Plugins von $publisher signiert. Wenn $publisher den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst diese Plugins.';
+    return 'Nicht mit dem Schlüssel der installierten Plugins von $publisher signiert. Wenn $publisher den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst alle installierten Plugins dieses Herausgebers.';
   }
 
   @override
