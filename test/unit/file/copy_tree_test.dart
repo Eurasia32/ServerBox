@@ -76,6 +76,98 @@ void main() {
     expect(progress, orderedEquals(List.of(progress)..sort()));
   });
 
+  group('links in a tree', () {
+    Future<CopyPlan> plan() =>
+        planCopy(backend, at('src'), at('dst'), isDir: true);
+
+    test('are copied as what they point at', () async {
+      await Directory(at('src/lib')).create(recursive: true);
+      await File(at('src/lib/a.txt')).writeAsString('hello');
+      await Directory(at('outside')).create();
+      await File(at('outside/b.txt')).writeAsString('world!');
+      await Link(at('src/lib64')).create('lib');
+      await Link(at('src/release')).create(at('outside'));
+      await Link(at('src/a.txt')).create('lib/a.txt');
+
+      final found = await plan();
+      expect(found.totalBytes, 5 + 5 + 5 + 6);
+      expect(found.skipped, isEmpty);
+      await runCopy(found, backend, backend, onProgress: (_) {});
+
+      expect(File(at('dst/lib64/a.txt')).readAsStringSync(), 'hello');
+      expect(File(at('dst/release/b.txt')).readAsStringSync(), 'world!');
+      expect(File(at('dst/a.txt')).readAsStringSync(), 'hello');
+      expect(FileSystemEntity.isLinkSync(at('dst/lib64')), isFalse);
+    });
+
+    test('back into a directory they are in are not walked', () async {
+      await Directory(at('src/deep')).create(recursive: true);
+      await File(at('src/one.txt')).writeAsString('x');
+      await Link(at('src/deep/up')).create('..');
+      await Link(at('src/self')).create('.');
+      // Through another directory, and from there back.
+      await Directory(at('outside')).create();
+      await Link(at('outside/back')).create(at('src'));
+      await Link(at('src/out')).create(at('outside'));
+
+      final found = await plan();
+      final staging = found.staged!.staging;
+      expect(found.items.map((e) => e.to), ['$staging/one.txt']);
+      expect(
+        found.dirs,
+        unorderedEquals([staging, '$staging/deep', '$staging/out']),
+      );
+    });
+
+    test('to nothing are left out, and not of a move', () async {
+      await Directory(at('src')).create();
+      await File(at('src/one.txt')).writeAsString('x');
+      await Link(at('src/gone')).create('nowhere');
+
+      final found = await plan();
+      expect(found.items, hasLength(1));
+      expect(found.skipped, [at('src/gone')]);
+      expect(found.requireWhole, throwsA(isA<FileSystemException>()));
+    });
+
+    test('a pipe is left out rather than read', () async {
+      await Directory(at('src')).create();
+      await Process.run('mkfifo', [at('src/pipe')]);
+
+      final found = await plan();
+      expect(found.items, isEmpty);
+      expect(found.skipped, [at('src/pipe')]);
+    }, skip: Platform.isWindows);
+
+    test('are followed by what is written in them through an agent', () async {
+      // Its `stat` resolves a path without saying to where.
+      final source = _AgentTreeBackend({
+        '/srv/app': [
+          const FileEntry(name: 'now', kind: FileKind.link, linkTarget: 'releases/2'),
+          const FileEntry(name: 'releases', kind: FileKind.dir),
+        ],
+        '/srv/app/releases': [
+          const FileEntry(name: '2', kind: FileKind.dir),
+        ],
+        '/srv/app/releases/2': [
+          const FileEntry(name: 'app', kind: FileKind.link, linkTarget: '../../'),
+          const FileEntry(name: 'main.js', kind: FileKind.file, size: 3),
+        ],
+      }, links: {
+        '/srv/app/now': '/srv/app/releases/2',
+        '/srv/app/now/app': '/srv/app',
+        '/srv/app/releases/2/app': '/srv/app',
+      });
+
+      final found = await planCopy(source, '/srv/app', at('dst'), isDir: true);
+      final staging = found.staged!.staging;
+      expect(found.items.map((e) => e.to), [
+        '$staging/now/main.js',
+        '$staging/releases/2/main.js',
+      ]);
+    });
+  });
+
   test('an empty directory is still created', () async {
     await Directory(at('src/empty')).create(recursive: true);
 
@@ -1116,6 +1208,43 @@ abstract class _TestBackend implements FileBackend {
 
   @override
   FileBackend withoutEscalation() => this;
+}
+
+/// An agent's tree: listed by whatever path leads there, and `stat` follows.
+final class _AgentTreeBackend extends _TestBackend {
+  _AgentTreeBackend(this.tree, {required this.links});
+
+  final Map<String, List<FileEntry>> tree;
+  final Map<String, String> links;
+
+  String _real(String path) => links[path] ?? path;
+
+  @override
+  FileBackendTraits get traits =>
+      const FileBackendTraits(statFollowsLinks: true);
+
+  @override
+  Future<List<FileEntry>> list(String path) async => tree[_real(path)]!;
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
+      tree.containsKey(_real(path))
+      ? FileEntry(name: p.basename(_real(path)), kind: FileKind.dir)
+      : null;
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      throw UnsupportedError('planned only');
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) => throw UnsupportedError('source only');
 }
 
 final class _ReplaySource extends _TestBackend {

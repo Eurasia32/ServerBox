@@ -19,6 +19,7 @@ import 'package:server_box/core/ssh/adhoc_prompt.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';

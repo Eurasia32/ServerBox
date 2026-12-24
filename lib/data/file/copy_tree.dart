@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 
@@ -24,6 +25,7 @@ class CopyPlan {
     required this.dirs,
     required this.totalBytes,
     this.staged,
+    this.skipped = const [],
   });
 
   /// For a tree: [items] and [dirs] land under [StagedTree.staging], which
@@ -39,6 +41,19 @@ class CopyPlan {
   /// backend may decline to size something, and progress past 100% is worse
   /// than progress that arrives early.
   final int totalBytes;
+
+  /// What the tree holds and a copy of it does not: links to nothing, and what
+  /// is no file or directory (a socket, a pipe, a device).
+  final List<String> skipped;
+
+  /// Refuses a move that would delete what the copy leaves out.
+  void requireWhole() {
+    if (skipped.isEmpty) return;
+    throw FileSystemException(
+      'Cannot be moved: not a file, a directory or a link to one',
+      skipped.first,
+    );
+  }
 }
 
 /// Where a tree is copied to before it takes its name.
@@ -222,7 +237,7 @@ Future<CopyPlan> planCopy(
 }) async {
   if (!isDir) {
     requireValidFileTargetPath(to, windows: windowsDest);
-    final stat = await source.stat(from);
+    final stat = await source.stat(from, followLinks: true);
     return CopyPlan(
       items: [CopyItem(from: from, to: to, size: stat?.size)],
       dirs: const [],
@@ -234,9 +249,18 @@ Future<CopyPlan> planCopy(
   final staging = stagingNameFor(to);
   final items = <CopyItem>[];
   final dirs = <String>[staging];
+  final skipped = <String>[];
   var total = 0;
 
-  Future<void> walk(String sourceDir, String destDir, {required int depth}) async {
+  // [above] is where each directory being walked really is, the innermost
+  // last. Asked for only at a link to a directory: a tree without one costs no
+  // round trip for it.
+  Future<void> walk(
+    String sourceDir,
+    String destDir, {
+    required int depth,
+    required List<Future<String> Function()> above,
+  }) async {
     if (depth > kMaxFileTreeDepth) {
       throw FileSystemException(
         'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
@@ -252,27 +276,79 @@ Future<CopyPlan> planCopy(
       );
       final childFrom = _joinChild(sourceDir, name);
       final childTo = _joinChild(destDir, name, windowsDest: windowsDest);
-      if (entry.isDir) {
-        dirs.add(childTo);
-        await walk(childFrom, childTo, depth: depth + 1);
-        continue;
-      }
       // Links are copied as what they point at, which is what every other
       // file-moving tool this app talks to does by default. Recreating one
       // needs a target that means the same thing on the far side, and it
       // usually does not.
-      items.add(CopyItem(from: childFrom, to: childTo, size: entry.size));
-      total += entry.size ?? 0;
+      final isLink = entry.kind == FileKind.link;
+      final what = isLink
+          ? await source.stat(childFrom, followLinks: true)
+          : entry;
+      if (what == null || _isSpecial(source, what)) {
+        Loggers.app.warning('Left out of the copy of $from: $childFrom');
+        skipped.add(childFrom);
+        continue;
+      }
+      if (what.isDir) {
+        Future<String> real() async => _joinReal(await above.last(), name);
+        var at = real;
+        if (isLink) {
+          final target = await _realTarget(source, entry, childFrom, above.last);
+          final around = [for (final dir in above) await dir()];
+          // Back into a directory it is in: all of that is being copied.
+          if (around.contains(target)) continue;
+          at = () async => target;
+        }
+        dirs.add(childTo);
+        await walk(
+          childFrom,
+          childTo,
+          depth: depth + 1,
+          above: [...above, at],
+        );
+        continue;
+      }
+      items.add(CopyItem(from: childFrom, to: childTo, size: what.size));
+      total += what.size ?? 0;
     }
   }
 
-  await walk(from, staging, depth: 0);
+  late final realRoot = source.resolvePath(from);
+  await walk(from, staging, depth: 0, above: [() => realRoot]);
   return CopyPlan(
     items: items,
     dirs: dirs,
     totalBytes: total,
     staged: (staging: staging, target: to),
+    skipped: skipped,
   );
+}
+
+/// Whether [entry] has no contents to copy: reading a pipe would wait for a
+/// writer, a device might never end. A server that reports no mode says of
+/// nothing what it is, so there it is tried as a file.
+bool _isSpecial(FileBackend source, FileEntry entry) =>
+    entry.kind == FileKind.other &&
+    (entry.mode != null || !source.traits.permissions);
+
+String _joinReal(String dir, String name) =>
+    dir.endsWith('/') ? '$dir$name' : '$dir/$name';
+
+/// Where the link [entry] at [path] leads, to compare with the directories
+/// around it. A backend that cannot say (the agent's API resolves a path
+/// without returning it) lists what is written in the link, read from where
+/// its directory really is.
+Future<String> _realTarget(
+  FileBackend source,
+  FileEntry entry,
+  String path,
+  Future<String> Function() dir,
+) async {
+  final written = entry.linkTarget;
+  if (!source.traits.statFollowsLinks || written == null) {
+    return source.resolvePath(path);
+  }
+  return p.posix.normalize(p.posix.join(await dir(), written));
 }
 
 /// Thrown out of [runCopy] when [runCopy]'s `cancelled` says to stop.

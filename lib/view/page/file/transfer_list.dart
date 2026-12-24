@@ -175,13 +175,10 @@ class _TransferListViewState extends ConsumerState<TransferListView> {
             children: [
               Btn.icon(
                 text: libL10n.open,
-                onTap: () {
-                  final idx = landed.path.lastIndexOf(Pfs.seperator);
-                  AppRoutes.openLocalFiles(
-                    context,
-                    LocalFilePageArgs(initDir: landed.path.substring(0, idx)),
-                  );
-                },
+                onTap: () => AppRoutes.openLocalFiles(
+                  context,
+                  LocalFilePageArgs(initDir: landed.parentPath),
+                ),
                 icon: const Icon(Icons.file_open),
               ),
               Btn.icon(

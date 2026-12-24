@@ -1155,6 +1155,7 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
         isDir: job.isDir,
         windowsDest: copyDest.traits.windowsPaths,
       );
+      if (job.move) plan.requireWhole();
       mainSendPort.send(plan.totalBytes);
       mainSendPort.send(FileTransferStage.loading);
 
