@@ -155,7 +155,6 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
   late final RemoteDesktopFrameDecoder _frame;
   late final FocusNode _keyboardFocus;
   late final FocusNode _imeFocus;
-  late final TextEditingController _imeController;
   RemoteDesktopInputController? _input;
   int _buttons = 0;
   int _touches = 0;
@@ -219,7 +218,6 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     _keyboardFocus = FocusNode(onKeyEvent: _onKeyEvent);
     _keyboardFocus.addListener(_onFocusChanged);
     _imeFocus = FocusNode();
-    _imeController = TextEditingController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncKeyboardInset();
@@ -266,7 +264,6 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     _keyboardFocus.removeListener(_onFocusChanged);
     _keyboardFocus.dispose();
     _imeFocus.dispose();
-    _imeController.dispose();
     _frame.dispose();
     _pointer.dispose();
     _cursorImage.value?.dispose();
@@ -586,9 +583,19 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
             ),
           RemoteDesktopImeField(
             focusNode: _imeFocus,
-            controller: _imeController,
             viewOnly: session.viewOnly,
+            enableSuggestions: Stores.setting.letterCache.fetch(),
             onText: (text) => _sendImeText(session, keybarScopeKey, text),
+            onBackspace: () => _sendImeKey(
+              session,
+              keybarScopeKey,
+              RemoteDesktopKey.backspace(session.profile.protocol),
+            ),
+            onEnter: () => _sendImeKey(
+              session,
+              keybarScopeKey,
+              RemoteDesktopKey.enter(session.profile.protocol),
+            ),
           ),
         ],
       ),
@@ -641,28 +648,33 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     Object keybarScopeKey,
     String text,
   ) {
-    final notifier = ref.read(remoteDesktopSessionsProvider.notifier);
-    final activeMods = ref
-        .read(remoteDesktopKeybarModsProvider(keybarScopeKey))
-        .keys;
-    if (activeMods.isNotEmpty && text.length == 1) {
+    final mods = remoteDesktopKeybarModsProvider(keybarScopeKey);
+    if (ref.read(mods).isNotEmpty) {
       final key = remoteDesktopKeyForChar(text, session.profile.protocol);
-      if (key != null) {
-        sendRemoteDesktopKeyChord(
-          activeMods: activeMods,
-          protocol: session.profile.protocol,
-          key: key,
-          onSendKey: (code, down, {extended = false}) =>
-              notifier.sendKey(session.id, code, down, extended: extended),
-        );
-        ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).release();
-        return;
-      }
+      if (key != null) return _sendImeKey(session, keybarScopeKey, key);
+      ref.read(mods.notifier).release();
     }
-    if (activeMods.isNotEmpty) {
-      ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).release();
-    }
-    notifier.sendUnicodeText(session.id, text);
+    ref
+        .read(remoteDesktopSessionsProvider.notifier)
+        .sendUnicodeText(session.id, text);
+  }
+
+  /// [key] down and up, with the modifiers that are on.
+  void _sendImeKey(
+    RemoteDesktopSessionView session,
+    Object keybarScopeKey,
+    RemoteDesktopKey key,
+  ) {
+    final mods = remoteDesktopKeybarModsProvider(keybarScopeKey);
+    final notifier = ref.read(remoteDesktopSessionsProvider.notifier);
+    sendRemoteDesktopKeyChord(
+      activeMods: ref.read(mods).keys,
+      protocol: session.profile.protocol,
+      key: key,
+      onSendKey: (code, down, {extended = false}) =>
+          notifier.sendKey(session.id, code, down, extended: extended),
+    );
+    ref.read(mods.notifier).release();
   }
 
   Future<void> _closeSession(RemoteDesktopSessionView session) async {

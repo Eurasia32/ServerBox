@@ -60,6 +60,82 @@ void main() {
     expect(releases, 1);
   });
 
+  group('a keyboard on VNC', () {
+    late List<(int, bool)> sent;
+    late RemoteDesktopInputController controller;
+
+    setUp(() {
+      sent = [];
+      controller = RemoteDesktopInputController(
+        protocol: RemoteDesktopProtocol.vnc,
+        sendKey: (code, down, _) => sent.add((code, down)),
+        sendText: (text) => fail('as text: $text'),
+        releaseRemoteKeys: () {},
+      );
+      HardwareKeyboard.instance.addHandler(controller.handle);
+    });
+    tearDown(() => HardwareKeyboard.instance.removeHandler(controller.handle));
+
+    testWidgets('types capitals, and lets go of what it pressed', (tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA, character: 'A');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyA, character: 'a');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      expect(sent, [
+        (0xffe1, true),
+        (0x41, true),
+        (0xffe1, false),
+        (0x41, true),
+        (0x41, false),
+      ]);
+    });
+
+    testWidgets('types what the layout gives for a key', (tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1, character: '!');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF, character: 'а');
+      expect(sent, [
+        (0x21, true),
+        (0x21, false),
+        (0x01000430, true),
+        (0x01000430, false),
+      ]);
+    });
+
+    testWidgets('names the key in a shortcut', (tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: '\x03');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: '\x03');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF, character: 'ƒ');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      expect([
+        for (final (code, down) in sent)
+          if (down) code,
+      ], [0xffe3, 0x63, 0xffe1, 0x43, 0xffe9, 0x66]);
+    });
+  });
+
+  test('the Enter of the number pad is Enter', () {
+    const event = KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.numpadEnter,
+      logicalKey: LogicalKeyboardKey.numpadEnter,
+      character: '\r',
+      timeStamp: Duration.zero,
+    );
+    expect(
+      remoteDesktopKeyFor(event, RemoteDesktopProtocol.rdp),
+      const RemoteDesktopKey(0x1c, extended: true),
+    );
+    expect(
+      remoteDesktopKeyFor(event, RemoteDesktopProtocol.vnc),
+      const RemoteDesktopKey(0xff8d),
+    );
+  });
+
   test('frame decoder keeps only the latest queued frame', () async {
     final first = Completer<ui.Image>();
     var calls = 0;

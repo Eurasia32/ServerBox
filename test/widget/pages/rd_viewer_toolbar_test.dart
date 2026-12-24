@@ -213,44 +213,117 @@ void main() {
     expect(fake.clipboards, ['sess-1', 'sess-1']);
   });
 
-  testWidgets('RemoteDesktopImeField forwards text when interactive and clears controller', (
-    tester,
-  ) async {
-    final focus = FocusNode();
-    final controller = TextEditingController();
-    addTearDown(focus.dispose);
-    addTearDown(controller.dispose);
-    final received = <String>[];
+  group('RemoteDesktopImeField', () {
+    late FocusNode focus;
+    late List<String> sent;
 
-    await pumpApp(
-      tester,
-      RemoteDesktopImeField(
-        focusNode: focus,
-        controller: controller,
-        viewOnly: false,
-        onText: received.add,
-      ),
-    );
+    setUp(() {
+      focus = FocusNode();
+      sent = [];
+    });
+    tearDown(() => focus.dispose());
 
-    await tester.enterText(find.byType(TextField), 'abc');
-    await tester.pump();
-    expect(received, ['abc']);
-    expect(controller.text, isEmpty);
+    Future<void> field(WidgetTester tester, {bool viewOnly = false}) async {
+      await pumpApp(
+        tester,
+        RemoteDesktopImeField(
+          focusNode: focus,
+          viewOnly: viewOnly,
+          onText: sent.add,
+          onBackspace: () => sent.add('<backspace>'),
+          onEnter: () => sent.add('<enter>'),
+        ),
+      );
+      focus.requestFocus();
+      await tester.pump();
+    }
 
-    // View-only suppresses forwarding while still clearing controller.
-    await pumpApp(
-      tester,
-      RemoteDesktopImeField(
-        focusNode: focus,
-        controller: controller,
-        viewOnly: true,
-        onText: received.add,
-      ),
-    );
-    await tester.enterText(find.byType(TextField), 'xyz');
-    await tester.pump();
-    expect(received, ['abc']);
-    expect(controller.text, isEmpty);
+    TextEditingValue held(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.value;
+
+    /// What the keyboard makes of the field: [text] at the caret, the last
+    /// [composing] characters of it not settled yet.
+    void type(WidgetTester tester, String text, {int composing = 0}) {
+      final all = '${held(tester).text}$text';
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: all,
+          selection: TextSelection.collapsed(offset: all.length),
+          composing: composing == 0
+              ? TextRange.empty
+              : TextRange(start: all.length - composing, end: all.length),
+        ),
+      );
+    }
+
+    testWidgets('sends what is typed, and nothing when only viewing', (tester) async {
+      await field(tester);
+      final idle = held(tester);
+      type(tester, 'a');
+      type(tester, ' ');
+      type(tester, 'bc');
+      expect(sent, ['a', ' ', 'bc']);
+      expect(held(tester), idle);
+
+      await field(tester, viewOnly: true);
+      type(tester, 'xyz');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      expect(sent, ['a', ' ', 'bc']);
+      expect(held(tester), idle);
+    });
+
+    testWidgets('sends Backspace and Enter, and keeps the keyboard', (tester) async {
+      await field(tester);
+      final idle = held(tester).text;
+      for (var i = 0; i < 3; i++) {
+        final less = idle.substring(1);
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(text: less, selection: TextSelection.collapsed(offset: less.length)),
+        );
+        expect(held(tester).text, idle);
+      }
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(sent, ['<backspace>', '<backspace>', '<backspace>', '<enter>']);
+      expect(focus.hasFocus, isTrue);
+    });
+
+    testWidgets('sends composed text once, when it is settled', (tester) async {
+      await field(tester);
+      final idle = held(tester).text;
+      void compose(String text, {required bool settled}) {
+        final all = '$idle$text';
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: all,
+            selection: TextSelection.collapsed(offset: all.length),
+            composing: settled ? TextRange.empty : TextRange(start: idle.length, end: all.length),
+          ),
+        );
+      }
+
+      compose('n', settled: false);
+      compose('ni', settled: false);
+      expect(sent, isEmpty);
+      compose('你', settled: true);
+      expect(sent, ['你']);
+
+      // Settled as it was, which changes no text.
+      compose('ㅎ', settled: false);
+      compose('하', settled: false);
+      compose('하', settled: true);
+      expect(sent, ['你', '하']);
+
+      // Given up.
+      compose('n', settled: false);
+      compose('', settled: true);
+      expect(sent, ['你', '하']);
+
+      // Enter with some of it unsettled.
+      compose('ok', settled: false);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      expect(sent, ['你', '하', 'ok', '<enter>']);
+    });
   });
 
   testWidgets('toggleRemoteDesktopFullScreen pushes when false and pops when true', (
