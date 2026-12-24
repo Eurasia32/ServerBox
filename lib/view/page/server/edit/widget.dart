@@ -704,7 +704,7 @@ extension _Widgets on _ServerEditPageState {
         onTap: () async {
           final res = await KvEditor.route.go(
             context,
-            KvEditorArgs(data: spi?.envs ?? {}),
+            KvEditorArgs(data: val),
           );
           if (res == null) return;
           _env.value = res;

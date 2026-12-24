@@ -192,6 +192,11 @@ abstract final class KeyboardInteractiveAuth {
     );
   }
 
+  /// Whether [request] asks for the account's password, which a stored one
+  /// answers.
+  static bool asksPassword(SSHUserInfoRequest request) =>
+      request.prompts.any(_isAccountPasswordPrompt);
+
   static bool _isAccountPasswordPrompt(SSHUserInfoPrompt prompt) {
     if (prompt.echo) return false;
 

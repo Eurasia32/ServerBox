@@ -473,13 +473,21 @@ extension on _BackupPageState {
     remoteLoading.value = true;
     final date = DateTime.now().ymdhms(ymdSep: '-', hmsSep: '-', sep: '-');
     final bakName = '$date-${Miscs.exportBakFileName}';
+    Directory? dir;
     try {
       final ok = await _ensureBakPwd(context);
       if (!ok || !context.mounted) return;
       final pwd = await SecureStoreProps.bakPwd.read();
       if (pwd == null || pwd.isEmpty) return Toast.show(l10n.backupPasswordRequired);
-      await BackupArchive.backup(bakName, SealWithPassword(pwd));
-      await SyncRemotes.webdav.upload(relativePath: bakName);
+      // Named by the time: in the documents folder, one more would stay there
+      // for each upload.
+      dir = await Directory.systemTemp.createTemp('sb-webdav-upload-');
+      final path = await BackupArchive.backup(
+        bakName,
+        SealWithPassword(pwd),
+        dir: dir.path,
+      );
+      await SyncRemotes.webdav.upload(relativePath: bakName, localPath: path);
       Loggers.app.info('Upload webdav backup success');
     } catch (e, s) {
       if (context.mounted) {
@@ -487,6 +495,11 @@ extension on _BackupPageState {
       }
       Loggers.app.warning('Upload webdav backup failed', e, s);
     } finally {
+      try {
+        await dir?.delete(recursive: true);
+      } on FileSystemException catch (e) {
+        Loggers.app.warning('Delete the uploaded backup', e);
+      }
       if (mounted) remoteLoading.value = false;
     }
   }

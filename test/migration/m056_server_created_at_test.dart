@@ -47,7 +47,7 @@ void main() {
     );
     expect(kSchemaMigrations.last.from, SchemaVersion.current - 1);
     expect(
-      SchemaVersion.minReader(kSchemaMigrations, SchemaVersion.current),
+      SchemaVersion.minReader(kSchemaMigrations, 57),
       56,
     );
   });

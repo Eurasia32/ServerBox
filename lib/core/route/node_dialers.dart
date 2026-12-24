@@ -2152,6 +2152,12 @@ buildSshClientForNode(
     label: 'Route(${node.id})',
   );
 
+  // The stored password answers each method once: refused, it would be refused
+  // again, and every try counts towards a ban or a locked account.
+  final pwd = (cred.pwd?.isEmpty ?? true) ? null : cred.pwd;
+  var pwdLeft = pwd;
+  var kbPwdLeft = pwd;
+
   final client = SSHClient(
     sshSocket,
     username: cred.user,
@@ -2161,17 +2167,24 @@ buildSshClientForNode(
     algorithms: algorithms,
     hostCertificateTrust: hostCertificateTrust,
     onCheckHostKey: verifier.check,
-    onPasswordRequest:
-        (cred.pwd == null || cred.pwd!.isEmpty) ? null : () => cred.pwd!,
+    onPasswordRequest: pwd == null
+        ? null
+        : () {
+            final answer = pwdLeft;
+            pwdLeft = null;
+            return answer;
+          },
     onUserInfoRequest: onKb == null
         ? null
         : (request) async {
+            final filled = kbPwdLeft;
+            if (KeyboardInteractiveAuth.asksPassword(request)) kbPwdLeft = null;
             try {
               return await context.promptQueue.add(
                 // Bind keyboard-interactive password pre-fill strictly to this
                 // node's credential rather than the server's primary route.
                 () async => await KeyboardInteractiveAuth.withPasswordOverride(
-                  cred.pwd,
+                  filled,
                   () => onKb(
                     nodeSpi.copyWith(routes: [ServerRoute(nodeId: node.id)]),
                     request,

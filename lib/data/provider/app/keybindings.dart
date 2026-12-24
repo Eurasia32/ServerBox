@@ -118,8 +118,10 @@ class Keybindings extends _$Keybindings {
   /// [command] with no keys at all.
   void unbind(KbCommand command) => bind(command, '');
 
+  /// [command] back on its default keys, taken from any command that was
+  /// given them meanwhile.
   void reset(KbCommand command) =>
-      _write({...state.overrides}..remove(command.id));
+      bind(command, command.defaultFor(state.platform));
 
   void resetAll() => _write(const {});
 }
