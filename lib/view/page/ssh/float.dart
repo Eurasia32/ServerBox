@@ -254,7 +254,7 @@ extension _Widgets on _FloatTerminalState {
         // The modifiers are the terminal's, not the strip's, and while this
         // window is up the tab is drawing a placeholder — so nothing else is
         // setting this.
-        _terminal.inputHandler = notifier;
+        notifier.attach(_terminal);
 
         final keys = _keys;
         if (keys.isEmpty) return const SizedBox.shrink();

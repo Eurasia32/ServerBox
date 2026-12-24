@@ -2,6 +2,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/terminal/modifier_latch.dart';
+import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/data/provider/virtual_keyboard.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:xterm_plus/core.dart';
@@ -111,6 +112,35 @@ void main() {
       expect(state().ctrl, ModifierLatch.locked);
       tap(TerminalKey.control, later: quick);
       expect(state(), const VirtKeyState());
+    });
+
+    test('hiding a locked key releases it, and no other', () {
+      for (final key in [TerminalKey.control, TerminalKey.alt]) {
+        tap(key);
+        tap(key, later: quick);
+      }
+      Stores.setting.sshVirtKeysDisabled.put([VirtualKey.ctrl.name]);
+      expect(state(), const VirtKeyState(alt: ModifierLatch.locked));
+    });
+
+    test('a scroll is sent plain arrows, a pressed one is not', () async {
+      final sent = <String>[];
+      final terminal = Terminal(onOutput: sent.add)..useAltBuffer();
+      keyboard.attach(terminal);
+      tap(TerminalKey.control);
+      tap(TerminalKey.control, later: quick);
+
+      // What xterm_plus does with a line of scroll the program did not ask for.
+      if (!terminal.mouseInput(
+        TerminalMouseButton.wheelUp,
+        TerminalMouseButtonState.down,
+        const CellOffset(0, 0),
+      )) {
+        terminal.keyInput(TerminalKey.arrowUp);
+      }
+      await Future<void>.delayed(Duration.zero);
+      terminal.keyInput(TerminalKey.arrowUp);
+      expect(sent, ['\x1b[A', '\x1b[1;5A']);
     });
 
     test('a key that is no modifier is left to the caller', () {

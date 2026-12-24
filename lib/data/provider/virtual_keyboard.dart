@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/data/model/terminal/modifier_latch.dart';
+import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:xterm_plus/core.dart';
 
@@ -34,9 +37,33 @@ abstract class VirtKeyState with _$VirtKeyState {
 class VirtualKeyboard extends _$VirtualKeyboard implements TerminalInputHandler {
   final _taps = ModifierTaps();
 
+  /// Whether the arrow about to arrive is a scroll, see [_ScrollWatcher].
+  var _scrolling = false;
+
   @override
   VirtKeyState build() {
+    final hidden = Stores.setting.sshVirtKeysDisabled.listenable();
+    hidden.addListener(_releaseHidden);
+    ref.onDispose(() => hidden.removeListener(_releaseHidden));
     return const VirtKeyState();
+  }
+
+  /// A lock whose key left the bar could not be tapped off again.
+  void _releaseHidden() {
+    final hidden = Stores.setting.sshVirtKeysDisabled.fetch();
+    ModifierLatch kept(VirtualKey key, ModifierLatch latch) =>
+        hidden.contains(key.name) ? ModifierLatch.off : latch;
+    state = VirtKeyState(
+      ctrl: kept(VirtualKey.ctrl, state.ctrl),
+      alt: kept(VirtualKey.alt, state.alt),
+      shift: kept(VirtualKey.shift, state.shift),
+    );
+  }
+
+  /// Puts the latches on what is typed into [terminal].
+  void attach(Terminal terminal) {
+    terminal.inputHandler = this;
+    terminal.mouseHandler = _ScrollWatcher(this);
   }
 
   /// Taps [key], and says whether it is a modifier: any other is the caller's
@@ -59,6 +86,7 @@ class VirtualKeyboard extends _$VirtualKeyboard implements TerminalInputHandler 
 
   @override
   String? call(TerminalKeyboardEvent event) {
+    if (_scrolling) return defaultInputHandler.call(event);
     final e = event.copyWith(
       ctrl: event.ctrl || state.ctrl.isOn,
       alt: event.alt || state.alt.isOn,
@@ -70,5 +98,27 @@ class VirtualKeyboard extends _$VirtualKeyboard implements TerminalInputHandler 
       shift: state.shift.used,
     );
     return defaultInputHandler.call(e);
+  }
+}
+
+/// Tells a scroll's arrows from pressed ones.
+///
+/// A program that does not report the wheel is sent arrow keys instead, by the
+/// same call a pressed arrow takes, in the same turn as the wheel it refused
+/// here. They are not typed, so no modifier belongs on them.
+// TODO: remove once xterm_plus marks a simulated scroll on the key event.
+final class _ScrollWatcher implements TerminalMouseHandler {
+  const _ScrollWatcher(this._keyboard);
+
+  final VirtualKeyboard _keyboard;
+
+  @override
+  String? call(TerminalMouseEvent event) {
+    final output = defaultMouseHandler.call(event);
+    if (output == null && event.button.isWheel && !_keyboard._scrolling) {
+      _keyboard._scrolling = true;
+      scheduleMicrotask(() => _keyboard._scrolling = false);
+    }
+    return output;
   }
 }

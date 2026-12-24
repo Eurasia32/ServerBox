@@ -24,7 +24,7 @@ extension _VirtualKey on SSHPageState {
   void _startVirtKeyIntroWhenVisible() {
     final visible = widget.args.visibleListenable;
     if (visible == null || visible.value) return _startVirtKeyIntro();
-    if (Stores.setting.virtualKeyIntroShown.fetch()) return;
+    if (!VirtKeyIntroStep.isDue(_virtKeysList.expand((e) => e))) return;
 
     void onVisible() {
       if (!mounted || !visible.value) return;
@@ -42,11 +42,11 @@ extension _VirtualKey on SSHPageState {
   /// covers the terminal itself when this does not run.
   void _startVirtKeyIntro() {
     if (_virtKeysHeight == 0) return;
-    if (Stores.setting.virtualKeyIntroShown.fetch()) return;
-    // Written now rather than at the end: a walkthrough that reappears because
-    // the app was killed halfway through is worse than one seen once.
-    Stores.setting.virtualKeyIntroShown.put(true);
-    setIntroStep(0, steps: VirtKeyIntroStep.of(context));
+    final steps = VirtKeyIntroStep.take(
+      context,
+      _virtKeysList.expand((e) => e),
+    );
+    if (steps.isNotEmpty) setIntroStep(0, steps: steps);
   }
 
   void _endVirtKeyIntro() {

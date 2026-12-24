@@ -687,7 +687,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     }
     _terminalShell = ref.read(terminalShellProvider.notifier);
     // Keep physical and virtual keyboard state in one notifier.
-    _terminal.inputHandler = ref.read(virtualKeyboardProvider.notifier);
+    ref.read(virtualKeyboardProvider.notifier).attach(_terminal);
     _attachAgentHost();
     Stores.setting.virtualKeyRows.listenable().addListener(
       _handleVirtKeySettingsChanged,

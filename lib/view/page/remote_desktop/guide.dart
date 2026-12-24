@@ -69,4 +69,37 @@ extension _GuideX on _RemoteDesktopViewerState {
     // Written when it has been seen through, not when it was scheduled.
     Stores.setting.remoteDesktopGuided.put(true);
   }
+
+  /// Points at the key bar the first time it is up, unless the terminal has
+  /// told of its modifiers already. After [_showGuide], never over it.
+  void _scheduleModifierGuide() {
+    if (_modifierGuide != null) return;
+    if (!Stores.setting.remoteDesktopGuided.fetch()) return;
+    if (Stores.setting.modifierLockGuided.fetch()) return;
+    // The bar rides on a keyboard still sliding in, and where it stops is what
+    // is pointed at.
+    _modifierGuide = Timer(Durations.long2, () {
+      _modifierGuide = null;
+      if (mounted) unawaited(_showModifierGuide());
+    });
+  }
+
+  Future<void> _showModifierGuide() async {
+    if (_modifierGuideUp || !context.isOnScreen) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    final bar = rectInOverlay(_keybarKey.currentContext, overlay);
+    if (bar == null) return;
+    final l10n = context.l10n;
+    _modifierGuideUp = true;
+    await GuideOverlay.show(context, [
+      GuideStep(
+        title: l10n.virtKeyIntroModifiers,
+        body: l10n.virtKeyIntroModifiersTip,
+        spot: bar,
+      ),
+    ]);
+    _modifierGuideUp = false;
+    Stores.setting.modifierLockGuided.put(true);
+  }
 }

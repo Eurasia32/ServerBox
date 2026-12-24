@@ -2,6 +2,8 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
+import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/generated/l10n/l10n.dart';
 
 /// One thing the walkthrough has to say, and which keys it is about.
 ///
@@ -41,11 +43,7 @@ final class VirtKeyIntroStep {
         title: context.libL10n.terminal,
         body: l10n.virtKeyIntroSelect,
       ),
-      VirtKeyIntroStep(
-        title: l10n.virtKeyIntroModifiers,
-        body: l10n.virtKeyIntroModifiersTip,
-        group: VirtualKeyGroup.modifiers,
-      ),
+      _modifiers(l10n),
       VirtKeyIntroStep(
         title: l10n.virtKeyIntroNav,
         body: l10n.virtKeyIntroNavTip,
@@ -61,5 +59,36 @@ final class VirtKeyIntroStep {
         body: l10n.virtKeyIntroCustomizeTip,
       ),
     ];
+  }
+
+  static VirtKeyIntroStep _modifiers(AppLocalizations l10n) => VirtKeyIntroStep(
+    title: l10n.virtKeyIntroModifiers,
+    body: l10n.virtKeyIntroModifiersTip,
+    group: VirtualKeyGroup.modifiers,
+  );
+
+  /// Whether [take] has anything for a bar showing [keys].
+  static bool isDue(Iterable<VirtualKey> keys) {
+    final setting = Stores.setting;
+    if (keys.isEmpty) return false;
+    return !setting.virtualKeyIntroShown.fetch() ||
+        !setting.modifierLockGuided.fetch() && keys.any((e) => e.toggleable);
+  }
+
+  /// What is still to be told over a bar showing [keys], once ever: all of it,
+  /// or what was added since to whoever has been through it.
+  ///
+  /// Written now rather than at the end: a walkthrough that reappears because
+  /// the app was killed halfway through is worse than one seen once.
+  static List<VirtKeyIntroStep> take(
+    BuildContext context,
+    Iterable<VirtualKey> keys,
+  ) {
+    if (!isDue(keys)) return const [];
+    final setting = Stores.setting;
+    final first = !setting.virtualKeyIntroShown.fetch();
+    setting.virtualKeyIntroShown.put(true);
+    setting.modifierLockGuided.put(true);
+    return first ? of(context) : [_modifiers(context.l10n)];
   }
 }
