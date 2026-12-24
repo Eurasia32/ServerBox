@@ -418,7 +418,7 @@ impl Apps {
             .collect();
         let before = std::mem::replace(&mut *self.revoked.locked(), now.clone());
         for id in now.keys().filter(|id| !before.contains_key(*id)) {
-            if let Some(tx) = self.background_cancels.locked().remove(id) {
+            if let Some((_, tx)) = self.background_cancels.locked().remove(id) {
                 let _ = tx.send(true);
             }
             self.end_jobs(id);
