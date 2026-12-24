@@ -1,17 +1,19 @@
 use crate::api::desk::Level;
 use crate::api::server::AppState;
+use crate::monitoring::rules::Firing;
 use crate::utils::lock::LockExt;
 use crate::{core::config::{Config, PushConfig}, utils::error::Result};
 use futures::StreamExt;
+use futures::future::join_all;
 use crate::utils::http::Clients;
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use toml::Value as TomlValue;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -67,11 +69,6 @@ impl PushRateLimiter {
         Self {
             records: Mutex::new(HashMap::new()),
         }
-    }
-
-    pub fn global() -> &'static Self {
-        static LIMITER: OnceLock<PushRateLimiter> = OnceLock::new();
-        LIMITER.get_or_init(Self::new)
     }
 
     /// Whether a push is allowed (does not consume quota)
@@ -285,30 +282,182 @@ pub struct Alert<'a> {
     pub thread: &'a str,
 }
 
-/// Sends [alert] through every configured channel, each within its rate
-/// limit (`config.get_push_rate()`), and to the LK Cloud account's devices
-/// when this agent is signed in (`lkc::push`).
-pub async fn push_all(state: &AppState, alert: Alert<'_>) {
-    let config = &state.config;
-    let (rate_times, rate_window) = config.get_push_rate();
-    let limiter = PushRateLimiter::global();
-    for push_config in &config.get_push() {
-        if !limiter.check(&push_config.name, rate_times, rate_window) {
-            warn!("Push '{}' rate limit reached, skipping", push_config.name);
-            continue;
+/// Where an alert goes.
+#[derive(Clone)]
+enum Outlet {
+    Channel(PushConfig),
+    /// The LK Cloud account's devices (`lkc::push`).
+    Lkc,
+}
+
+/// How a send ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    Yes,
+    /// Nothing was sent: the rate limit has no room.
+    Limited,
+    Failed,
+}
+
+impl Outlet {
+    /// Every configured channel, and the account's devices.
+    fn all(config: &Config) -> Vec<Self> {
+        let mut all: Vec<Self> = config.get_push().into_iter().map(Self::Channel).collect();
+        // TODO: `Config::lkc` goes once LK Cloud ships.
+        if config.lkc {
+            all.push(Self::Lkc);
         }
-        match send_notification(config, push_config, alert.message).await {
-            Ok(()) => limiter.acquire(&push_config.name),
-            Err(e) => warn!("Failed to send push notification via '{}': {}", push_config.name, e),
+        all
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Channel(push) => &push.name,
+            Self::Lkc => "lkc",
         }
     }
-    // Within the same rate as a channel, on a limiter of its own: a channel
-    // the operator named `lkc` does not share its budget.
-    static LKC: OnceLock<PushRateLimiter> = OnceLock::new();
-    let lkc = LKC.get_or_init(PushRateLimiter::new);
-    // TODO: `state.config.lkc` goes once LK Cloud ships.
-    if state.config.lkc && lkc.check("lkc", rate_times, rate_window) && crate::lkc::push(state, alert).await {
-        lkc.acquire("lkc");
+
+    /// Kept apart for the account: a channel the operator named `lkc` does not
+    /// share its budget.
+    fn record(&self) -> Arc<Record> {
+        static CHANNELS: OnceLock<Mutex<HashMap<String, Arc<Record>>>> = OnceLock::new();
+        static LKC: OnceLock<Arc<Record>> = OnceLock::new();
+        match self {
+            Self::Channel(push) => CHANNELS.get_or_init(Mutex::default).locked().entry(push.name.clone()).or_default().clone(),
+            Self::Lkc => LKC.get_or_init(Arc::default).clone(),
+        }
+    }
+
+    /// Sends [alert] within the rate limit (`config.get_push_rate()`).
+    async fn send(&self, state: &AppState, record: &Record, alert: Alert<'_>) -> Sent {
+        let (times, window) = state.config.get_push_rate();
+        if !record.rate.check(self.name(), times, window) {
+            return Sent::Limited;
+        }
+        let sent = match self {
+            Self::Channel(push) => match send_notification(&state.config, push, alert.message).await {
+                Ok(()) => true,
+                Err(e) => {
+                    warn!("Failed to send push notification via '{}': {}", push.name, e);
+                    record.failed(Instant::now());
+                    false
+                }
+            },
+            // Also false where nobody is signed in, which is no failure to wait after.
+            Self::Lkc => crate::lkc::push(state, alert).await,
+        };
+        if !sent {
+            return Sent::Failed;
+        }
+        record.rate.acquire(self.name());
+        record.answered();
+        Sent::Yes
+    }
+}
+
+/// How long a channel that failed is left alone by the rules, doubled with each
+/// failure in a row.
+const FIRST_RETRY: Duration = Duration::from_secs(15);
+const LONGEST_RETRY: Duration = Duration::from_secs(300);
+
+/// What is kept of an outlet between sends.
+#[derive(Default)]
+struct Record {
+    rate: PushRateLimiter,
+    /// Held while one check's alerts are sent, so that an outlet that does not
+    /// answer has one request waiting.
+    round: Arc<AsyncMutex<()>>,
+    past: Mutex<Past>,
+}
+
+#[derive(Default)]
+struct Past {
+    /// When each rule was last told. As many as are configured, which takes a
+    /// restart to change.
+    told: HashMap<String, Instant>,
+    failures: u32,
+    retry_at: Option<Instant>,
+}
+
+impl Record {
+    fn failed(&self, now: Instant) {
+        let mut past = self.past.locked();
+        let wait = FIRST_RETRY.saturating_mul(1 << past.failures.min(8)).min(LONGEST_RETRY);
+        past.failures += 1;
+        past.retry_at = Some(now + wait);
+    }
+
+    fn answered(&self) {
+        let mut past = self.past.locked();
+        past.failures = 0;
+        past.retry_at = None;
+    }
+
+    fn waits(&self, now: Instant) -> bool {
+        self.past.locked().retry_at.is_some_and(|at| now < at)
+    }
+
+    /// [firing] with the rules told longest ago first: the rate limit may have
+    /// room for one, and would otherwise always give it to the first configured.
+    fn in_turn<'a>(&self, firing: &'a [Firing]) -> Vec<&'a Firing> {
+        let past = self.past.locked();
+        let mut turn: Vec<&Firing> = firing.iter().collect();
+        turn.sort_by_cached_key(|fired| past.told.get(&rule_key(fired)).copied());
+        turn
+    }
+
+    fn told(&self, fired: &Firing, now: Instant) {
+        self.past.locked().told.insert(rule_key(fired), now);
+    }
+}
+
+fn rule_key(fired: &Firing) -> String {
+    let (rule, monitor_type, matcher, threshold) = fired.key();
+    [rule, monitor_type, matcher, threshold].join("\n")
+}
+
+/// Sends [alert] through every configured channel, each within its rate
+/// limit, and to the LK Cloud account's devices when this agent is signed in.
+pub async fn push_all(state: &AppState, alert: Alert<'_>) {
+    let sends = Outlet::all(&state.config).into_iter().map(|outlet| async move {
+        if outlet.send(state, &outlet.record(), alert).await == Sent::Limited {
+            warn!("Push '{}' rate limit reached, skipping", outlet.name());
+        }
+    });
+    join_all(sends).await;
+}
+
+/// Sends the alerts of the rules [firing] at one check like [`push_all`],
+/// without the caller waiting for a channel. A rule that lasts is raised again
+/// at the next check, so an outlet still busy with an earlier one, or left
+/// alone after a failure, passes over this one.
+pub fn push_firing(state: &Arc<AppState>, firing: &[Firing]) {
+    if firing.is_empty() {
+        return;
+    }
+    let firing: Arc<[Firing]> = firing.into();
+    for outlet in Outlet::all(&state.config) {
+        let record = outlet.record();
+        let Ok(round) = record.round.clone().try_lock_owned() else { continue };
+        if record.waits(Instant::now()) {
+            continue;
+        }
+        let (state, firing) = (state.clone(), firing.clone());
+        tokio::spawn(async move {
+            let _round = round;
+            for fired in record.in_turn(&firing) {
+                let thread = format!("rule:{}", fired.rule);
+                let alert = Alert { message: &fired.message, level: Level::Warning, thread: &thread };
+                match outlet.send(&state, &record, alert).await {
+                    Sent::Yes => record.told(fired, Instant::now()),
+                    Sent::Limited => {
+                        debug!("Push '{}' rate limit reached", outlet.name());
+                        break;
+                    }
+                    Sent::Failed => break,
+                }
+            }
+        });
     }
 }
 
@@ -831,6 +980,51 @@ mod tests {
         assert_eq!(pushes[0].config["title"].as_str(), Some("${HOME}"), "not a credential");
         assert_eq!(resolve_with(&pushes[0], |_| Some("x".into())).unwrap().config["key"].as_str(), Some("a${HOME}b"));
         assert!(!escape_all(&mut [PushConfig { name: "c".into(), push_type: "bark".into(), config: toml::toml! { key = "plain" } }]));
+    }
+
+    fn fired(rule: &str, threshold: &str) -> Firing {
+        Firing {
+            rule: rule.into(),
+            monitor_type: "cpu".into(),
+            matcher: "cpu".into(),
+            threshold: threshold.into(),
+            value: "95.00%".into(),
+            message: format!("{rule} {threshold}"),
+        }
+    }
+
+    #[test]
+    fn every_rule_gets_its_turn() {
+        let record = Record::default();
+        // Named alike: a rule is all of it.
+        let firing = [fired("", ">=80%"), fired("", ">=90%"), fired("disk", ">=90%")];
+        let start = Instant::now();
+        let mut told = Vec::new();
+        for i in 0..4 {
+            // A rate of one: the first in turn is sent, the rest are not.
+            let first = record.in_turn(&firing)[0];
+            record.told(first, start + Duration::from_secs(i));
+            told.push(first.message.clone());
+        }
+        assert_eq!(told, [" >=80%", " >=90%", "disk >=90%", " >=80%"]);
+    }
+
+    #[test]
+    fn an_outlet_that_fails_is_left_alone_longer_each_time() {
+        let record = Record::default();
+        let now = Instant::now();
+        assert!(!record.waits(now));
+        record.failed(now);
+        assert!(record.waits(now + FIRST_RETRY - Duration::from_secs(1)));
+        assert!(!record.waits(now + FIRST_RETRY));
+        record.failed(now);
+        assert!(record.waits(now + FIRST_RETRY));
+        for _ in 0..40 {
+            record.failed(now);
+        }
+        assert!(!record.waits(now + LONGEST_RETRY), "never longer than that");
+        record.answered();
+        assert!(!record.waits(now));
     }
 
     #[test]

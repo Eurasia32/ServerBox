@@ -3,13 +3,12 @@
 use crate::{
     api::authz,
     core::config_file,
-    monitoring::LiveSettings,
+    monitoring::{LiveSettings, rules::validate_threshold},
     utils::error::Result,
 };
 use ntex::web::{self, HttpRequest, HttpResponse};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use super::*;
 
 /// Whitelisted, writable subset of `Config` the settings page exposes.
@@ -85,20 +84,6 @@ pub(super) async fn get_settings(req: HttpRequest, app_state: Arc<AppState>) -> 
     }))
 }
 
-/// Kept beside the settings endpoint so file and API validation cannot drift.
-pub(super) fn validate_threshold_format(threshold: &str) -> std::result::Result<(), String> {
-    static THRESHOLD_RE: OnceLock<Regex> = OnceLock::new();
-    let re = THRESHOLD_RE.get_or_init(|| {
-        Regex::new(r"^(>=|<=|>|<|==|!=)(\d+(?:\.\d+)?)([%KMGTB]*)(/s)?$")
-            .expect("static threshold regex must be valid")
-    });
-    if re.is_match(threshold) {
-        Ok(())
-    } else {
-        Err(format!("Invalid threshold format: {threshold}"))
-    }
-}
-
 pub(super) async fn update_settings(
     req: HttpRequest,
     app_state: Arc<AppState>,
@@ -117,7 +102,7 @@ pub(super) async fn update_settings(
         return Ok(HttpResponse::BadRequest().json(&ErrorResponse { error }));
     }
     for rule in &payload.rules {
-        if let Err(e) = validate_threshold_format(&rule.threshold) {
+        if let Err(e) = validate_threshold(rule) {
             return Ok(HttpResponse::BadRequest().json(&ErrorResponse {
                 error: format!("Rule '{}': {e}", rule.name),
             }));

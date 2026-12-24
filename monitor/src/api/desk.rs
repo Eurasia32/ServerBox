@@ -29,7 +29,7 @@
 use crate::api::WebError;
 use crate::api::json::{Json, Max};
 use crate::utils::lock::LockExt;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
@@ -134,15 +134,11 @@ impl DeskHub {
         let now = chrono::Utc::now().to_rfc3339();
         let started: Vec<Firing> = {
             let mut state = self.firing.locked();
-            let mut was: HashMap<String, String> = state
-                .alerts
-                .drain(..)
-                .map(|alert| (alert.firing.rule, alert.since))
-                .collect();
+            let mut was = std::mem::take(&mut state.alerts);
             let mut started = Vec::new();
             for fired in firing {
-                let since = match was.remove(&fired.rule) {
-                    Some(since) => since,
+                let since = match was.iter().position(|alert| alert.firing.is_of(&fired)) {
+                    Some(at) => was.swap_remove(at).since,
                     None => {
                         started.push(fired.clone());
                         now.clone()

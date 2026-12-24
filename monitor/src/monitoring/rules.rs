@@ -18,6 +18,18 @@ pub struct Firing {
     pub message: String,
 }
 
+impl Firing {
+    /// Whether [other] is the same configured rule at another check. By all of
+    /// it: names are the operator's, and may be empty or given twice.
+    pub fn is_of(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+
+    pub fn key(&self) -> (&str, &str, &str, &str) {
+        (&self.rule, &self.monitor_type, &self.matcher, &self.threshold)
+    }
+}
+
 /// Checks every rule and answers the rules firing now: the monitoring loop
 /// pushes them, and they make the desk's notifications and `/alerts`
 /// (`api::desk`).
@@ -75,6 +87,29 @@ impl RuleKind {
             _ => None,
         }
     }
+
+    /// The kinds of threshold a reading of this type is compared with.
+    fn thresholds(self) -> &'static [ThresholdType] {
+        match self {
+            Self::Cpu | Self::Memory | Self::Swap | Self::Disk | Self::Temperature => LEVEL,
+            Self::Network => SPEED,
+        }
+    }
+}
+
+const LEVEL: &[ThresholdType] = &[ThresholdType::Percent, ThresholdType::Temperature];
+const SPEED: &[ThresholdType] = &[ThresholdType::Speed, ThresholdType::Size];
+
+/// Whether [rule]'s threshold is one the check below reads, in a unit its
+/// metric is compared in. One that is not never fires.
+pub fn validate_threshold(rule: &MonitoringRule) -> std::result::Result<(), String> {
+    let threshold = Threshold::parse(&rule.threshold).map_err(|_| format!("Invalid threshold format: {}", rule.threshold))?;
+    match RuleKind::parse(&rule.monitor_type) {
+        Some(kind) if !kind.thresholds().contains(&threshold.threshold_type) => {
+            Err(format!("Threshold {} has a unit {} is not measured in", rule.threshold, rule.monitor_type))
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn check_enhanced_rule(
@@ -123,7 +158,7 @@ async fn check_enhanced_rule(
 /// Percentage/temperature threshold check, Go-compatible format (e.g. ">=77%", ">=70c")
 fn should_trigger_alert(threshold: &str, value: f64) -> Result<bool> {
     match Threshold::parse(threshold) {
-        Ok(t) if matches!(t.threshold_type, ThresholdType::Percent | ThresholdType::Temperature) => {
+        Ok(t) if LEVEL.contains(&t.threshold_type) => {
             Ok(t.is_true(value))
         }
         Ok(t) => {
@@ -299,7 +334,7 @@ async fn check_temperature_rule(rule: &MonitoringRule, metrics: &SystemMetrics) 
 /// Speed/size threshold check, Go-compatible format (e.g. ">10m/s", "<100m", base-1024 lowercase units)
 fn should_trigger_speed_alert(threshold: &str, value: f64) -> Result<bool> {
     match Threshold::parse(threshold) {
-        Ok(t) if matches!(t.threshold_type, ThresholdType::Speed | ThresholdType::Size) => {
+        Ok(t) if SPEED.contains(&t.threshold_type) => {
             Ok(t.is_true(value))
         }
         Ok(t) => {
