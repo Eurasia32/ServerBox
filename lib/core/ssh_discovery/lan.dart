@@ -152,16 +152,12 @@ final class LanSshDiscovery implements SshDiscovery {
   }) async {
     try {
       final p = await Process.start(exe, args, runInShell: false);
-      final out = await p.stdout
-          .transform(utf8.decoder)
-          .join()
-          .timeout(
-            timeout ?? const Duration(seconds: 5),
-            onTimeout: () {
-              p.kill();
-              return '';
-            },
-          );
+      p.stderr.drain<void>().ignore();
+      // Killed rather than given up on: what it printed until then is read
+      // to the end, and `dns-sd` answers without ever ending by itself.
+      final timer = Timer(timeout ?? const Duration(seconds: 5), p.kill);
+      final out = await p.stdout.transform(utf8.decoder).join();
+      timer.cancel();
       final code = await p.exitCode;
       if (code == 0) return out;
       // Discovery tools may return partial output with a non-zero exit code.
@@ -267,9 +263,16 @@ final class LanSshDiscovery implements SshDiscovery {
               'local.',
             ], timeout: const Duration(seconds: 3)),
         ]);
-        for (final det in details.nonNulls) {
-          set.addAll(DiscoveryParse.dnsSdAddresses(det));
-        }
+        final hosts = {
+          for (final det in details.nonNulls) ...DiscoveryParse.dnsSdHosts(det),
+        };
+        final found = await Future.wait([
+          for (final host in hosts)
+            InternetAddress.lookup(host)
+                .timeout(const Duration(seconds: 3))
+                .onError<Object>((_, _) => const []),
+        ]);
+        set.addAll(found.expand((addresses) => addresses));
       } catch (e, s) {
         Loggers.app.warning(
           'Failed to discover mDNS SSH candidates on macOS',

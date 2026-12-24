@@ -3,6 +3,7 @@ part of 'single.dart';
 /// Status over SSH: connect, install the script, read and apply it.
 mixin _SshStatus on _ScriptStatus {
   PersistentShell? _persistentShell;
+  BoundedSshExec? _statusExec;
   bool _usePersistentShellForStatus = true;
 
   /// Whether the platform was detected over the current client. Per client,
@@ -693,9 +694,11 @@ mixin _SshStatus on _ScriptStatus {
     // whichever SrvBoxSep section happened to be current when the SSH chunks
     // arrived, so an <Objs> document could become the system name or an IP.
     final elapsed = Stopwatch()..start();
-    final execResult = await client
-        .run(statusCmd, stderr: false)
-        .timeout(const Duration(seconds: 30));
+    var exec = _statusExec;
+    if (exec == null || !identical(exec.client, client)) {
+      exec = _statusExec = BoundedSshExec(client);
+    }
+    final execResult = await exec.stdoutOf(statusCmd);
     elapsed.stop();
     return (
       raw: SSHDecoder.decode(

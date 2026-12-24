@@ -15,6 +15,7 @@ import 'package:server_box/core/sync/file_log.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
@@ -40,6 +41,7 @@ void main() {
   late HttpServer server;
   late SyncKeyHandle testKeyHandle;
   Completer<void>? hangProbe;
+  final puts = <String>[];
 
   setUpAll(() async {
     await FlRust.ensureInitialized();
@@ -74,8 +76,10 @@ void main() {
     SyncKeyring.init(label: 'ServerBox sync key');
     testKeyHandle = await keyOf(MemoryKeyFile('webdav-ux-test-key'));
 
+    puts.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
+      if (req.method == 'PUT') puts.add(req.uri.path);
       await req.drain<void>();
       if (req.uri.path.startsWith('/hang/')) {
         await (hangProbe?.future ?? Future<void>.value());
@@ -280,6 +284,16 @@ void main() {
     expect(SyncRemotes.hasWebdav, isFalse);
     expect(find.text('$goodUrl · alice'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('a remote that was too new does not hold up the next one', () async {
+    SyncRemotes.setWebdav(url: 'http://127.0.0.1:${server.port}/dav/', user: 'alice', pwd: 'secret');
+    BakSyncer.keyForTest = (_) async => testKeyHandle;
+    BakSyncer.remoteTooNew.value = const SchemaTooNewException(stored: 9, supported: 1);
+
+    expect(await SyncCoordinator.enableDestination(SyncDestination.webdav), isA<SyncEnableOk>());
+    expect(BakSyncer.remoteTooNew.value, isNull);
+    expect(puts.where((path) => path.contains(Miscs.bakFileName)), isNotEmpty);
   });
 
   testWidgets('real fileLog.keyOf 405 failure surfaces clean Edit recovery loop and activates after fix', (tester) async {
