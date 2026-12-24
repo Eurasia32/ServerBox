@@ -360,6 +360,7 @@ impl CommandQueue {
         }
     }
 
+    #[cfg(test)]
     fn try_recv(&self) -> Option<SessionCommand> {
         self.queue.lock().ok()?.pop_front()
     }
@@ -464,18 +465,16 @@ impl EventQueue {
 
 #[derive(Debug)]
 struct Frame {
-    bgra: std::sync::Mutex<Option<Arc<Vec<u8>>>>,
+    bgra: std::sync::Mutex<Option<Vec<u8>>>,
     width: u32,
     height: u32,
     sequence: u64,
 }
 
 impl Frame {
-    /// Moves the frame buffer out without cloning when uniquely owned, falling
-    /// back to cloning only if another holder still shares the `Arc`.
+    /// Moves the pixels out: a frame is read once.
     fn take_bgra(&self) -> Option<Vec<u8>> {
-        let arc = self.bgra.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-        Some(Arc::try_unwrap(arc).unwrap_or_else(|shared| shared.as_ref().clone()))
+        self.bgra.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 
@@ -492,10 +491,6 @@ impl EventSender {
     }
 
     fn frame(&self, bgra: Vec<u8>, width: u32, height: u32) {
-        self.frame_shared(Arc::new(bgra), width, height);
-    }
-
-    fn frame_shared(&self, bgra: Arc<Vec<u8>>, width: u32, height: u32) {
         let sequence = self
             .sequence
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -870,7 +865,8 @@ async fn run_rdp(
     tokio::pin!(client_run);
     let mut input = RdpInputDatabase::new();
     let mut visible = true;
-    let mut latest_frame: Option<(Arc<Vec<u8>>, u32, u32)> = None;
+    // As it came: converted when it is shown, which few of a burst are.
+    let mut latest_frame: Option<(Vec<u32>, u32, u32)> = None;
     let mut frame_dirty = false;
     let mut connected_sent = false;
     let mut client_done = false;
@@ -913,7 +909,7 @@ async fn run_rdp(
                             });
                             break;
                         }
-                        latest_frame = Some((Arc::new(rdp_pixels_to_bgra(&buffer)), width, height));
+                        latest_frame = Some((buffer, width, height));
                         frame_dirty = true;
                         if !connected_sent {
                             events.event(RemoteDesktopEvent::ConnectionState {
@@ -1046,9 +1042,9 @@ async fn run_rdp(
     }
 }
 
-fn publish_latest_frame(events: &EventSender, latest: &Option<(Arc<Vec<u8>>, u32, u32)>) {
-    if let Some((bgra, width, height)) = latest {
-        events.frame_shared(Arc::clone(bgra), *width, *height);
+fn publish_latest_frame(events: &EventSender, latest: &Option<(Vec<u32>, u32, u32)>) {
+    if let Some((pixels, width, height)) = latest {
+        events.frame(rdp_pixels_to_bgra(pixels), *width, *height);
     }
 }
 
@@ -1359,12 +1355,9 @@ fn certificate_event(
 }
 
 fn rdp_pixels_to_bgra(pixels: &[u32]) -> Vec<u8> {
-    let mut bgra = Vec::with_capacity(pixels.len().saturating_mul(4));
-    for pixel in pixels {
-        bgra.push((pixel & 0xff) as u8);
-        bgra.push(((pixel >> 8) & 0xff) as u8);
-        bgra.push(((pixel >> 16) & 0xff) as u8);
-        bgra.push(0xff);
+    let mut bgra = vec![0; pixels.len() * 4];
+    for (out, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+        *out = (pixel | 0xff00_0000).to_le_bytes();
     }
     bgra
 }
@@ -1562,8 +1555,7 @@ async fn run_vnc(
     let mut visible = true;
     let mut dirty = false;
     let mut last_frame_sent = tokio::time::Instant::now() - FRAME_INTERVAL;
-    let mut ticker = tokio::time::interval(Duration::from_millis(5));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut refresh = VncRefresh::new(tokio::time::Instant::now());
 
     while let Some(command) = pending_commands.pop_front() {
         match command {
@@ -1582,9 +1574,11 @@ async fn run_vnc(
     }
 
     'session: loop {
-        while let Some(command) = commands.try_recv() {
-            match command {
-                SessionCommand::Close => {
+        let frame_at = dirty.then_some(last_frame_sent + FRAME_INTERVAL);
+        let wake_at = frame_at.map_or(refresh.at, |at| at.min(refresh.at));
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(SessionCommand::Close) | None => {
                     let _ = client.close().await;
                     events.event(RemoteDesktopEvent::Ended {
                         failure: None,
@@ -1593,10 +1587,11 @@ async fn run_vnc(
                     });
                     break 'session;
                 }
-                SessionCommand::SetVisible(value) => {
+                Some(SessionCommand::SetVisible(value)) => {
                     visible = value;
                     if visible {
                         let _ = client.input(X11Event::FullRefresh).await;
+                        refresh.asked(tokio::time::Instant::now());
                         if framebuffer.is_ready() {
                             events.frame(framebuffer.data.clone(), framebuffer.width, framebuffer.height);
                             dirty = false;
@@ -1604,34 +1599,88 @@ async fn run_vnc(
                         }
                     }
                 }
-                command => handle_vnc_command(command, &client, &events, &mut pressed_keys).await,
-            }
-        }
-
-        loop {
-            match client.poll_event().await {
-                Ok(Some(event)) => match framebuffer.apply_vnc_event(event, &events) {
-                    Ok(changed) => dirty |= changed,
-                    Err(message) => events.event(RemoteDesktopEvent::Error {
-                        message,
-                        retryable: false,
-                    }),
-                },
-                Ok(None) => break,
-                Err(error) => {
-                    finish_vnc_error(&events, error.to_string(), true, None);
-                    break 'session;
+                Some(command) => handle_vnc_command(command, &client, &events, &mut pressed_keys).await,
+            },
+            event = client.recv_event() => {
+                // With whatever else is there: an update comes as an event for
+                // each of its rectangles.
+                let mut next = event.map(Some);
+                loop {
+                    match next {
+                        Ok(Some(event)) => {
+                            if VncRefresh::is_answer(&event) {
+                                refresh.answered();
+                            }
+                            match framebuffer.apply_vnc_event(event, &events) {
+                                Ok(changed) => dirty |= changed,
+                                Err(message) => events.event(RemoteDesktopEvent::Error {
+                                    message,
+                                    retryable: false,
+                                }),
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(error) => {
+                            finish_vnc_error(&events, error.to_string(), true, None);
+                            break 'session;
+                        }
+                    }
+                    next = client.poll_event().await;
                 }
             }
+            () = tokio::time::sleep_until(wake_at), if visible => {}
         }
 
-        if visible && dirty && last_frame_sent.elapsed() >= FRAME_INTERVAL {
+        // Nobody looks: nothing is shown, and nothing more is asked for.
+        if !visible {
+            continue;
+        }
+        let now = tokio::time::Instant::now();
+        if dirty && now >= last_frame_sent + FRAME_INTERVAL {
             events.frame(framebuffer.data.clone(), framebuffer.width, framebuffer.height);
             dirty = false;
-            last_frame_sent = tokio::time::Instant::now();
+            last_frame_sent = now;
         }
-        let _ = client.input(X11Event::Refresh).await;
-        ticker.tick().await;
+        if now >= refresh.at {
+            let _ = client.input(X11Event::Refresh).await;
+            refresh.asked(now);
+        }
+    }
+}
+
+/// When the server is next asked for what changed. It answers a request once
+/// the screen differs from what it last sent, so there is one at a time: the
+/// next goes out a frame after the last, once that was answered.
+struct VncRefresh {
+    at: tokio::time::Instant,
+    asked_at: tokio::time::Instant,
+}
+
+impl VncRefresh {
+    /// After which one is sent again: a server may answer that nothing changed,
+    /// which is no event here, and wait to be asked anew.
+    const UNANSWERED: Duration = Duration::from_millis(100);
+
+    /// Due at [now].
+    fn new(now: tokio::time::Instant) -> Self {
+        Self { at: now, asked_at: now }
+    }
+
+    fn asked(&mut self, now: tokio::time::Instant) {
+        self.asked_at = now;
+        self.at = now + Self::UNANSWERED;
+    }
+
+    fn answered(&mut self) {
+        self.at = self.asked_at + FRAME_INTERVAL;
+    }
+
+    /// Whether [event] is part of an update: the pixels, the cursor, the size.
+    fn is_answer(event: &VncEvent) -> bool {
+        !matches!(
+            event,
+            VncEvent::Text(_) | VncEvent::Bell | VncEvent::SetPixelFormat(_) | VncEvent::Error(_)
+        )
     }
 }
 
@@ -1957,7 +2006,10 @@ fn bgra_to_rgba(data: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use ironrdp::pdu::nego::SecurityProtocol;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
         Rect { x, y, width, height }
@@ -2208,7 +2260,8 @@ mod tests {
 
     #[test]
     fn rdp_pixels_are_converted_to_bgra() {
-        assert_eq!(rdp_pixels_to_bgra(&[0x0011_2233]), vec![0x33, 0x22, 0x11, 0xff]);
+        // The unused high byte is not taken for alpha.
+        assert_eq!(rdp_pixels_to_bgra(&[0x0011_2233, 0x8000_00aa]), [0x33, 0x22, 0x11, 0xff, 0xaa, 0, 0, 0xff]);
     }
 
     #[test]
@@ -2642,5 +2695,143 @@ mod tests {
             }
             session.close();
         });
+    }
+
+    /// What a client asked of [`vnc_server`].
+    #[derive(Default)]
+    struct Asked {
+        /// Requests for a change since the last one, and for the whole screen.
+        changes: AtomicUsize,
+        whole: AtomicUsize,
+    }
+
+    /// A 16×16 VNC screen that answers every request while [moving], else the
+    /// first alone: nothing on it changes.
+    async fn vnc_server(moving: Arc<AtomicBool>) -> (u16, Arc<Asked>) {
+        const SIDE: u16 = 16;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(Asked::default());
+        let counted = asked.clone();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"RFB 003.008\n").await.unwrap();
+            let mut version = [0; 12];
+            stream.read_exact(&mut version).await.unwrap();
+            // One security type: none.
+            stream.write_all(&[1, 1]).await.unwrap();
+            stream.read_u8().await.unwrap();
+            stream.write_all(&[0; 4]).await.unwrap();
+            // Shared.
+            stream.read_u8().await.unwrap();
+            let mut init = Vec::new();
+            init.extend(SIDE.to_be_bytes());
+            init.extend(SIDE.to_be_bytes());
+            init.extend([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
+            init.extend([0, 0, 0, 1, b'x']);
+            stream.write_all(&init).await.unwrap();
+            let mut answered = false;
+            loop {
+                let Ok(kind) = stream.read_u8().await else { return };
+                let mut rest = vec![0; match kind {
+                    0 => 19,
+                    2 => 3,
+                    3 => 9,
+                    4 => 7,
+                    5 => 5,
+                    kind => panic!("message {kind}"),
+                }];
+                stream.read_exact(&mut rest).await.unwrap();
+                if kind == 2 {
+                    let mut encodings = vec![0; usize::from(u16::from_be_bytes([rest[1], rest[2]])) * 4];
+                    stream.read_exact(&mut encodings).await.unwrap();
+                }
+                if kind != 3 {
+                    continue;
+                }
+                let whole = rest[0] == 0;
+                if whole { &counted.whole } else { &counted.changes }.fetch_add(1, Ordering::Relaxed);
+                if whole || !answered || moving.load(Ordering::Relaxed) {
+                    answered = true;
+                    let mut update = vec![0, 0, 0, 1, 0, 0, 0, 0];
+                    update.extend(SIDE.to_be_bytes());
+                    update.extend(SIDE.to_be_bytes());
+                    update.extend([0; 4]);
+                    update.resize(update.len() + usize::from(SIDE) * usize::from(SIDE) * 4, 7);
+                    stream.write_all(&update).await.unwrap();
+                }
+            }
+        });
+        (port, asked)
+    }
+
+    /// A session with [`vnc_server`], and how many frames it showed.
+    fn vnc_session(port: u16) -> (Arc<RemoteDesktopSessionHandle>, Arc<AtomicUsize>) {
+        let params = VncSessionParams {
+            connect_host: "127.0.0.1".to_owned(),
+            connect_port: port,
+            access_token: None,
+            password: None,
+            shared: true,
+        };
+        let session = Arc::new(RemoteDesktopSessionHandle::start_vnc(params).unwrap());
+        let frames = Arc::new(AtomicUsize::new(0));
+        let (reader, shown) = (session.clone(), frames.clone());
+        tokio::spawn(async move {
+            while let Some(event) = reader.next_event().await {
+                if matches!(event, RemoteDesktopEvent::Frame { .. }) {
+                    shown.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        (session, frames)
+    }
+
+    /// Until [done], or for ten seconds.
+    async fn until(done: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not within ten seconds");
+    }
+
+    #[tokio::test]
+    async fn a_vnc_server_is_asked_as_often_as_a_frame_is_shown() {
+        let second = Duration::from_secs(1);
+        let moving = Arc::new(AtomicBool::new(true));
+        let (port, asked) = vnc_server(moving.clone()).await;
+        let (session, frames) = vnc_session(port);
+        let changes = || asked.changes.load(Ordering::Relaxed);
+        until(|| frames.load(Ordering::Relaxed) > 2).await;
+
+        let (before, shown) = (changes(), frames.load(Ordering::Relaxed));
+        tokio::time::sleep(second).await;
+        let (requests, shown) = (changes() - before, frames.load(Ordering::Relaxed) - shown);
+        assert!(requests <= 31 && shown > 5 && shown <= 31, "{requests} requests, {shown} frames");
+
+        // Nothing changes: asked again now and then, in case the server waits for it.
+        moving.store(false, Ordering::Relaxed);
+        tokio::time::sleep(second / 5).await;
+        let before = changes();
+        tokio::time::sleep(second).await;
+        let requests = changes() - before;
+        assert!((1..=11).contains(&requests), "{requests} requests");
+
+        // Nobody looks.
+        session.set_visible(false);
+        tokio::time::sleep(second / 5).await;
+        let before = changes();
+        tokio::time::sleep(second / 2).await;
+        assert_eq!(changes(), before);
+
+        // Shown again: all of it, then its changes.
+        let (whole, shown) = (asked.whole.load(Ordering::Relaxed), frames.load(Ordering::Relaxed));
+        session.set_visible(true);
+        until(|| changes() > before && frames.load(Ordering::Relaxed) > shown).await;
+        assert_eq!(asked.whole.load(Ordering::Relaxed), whole + 1);
+        session.close();
     }
 }
