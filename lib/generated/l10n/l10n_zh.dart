@@ -6720,7 +6720,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return '签名密钥与 $publisher 的其他插件不一致。如果 $publisher 确实更换了密钥，请先移除这些插件。';
+    return '签名密钥与 $publisher 已安装的插件不一致。如果 $publisher 确实更换了密钥，请先移除该发布者已安装的插件。';
   }
 
   @override
@@ -14041,7 +14041,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return '簽章金鑰與 $publisher 的其他外掛不一致。如果 $publisher 確實更換了金鑰，請先移除這些外掛。';
+    return '簽章金鑰與 $publisher 已安裝的外掛不一致。如果 $publisher 確實更換了金鑰，請先移除該發佈者已安裝的外掛。';
   }
 
   @override

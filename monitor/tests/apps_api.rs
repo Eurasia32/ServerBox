@@ -478,6 +478,21 @@ async fn an_update_can_be_rolled_back_with_what_was_approved_then() {
     state.blobs.collect(&state.db).await.unwrap();
 
     assert_eq!(rollback("not the password").await.status, 403);
+    // Stale expected_version is rejected with 409 versionChanged without mutating state.
+    let stale_body = json!({ "current_password": common::PASSWORD, "expected_version": "0.9.9" })
+        .to_string()
+        .into_bytes();
+    let stale = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/acme.notes/rollback",
+        Some((stale_body, "application/json")),
+    )
+    .await;
+    assert_eq!((stale.status, stale.json["error"].as_str()), (409, Some("versionChanged")));
+    assert_eq!(app().await["version"], "3.0.0");
+
     let r = rollback(common::PASSWORD).await;
     assert_eq!(r.status, 200, "{}", r.json);
     let a = app().await;

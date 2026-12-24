@@ -1992,7 +1992,7 @@
   "pluginErrBadSignature": "Assinatura do pacote inválida",
   "pluginErrReservedPublisher": "Publicador reservado exige assinatura oficial",
   "pluginErrPublisherChanged": "Plugin assinado não pode ser substituído por outro publicador",
-  "pluginErrPublisherKeyChanged": "Não foi assinado com a chave dos outros plugins de {publisher}. Se {publisher} realmente trocou de chave, remova esses plugins primeiro.",
+  "pluginErrPublisherKeyChanged": "Não foi assinado com a chave dos plugins instalados de {publisher}. Se {publisher} realmente trocou de chave, remova esses plugins instalados primeiro.",
   "pluginPublisherKey": "Chave do editor {key}",
   "pluginErrIdMismatch": "ID do manifesto `{actual}` não corresponde a `{expected}`",
   "pluginErrCompileFailed": "Falha na compilação: {detail}",

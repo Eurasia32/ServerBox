@@ -1992,7 +1992,7 @@
   "pluginErrBadSignature": "插件包签名无效",
   "pluginErrReservedPublisher": "保留的发布者命名空间需要官方签名",
   "pluginErrPublisherChanged": "已签名插件不能被不同发布者替换",
-  "pluginErrPublisherKeyChanged": "签名密钥与 {publisher} 的其他插件不一致。如果 {publisher} 确实更换了密钥，请先移除这些插件。",
+  "pluginErrPublisherKeyChanged": "签名密钥与 {publisher} 已安装的插件不一致。如果 {publisher} 确实更换了密钥，请先移除该发布者已安装的插件。",
   "pluginPublisherKey": "发布者密钥 {key}",
   "pluginErrIdMismatch": "清单 ID `{actual}` 与 `{expected}` 不匹配",
   "pluginErrCompileFailed": "编译失败：{detail}",
