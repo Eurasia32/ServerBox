@@ -243,33 +243,37 @@ class CredentialStore extends EntityStore<Credential> {
 
   @override
   void writeLinks(Credential item, {bool strict = false}) {
-    db.execute('DELETE FROM credential_key WHERE credential_id = ?;', [item.id]);
-    if (item is! SshCredential || item.keyIds.isEmpty) return;
-
-    final List<String> keyIds;
-    if (strict) {
-      keyIds = item.keyIds;
-    } else {
-      final enforceFk =
-          (db.select('PRAGMA foreign_keys;').firstOrNull?['foreign_keys']
-                  as int? ??
-              0) !=
-          0;
-      keyIds = [
-        for (final keyId in item.keyIds)
-          if (!enforceFk ||
-              db.select('SELECT 1 FROM private_key WHERE id = ?;', [
-                keyId,
-              ]).isNotEmpty)
-            keyId,
-      ];
-    }
-
-    var ord = 0;
-    for (final keyId in keyIds) {
-      db.execute('INSERT INTO credential_key VALUES (?, ?, ?);', [
+    final named = item is SshCredential ? item.keyIds : const <String>[];
+    final enforceFk =
+        (db.select('PRAGMA foreign_keys;').firstOrNull?['foreign_keys']
+                as int? ??
+            0) !=
+        0;
+    if (enforceFk) {
+      PendingRefs.keepLinks(
+        db,
+        table,
         item.id,
-        ord++,
+        'keyIds',
+        named,
+        target: 'private_key',
+        local: strict && item is SshCredential,
+      );
+    }
+    linkKeys(item.id, [
+      for (final keyId in named)
+        if (strict || !enforceFk || PendingRefs.isHere(db, 'private_key', keyId))
+          keyId,
+    ]);
+  }
+
+  /// The keys [credId] signs in with: [keyIds], in order.
+  void linkKeys(String credId, List<String> keyIds) {
+    db.execute('DELETE FROM credential_key WHERE credential_id = ?;', [credId]);
+    for (final (ord, keyId) in keyIds.indexed) {
+      db.execute('INSERT INTO credential_key VALUES (?, ?, ?);', [
+        credId,
+        ord,
         keyId,
       ]);
     }
@@ -388,7 +392,13 @@ class CredentialStore extends EntityStore<Credential> {
   }
 
   @override
-  Map<String, dynamic> toJson(Credential item) => item.toJson();
+  Map<String, dynamic> toJson(Credential item) => {
+    ...item.toJson(),
+    ...PendingRefs.linksOf(db, table, item.id),
+  };
+
+  @override
+  Map<String, dynamic> toValueJson(Credential item) => item.toJson();
 
   @override
   Credential decodeJson(Map<String, dynamic> json) => Credential.fromJson(json);

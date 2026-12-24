@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
@@ -139,10 +140,19 @@ final class EntityRecords implements SyncTableRecords {
     final entities = Stores.syncedEntities;
     Map<String, Object?>? containers;
     Map<String, Object?>? pves;
+    final waiting = <String, Map<String, PendingRecord>>{};
     return (c, id) {
       final store = entities[c];
-      final item = store?.fetchOneRaw(id);
-      if (store == null || item == null) return null;
+      if (store == null) return null;
+      // As it was sent, not as absent or as it was before: this device would
+      // tell the others that it was deleted, or edited back.
+      final pending = (waiting[c] ??= PendingRefs.allPending(
+        SqliteDb.instance,
+        c,
+      ))[id];
+      if (pending != null && !_isSuperseded(c, pending)) return pending.data;
+      final item = store.fetchOneRaw(id);
+      if (item == null) return null;
       final json = SyncRecords.plain(store.toJson(item));
       if (c != Stores.server.table) return json;
       return {
@@ -442,11 +452,8 @@ final class EntityRecords implements SyncTableRecords {
 
   static void _deleteOrHold(EntityStore store, String id) {
     final db = store.db;
-    if (store == Stores.node) {
-      PendingRefs.clearPendingNode(db, id);
-    } else if (store == Stores.credential) {
-      PendingRefs.clearPendingCredential(db, id);
-    }
+    PendingRefs.clearPending(db, store.table, id);
+    PendingRefs.setLinks(db, store.table, id, const {});
     final sshNodesToForget = <String>{};
     final monitorNodesToDrop = <String, String?>{};
     if (store.hasHeldColumn && HeldRows.isReferenced(db, store.table, id)) {
@@ -555,11 +562,7 @@ final class EntityRecords implements SyncTableRecords {
         store.write(item);
         store.synced.stamp(id);
         if (id != op.id) SyncRecorder.record(op.c, op.id);
-        if (store == Stores.node) {
-          PendingRefs.clearPendingNode(store.db, id);
-        } else if (store == Stores.credential) {
-          PendingRefs.clearPendingCredential(store.db, id);
-        }
+        PendingRefs.clearPending(store.db, store.table, id);
         if (isServer) {
           // The container store asks the server store, whose cache predates
           // this row.
@@ -969,6 +972,15 @@ final class EntityRecords implements SyncTableRecords {
     return anyReplayed;
   }
 
+  /// Whether record [pending] of [table] was edited or deleted here since it was
+  /// kept.
+  static bool _isSuperseded(String table, PendingRecord pending) {
+    final hlc = pending.hlc;
+    if (hlc == null) return false;
+    final key = (table, pending.id);
+    return (SyncRecorder.stampsOf([key])[key] ?? '').compareTo(hlc) > 0;
+  }
+
   static void _rewriteAliasedIds(String table, Map<String, dynamic> map) {
     if (table == 'node') {
       if (map['via'] case final String via) {
@@ -1071,7 +1083,99 @@ final class EntityRecords implements SyncTableRecords {
       return false;
     }
 
+    if (_ofServer.contains(table)) {
+      final serverId = map['serverId'];
+      // One of a server deleted here is not waited for.
+      if (serverId is String &&
+          !PendingRefs.isHere(db, 'server', serverId) &&
+          !PendingRefs.isDeleted(db, 'server', serverId)) {
+        PendingRefs.setPending(db, table, id, map, hlc: hlc);
+        return true;
+      }
+    }
+
     return false;
+  }
+
+  /// The records that cannot be without the server they name.
+  static const _ofServer = ['port_forward', 'remote_desktop_profile'];
+
+  /// The fields whose records may arrive after the one naming them, with the
+  /// table they are in.
+  static const _links = {
+    'credential': {'keyIds': 'private_key'},
+    'snippet': {'autoRunOn': 'server'},
+    'bmc_target': {'credId': 'bmc_credential', 'serverId': 'server'},
+  };
+
+  /// Links [field] of record [id] to [here], all it names that is; whether that
+  /// changed it. Under the record's own stamp: it was sent like this.
+  static bool _linkTo(String table, String id, String field, List<String> here) {
+    final db = SqliteDb.instance;
+    final (sql, void Function() link) = switch (field) {
+      'keyIds' => (
+        'SELECT key_id FROM credential_key WHERE credential_id = ? ORDER BY ord;',
+        () => Stores.credential.linkKeys(id, here),
+      ),
+      'autoRunOn' => (
+        'SELECT server_id FROM snippet_auto_run_on WHERE snippet_id = ?;',
+        () => Stores.snippet.linkServers(id, here),
+      ),
+      'credId' => (
+        'SELECT cred_id FROM bmc_target WHERE id = ? AND cred_id IS NOT NULL;',
+        () => Stores.bmcTarget.link(id, credId: here.firstOrNull),
+      ),
+      _ => (
+        'SELECT server_id FROM bmc_target WHERE id = ? AND server_id IS NOT NULL;',
+        () => Stores.bmcTarget.link(id, serverId: here.firstOrNull),
+      ),
+    };
+    final linked = [for (final row in db.select(sql, [id])) row.columnAt(0) as String];
+    final same = field == 'autoRunOn'
+        ? setEquals(linked.toSet(), here.toSet())
+        : listEquals(linked, here);
+    if (same) return false;
+    final key = (table, id);
+    final hlc = SyncRecorder.stampsOf([key])[key];
+    hlc == null ? link() : SyncRecorder.receiving(hlc, link);
+    return true;
+  }
+
+  /// Links what a record named before it was here ([PendingRefs.keepLinks]).
+  static bool _resolveLinks(Set<String> touched) {
+    final db = SqliteDb.instance;
+    var progress = false;
+    for (final MapEntry(key: table, value: fields) in _links.entries) {
+      for (final MapEntry(key: id, value: links) in PendingRefs.allLinks(db, table).entries) {
+        if (!PendingRefs.isHere(db, table, id)) {
+          PendingRefs.setLinks(db, table, id, const {});
+          continue;
+        }
+        final left = <String, List<String>>{};
+        for (final MapEntry(key: field, value: named) in links.entries) {
+          final target = fields[field];
+          if (target == null) continue;
+          final here = <String>[];
+          final kept = <String>[];
+          for (final n in named) {
+            final resolved = _resolveTargetId(db, target, n, const {});
+            if (resolved != null) {
+              here.add(resolved);
+              kept.add(resolved);
+            } else if (!PendingRefs.isDeleted(db, target, n)) {
+              kept.add(n);
+            }
+          }
+          if (kept.length > here.length) left[field] = kept;
+          if (_linkTo(table, id, field, here)) {
+            touched.add(table);
+            progress = true;
+          }
+        }
+        PendingRefs.setLinks(db, table, id, left);
+      }
+    }
+    return progress;
   }
 
   /// Resolves pending synced/restored credentials, nodes, `node.via`,
@@ -1093,6 +1197,10 @@ final class EntityRecords implements SyncTableRecords {
 
       // 1. Materialize pending credentials whose owner server has arrived.
       for (final rec in PendingRefs.allPendingCredentials(db).values) {
+        if (_isSuperseded('credential', rec)) {
+          PendingRefs.clearPendingCredential(db, rec.id);
+          continue;
+        }
         final map = Map<String, dynamic>.from(rec.data);
         _rewriteAliasedIds('credential', map);
         final ownerId = map['ownerServerId'] as String?;
@@ -1144,6 +1252,10 @@ final class EntityRecords implements SyncTableRecords {
 
       // 2. Materialize pending nodes whose required parents have arrived.
       for (final rec in PendingRefs.allPendingNodes(db).values) {
+        if (_isSuperseded('node', rec)) {
+          PendingRefs.clearPendingNode(db, rec.id);
+          continue;
+        }
         final map = Map<String, dynamic>.from(rec.data);
         _rewriteAliasedIds('node', map);
         if (map['accountId'] case final String aid) {
@@ -1325,6 +1437,34 @@ final class EntityRecords implements SyncTableRecords {
         if (serverChanged) {
           PendingRefs.setServerRoutes(db, serverId, remaining);
           touched.add(Stores.server.table);
+          progress = true;
+        }
+      }
+
+      // 6. What names records in fields of its own (`credential_key`, …).
+      if (_resolveLinks(touched)) progress = true;
+
+      // 7. The records of a server that has arrived.
+      for (final table in _ofServer) {
+        final store = Stores.syncedEntities[table]!;
+        for (final rec in PendingRefs.allPending(db, table).values) {
+          final serverId = rec.data['serverId'];
+          final superseded = _isSuperseded(table, rec);
+          if (!superseded &&
+              serverId is String &&
+              !PendingRefs.isHere(db, 'server', serverId) &&
+              !PendingRefs.isDeleted(db, 'server', serverId)) {
+            continue;
+          }
+          PendingRefs.clearPending(db, table, rec.id);
+          final hlc = rec.hlc;
+          if (superseded || hlc == null) continue;
+          SyncRecorder.receiving(hlc, () {
+            final op = (c: table, id: rec.id, h: hlc, d: rec.data);
+            if (_entity(store, op, touched) case final item?) store.writeLinks(item);
+          });
+          store.dropCache();
+          touched.add(table);
           progress = true;
         }
       }

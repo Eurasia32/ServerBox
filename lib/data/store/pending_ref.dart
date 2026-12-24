@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/server_dependents.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -54,8 +55,10 @@ abstract final class PendingRefs {
   static const nodeViaPrefix = 'pending_ref:node_via:';
   static const nodeCredPrefix = 'pending_ref:node_cred:';
   static const serverRoutePrefix = 'pending_ref:server_route:';
-  static const pendingNodePrefix = 'pending_record:node:';
-  static const pendingCredPrefix = 'pending_record:credential:';
+  static const _linksPrefix = 'pending_ref:links:';
+  static const _recordPrefix = 'pending_record:';
+  static const pendingNodePrefix = '${_recordPrefix}node:';
+  static const pendingCredPrefix = '${_recordPrefix}credential:';
   static const legacyJumpServerPrefix = 'pending_record:legacy_jump_server:';
 
   static void _put(Database db, String key, Object value) {
@@ -285,39 +288,133 @@ abstract final class PendingRefs {
     return out;
   }
 
+  // ---- Links of a record's own fields to records not here yet ----
+
+  /// Keeps what [field] of record [id] in [table] names in [target] when some
+  /// of it has not arrived: all of it, in its order, so that the record is read
+  /// as it was sent ([linksOf]) and linked once the rest is here
+  /// (`EntityRecords.resolvePendingRefs`).
+  ///
+  /// What was deleted here is not waited for. [local]: an edit made here, whose
+  /// form showed only what is here; the rest is kept with it, unless the field
+  /// holds [one] and another was picked.
+  static void keepLinks(
+    Database db,
+    String table,
+    String id,
+    String field,
+    List<String> named, {
+    required String target,
+    required bool local,
+    bool one = false,
+  }) {
+    final links = linksOf(db, table, id);
+    final kept = links[field] ?? const <String>[];
+    var all = named;
+    if (local && kept.isNotEmpty && !(one && named.isNotEmpty)) {
+      final shown = [for (final k in kept) if (isHere(db, target, k)) k];
+      all = listEquals(shown, named)
+          ? kept
+          : [
+              ...named,
+              for (final k in kept)
+                if (!shown.contains(k) && !named.contains(k)) k,
+            ];
+    }
+    all = [for (final n in all) if (isHere(db, target, n) || !isDeleted(db, target, n)) n];
+    setLinks(db, table, id, {
+      ...links..remove(field),
+      if (!all.every((n) => isHere(db, target, n))) field: all,
+    });
+  }
+
+  static bool isHere(Database db, String table, String id) => db.select(
+    'SELECT 1 FROM $table WHERE id = ?${HeldRows.supportsHeld(table) ? ' AND held = 0' : ''};',
+    [id],
+  ).isNotEmpty;
+
+  static bool isDeleted(Database db, String table, String id) {
+    try {
+      return db.select(
+        'SELECT 1 FROM tombstone WHERE tbl = ? AND row_id = ?;',
+        [table, id],
+      ).isNotEmpty;
+    } on SqliteException {
+      // As `sync_state` above.
+      return false;
+    }
+  }
+
+  static void setLinks(
+    Database db,
+    String table,
+    String id,
+    Map<String, List<String>> links,
+  ) => links.isEmpty
+      ? _delete(db, '$_linksPrefix$table:$id')
+      : _put(db, '$_linksPrefix$table:$id', links);
+
+  static Map<String, List<String>> linksOf(Database db, String table, String id) =>
+      _links(db, '$_linksPrefix$table:$id')[''] ?? {};
+
+  /// The links kept for the records of [table], by record.
+  static Map<String, Map<String, List<String>>> allLinks(Database db, String table) =>
+      _links(db, '$_linksPrefix$table:');
+
+  static Map<String, Map<String, List<String>>> _links(Database db, String prefix) => {
+    for (final row in _selectPrefix(db, prefix) ?? const <Row>[])
+      if (jsonDecode(row['v'] as String) case final Map<String, dynamic> fields)
+        (row['k'] as String).substring(prefix.length): {
+          for (final MapEntry(:key, :value) in fields.entries)
+            if (value is List) key: value.cast<String>(),
+        },
+  };
+
   // ---- Pending whole records (missing NOT NULL parent FK) ----
+
+  /// A record of [table] whose parent has not arrived.
+  static void setPending(
+    Database db,
+    String table,
+    String id,
+    Map<String, dynamic> data, {
+    String? hlc,
+  }) => _put(db, '$_recordPrefix$table:$id', {
+    'h': ?hlc,
+    'data': data,
+  });
+
+  static void clearPending(Database db, String table, String id) =>
+      _delete(db, '$_recordPrefix$table:$id');
+
+  static Map<String, PendingRecord> allPending(Database db, String table) =>
+      _allPendingRecords(db, '$_recordPrefix$table:');
 
   static void setPendingNode(
     Database db,
     String nodeId,
     Map<String, dynamic> data, {
     String? hlc,
-  }) => _put(db, '$pendingNodePrefix$nodeId', {
-    'h': ?hlc,
-    'data': data,
-  });
+  }) => setPending(db, 'node', nodeId, data, hlc: hlc);
 
   static void clearPendingNode(Database db, String nodeId) =>
-      _delete(db, '$pendingNodePrefix$nodeId');
+      clearPending(db, 'node', nodeId);
 
   static Map<String, PendingRecord> allPendingNodes(Database db) =>
-      _allPendingRecords(db, pendingNodePrefix);
+      allPending(db, 'node');
 
   static void setPendingCredential(
     Database db,
     String credId,
     Map<String, dynamic> data, {
     String? hlc,
-  }) => _put(db, '$pendingCredPrefix$credId', {
-    'h': ?hlc,
-    'data': data,
-  });
+  }) => setPending(db, 'credential', credId, data, hlc: hlc);
 
   static void clearPendingCredential(Database db, String credId) =>
-      _delete(db, '$pendingCredPrefix$credId');
+      clearPending(db, 'credential', credId);
 
   static Map<String, PendingRecord> allPendingCredentials(Database db) =>
-      _allPendingRecords(db, pendingCredPrefix);
+      allPending(db, 'credential');
 
   static Map<String, PendingRecord> _allPendingRecords(
     Database db,
@@ -376,9 +473,8 @@ abstract final class PendingRefs {
       nodeViaPrefix,
       nodeCredPrefix,
       serverRoutePrefix,
-      pendingNodePrefix,
-      pendingCredPrefix,
-      legacyJumpServerPrefix,
+      _linksPrefix,
+      _recordPrefix,
     ]) {
       _deletePrefix(db, prefix);
     }

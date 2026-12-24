@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/pending_ref.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Standalone or server-linked Redfish BMC endpoints, stored in `bmc_target`
@@ -106,20 +107,52 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
 
   @override
   void writeLinks(BmcTarget item, {bool strict = false}) {
-    final credId = _validCredId(item.credId);
-    final serverId = _validServerId(item.serverId);
-    if (credId == null && serverId == null) return;
-    if (serverId != null) {
-      _unlinkOtherTargetsForServer(serverId, keepId: item.id);
+    for (final (field, id, target) in [
+      ('credId', item.credId, 'bmc_credential'),
+      ('serverId', item.serverId, 'server'),
+    ]) {
+      PendingRefs.keepLinks(
+        db,
+        table,
+        item.id,
+        field,
+        [if (id != null && id.isNotEmpty) id],
+        target: target,
+        local: strict,
+        one: true,
+      );
+    }
+    link(item.id, credId: item.credId, serverId: item.serverId);
+  }
+
+  /// Links [targetId] to what is here of [credId] and [serverId], leaving a
+  /// link that is not.
+  void link(String targetId, {String? credId, String? serverId}) {
+    final cred = _validCredId(credId);
+    final server = _validServerId(serverId);
+    if (cred == null && server == null) return;
+    if (server != null) {
+      _unlinkOtherTargetsForServer(server, keepId: targetId);
     }
     db.execute(
       'UPDATE bmc_target SET cred_id = COALESCE(?, cred_id), server_id = COALESCE(?, server_id) WHERE id = ?;',
-      [credId, serverId, item.id],
+      [cred, server, targetId],
     );
   }
 
   @override
-  Map<String, dynamic> toJson(BmcTarget item) => item.toJson();
+  Map<String, dynamic> toJson(BmcTarget item) => {
+    ...item.toJson(),
+    for (final MapEntry(:key, :value) in PendingRefs.linksOf(
+      db,
+      table,
+      item.id,
+    ).entries)
+      key: value.first,
+  };
+
+  @override
+  Map<String, dynamic> toValueJson(BmcTarget item) => item.toJson();
 
   @override
   BmcTarget decodeJson(Map<String, dynamic> json) => BmcTarget.fromJson(json);
