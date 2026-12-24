@@ -53,6 +53,7 @@ my-plugin/
 | `os` | 可选目标系统过滤（`linux`、`macos`、`darwin`、`windows`、`freebsd`、`bsd`、`other`）；留空表示全平台。 |
 | `hosts` | 可选目标宿主运行时数组（`"app"`、`"monitor"`）。留空或省略时保持向后兼容（`"web"` 推断支持 `"monitor"`，`"wasm"` 推断支持两者）。包含 `hosts` 或 `cardSlot` 的包需要 Monitor >= 0.6.0。 |
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的宿主版本会忽略它。 |
+| `settings` | 可选，声明供用户填写的设置项，见[设置项](#设置项)。 |
 | `cardSlot` | 可选详情页默认槽位：`"compute"`、`"storage"`、`"network"`、`"hardware"`、`"system"` 或 `"card"`（独立卡片）。 |
 
 ## WIT 契约（`sbm:app@0.1.0` 与 `sbm:monitor@0.1.0`）
@@ -61,7 +62,7 @@ my-plugin/
 
 - **跨端能力（`sbm:app@0.1.0`）** — App（含纯 SSH 服务器）与 Monitor 均完整实现：
   - 共享类型（`use sbm:app/types@0.1.0.{...}`）：`error`、`os`、`output`。
-  - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`root`（`exec`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
+  - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`root`（`exec`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）、`settings`（`get`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
   - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`），以及可选的自定义 `api` / `jobs`。
   - 生命周期 hooks（`sbm:app/hooks`）：见[生命周期 hooks](#生命周期-hooks)。
 - **Monitor 专属能力（`sbm:monitor@0.1.0`）**：`agent`、流式下载 `http`、持久化 `series`、`notify`、`schedule` 及 `background` 导出。
@@ -102,6 +103,7 @@ world sensors {
 | `plugin-enabled` | 本插件被启用、安装或批准 | `version` | 支持 | 支持 |
 | `plugin-updated` | 本插件运行的版本发生变化，包括回退 | `previous`、`version` | 支持 | 支持 |
 | `plugin-disabling` | 本插件即将被停用或移除，宿主最多等待 3 秒 | `version` | 支持 | 仅移除时 |
+| `settings-changed` | 本插件的设置被保存且发生变化 | `keys` | 支持 | 支持 |
 
 \* 需要 `events` 权限，且每种类型每分钟最多发送 30 个。终端或文件位于 App 所在设备时，`server-id` 为空。
 
@@ -127,6 +129,29 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 ```
 
 `monitor/examples/plugin-native-demo` 用它保存最近一次收到的事件。
+
+## 设置项
+
+插件在 `manifest.json` 中声明设置项，由 App 和 Monitor 绘制表单、校验输入并保存，插件无需自行编写设置页面。
+
+```json
+"settings": [
+  { "key": "endpoint", "type": "string", "title": "Endpoint", "required": true, "maxLength": 200 },
+  { "key": "every", "type": "number", "title": { "en": "Interval (s)", "zh": "间隔（秒）" }, "default": 60, "min": 10, "max": 3600, "integer": true },
+  { "key": "verbose", "type": "bool", "title": "Verbose" },
+  { "key": "mode", "type": "select", "title": "Mode", "default": "push",
+    "options": [{ "value": "push", "title": "Push" }, { "value": "pull", "title": "Pull" }] },
+  { "key": "token", "type": "secret", "title": "API token", "description": "From the service's account page" }
+]
+```
+
+- `key` 以小写字母开头，最多 32 个字符，由字母、数字和 `_` 组成。`title`（64 字符）与 `description`（300 字符）为纯文本或按语言区分的文本。最多 32 个设置项，`select` 最多 64 个选项。
+- 设置了 `required` 的设置项在既没有值也没有 `default` 时，表单无法保存。文本最长 4096 个字符。
+- `sbm:app/settings` 的 `get(key)` 返回 `text`、`number` 或 `flag`：优先为已设置的值，其次为 `default`（未声明默认值的 `bool` 为 `false`），否则为空。插件更新后不再接受的旧值视为未设置。使用 Rust 时可通过 `sbm_plugin_sdk::define_settings!` 按类型读取。
+- 设置项属于插件，不区分服务器。保存后的变更通过 `settings-changed` 通知；请在使用时重新读取，不要自行保留副本。
+- `secret` 在 App 中保存于设备的钥匙串，在 Monitor 中加密存入数据库。表单不会再次显示其内容，App 的备份与同步以及 Monitor 的 API 也不包含它。插件读取到的是明文，请勿写入日志、`store` 或界面。
+- App 中的其他设置项随插件一起备份和同步。移除插件时会一并删除其设置。
+- 导入该接口不需要权限。早于该接口的宿主版本无法加载导入了 `sbm:app/settings` 的插件，请设置 `minHostVersion`。
 
 ## 兼容性
 

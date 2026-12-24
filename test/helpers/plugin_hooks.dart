@@ -34,12 +34,13 @@ ffi.PluginInfo hookedPlugin(
   hasHooks: true,
   subscribedHooks: kinds,
   hasWebUi: false,
+  hasSettings: false,
   methods: const [],
   sourcePath: '/tmp/h',
 );
 
 /// The one [hookedPlugin] loaded, and what the app told it.
-final class RecordingHooks implements PluginFfiAdapter {
+class RecordingHooks implements PluginFfiAdapter {
   RecordingHooks(this.kinds);
 
   final List<ffi.PluginHookKind> kinds;

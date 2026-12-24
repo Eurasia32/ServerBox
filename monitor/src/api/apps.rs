@@ -45,6 +45,7 @@ use sha2::{Digest, Sha256};
 
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
 use crate::apps::hooks;
+use crate::apps::settings;
 use crate::apps::sign::{Signer, same_publisher_key, verify};
 use crate::core::app_id;
 use crate::core::blobs::Blobs;
@@ -171,6 +172,10 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     }
     if sbm_app_runtime::net::validate_http_allow(&m.http_allow).is_err() {
         return Err(refused("invalidHttpAllow"));
+    }
+    // A `web` app has no backend to read one.
+    if sbm_app_runtime::settings::validate_settings(&m.settings).is_err() || (m.kind == "web" && !m.settings.is_empty()) {
+        return Err(refused("invalidSettings"));
     }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
@@ -603,13 +608,15 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     }
     // What ran until now is kept to go back to, unless this package's publisher
     // is another. One that never was approved replaces nothing worth keeping.
-    if let Some(old) = &previous
-        && old.approved_permissions.is_some()
-        && old.sha256 != package.sha256
-        && replaces(package.signed_by, old.signed_by.as_deref())
-        && same_publisher_key(package.publisher_key.as_deref(), old.publisher_key.as_deref())
-    {
-        keep_previous(&mut tx, &id).await?;
+    if let Some(old) = &previous {
+        let same_publisher = replaces(package.signed_by, old.signed_by.as_deref())
+            && same_publisher_key(package.publisher_key.as_deref(), old.publisher_key.as_deref());
+        if !same_publisher {
+            // What was set, a secret among it, was given to the other one.
+            settings::forget(&mut tx, &id).await?;
+        } else if old.approved_permissions.is_some() && old.sha256 != package.sha256 {
+            keep_previous(&mut tx, &id).await?;
+        }
     }
     let kept = match how {
         Install::Upload => previous.filter(|old| old.sha256 == package.sha256).and_then(|old| old.approved_permissions),
@@ -874,7 +881,7 @@ async fn replaced(state: &AppState, app: &Installed, backend: Option<String>) {
 }
 
 /// Tells [app] of its own [event], detached.
-fn tell_own(state: &Arc<AppState>, app: &str, event: HookEvent) {
+pub(super) fn tell_own(state: &Arc<AppState>, app: &str, event: HookEvent) {
     let (state, app) = (state.clone(), app.to_string());
     tokio::spawn(async move { hooks::tell(&state, &event, Some(&app)).await });
 }
@@ -1574,6 +1581,9 @@ pub async fn remove(
     if let Err(e) = kept {
         return Ok(super::respond::internal(&e));
     }
+    if let Err(e) = settings::forget(&mut tx, &id).await {
+        return Ok(super::respond::internal(&e));
+    }
     let schedules = sqlx::query("DELETE FROM plugin_task_schedule WHERE app_id = ?").bind(id.as_str()).execute(&mut *tx).await;
     if let Err(e) = schedules {
         return Ok(super::respond::internal(&e));
@@ -1804,6 +1814,7 @@ mod tests {
             card_slot: None,
             exec_allow: Vec::new(),
             http_allow: Vec::new(),
+            settings: Vec::new(),
         }
     }
 

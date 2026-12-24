@@ -5384,6 +5384,51 @@ type RootTranslation = {
 	 */
 	settingsPermEvents: string
 	/**
+	 * S​e​t​t​i​n​g​s​…
+	 */
+	settingsAppSettings: string
+	/**
+	 * S​e​t
+	 */
+	settingsAppSettingSet: string
+	/**
+	 * R​e​q​u​i​r​e​d
+	 */
+	settingsAppSettingRequired: string
+	/**
+	 * E​n​t​e​r​ ​a​ ​n​u​m​b​e​r
+	 */
+	settingsAppSettingNumber: string
+	/**
+	 * E​n​t​e​r​ ​a​ ​w​h​o​l​e​ ​n​u​m​b​e​r
+	 */
+	settingsAppSettingWhole: string
+	/**
+	 * A​t​ ​l​e​a​s​t​ ​{​m​i​n​}
+	 * @param {unknown} min
+	 */
+	settingsAppSettingMin: RequiredParams<'min'>
+	/**
+	 * A​t​ ​m​o​s​t​ ​{​m​a​x​}
+	 * @param {unknown} max
+	 */
+	settingsAppSettingMax: RequiredParams<'max'>
+	/**
+	 * B​e​t​w​e​e​n​ ​{​m​i​n​}​ ​a​n​d​ ​{​m​a​x​}
+	 * @param {unknown} max
+	 * @param {unknown} min
+	 */
+	settingsAppSettingRange: RequiredParams<'max' | 'min'>
+	/**
+	 * A​t​ ​m​o​s​t​ ​{​m​a​x​}​ ​c​h​a​r​a​c​t​e​r​s
+	 * @param {unknown} max
+	 */
+	settingsAppSettingTooLong: RequiredParams<'max'>
+	/**
+	 * N​o​t​ ​a​c​c​e​p​t​e​d
+	 */
+	settingsAppSettingInvalid: string
+	/**
 	 * N​o​ ​p​e​r​m​i​s​s​i​o​n​s
 	 */
 	settingsAppNoPermissions: string
@@ -13706,6 +13751,46 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * be told when containers and web apps on this server change, and when alert rules fire
 	 */
 	settingsPermEvents: () => LocalizedString
+	/**
+	 * Settings…
+	 */
+	settingsAppSettings: () => LocalizedString
+	/**
+	 * Set
+	 */
+	settingsAppSettingSet: () => LocalizedString
+	/**
+	 * Required
+	 */
+	settingsAppSettingRequired: () => LocalizedString
+	/**
+	 * Enter a number
+	 */
+	settingsAppSettingNumber: () => LocalizedString
+	/**
+	 * Enter a whole number
+	 */
+	settingsAppSettingWhole: () => LocalizedString
+	/**
+	 * At least {min}
+	 */
+	settingsAppSettingMin: (arg: { min: unknown }) => LocalizedString
+	/**
+	 * At most {max}
+	 */
+	settingsAppSettingMax: (arg: { max: unknown }) => LocalizedString
+	/**
+	 * Between {min} and {max}
+	 */
+	settingsAppSettingRange: (arg: { max: unknown, min: unknown }) => LocalizedString
+	/**
+	 * At most {max} characters
+	 */
+	settingsAppSettingTooLong: (arg: { max: unknown }) => LocalizedString
+	/**
+	 * Not accepted
+	 */
+	settingsAppSettingInvalid: () => LocalizedString
 	/**
 	 * No permissions
 	 */

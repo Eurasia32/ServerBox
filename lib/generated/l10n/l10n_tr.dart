@@ -6797,6 +6797,30 @@ class AppLocalizationsTr extends AppLocalizations {
       'Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)';
 
   @override
+  String get pluginSettingRequired => 'Zorunlu';
+
+  @override
+  String get pluginSettingNumber => 'Bir sayı girin';
+
+  @override
+  String get pluginSettingWhole => 'Bir tam sayı girin';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'En az $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'En fazla $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min ile $max arasında';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Yapay zeka model sağlayıcılarına ve anahtarlarına eriş';
 

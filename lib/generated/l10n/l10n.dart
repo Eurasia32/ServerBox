@@ -11609,6 +11609,42 @@ abstract class AppLocalizations {
   /// **'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents'**
   String get pluginPermEvents;
 
+  /// No description provided for @pluginSettingRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get pluginSettingRequired;
+
+  /// No description provided for @pluginSettingNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a number'**
+  String get pluginSettingNumber;
+
+  /// No description provided for @pluginSettingWhole.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a whole number'**
+  String get pluginSettingWhole;
+
+  /// No description provided for @pluginSettingMin.
+  ///
+  /// In en, this message translates to:
+  /// **'At least {min}'**
+  String pluginSettingMin(String min);
+
+  /// No description provided for @pluginSettingMax.
+  ///
+  /// In en, this message translates to:
+  /// **'At most {max}'**
+  String pluginSettingMax(String max);
+
+  /// No description provided for @pluginSettingRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Between {min} and {max}'**
+  String pluginSettingRange(String min, String max);
+
   /// No description provided for @pluginPermProviders.
   ///
   /// In en, this message translates to:

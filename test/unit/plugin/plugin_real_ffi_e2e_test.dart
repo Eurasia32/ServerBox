@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_dev_server.dart';
 import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+
+import '../../helpers/test_db.dart';
 
 Future<Directory> _prepareNativeDemoDir(Directory tmp) async {
   final dir = await Directory('${tmp.path}/demo_pkg').create();
@@ -40,6 +43,9 @@ void main() {
   test(
     'real FFI + Wasmtime + PluginDevServer + plugin-dev.py E2E roundtrip',
     () async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      FlutterSecureStorage.setMockInitialValues({});
       final tmp = await Directory.systemTemp.createTemp('sbm_real_ffi_e2e_');
       addTearDown(() async {
         if (await tmp.exists()) await tmp.delete(recursive: true);
@@ -234,6 +240,68 @@ void main() {
           '"$told"',
         );
       }
+      // Its settings: refused whole, kept, and read back by the guest.
+      expect(info1.hasSettings, isTrue);
+      final (:fields, :secrets) = await svc.settingsOf(
+        'example.native_demo',
+        locale: 'zh-Hans',
+      );
+      expect(fields.map((f) => (f.key, f.title, f.value)), const [
+        (
+          'summaryTitle',
+          '摘要标题',
+          ffi.PluginSettingValue.text(value: 'Host Summary'),
+        ),
+        (
+          'showTrend',
+          'CPU 趋势',
+          ffi.PluginSettingValue.flag(value: true),
+        ),
+        (
+          'trendMinutes',
+          '趋势时长（分钟）',
+          ffi.PluginSettingValue.number(value: 5),
+        ),
+        ('token', '令牌', null),
+      ]);
+      expect(secrets, isEmpty);
+      var saved = await svc.saveSettings('example.native_demo', {
+        'summaryTitle': 'Mine',
+        'trendMinutes': 90,
+        'nope': 1,
+      });
+      expect(saved.changed, isEmpty);
+      expect(saved.problems, const [
+        ffi.PluginSettingProblem(
+          key: 'nope',
+          error: ffi.PluginSettingError.unknown,
+        ),
+        ffi.PluginSettingProblem(
+          key: 'trendMinutes',
+          error: ffi.PluginSettingError.outOfRange,
+        ),
+      ]);
+      saved = await svc.saveSettings('example.native_demo', {
+        'summaryTitle': 'Mine',
+        'token': 's3cret',
+      });
+      expect(saved.problems, isEmpty);
+      expect(saved.changed, ['token', 'summaryTitle']);
+      expect(
+        await svc.dispatchHook(
+          container: container,
+          event: ffi.PluginHookEvent.settingsChanged(keys: saved.changed),
+          only: 'example.native_demo',
+        ),
+        ['example.native_demo'],
+      );
+      expect(
+        utf8.decode(
+          (await svc.store.get('example.native_demo', 'default', 'last_event'))!,
+        ),
+        '"settings: token, summaryTitle; a token of 6"',
+      );
+
       // Another plugin's own affair is not this one's, and neither is what
       // needs a permission it was not given.
       expect(

@@ -724,6 +724,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginSettingValue dco_decode_box_autoadd_plugin_setting_value(dynamic raw);
+
+  @protected
   PluginTripped dco_decode_box_autoadd_plugin_tripped(dynamic raw);
 
   @protected
@@ -1249,6 +1252,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PluginSeriesPoint> dco_decode_list_plugin_series_point(dynamic raw);
 
   @protected
+  List<PluginSetting> dco_decode_list_plugin_setting(dynamic raw);
+
+  @protected
+  List<PluginSettingOption> dco_decode_list_plugin_setting_option(dynamic raw);
+
+  @protected
+  List<PluginSettingProblem> dco_decode_list_plugin_setting_problem(
+    dynamic raw,
+  );
+
+  @protected
   List<PluginStoreEntry> dco_decode_list_plugin_store_entry(dynamic raw);
 
   @protected
@@ -1579,6 +1593,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginSettingValue? dco_decode_opt_box_autoadd_plugin_setting_value(
+    dynamic raw,
+  );
+
+  @protected
   PluginTripped? dco_decode_opt_box_autoadd_plugin_tripped(dynamic raw);
 
   @protected
@@ -1792,6 +1811,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginServerErrorKind dco_decode_plugin_server_error_kind(dynamic raw);
+
+  @protected
+  PluginSetting dco_decode_plugin_setting(dynamic raw);
+
+  @protected
+  PluginSettingError dco_decode_plugin_setting_error(dynamic raw);
+
+  @protected
+  PluginSettingKind dco_decode_plugin_setting_kind(dynamic raw);
+
+  @protected
+  PluginSettingOption dco_decode_plugin_setting_option(dynamic raw);
+
+  @protected
+  PluginSettingProblem dco_decode_plugin_setting_problem(dynamic raw);
+
+  @protected
+  PluginSettingValue dco_decode_plugin_setting_value(dynamic raw);
 
   @protected
   PluginStoreEntry dco_decode_plugin_store_entry(dynamic raw);
@@ -2825,6 +2862,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginSettingValue sse_decode_box_autoadd_plugin_setting_value(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginTripped sse_decode_box_autoadd_plugin_tripped(
     SseDeserializer deserializer,
   );
@@ -3470,6 +3512,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PluginSetting> sse_decode_list_plugin_setting(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginSettingOption> sse_decode_list_plugin_setting_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginSettingProblem> sse_decode_list_plugin_setting_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PluginStoreEntry> sse_decode_list_plugin_store_entry(
     SseDeserializer deserializer,
   );
@@ -3884,6 +3941,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginSettingValue? sse_decode_opt_box_autoadd_plugin_setting_value(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginTripped? sse_decode_opt_box_autoadd_plugin_tripped(
     SseDeserializer deserializer,
   );
@@ -4175,6 +4237,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginServerErrorKind sse_decode_plugin_server_error_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSetting sse_decode_plugin_setting(SseDeserializer deserializer);
+
+  @protected
+  PluginSettingError sse_decode_plugin_setting_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingKind sse_decode_plugin_setting_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingOption sse_decode_plugin_setting_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingProblem sse_decode_plugin_setting_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingValue sse_decode_plugin_setting_value(
     SseDeserializer deserializer,
   );
 
@@ -5411,6 +5501,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_plugin_setting_value(
+    PluginSettingValue self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_plugin_tripped(
     PluginTripped self,
     SseSerializer serializer,
@@ -6215,6 +6311,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plugin_setting(
+    List<PluginSetting> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_setting_option(
+    List<PluginSettingOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_setting_problem(
+    List<PluginSettingProblem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_plugin_store_entry(
     List<PluginStoreEntry> self,
     SseSerializer serializer,
@@ -6760,6 +6874,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_plugin_setting_value(
+    PluginSettingValue? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_plugin_tripped(
     PluginTripped? self,
     SseSerializer serializer,
@@ -7128,6 +7248,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_server_error_kind(
     PluginServerErrorKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting(PluginSetting self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_setting_error(
+    PluginSettingError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_kind(
+    PluginSettingKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_option(
+    PluginSettingOption self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_problem(
+    PluginSettingProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_value(
+    PluginSettingValue self,
     SseSerializer serializer,
   );
 

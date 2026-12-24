@@ -14,6 +14,7 @@ use crate::image::{
     MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
     validate_packaged_image,
 };
+use crate::settings::{SettingDef, validate_settings};
 use crate::sign;
 
 pub const MAX_PACKAGE_BYTES: usize = 20 << 20;
@@ -342,6 +343,9 @@ pub struct Manifest {
     /// optionally with `:port`).
     #[serde(default, rename = "httpAllow", skip_serializing_if = "Vec::is_empty")]
     pub http_allow: Vec<String>,
+    /// What the user may set, drawn and kept by the host (`sbm:app/settings`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<SettingDef>,
 }
 
 impl Manifest {
@@ -447,6 +451,7 @@ impl Manifest {
             .map_err(PackageError::InvalidManifest)?;
         validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
+        validate_settings(&self.settings).map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }
@@ -467,7 +472,7 @@ fn short_text(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
-fn valid_localized(text: &serde_json::Value, max: usize) -> bool {
+pub(crate) fn valid_localized(text: &serde_json::Value, max: usize) -> bool {
     match text {
         serde_json::Value::String(t) => short_text(t, max),
         serde_json::Value::Object(map) => {
@@ -492,7 +497,7 @@ fn valid_segment(s: &str, min_len: usize, max_len: usize) -> bool {
     bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
-pub(crate) fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
+pub fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
     if let Some(s) = v.as_str() {
         return (!s.is_empty()).then(|| s.to_string());
     }

@@ -24,6 +24,8 @@ interface api {
   as-root: func(script: string) -> result<string, error>;
   put: func(key: string, value: string) -> result<_, error>;
   get: func(key: string) -> result<option<string>, error>;
+  /// The setting [key], by its type and value: `text a`, `none`.
+  setting: func(key: string) -> result<string, error>;
   /// Not a job: `job.line` does nothing here, `run-root` refuses.
   line-outside: func() -> result<_, error>;
   /// Agent mode's providers' ids, and the first one's key.

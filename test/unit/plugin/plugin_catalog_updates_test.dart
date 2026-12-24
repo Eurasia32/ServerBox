@@ -53,6 +53,7 @@ ffi.PluginInfo _info({
   hasHooks: false,
   subscribedHooks: const [],
   hasWebUi: false,
+  hasSettings: false,
   signer: signer,
   wasmDigest: '0' * 64,
   sourcePath: '',

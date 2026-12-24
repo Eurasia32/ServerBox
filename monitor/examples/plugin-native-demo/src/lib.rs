@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 struct NativeDemo;
 
 sbm_plugin_sdk::define_store!(mod kv, super::sbm::app::store, super::sbm::app::types::Error);
+sbm_plugin_sdk::define_settings!(mod config, super::sbm::app::settings, super::sbm::app::types::Error);
 
 const KEY_NOTE: &str = "note";
 const KEY_COUNT: &str = "refresh_count";
@@ -79,6 +80,19 @@ fn build_reactive_spec() -> Result<String, Error> {
     let count = read_count();
     let note = read_string(KEY_NOTE, "");
     let last_server = read_string(KEY_LAST_SERVER, "-");
+    let summary_title = config::text("summaryTitle")?.unwrap_or_default();
+    let trend = if config::flag("showTrend")? {
+        UiNode::sparkline_builder()
+            .metric_key("core.cpu.total")
+            .window_secs(config::number("trendMinutes")?.unwrap_or(5.0) as u32 * 60)
+            .values(vec![14.0, 22.0, 19.5, 31.0, cpu_num.clamp(0.0, 100.0)])
+            .tone(UiTone::Primary)
+            .height(28.0)
+            .label("CPU Trend")
+            .build()
+    } else {
+        UiNode::divider()
+    };
 
     let spec = UiSpec::new(UiNode::column(
         12.0,
@@ -104,18 +118,11 @@ fn build_reactive_spec() -> Result<String, Error> {
             UiNode::cond("tab")
                 .equals(json!("overview"))
                 .then(vec![UiNode::card(
-                    Some("Host Summary"),
+                    Some(summary_title.as_str()),
                     vec![
                         UiNode::kv_bound("Host", "hostName", true),
                         UiNode::kv_bound("Uptime", "uptime", true),
-                        UiNode::sparkline_builder()
-                            .metric_key("core.cpu.total")
-                            .window_secs(300)
-                            .values(vec![14.0, 22.0, 19.5, 31.0, cpu_num.clamp(0.0, 100.0)])
-                            .tone(UiTone::Primary)
-                            .height(28.0)
-                            .label("CPU Trend")
-                            .build(),
+                        trend,
                         UiNode::divider(),
                         UiNode::input("note")
                             .label("Note")
@@ -354,6 +361,10 @@ sbm_plugin_sdk::define_hooks!(NativeDemo, exports::sbm::app::hooks, {
         told(None, format!("updated from {} to {}", ev.previous.unwrap_or_default(), ev.version))
     },
     PluginDisabling(ev) => told(None, format!("disabling {}", ev.version)),
+    SettingsChanged(ev) => {
+        let token = config::text("token")?.map_or(0, |t| t.chars().count());
+        told(None, format!("settings: {}; a token of {token}", ev.keys.join(", ")))
+    },
 });
 
 export!(NativeDemo);

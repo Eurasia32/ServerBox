@@ -6842,6 +6842,30 @@ class AppLocalizationsFa extends AppLocalizations {
       'آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها';
 
   @override
+  String get pluginSettingRequired => 'الزامی';
+
+  @override
+  String get pluginSettingNumber => 'یک عدد وارد کنید';
+
+  @override
+  String get pluginSettingWhole => 'یک عدد صحیح وارد کنید';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'حداقل $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'حداکثر $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'بین $min و $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'دسترسی به ارائه‌دهندگان مدل هوش مصنوعی و کلیدهای آن‌ها';
 

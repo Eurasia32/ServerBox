@@ -27,6 +27,7 @@ use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
 };
 use crate::revocation::Revocations;
+use crate::settings::SettingDef;
 use crate::sign::{replaces, same_publisher_key};
 use crate::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, ExportedMethod, InvokeError, PureSpecHost,
@@ -127,7 +128,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 5;
+const CACHED_META_SCHEMA_VERSION: u32 = 6;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -318,6 +319,8 @@ pub struct PluginSnapshot {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<HookKind>,
     pub has_web_ui: bool,
+    /// Whether it declares settings ([`PluginManager::settings`]).
+    pub has_settings: bool,
     pub methods: Vec<ExportedMethod>,
     pub source_path: String,
 }
@@ -640,6 +643,7 @@ impl LivePlugin {
             has_hooks: self.has_hooks,
             subscribed_hooks: self.subscribed_hooks.clone().unwrap_or_default(),
             has_web_ui: self.has_web_ui,
+            has_settings: !self.manifest.settings.is_empty(),
             methods: self.methods.clone(),
             source_path,
         }
@@ -2425,6 +2429,13 @@ impl PluginManager {
             .is_some_and(|p| p.effective_permissions().iter().any(|x| x == permission))
     }
 
+    /// The settings [id]'s installed version declares.
+    pub fn settings(&self, id: &str) -> Result<Vec<SettingDef>, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok(entry.manifest.settings.clone())
+    }
+
     /// Returns the manifest `execAllow` list for [id], if loaded.
     pub fn exec_allow(&self, id: &str) -> Vec<String> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2515,6 +2526,7 @@ impl PluginManager {
                     permissions: entry.effective_permissions(),
                     exec_allow: entry.manifest.exec_allow.clone(),
                     http_allow: entry.manifest.http_allow.clone(),
+                    settings: entry.manifest.settings.clone(),
                 },
                 entry.scope_cancel.subscribe(),
                 entry.reg_id,
@@ -2706,6 +2718,7 @@ impl PluginManager {
                             permissions,
                             exec_allow: p.manifest.exec_allow.clone(),
                             http_allow: p.manifest.http_allow.clone(),
+                            settings: p.manifest.settings.clone(),
                         },
                         p.subscribed_hooks.clone(),
                         p.scope_cancel.subscribe(),
@@ -3124,11 +3137,12 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
 
 /// Effective permissions and allowlists snapshotted under the same registration
 /// lock as the component backend and cancellation scope for a single call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InvocationPolicy {
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub http_allow: Vec<String>,
+    pub settings: Vec<SettingDef>,
 }
 
 impl InvocationPolicy {
@@ -3333,7 +3347,7 @@ mod archive_safety_tests {
             &["loopback".to_string()],
         );
         assert_eq!(net_dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 5);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 6);
     }
 
     #[test]

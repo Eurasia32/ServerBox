@@ -6552,6 +6552,30 @@ class AppLocalizationsJa extends AppLocalizations {
       'ターミナルの開閉、そのコマンドやファイル転送の終了、コンテナの変化を知る（内容は含まない）';
 
   @override
+  String get pluginSettingRequired => '必須';
+
+  @override
+  String get pluginSettingNumber => '数値を入力してください';
+
+  @override
+  String get pluginSettingWhole => '整数を入力してください';
+
+  @override
+  String pluginSettingMin(String min) {
+    return '$min 以上';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return '$max 以下';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min～$max';
+  }
+
+  @override
   String get pluginPermProviders => 'AI モデルプロバイダーとそのキーにアクセス';
 
   @override

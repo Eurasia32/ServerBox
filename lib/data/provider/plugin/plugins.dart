@@ -135,6 +135,7 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.hasProbes != y.hasProbes ||
         x.hasHooks != y.hasHooks ||
         x.hasWebUi != y.hasWebUi ||
+        x.hasSettings != y.hasSettings ||
         x.cardSlot != y.cardSlot ||
         x.signer != y.signer ||
         x.wasmDigest != y.wasmDigest ||
@@ -184,6 +185,7 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.hasProbes,
       p.hasHooks,
       p.hasWebUi,
+      p.hasSettings,
       p.cardSlot,
       p.signer,
       p.wasmDigest,
@@ -762,6 +764,29 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
     }
     await _reloadList(svc);
+  }
+
+  /// Keeps [values] as [id]'s settings and tells it which changed; what is
+  /// wrong with them when they were not kept.
+  Future<List<ffi.PluginSettingProblem>> saveSettings(
+    String id,
+    Map<String, Object?> values,
+  ) async {
+    final saved = await ref
+        .read(pluginServiceProvider)
+        .saveSettings(id, values);
+    if (!_disposed && saved.changed.isNotEmpty) {
+      unawaited(
+        ref
+            .read(pluginHookDispatcherProvider)
+            .onPluginSettings(
+              container: ref.container,
+              pluginId: id,
+              keys: saved.changed,
+            ),
+      );
+    }
+    return saved.problems;
   }
 
   Future<void> remove(String id) async {

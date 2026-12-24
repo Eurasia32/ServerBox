@@ -21,6 +21,7 @@ import 'package:server_box/core/plugin/plugin_diagnostics.dart';
 import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
+import 'package:server_box/core/plugin/plugin_settings.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -246,6 +247,15 @@ abstract interface class PluginFfiAdapter {
     List<String>? excludedPlugins,
     String? locale,
   });
+  /// [id]'s settings form, filled in from [stored], a JSON object.
+  Future<List<ffi.PluginSetting>> settings(
+    String id,
+    String stored,
+    String locale,
+  );
+
+  /// What is wrong with [values], a JSON object, as [id]'s settings.
+  Future<List<ffi.PluginSettingProblem>> checkSettings(String id, String values);
   Future<int> trimIdleInstances(Duration maxAge);
   Future<bool> hasProbePlugins();
   Future<ffi.PluginProbeBatch?> planSshProbes({
@@ -434,6 +444,19 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     locale: locale,
     hostCall: hostCall,
   );
+
+  @override
+  Future<List<ffi.PluginSetting>> settings(
+    String id,
+    String stored,
+    String locale,
+  ) => ffi.pluginSettings(id: id, stored: stored, locale: locale);
+
+  @override
+  Future<List<ffi.PluginSettingProblem>> checkSettings(
+    String id,
+    String values,
+  ) => ffi.pluginCheckSettings(id: id, values: values);
 
   @override
   Future<int> trimIdleInstances(Duration maxAge) async {
@@ -1002,7 +1025,50 @@ final class PluginService {
       rethrow;
     }
     await _store?.deletePlugin(id);
+    await PluginSettings.remove(id);
     PluginBackup.touchUpdatedAt();
+  }
+
+  /// [id]'s settings form as it is filled in now, and the secrets that are set.
+  Future<({List<ffi.PluginSetting> fields, Set<String> secrets})> settingsOf(
+    String id, {
+    String? locale,
+  }) async {
+    final fields = await _ffi.settings(
+      id,
+      jsonEncode(PluginSettings.of(id)),
+      _resolveHostLocale(locale),
+    );
+    final secrets = fields.any((f) => f.kind is ffi.PluginSettingKind_Secret)
+        ? (await PluginSettings.secretsOf(id)).keys.toSet()
+        : const <String>{};
+    return (fields: fields, secrets: secrets);
+  }
+
+  /// Keeps [values] as [id]'s settings, a null taking one back to its default:
+  /// all of them, or none when any has a problem. Settings not in it stay.
+  Future<({List<ffi.PluginSettingProblem> problems, List<String> changed})>
+  saveSettings(String id, Map<String, Object?> values) async {
+    final problems = await _ffi.checkSettings(id, jsonEncode(values));
+    if (problems.isNotEmpty) return (problems: problems, changed: const <String>[]);
+    final secret = {
+      for (final field in await _ffi.settings(id, '{}', 'en'))
+        if (field.kind is ffi.PluginSettingKind_Secret) field.key,
+    };
+    final changed = await PluginSettings.put(
+      id,
+      values: {
+        for (final MapEntry(:key, :value) in values.entries)
+          if (!secret.contains(key)) key: value == '' ? null : value,
+      },
+      secrets: {
+        for (final MapEntry(:key, :value) in values.entries)
+          if (secret.contains(key))
+            key: value is String && value.isNotEmpty ? value : null,
+      },
+    );
+    if (changed.isNotEmpty) PluginBackup.touchUpdatedAt();
+    return (problems: problems, changed: changed);
   }
 
   /// Returns the allowed server IDs for [pluginId], or `null` when all servers
@@ -1270,7 +1336,8 @@ final class PluginService {
       ffi.PluginHookEvent_AppBackground() ||
       ffi.PluginHookEvent_PluginEnabled() ||
       ffi.PluginHookEvent_PluginUpdated() ||
-      ffi.PluginHookEvent_PluginDisabling() => () => false,
+      ffi.PluginHookEvent_PluginDisabling() ||
+      ffi.PluginHookEvent_SettingsChanged() => () => false,
       // A terminal or a transfer has a connection of its own, which says
       // nothing of the one commands go over.
       ffi.PluginHookEvent_SessionOpened() ||
@@ -1878,6 +1945,7 @@ final class PluginService {
     ffi.PluginHostCall_ScheduleList() ||
     ffi.PluginHostCall_ScheduleSet() ||
     ffi.PluginHostCall_ScheduleRunNow() => 'schedule',
+    ffi.PluginHostCall_SettingGet() => 'settings',
   };
 
   /// Services a single host capability call from a running Wasm plugin.
@@ -2037,6 +2105,21 @@ final class PluginService {
         } catch (e) {
           return ffi.PluginHostReply.internal(detail: e.toString());
         }
+
+      case ffi.PluginHostCall_SettingGet(:final key, :final secret):
+        final Object? value;
+        try {
+          value = secret
+              ? (await PluginSettings.secretsOf(pluginId))[key]
+              : PluginSettings.of(pluginId)[key];
+        } catch (e, s) {
+          // The keychain's own words are of no use to the plugin.
+          _log.warning('Reading a setting of $pluginId failed', e, s);
+          return const ffi.PluginHostReply.unavailable(detail: 'settings');
+        }
+        return ffi.PluginHostReply.optionalBytes(
+          value: value == null ? null : utf8.encode(jsonEncode(value)),
+        );
 
       case ffi.PluginHostCall_Exec(:final script, :final stdin):
         return _handleExec(

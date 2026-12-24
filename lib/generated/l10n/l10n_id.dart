@@ -6798,6 +6798,30 @@ class AppLocalizationsId extends AppLocalizations {
       'Mengetahui saat terminal dibuka dan ditutup, perintahnya dan transfer file selesai, serta kontainer berubah, tanpa isinya';
 
   @override
+  String get pluginSettingRequired => 'Wajib diisi';
+
+  @override
+  String get pluginSettingNumber => 'Masukkan angka';
+
+  @override
+  String get pluginSettingWhole => 'Masukkan bilangan bulat';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Minimal $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Maksimal $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Antara $min dan $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Mengakses penyedia model AI beserta kuncinya';
 

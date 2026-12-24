@@ -20,6 +20,7 @@ use sbm_app_runtime::runtime::{
     AppHost, ComponentBackend, ExecOutput, ExportKind, HttpLineStream, HttpLines, InvokeError,
     PureSpecHost,
 };
+use sbm_app_runtime::settings::SettingDef;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use zeroize::Zeroizing;
@@ -236,9 +237,11 @@ impl Backend {
         expected_epoch: u64,
         cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
+        let (_, settings) = load_declared(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(ProbeParseHost {
             app_id: app_id.clone(),
             state: state.clone(),
+            settings,
             expected_epoch,
         });
         let outcome = self.inner.probe_parse(results, permissions, host, cancel).await;
@@ -293,11 +296,12 @@ impl Backend {
         expected_epoch: u64,
         cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
-        let exec_allow = load_exec_allow(&state.db, &app_id).await;
+        let (exec_allow, settings) = load_declared(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(BackgroundHost {
             app_id: app_id.clone(),
             state: state.clone(),
             exec_allow,
+            settings,
             expected_epoch,
             deadline: Instant::now() + wall,
         });
@@ -317,11 +321,12 @@ impl Backend {
         expected_epoch: u64,
         cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
-        let exec_allow = load_exec_allow(&state.db, &app_id).await;
+        let (exec_allow, settings) = load_declared(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(BackgroundHost {
             app_id: app_id.clone(),
             state: state.clone(),
             exec_allow,
+            settings,
             expected_epoch,
             deadline: Instant::now() + wall,
         });
@@ -379,6 +384,7 @@ impl Backend {
 struct ProbeParseHost {
     app_id: String,
     state: Arc<AppState>,
+    settings: Vec<SettingDef>,
     expected_epoch: u64,
 }
 
@@ -393,6 +399,15 @@ impl ProbeParseHost {
 
 #[async_trait]
 impl AppHost for ProbeParseHost {
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<Value>, AppError> {
+        self.check_alive()?;
+        super::settings::read(&self.state, &self.app_id, key, secret).await
+    }
+
     fn resident_key(&self) -> Option<String> {
         Some("probe:local".to_string())
     }
@@ -638,7 +653,8 @@ fn raw_output_to_exec(out: command::RawOutput) -> Result<ExecOutput, AppError> {
     })
 }
 
-async fn load_exec_allow(db: &sqlx::SqlitePool, app_id: &str) -> Vec<String> {
+/// The `execAllow` and `settings` the installed [app_id] declares.
+async fn load_declared(db: &sqlx::SqlitePool, app_id: &str) -> (Vec<String>, Vec<SettingDef>) {
     let manifest_json: Option<String> = match sqlx::query_scalar("SELECT manifest FROM desk_app_package WHERE app_id = ?")
         .bind(app_id)
         .fetch_optional(db)
@@ -646,11 +662,11 @@ async fn load_exec_allow(db: &sqlx::SqlitePool, app_id: &str) -> Vec<String> {
     {
         Ok(row) => row,
         Err(e) => {
-            tracing::warn!(app = %app_id, "failed to load desk app manifest for execAllow: {e}");
-            return Vec::new();
+            tracing::warn!(app = %app_id, "failed to load desk app manifest: {e}");
+            return Default::default();
         }
     };
-    manifest_json.as_deref().map(exec_allow_from_manifest_json).unwrap_or_default()
+    manifest_json.map(|m| (exec_allow_from_manifest_json(&m), super::settings::declared(&m))).unwrap_or_default()
 }
 
 fn is_sudo_auth_rejection(stderr: &[u8]) -> bool {
@@ -756,6 +772,7 @@ struct BackgroundHost {
     app_id: String,
     state: Arc<AppState>,
     exec_allow: Vec<String>,
+    settings: Vec<SettingDef>,
     expected_epoch: u64,
     deadline: Instant,
 }
@@ -779,6 +796,15 @@ impl BackgroundHost {
 
 #[async_trait]
 impl AppHost for BackgroundHost {
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<Value>, AppError> {
+        self.check_alive()?;
+        super::settings::read(&self.state, &self.app_id, key, secret).await
+    }
+
     fn resident_key(&self) -> Option<String> {
         None
     }
@@ -1009,6 +1035,8 @@ pub struct Grant {
     pub exec_allow: Vec<String>,
     /// Optional outbound HTTP allowlist (`manifest.httpAllow`).
     pub http_allow: Vec<String>,
+    /// The settings it declares (`manifest.settings`).
+    pub settings: Vec<SettingDef>,
     /// Whether this package carries a verified first-party signature.
     pub first_party: bool,
     /// Whether the machine may be acted on over the link the call came by
@@ -1781,6 +1809,15 @@ impl AppHost for Ctx {
             .map_err(|e| AppError::Internal(e.to_string()))?
             .map_err(|e| AppError::Internal(e.to_string()))?;
         dir.map(|d| d.to_string_lossy().into_owned()).ok_or(AppError::Cancelled)
+    }
+
+    fn settings(&self) -> &[SettingDef] {
+        &self.grant.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<Value>, AppError> {
+        self.check_alive()?;
+        super::settings::read(&self.grant.state, &self.grant.app, key, secret).await
     }
 
     fn http_allow(&self) -> &[String] {

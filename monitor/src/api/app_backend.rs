@@ -22,6 +22,7 @@ use crate::api::json::{Json, Max};
 use std::sync::Arc;
 
 use ntex::web::{self, HttpRequest, HttpResponse};
+use sbm_app_runtime::settings::SettingDef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -126,6 +127,7 @@ pub(crate) struct Approved {
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub http_allow: Vec<String>,
+    pub settings: Vec<SettingDef>,
     /// Whether it carries a verified first-party signature.
     pub first_party: bool,
 }
@@ -144,6 +146,7 @@ pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approv
             permissions: serde_json::from_str(&approved?).unwrap_or_default(),
             exec_allow: crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json),
             http_allow: crate::apps::runtime::http_allow_from_manifest_json(&manifest_json),
+            settings: crate::apps::settings::declared(&manifest_json),
             first_party: signed_by
                 .as_deref()
                 .is_some_and(sbm_app_runtime::sign::is_first_party_key),
@@ -185,7 +188,7 @@ async fn prepare(
     // Capture lifecycle epoch before loading DB state so concurrent removal
     // invalidates this invocation before it touches plugin storage or dirs.
     let epoch = state.apps.probe_app_epoch(id);
-    let Approved { sha256: sha, permissions, exec_allow, http_allow, first_party } = match approved(state, id).await {
+    let Approved { sha256: sha, permissions, exec_allow, http_allow, settings, first_party } = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),
@@ -228,6 +231,7 @@ async fn prepare(
         permissions,
         exec_allow,
         http_allow,
+        settings,
         first_party,
         reach,
     };

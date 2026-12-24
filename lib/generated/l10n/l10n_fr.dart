@@ -6896,6 +6896,30 @@ class AppLocalizationsFr extends AppLocalizations {
       'Savoir quand des terminaux s’ouvrent et se ferment, quand leurs commandes et les transferts de fichiers se terminent et quand des conteneurs changent, sans leur contenu';
 
   @override
+  String get pluginSettingRequired => 'Obligatoire';
+
+  @override
+  String get pluginSettingNumber => 'Saisissez un nombre';
+
+  @override
+  String get pluginSettingWhole => 'Saisissez un nombre entier';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Au moins $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Au plus $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Entre $min et $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Accéder aux fournisseurs de modèles IA et à leurs clés';
 

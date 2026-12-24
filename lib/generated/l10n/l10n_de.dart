@@ -6883,6 +6883,30 @@ class AppLocalizationsDe extends AppLocalizations {
       'Erfahren, wann Terminals geöffnet und geschlossen werden, ihre Befehle und Dateiübertragungen enden und Container sich ändern, ohne die Inhalte';
 
   @override
+  String get pluginSettingRequired => 'Erforderlich';
+
+  @override
+  String get pluginSettingNumber => 'Eine Zahl eingeben';
+
+  @override
+  String get pluginSettingWhole => 'Eine ganze Zahl eingeben';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Mindestens $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Höchstens $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Zwischen $min und $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Auf KI-Modellanbieter und deren Schlüssel zugreifen';
 

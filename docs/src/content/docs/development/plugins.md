@@ -53,6 +53,7 @@ my-plugin/
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Hosts released before the fields existed ignore them. |
+| `settings` | Optional: what the user may set, see [Settings](#settings). |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
@@ -61,7 +62,7 @@ The canonical contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates
 
 - **Cross-client (`sbm:app@0.1.0`)** — supported in both App (including SSH-only servers) and Monitor:
   - Shared types (`use sbm:app/types@0.1.0.{...}`): `error`, `os`, `output`.
-  - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
+  - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), `settings` (`get`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
   - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), plus optional plugin-named `api` / `jobs`.
   - Lifecycle hooks (`sbm:app/hooks`): see [Lifecycle hooks](#lifecycle-hooks).
 - **Monitor-only (`sbm:monitor@0.1.0`)**: `agent`, streaming/download `http`, persistent `series`, `notify`, `schedule`, and `background` export.
@@ -102,6 +103,7 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 | `plugin-enabled` | This plugin was turned on, installed or approved | `version` | yes | yes |
 | `plugin-updated` | This plugin runs as another version than before, also one gone back to | `previous`, `version` | yes | yes |
 | `plugin-disabling` | This plugin is about to be turned off or removed, which waits for it for at most 3 seconds | `version` | yes | on removal |
+| `settings-changed` | This plugin's settings were saved and are not what they were | `keys` | yes | yes |
 
 \* Needs the `events` permission, and at most 30 of a kind are sent in a minute. `server-id` is none for a terminal or a file on the App's own device.
 
@@ -127,6 +129,29 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 ```
 
 `monitor/examples/plugin-native-demo` uses it to keep the last event it was told of.
+
+## Settings
+
+A plugin declares its settings in `manifest.json`; the App and Monitor draw the form, check what is entered and keep it. There is no settings page to write.
+
+```json
+"settings": [
+  { "key": "endpoint", "type": "string", "title": "Endpoint", "required": true, "maxLength": 200 },
+  { "key": "every", "type": "number", "title": { "en": "Interval (s)", "zh": "间隔（秒）" }, "default": 60, "min": 10, "max": 3600, "integer": true },
+  { "key": "verbose", "type": "bool", "title": "Verbose" },
+  { "key": "mode", "type": "select", "title": "Mode", "default": "push",
+    "options": [{ "value": "push", "title": "Push" }, { "value": "pull", "title": "Pull" }] },
+  { "key": "token", "type": "secret", "title": "API token", "description": "From the service's account page" }
+]
+```
+
+- `key` starts with a lowercase letter and has at most 32 letters, digits and `_`. `title` (64 characters) and `description` (300) are plain text or texts by locale. Up to 32 settings, and 64 options of a `select`.
+- `required` keeps the form from being saved while the setting has neither a value nor a `default`. Text is at most 4096 characters.
+- `sbm:app/settings` `get(key)` answers `text`, `number` or `flag`: what is set, else the `default` (`false` for a `bool` without one), else none. A value an update no longer takes counts as not set. In Rust, `sbm_plugin_sdk::define_settings!` reads them by type.
+- Settings belong to the plugin, not to a server. A saved change arrives as `settings-changed`; read them again as you need them rather than keeping a copy.
+- A `secret` is kept in the device's keychain in the App and encrypted in Monitor's database. No form shows it again, and neither the App's backup and sync nor Monitor's API contains it. The plugin gets it in clear: do not write it to a log, the store or the UI.
+- In the App, the other settings are backed up and synced with the plugins. Removing a plugin removes its settings.
+- The import needs no permission. Hosts released before it existed do not load a plugin that imports `sbm:app/settings`: set `minHostVersion`.
 
 ## Compatibility
 

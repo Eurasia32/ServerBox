@@ -25,6 +25,7 @@ use sbm_app_runtime::probes::{
     read_files_local,
 };
 use sbm_app_runtime::revocation::Revocations;
+use sbm_app_runtime::settings::{MAX_TEXT_CHARS, SettingDef, SettingError, SettingKind, SettingValue};
 use sbm_app_runtime::runtime::{
     wit, AppError, AppHost, ExecOutput, ExportKind, ExportedMethod, InvokeError, StoreEntry,
     StoreUsage,
@@ -289,6 +290,7 @@ pub enum PluginHookKind {
     PluginEnabled,
     PluginUpdated,
     PluginDisabling,
+    SettingsChanged,
 }
 
 impl From<HookKind> for PluginHookKind {
@@ -313,6 +315,7 @@ impl From<HookKind> for PluginHookKind {
             HookKind::PluginEnabled => Self::PluginEnabled,
             HookKind::PluginUpdated => Self::PluginUpdated,
             HookKind::PluginDisabling => Self::PluginDisabling,
+            HookKind::SettingsChanged => Self::SettingsChanged,
         }
     }
 }
@@ -381,6 +384,7 @@ pub enum PluginHookEvent {
     PluginEnabled { version: String },
     PluginUpdated { previous: String, version: String },
     PluginDisabling { version: String },
+    SettingsChanged { keys: Vec<String> },
 }
 
 impl From<PluginHookEvent> for HookEvent {
@@ -422,6 +426,7 @@ impl From<PluginHookEvent> for HookEvent {
             PluginHookEvent::PluginDisabling { version } => {
                 Self::PluginDisabling(VersionChange { previous: None, version })
             }
+            PluginHookEvent::SettingsChanged { keys } => Self::SettingsChanged { keys },
         }
     }
 }
@@ -509,6 +514,8 @@ pub struct PluginInfo {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<PluginHookKind>,
     pub has_web_ui: bool,
+    /// Whether it has settings to fill in ([`plugin_settings`]).
+    pub has_settings: bool,
     pub methods: Vec<PluginMethodInfo>,
     pub source_path: String,
 }
@@ -546,6 +553,7 @@ impl From<PluginSnapshot> for PluginInfo {
             has_hooks: s.has_hooks,
             subscribed_hooks: s.subscribed_hooks.into_iter().map(Into::into).collect(),
             has_web_ui: s.has_web_ui,
+            has_settings: s.has_settings,
             methods: s.methods.into_iter().map(Into::into).collect(),
             source_path: s.source_path,
         }
@@ -682,6 +690,8 @@ pub enum PluginHostCall {
     StoreClearBucket { bucket: String },
     StoreList { bucket: String, prefix: Option<String>, limit: u32 },
     StoreUsage,
+    /// What the user set [key] to, as JSON; a [secret] is not kept with the rest.
+    SettingGet { key: String, secret: bool },
     HttpFetch {
         method: String,
         url: String,
@@ -749,6 +759,7 @@ struct DartHostBridge {
     locale: Option<String>,
     exec_allow: Vec<String>,
     http_allow: Vec<String>,
+    settings: Vec<SettingDef>,
     cancel: Option<watch::Receiver<bool>>,
     metrics: Arc<MetricStore>,
 }
@@ -884,6 +895,17 @@ fn reply_err(r: PluginHostReply) -> AppError {
     }
 }
 
+async fn host_setting(
+    callback: &HostCallback,
+    key: &str,
+    secret: bool,
+) -> Result<Option<serde_json::Value>, AppError> {
+    match (callback)(PluginHostCall::SettingGet { key: key.into(), secret }).await {
+        PluginHostReply::OptionalBytes { value } => Ok(value.and_then(|json| serde_json::from_slice(&json).ok())),
+        other => Err(reply_err(other)),
+    }
+}
+
 async fn host_store_get(
     callback: &HostCallback,
     bucket: String,
@@ -994,6 +1016,14 @@ impl AppHost for DartHostBridge {
 
     fn http_allow(&self) -> &[String] {
         &self.http_allow
+    }
+
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<serde_json::Value>, AppError> {
+        host_setting(self.callback.as_ref(), key, secret).await
     }
 
     async fn exec(&self, script: String, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
@@ -1513,6 +1543,7 @@ async fn invoke_inner(
                     locale,
                     exec_allow: policy.exec_allow.clone(),
                     http_allow: policy.http_allow.clone(),
+                    settings: policy.settings.clone(),
                     cancel: Some(effective_cancel),
                     metrics,
                 })
@@ -1594,6 +1625,138 @@ pub async fn plugin_invoke_cancellable(
     invoke_inner(req, Some(cancel.tx.subscribe()), host_call).await
 }
 
+/// What a plugin's setting is set to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginSettingValue {
+    Text { value: String },
+    Number { value: f64 },
+    Flag { value: bool },
+}
+
+impl From<SettingValue> for PluginSettingValue {
+    fn from(v: SettingValue) -> Self {
+        match v {
+            SettingValue::Text(value) => Self::Text { value },
+            SettingValue::Number(value) => Self::Number { value },
+            SettingValue::Flag(value) => Self::Flag { value },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSettingOption {
+    pub value: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginSettingKind {
+    Text { max_length: u32 },
+    Number { min: Option<f64>, max: Option<f64>, integer: bool },
+    Flag,
+    Select { options: Vec<PluginSettingOption> },
+    Secret { max_length: u32 },
+}
+
+/// One field of a plugin's settings form.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginSetting {
+    pub key: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub required: bool,
+    pub kind: PluginSettingKind,
+    /// What it is set to, else its default; never a secret's.
+    pub value: Option<PluginSettingValue>,
+}
+
+/// Why a value was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginSettingError {
+    Required,
+    WrongType,
+    TooLong,
+    OutOfRange,
+    NotWhole,
+    NotAnOption,
+    /// This version of the plugin has no such setting.
+    Unknown,
+}
+
+impl From<SettingError> for PluginSettingError {
+    fn from(e: SettingError) -> Self {
+        match e {
+            SettingError::Required => Self::Required,
+            SettingError::WrongType => Self::WrongType,
+            SettingError::TooLong => Self::TooLong,
+            SettingError::OutOfRange => Self::OutOfRange,
+            SettingError::NotWhole => Self::NotWhole,
+            SettingError::NotAnOption => Self::NotAnOption,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSettingProblem {
+    pub key: String,
+    pub error: PluginSettingError,
+}
+
+fn setting_values(json: &str) -> Result<serde_json::Map<String, serde_json::Value>, PluginBridgeError> {
+    serde_json::from_str(json).map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })
+}
+
+/// [id]'s settings form, filled in from [stored]: the JSON object of what the
+/// user set, a secret left out.
+pub async fn plugin_settings(
+    id: String,
+    stored: String,
+    locale: String,
+) -> Result<Vec<PluginSetting>, PluginBridgeError> {
+    let stored = setting_values(&stored)?;
+    let max = |n: Option<u32>| n.unwrap_or(MAX_TEXT_CHARS);
+    let field = |def: SettingDef| PluginSetting {
+        title: def.title_for(&locale),
+        description: def.description_for(&locale),
+        required: def.required,
+        value: if def.is_secret() { None } else { def.effective(stored.get(&def.key)).map(Into::into) },
+        key: def.key,
+        kind: match def.kind {
+            SettingKind::String { max_length, .. } => PluginSettingKind::Text { max_length: max(max_length) },
+            SettingKind::Secret { max_length } => PluginSettingKind::Secret { max_length: max(max_length) },
+            SettingKind::Number { min, max, integer, .. } => PluginSettingKind::Number { min, max, integer },
+            SettingKind::Bool { .. } => PluginSettingKind::Flag,
+            SettingKind::Select { options, .. } => PluginSettingKind::Select {
+                options: options
+                    .into_iter()
+                    .map(|o| PluginSettingOption {
+                        title: sbm_app_runtime::package::localized_text(&o.title, &locale).unwrap_or_else(|| o.value.clone()),
+                        value: o.value,
+                    })
+                    .collect(),
+            },
+        },
+    };
+    Ok(get_manager().await?.settings(&id)?.into_iter().map(field).collect())
+}
+
+/// Checks [values], a JSON object, against [id]'s settings: what is wrong with
+/// each, none when they can be kept.
+pub async fn plugin_check_settings(
+    id: String,
+    values: String,
+) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
+    let defs = get_manager().await?.settings(&id)?;
+    let problem = |(key, value): (String, serde_json::Value)| {
+        let error = match defs.iter().find(|d| d.key == key) {
+            Some(def) => def.check(&value).err()?.into(),
+            None => PluginSettingError::Unknown,
+        };
+        Some(PluginSettingProblem { key, error })
+    };
+    Ok(setting_values(&values)?.into_iter().filter_map(problem).collect())
+}
+
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
 /// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
 /// the list of plugin IDs that succeeded.
@@ -1628,6 +1791,7 @@ pub async fn plugin_dispatch_hook(
                     locale: locale.clone(),
                     exec_allow: policy.exec_allow.clone(),
                     http_allow: policy.http_allow.clone(),
+                    settings: policy.settings.clone(),
                     cancel: Some(scope_cancel),
                     metrics: metrics.clone(),
                 })
@@ -1859,6 +2023,7 @@ struct ProbeParseHost {
     callback: Arc<HostCallback>,
     plugin_id: String,
     target_id: String,
+    settings: Vec<SettingDef>,
     metrics: Arc<MetricStore>,
 }
 
@@ -1882,6 +2047,14 @@ impl AppHost for ProbeParseHost {
 
     async fn log(&self, level: wit::sbm::app::host::Level, message: String) {
         let _ = (self.callback)(PluginHostCall::Log { level: level.into(), message }).await;
+    }
+
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<serde_json::Value>, AppError> {
+        host_setting(self.callback.as_ref(), key, secret).await
     }
 
     async fn exec(&self, _script: String, _stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
@@ -2050,6 +2223,7 @@ async fn fan_out_and_parse(
             callback: Arc::new(move |call| (cb)(pid_cb.clone(), call)),
             plugin_id: plugin_id.clone(),
             target_id: target_id.to_string(),
+            settings: mgr.settings(&plugin_id).unwrap_or_default(),
             metrics: metrics.clone(),
         });
         let task_id = join_set

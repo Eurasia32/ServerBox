@@ -6852,6 +6852,30 @@ class AppLocalizationsUk extends AppLocalizations {
       'Дізнаватися, коли відкриваються й закриваються термінали, завершуються їхні команди та передавання файлів і змінюються контейнери, без вмісту';
 
   @override
+  String get pluginSettingRequired => 'Обов’язково';
+
+  @override
+  String get pluginSettingNumber => 'Введіть число';
+
+  @override
+  String get pluginSettingWhole => 'Введіть ціле число';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Не менше $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Не більше $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Від $min до $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Отримувати доступ до провайдерів ШІ-моделей та їхніх ключів';
 

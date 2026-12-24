@@ -6855,6 +6855,30 @@ class AppLocalizationsRu extends AppLocalizations {
       'Узнавать, когда открываются и закрываются терминалы, завершаются их команды и передачи файлов и меняются контейнеры, без содержимого';
 
   @override
+  String get pluginSettingRequired => 'Обязательно';
+
+  @override
+  String get pluginSettingNumber => 'Введите число';
+
+  @override
+  String get pluginSettingWhole => 'Введите целое число';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Не меньше $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Не больше $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'От $min до $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Использовать провайдеров ИИ-моделей и их ключи';
 

@@ -6853,6 +6853,30 @@ class AppLocalizationsNl extends AppLocalizations {
       'Horen wanneer terminals openen en sluiten, hun opdrachten en bestandsoverdrachten eindigen en containers veranderen, zonder de inhoud';
 
   @override
+  String get pluginSettingRequired => 'Verplicht';
+
+  @override
+  String get pluginSettingNumber => 'Voer een getal in';
+
+  @override
+  String get pluginSettingWhole => 'Voer een geheel getal in';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Minstens $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Hoogstens $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Tussen $min en $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Toegang tot AI-modelproviders en hun sleutels';
 

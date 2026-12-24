@@ -16,6 +16,7 @@ pub mod package;
 pub mod probes;
 pub mod revocation;
 pub mod runtime;
+pub mod settings;
 pub mod sign;
 pub mod ui;
 pub mod value;

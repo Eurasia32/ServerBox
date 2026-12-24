@@ -6451,6 +6451,30 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginPermEvents => '得知终端的打开与关闭、其中命令和文件传输的结束，以及容器的变更（不含内容）';
 
   @override
+  String get pluginSettingRequired => '必填';
+
+  @override
+  String get pluginSettingNumber => '请输入数字';
+
+  @override
+  String get pluginSettingWhole => '请输入整数';
+
+  @override
+  String pluginSettingMin(String min) {
+    return '不小于 $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return '不大于 $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '介于 $min 与 $max 之间';
+  }
+
+  @override
   String get pluginPermProviders => '访问 AI 模型提供商及其密钥';
 
   @override
@@ -13734,6 +13758,30 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginPermEvents => '得知終端機的開啟與關閉、其中指令與檔案傳輸的結束，以及容器的變更（不含內容）';
+
+  @override
+  String get pluginSettingRequired => '必填';
+
+  @override
+  String get pluginSettingNumber => '請輸入數字';
+
+  @override
+  String get pluginSettingWhole => '請輸入整數';
+
+  @override
+  String pluginSettingMin(String min) {
+    return '不小於 $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return '不大於 $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '介於 $min 與 $max 之間';
+  }
 
   @override
   String get pluginPermProviders => '存取 AI 模型供應商及其金鑰';
