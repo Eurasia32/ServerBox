@@ -217,6 +217,8 @@ pub struct Apps {
     revocations: Mutex<Revocations>,
     /// Which installed apps that means, and why (a text, or one by locale).
     revoked: Mutex<HashMap<String, Value>>,
+    /// One look over the installed apps at a time (`api::apps::check_revoked`).
+    pub revoking: tokio::sync::Mutex<()>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
     /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
@@ -274,6 +276,7 @@ impl Apps {
                     .unwrap_or_default(),
             ),
             revoked: Mutex::default(),
+            revoking: tokio::sync::Mutex::new(()),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
             guard_slots: tokio::sync::Semaphore::new(MAX_HOOK_RUNS),
             notice_limiter: Mutex::default(),
@@ -393,33 +396,34 @@ impl Apps {
         if !current.is_older_than(&list) {
             return Ok(());
         }
-        if let Some(raw) = list.raw() {
+        let kept = list.raw().map_or(Ok(()), |raw| {
             let dir = self.cache.parent().unwrap_or(&self.cache);
             std::fs::create_dir_all(dir)?;
             let part = dir.join(".revoked.json.part");
             std::fs::write(&part, raw)?;
-            std::fs::rename(part, dir.join("revoked.json"))?;
-        }
+            std::fs::rename(part, dir.join("revoked.json"))
+        });
+        // In force now, also where it could not be kept.
         *current = list;
-        Ok(())
+        kept
     }
 
     /// Holds the installed apps ([id, version, publisher key]) to the list in
-    /// force: those newly withdrawn, whose background runs and jobs are ended.
-    pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> Vec<(String, Value)> {
+    /// force: those withdrawn and why. The background runs and jobs of one newly
+    /// so are ended.
+    pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> HashMap<String, Value> {
         let now: HashMap<String, Value> = installed
             .iter()
             .filter_map(|(id, version, key)| Some((id.clone(), self.withdrawn(id, version, key.as_deref())?)))
             .collect();
         let before = std::mem::replace(&mut *self.revoked.locked(), now.clone());
-        let new: Vec<_> = now.into_iter().filter(|(id, _)| !before.contains_key(id)).collect();
-        for (id, _) in &new {
+        for id in now.keys().filter(|id| !before.contains_key(*id)) {
             if let Some(tx) = self.background_cancels.locked().remove(id) {
                 let _ = tx.send(true);
             }
             self.end_jobs(id);
         }
-        new
+        now
     }
 
     /// Lets [app_id] run again; false when it was not stopped.
@@ -436,11 +440,13 @@ impl Apps {
         entry: ExportKind,
         outcome: Result<(), &InvokeError>,
     ) -> Option<Tripped> {
-        if self.probe_app_epoch(app_id) != expected_epoch {
-            return None;
-        }
         let tripped = {
             let mut breakers = self.breakers.locked();
+            // With the lock: [`Self::remove_plugin_probes`] moves the epoch on and
+            // then clears the count, so one of before is not counted after.
+            if self.probe_app_epoch(app_id) != expected_epoch {
+                return None;
+            }
             let (breaker, stopped) = breakers.entry(app_id.to_string()).or_default();
             if stopped.is_some() {
                 return None;
@@ -522,6 +528,9 @@ impl Apps {
                 app_job.job.cancel();
             }
         }
+        // After the epoch, as in [`Self::remove_plugin_probes`].
+        self.hooks.locked().forget_all();
+        self.breakers.locked().clear();
         let cancels: Vec<tokio::sync::watch::Sender<bool>> = self
             .background_cancels
             .locked()
@@ -604,6 +613,28 @@ mod tests {
             Some(BeginError::StaleEpoch)
         );
         assert!(apps.begin_if_epoch("serverbox.test", "run", apps.probe_app_epoch("serverbox.test")).is_ok());
+    }
+
+    #[test]
+    fn faults_of_before_a_replacement_are_not_the_new_ones() {
+        let apps = Apps::new(None);
+        let app = "serverbox.test";
+        let trap = InvokeError::Trap(String::new());
+        let fault = |epoch| apps.note_outcome(app, epoch, ExportKind::Api, Err(&trap));
+        let old = apps.probe_app_epoch(app);
+        for _ in 1..sbm_app_runtime::breaker::TRIP_AFTER {
+            assert_eq!(fault(old), None);
+        }
+        apps.remove_plugin_probes(app);
+        assert_eq!(fault(old), None, "of the one replaced");
+        for _ in 1..sbm_app_runtime::breaker::TRIP_AFTER {
+            assert_eq!(fault(apps.probe_app_epoch(app)), None);
+        }
+        assert!(fault(apps.probe_app_epoch(app)).is_some());
+        assert!(apps.stopped(app).is_some());
+
+        apps.end_all_jobs();
+        assert!(apps.stopped(app).is_none(), "every app starts over");
     }
 
     #[test]

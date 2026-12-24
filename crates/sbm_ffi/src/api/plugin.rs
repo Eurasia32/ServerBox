@@ -1482,9 +1482,9 @@ pub async fn plugin_approve_permissions(
     Ok(snap.into())
 }
 
-pub async fn plugin_set_enabled(id: String, enabled: bool) -> Result<(), PluginBridgeError> {
+pub async fn plugin_set_enabled(id: String, enabled: bool, locale: String) -> Result<(), PluginBridgeError> {
     let mgr = get_manager().await?;
-    tokio::task::spawn_blocking(move || mgr.set_enabled(&id, enabled))
+    tokio::task::spawn_blocking(move || mgr.set_enabled(&id, enabled, &locale))
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
     Ok(())

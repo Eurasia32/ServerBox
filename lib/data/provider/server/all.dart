@@ -943,6 +943,9 @@ class ServersNotifier extends _$ServersNotifier {
     }
 
     final newTags = _calculateTags(newServers);
+    // To a plugin, which knows a server by its id alone, one is gone and
+    // another here.
+    if (newSpi.id != old.id) _tellPluginsServersChanged(removed: [old.id]);
     state = state.copyWith(
       servers: newServers,
       serverOrder: newOrder,
@@ -978,7 +981,11 @@ class ServersNotifier extends _$ServersNotifier {
                 e,
                 s,
               ),
-            ),
+            )
+            // Once what a plugin kept of the server is under its new id.
+            .then((_) {
+              if (ref.mounted) _tellPluginsServersChanged(added: [newSpi.id]);
+            }),
       );
     } else if (sshLoginChanged) {
       // The login may be another account now, whose sudo password the one

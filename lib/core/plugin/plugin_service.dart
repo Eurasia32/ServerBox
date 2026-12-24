@@ -223,7 +223,7 @@ abstract interface class PluginFfiAdapter {
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
   });
-  Future<void> setEnabled(String id, bool enabled);
+  Future<void> setEnabled(String id, bool enabled, String locale);
   Future<void> remove(String id);
   Future<List<ffi.PluginInfo>> list(String locale);
   Future<bool> hasKnownId(String id);
@@ -411,8 +411,8 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   );
 
   @override
-  Future<void> setEnabled(String id, bool enabled) =>
-      ffi.pluginSetEnabled(id: id, enabled: enabled);
+  Future<void> setEnabled(String id, bool enabled, String locale) =>
+      ffi.pluginSetEnabled(id: id, enabled: enabled, locale: locale);
 
   @override
   Future<void> remove(String id) => ffi.pluginRemove(id: id);
@@ -1089,9 +1089,10 @@ final class PluginService {
   Future<void> setEnabled(
     String id, {
     required bool enabled,
+    String locale = 'en',
     bool touchBackup = true,
   }) async {
-    await _ffi.setEnabled(id, enabled);
+    await _ffi.setEnabled(id, enabled, locale);
     if (touchBackup) {
       PluginBackup.touchUpdatedAt();
     }

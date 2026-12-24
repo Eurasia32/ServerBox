@@ -77,14 +77,14 @@ async fn a_plugin_that_keeps_trapping_is_turned_off() {
     let off = &mgr.list("en")[0];
     assert_eq!((off.enabled, off.tripped), (false, why));
 
-    mgr.set_enabled("example.probe", true).unwrap();
+    mgr.set_enabled("example.probe", true, "en").unwrap();
     let on = &mgr.list("en")[0];
     assert_eq!((on.enabled, on.tripped), (true, None));
 
     // Turned off by a person: a reload leaves it off. By the host: new code runs.
-    mgr.set_enabled("example.probe", false).unwrap();
+    mgr.set_enabled("example.probe", false, "en").unwrap();
     assert!(!mgr.reload("example.probe", "en").unwrap().enabled);
-    mgr.set_enabled("example.probe", true).unwrap();
+    mgr.set_enabled("example.probe", true, "en").unwrap();
     for _ in 0..TRIP_AFTER {
         assert!(call(&mgr, "grow").await.is_err());
     }

@@ -240,6 +240,7 @@ impl HttpLines {
 
 /// Export interface category supported by a component plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ExportKind {
     Api,
     Job,
