@@ -545,6 +545,13 @@ impl LazyBackend {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CallIdentity {
+    reg_id: u64,
+    generation: u64,
+    enable_epoch: u64,
+}
+
 struct LivePlugin {
     reg_id: u64,
     manifest: Manifest,
@@ -563,6 +570,9 @@ struct LivePlugin {
     has_hooks: bool,
     methods: Vec<ExportedMethod>,
     enabled: bool,
+    /// Incremented on every enable/disable toggle so stale outcomes or trips
+    /// from a previous enabled lifetime cannot affect a re-enabled plugin.
+    enable_epoch: u64,
     breaker: Breaker,
     tripped: Option<Tripped>,
     withdrawn: bool,
@@ -585,6 +595,14 @@ struct LivePlugin {
 }
 
 impl LivePlugin {
+    fn call_identity(&self) -> CallIdentity {
+        CallIdentity {
+            reg_id: self.reg_id,
+            generation: self.generation,
+            enable_epoch: self.enable_epoch,
+        }
+    }
+
     fn cached_meta(&self) -> Option<CachedPluginMeta> {
         if !matches!(self.source, PluginSource::Installed { .. }) {
             return None;
@@ -1043,6 +1061,7 @@ impl PluginManager {
                         has_hooks: meta.has_hooks,
                         methods: meta.methods.clone(),
                         enabled: rec.enabled,
+                        enable_epoch: 1,
                         breaker: Breaker::default(),
                         tripped: rec.tripped,
                         withdrawn: rec.withdrawn,
@@ -1235,6 +1254,7 @@ impl PluginManager {
                                 has_hooks,
                                 methods,
                                 enabled: rec.enabled,
+                                enable_epoch: 1,
                                 breaker: Breaker::default(),
                                 tripped: rec.tripped,
                                 withdrawn: rec.withdrawn,
@@ -2121,6 +2141,7 @@ impl PluginManager {
                 has_hooks,
                 methods,
                 enabled,
+                enable_epoch: 1,
                 breaker: Breaker::default(),
                 tripped: None,
                 withdrawn: false,
@@ -2290,6 +2311,7 @@ impl PluginManager {
                 has_hooks,
                 methods,
                 enabled: prev.enabled || prev.tripped.is_some(),
+                enable_epoch: 1,
                 breaker: Breaker::default(),
                 tripped: None,
                 withdrawn: prev.withdrawn,
@@ -2335,20 +2357,19 @@ impl PluginManager {
         self.switch(id, enabled, Off::Asked, None, locale)
     }
 
-    /// Counts how a call of [id]'s `(reg_id, generation)` ended, and turns the
-    /// plugin off once it keeps failing ([`crate::breaker`]).
+    /// Counts how a call of [id]'s [identity] ended, and turns the plugin off
+    /// once it keeps failing ([`crate::breaker`]).
     fn note_outcome(
         &self,
         id: &str,
-        reg_id: u64,
-        generation: u64,
+        identity: CallIdentity,
         entry: ExportKind,
         outcome: Result<(), &InvokeError>,
     ) {
         let tripped = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             match st.plugins.get_mut(id) {
-                Some(p) if p.reg_id == reg_id && p.generation == generation && p.enabled => {
+                Some(p) if p.call_identity() == identity && p.enabled => {
                     p.breaker.record(entry, outcome)
                 }
                 _ => None,
@@ -2356,17 +2377,16 @@ impl PluginManager {
         };
         if let Some(tripped) = tripped {
             eprintln!("[sbm_app_runtime] {id} turned off: {tripped:?}");
-            // Its registration or generation may have moved on by now.
-            let identity = Some((reg_id, generation));
-            if let Err(e) = off_worker(|| self.switch(id, false, Off::Tripped(tripped), identity, "en")) {
+            // Its registration, generation, or enabled lifetime may have moved on.
+            if let Err(e) = off_worker(|| self.switch(id, false, Off::Tripped(tripped), Some(identity), "en")) {
                 eprintln!("[sbm_app_runtime] turning {id} off failed: {e}");
             }
         }
     }
 
-    /// Turns [id] on or off, for [why]. Only registration and generation
-    /// [identity] when one is named: nothing for a later one or a reload.
-    fn switch(&self, id: &str, enabled: bool, why: Off, identity: Option<(u64, u64)>, locale: &str) -> Result<(), ManagerError> {
+    /// Turns [id] on or off, for [why]. Only [identity] when one is named:
+    /// nothing for a later registration, reload, or re-enable.
+    fn switch(&self, id: &str, enabled: bool, why: Off, identity: Option<CallIdentity>, locale: &str) -> Result<(), ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2375,9 +2395,7 @@ impl PluginManager {
                 .get(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
             if entry.enabled == enabled
-                || identity.is_some_and(|(reg_id, generation)| {
-                    reg_id != entry.reg_id || generation != entry.generation
-                })
+                || identity.is_some_and(|expected| expected != entry.call_identity())
             {
                 return Ok(());
             }
@@ -2408,6 +2426,7 @@ impl PluginManager {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(entry) = st.plugins.get_mut(id) else { return };
             entry.enabled = enabled;
+            entry.enable_epoch = entry.enable_epoch.wrapping_add(1);
             entry.tripped = why.tripped();
             entry.withdrawn = why.withdrawn();
             entry.breaker = Breaker::default();
@@ -2688,7 +2707,7 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let (lazy_backend, policy, scope_rx, reg_id, generation) = {
+        let (lazy_backend, policy, scope_rx, identity) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -2701,8 +2720,7 @@ impl PluginManager {
                 entry.backend.clone(),
                 entry.policy(),
                 entry.scope_cancel.subscribe(),
-                entry.reg_id,
-                entry.generation,
+                entry.call_identity(),
             )
         };
 
@@ -2714,7 +2732,7 @@ impl PluginManager {
         let outcome = backend
             .invoke(kind, method, args, policy.permissions.clone(), host, Some(cancel_rx))
             .await;
-        self.note_outcome(id, reg_id, generation, kind, outcome.as_ref().map(|_| ()));
+        self.note_outcome(id, identity, kind, outcome.as_ref().map(|_| ()));
         Ok((outcome.map_err(InvokeFailure::Invoke)?, policy))
     }
 
@@ -2736,11 +2754,10 @@ impl PluginManager {
         }
     }
 
-    fn record_hook_discovery_failure(&self, id: &str, reg_id: u64, generation: u64, now: Instant) {
+    fn record_hook_discovery_failure(&self, id: &str, identity: CallIdentity, now: Instant) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = st.plugins.get_mut(id)
-            && entry.reg_id == reg_id
-            && entry.generation == generation
+            && entry.call_identity() == identity
             && entry.subscribed_hooks.is_none()
         {
             entry.hook_failures = entry.hook_failures.saturating_add(1);
@@ -2758,13 +2775,18 @@ impl PluginManager {
 
     /// Takes in what [id] answered about its subscriptions, or that its backend
     /// did not load ([answer] is none): kept, or asked again later.
-    fn note_hook_discovery(&self, id: &str, reg_id: u64, generation: u64, answer: Option<Result<Vec<HookKind>, InvokeError>>) {
+    fn note_hook_discovery(
+        &self,
+        id: &str,
+        identity: CallIdentity,
+        answer: Option<Result<Vec<HookKind>, InvokeError>>,
+    ) {
         if let Some(answer) = &answer {
-            self.note_outcome(id, reg_id, generation, ExportKind::Hook, answer.as_ref().map(|_| ()));
+            self.note_outcome(id, identity, ExportKind::Hook, answer.as_ref().map(|_| ()));
         }
         match answer.and_then(settle_subscription) {
-            Some(kinds) => self.cache_discovered_hooks(id, reg_id, generation, kinds),
-            None => self.record_hook_discovery_failure(id, reg_id, generation, Instant::now()),
+            Some(kinds) => self.cache_discovered_hooks(id, identity.reg_id, identity.generation, kinds),
+            None => self.record_hook_discovery_failure(id, identity, Instant::now()),
         }
     }
 
@@ -2785,8 +2807,7 @@ impl PluginManager {
                 .map(|p| {
                     (
                         p.manifest.id(),
-                        p.reg_id,
-                        p.generation,
+                        p.call_identity(),
                         p.backend.clone(),
                         p.scope_cancel.subscribe(),
                     )
@@ -2798,29 +2819,29 @@ impl PluginManager {
         }
         let mut join_set = tokio::task::JoinSet::new();
         let mut task_meta = std::collections::HashMap::with_capacity(uncached.len());
-        for (id, reg_id, generation, lazy_backend, cancel_rx) in uncached {
-            let meta = (id.clone(), reg_id, generation);
+        for (id, identity, lazy_backend, cancel_rx) in uncached {
+            let meta = (id.clone(), identity);
             let task_id = join_set
                 .spawn(async move {
                     let Ok(backend) = Self::resolve_backend(lazy_backend, cancel_rx.clone()).await
                     else {
-                        return (id, reg_id, generation, None);
+                        return (id, identity, None);
                     };
                     let answer = Self::query_plugin_hooks(&backend, cancel_rx).await;
-                    (id, reg_id, generation, Some(answer))
+                    (id, identity, Some(answer))
                 })
                 .id();
             task_meta.insert(task_id, meta);
         }
         while let Some(joined) = join_set.join_next().await {
             match joined {
-                Ok((id, reg_id, generation, answer)) => {
-                    self.note_hook_discovery(&id, reg_id, generation, answer);
+                Ok((id, identity, answer)) => {
+                    self.note_hook_discovery(&id, identity, answer);
                 }
                 Err(join_err) => {
-                    if let Some((id, reg_id, generation)) = task_meta.remove(&join_err.id()) {
+                    if let Some((id, identity)) = task_meta.remove(&join_err.id()) {
                         eprintln!("[sbm_app_runtime] hook discovery task failed for {id}: {join_err}");
-                        self.record_hook_discovery_failure(&id, reg_id, generation, Instant::now());
+                        self.record_hook_discovery_failure(&id, identity, Instant::now());
                     }
                 }
             }
@@ -2893,8 +2914,7 @@ impl PluginManager {
                     }
                     Some((
                         id,
-                        p.reg_id,
-                        p.generation,
+                        p.call_identity(),
                         p.backend.clone(),
                         policy,
                         p.subscribed_hooks.clone(),
@@ -2907,7 +2927,7 @@ impl PluginManager {
             return Vec::new();
         }
         let mut join_set = tokio::task::JoinSet::new();
-        for (idx, (id, reg_id, generation, lazy_backend, policy, cached, cancel_rx)) in
+        for (idx, (id, identity, lazy_backend, policy, cached, cancel_rx)) in
             candidates.into_iter().enumerate()
         {
             let host = host_for(&id, &policy, cancel_rx.clone());
@@ -2917,14 +2937,14 @@ impl PluginManager {
                 let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
                     Ok(b) => b,
                     Err(e) => {
-                        return (idx, id, reg_id, generation, None, Some(Err(InvokeFailure::Manager(e))));
+                        return (idx, id, identity, None, Some(Err(InvokeFailure::Manager(e))));
                     }
                 };
                 let discovered = if cached.is_none() {
                     let answer = Self::query_plugin_hooks(&backend, cancel_rx.clone()).await;
                     let should_run = answer.as_ref().is_ok_and(|list| list.contains(&kind));
                     if !should_run {
-                        return (idx, id, reg_id, generation, Some(answer), None);
+                        return (idx, id, identity, Some(answer), None);
                     }
                     Some(answer)
                 } else {
@@ -2934,20 +2954,20 @@ impl PluginManager {
                     .invoke_hook(&ev, perms, host, Some(cancel_rx))
                     .await
                     .map_err(InvokeFailure::Invoke);
-                (idx, id, reg_id, generation, discovered, Some(res))
+                (idx, id, identity, discovered, Some(res))
             });
         }
         let mut indexed = Vec::new();
         while let Some(joined) = join_set.join_next().await {
-            if let Ok((idx, id, reg_id, generation, discovered, outcome)) = joined {
+            if let Ok((idx, id, identity, discovered, outcome)) = joined {
                 if discovered.is_some() {
-                    self.note_hook_discovery(&id, reg_id, generation, discovered);
+                    self.note_hook_discovery(&id, identity, discovered);
                 }
                 if let Some(res) = outcome {
                     match &res {
-                        Ok(()) => self.note_outcome(&id, reg_id, generation, ExportKind::Hook, Ok(())),
+                        Ok(()) => self.note_outcome(&id, identity, ExportKind::Hook, Ok(())),
                         Err(InvokeFailure::Invoke(e)) => {
-                            self.note_outcome(&id, reg_id, generation, ExportKind::Hook, Err(e))
+                            self.note_outcome(&id, identity, ExportKind::Hook, Err(e))
                         }
                         Err(InvokeFailure::Manager(_)) => {}
                     }
@@ -3100,8 +3120,7 @@ impl PluginManager {
                     }
                     Some((
                         id,
-                        p.reg_id,
-                        p.generation,
+                        p.call_identity(),
                         p.backend.clone(),
                         p.scope_cancel.subscribe(),
                     ))
@@ -3111,7 +3130,7 @@ impl PluginManager {
 
         if !uncached.is_empty() {
             let mut join_set = tokio::task::JoinSet::new();
-            for (id, reg_id, generation, lazy_backend, cancel_rx) in uncached {
+            for (id, identity, lazy_backend, cancel_rx) in uncached {
                 join_set.spawn(async move {
                     let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
                         Ok(b) => b,
@@ -3125,9 +3144,9 @@ impl PluginManager {
                         ) => {
                             // Deterministic verification/compilation failure: cache empty
                             // probe set for this generation so server polls do not loop-retry.
-                            return (id, reg_id, generation, Some(Ok(Vec::new())));
+                            return (id, identity, Some(Ok(Vec::new())));
                         }
-                        Err(_) => return (id, reg_id, generation, None),
+                        Err(_) => return (id, identity, None),
                     };
                     let host: Arc<dyn AppHost> = Arc::new(PureSpecHost);
                     // Leave `probe_defs` unset on runtime/transient failures so
@@ -3139,17 +3158,17 @@ impl PluginManager {
                             Vec::new()
                         })
                     });
-                    (id, reg_id, generation, Some(answer))
+                    (id, identity, Some(answer))
                 });
             }
             while let Some(joined) = join_set.join_next().await {
-                if let Ok((id, reg_id, generation, Some(answer))) = joined {
-                    self.note_outcome(&id, reg_id, generation, ExportKind::Probe, answer.as_ref().map(|_| ()));
+                if let Ok((id, identity, Some(answer))) = joined {
+                    self.note_outcome(&id, identity, ExportKind::Probe, answer.as_ref().map(|_| ()));
                     let Ok(validated) = answer else { continue };
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(entry) = st.plugins.get_mut(&id)
-                        && entry.reg_id == reg_id
-                        && entry.generation == generation
+                        && entry.reg_id == identity.reg_id
+                        && entry.generation == identity.generation
                     {
                         entry.probe_defs = Some(validated);
                     }
@@ -3216,7 +3235,7 @@ impl PluginManager {
         host: Arc<dyn AppHost>,
         caller_cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), InvokeFailure> {
-        let (lazy_backend, permissions, scope_rx, reg_id, generation) = {
+        let (lazy_backend, permissions, scope_rx, identity) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -3234,8 +3253,7 @@ impl PluginManager {
                 entry.backend.clone(),
                 entry.effective_permissions(),
                 entry.scope_cancel.subscribe(),
-                entry.reg_id,
-                entry.generation,
+                entry.call_identity(),
             )
         };
 
@@ -3246,7 +3264,7 @@ impl PluginManager {
         let outcome = backend
             .probe_parse(results, permissions, host, Some(cancel_rx))
             .await;
-        self.note_outcome(id, reg_id, generation, ExportKind::Probe, outcome.as_ref().map(|_| ()));
+        self.note_outcome(id, identity, ExportKind::Probe, outcome.as_ref().map(|_| ()));
         outcome.map_err(InvokeFailure::Invoke)
     }
 
@@ -3558,6 +3576,7 @@ mod archive_safety_tests {
                     has_hooks: true,
                     methods: Vec::new(),
                     enabled: true,
+                    enable_epoch: 1,
                     breaker: Breaker::default(),
                     tripped: None,
                     withdrawn: false,
@@ -3583,24 +3602,41 @@ mod archive_safety_tests {
         let mgr = hooked_manager(dir.path());
         let why = Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Trap };
         let enabled = || mgr.state.lock().unwrap().plugins["example.hooked"].enabled;
-        mgr.switch("example.hooked", false, Off::Tripped(why), Some((0, 1)), "en").unwrap();
+        let id_of = |reg_id, generation, enable_epoch| CallIdentity { reg_id, generation, enable_epoch };
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some(id_of(0, 1, 1)), "en").unwrap();
         assert!(enabled());
         // Same registration after a reload (generation moved from 1 to 2).
         mgr.state.lock().unwrap().plugins.get_mut("example.hooked").unwrap().generation = 2;
-        mgr.switch("example.hooked", false, Off::Tripped(why), Some((1, 1)), "en").unwrap();
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some(id_of(1, 1, 1)), "en").unwrap();
         assert!(enabled());
         // Stale generation outcomes neither accumulate nor trip the new generation.
         for _ in 0..crate::breaker::TRIP_AFTER {
             mgr.note_outcome(
                 "example.hooked",
-                1,
-                1,
+                id_of(1, 1, 1),
                 ExportKind::Hook,
                 Err(&InvokeError::Trap(String::new())),
             );
         }
         assert!(enabled());
-        mgr.switch("example.hooked", false, Off::Tripped(why), Some((1, 2)), "en").unwrap();
+        // Disable then re-enable: stale enable_epoch cannot trip the new enabled lifetime.
+        let before_toggle = mgr.state.lock().unwrap().plugins["example.hooked"].call_identity();
+        mgr.set_enabled("example.hooked", false, "en").unwrap();
+        mgr.set_enabled("example.hooked", true, "en").unwrap();
+        assert!(enabled());
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some(before_toggle), "en").unwrap();
+        assert!(enabled());
+        for _ in 0..crate::breaker::TRIP_AFTER {
+            mgr.note_outcome(
+                "example.hooked",
+                before_toggle,
+                ExportKind::Hook,
+                Err(&InvokeError::Trap(String::new())),
+            );
+        }
+        assert!(enabled());
+        let current = mgr.state.lock().unwrap().plugins["example.hooked"].call_identity();
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some(current), "en").unwrap();
         assert!(!enabled());
         assert_eq!(mgr.state.lock().unwrap().plugins["example.hooked"].tripped, Some(why));
     }
@@ -3638,7 +3674,8 @@ mod archive_safety_tests {
         // Replace registry.json with a directory so atomic rename fails.
         std::fs::create_dir_all(dir.path().join("registry.json")).unwrap();
         let why = Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Timeout };
-        let err = mgr.switch("example.hooked", false, Off::Tripped(why), Some((1, 1)), "en");
+        let id = mgr.state.lock().unwrap().plugins["example.hooked"].call_identity();
+        let err = mgr.switch("example.hooked", false, Off::Tripped(why), Some(id), "en");
         assert!(err.is_err());
         let st = mgr.state.lock().unwrap();
         let p = &st.plugins["example.hooked"];
@@ -3651,9 +3688,10 @@ mod archive_safety_tests {
     async fn a_plugin_that_cannot_say_what_it_subscribes_to_is_turned_off() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = hooked_manager(dir.path());
+        let id = mgr.state.lock().unwrap().plugins["example.hooked"].call_identity();
         for _ in 0..crate::breaker::TRIP_AFTER {
             assert!(mgr.state.lock().unwrap().plugins["example.hooked"].enabled);
-            mgr.note_hook_discovery("example.hooked", 1, 1, Some(Err(InvokeError::DeadlineExceeded)));
+            mgr.note_hook_discovery("example.hooked", id, Some(Err(InvokeError::DeadlineExceeded)));
         }
         let tripped = mgr.state.lock().unwrap().plugins["example.hooked"].tripped;
         assert_eq!(tripped, Some(Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Timeout }));
@@ -3663,9 +3701,10 @@ mod archive_safety_tests {
     fn hook_discovery_failure_applies_exponential_backoff_and_resets() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = hooked_manager(dir.path());
+        let id = mgr.state.lock().unwrap().plugins["example.hooked"].call_identity();
 
         let t0 = Instant::now();
-        mgr.record_hook_discovery_failure("example.hooked", 1, 1, t0);
+        mgr.record_hook_discovery_failure("example.hooked", id, t0);
         {
             let st = mgr.state.lock().unwrap();
             let p = st.plugins.get("example.hooked").unwrap();
@@ -3673,7 +3712,7 @@ mod archive_safety_tests {
             assert_eq!(p.hook_retry_after, Some(t0 + discovery_backoff(1)));
         }
 
-        mgr.record_hook_discovery_failure("example.hooked", 1, 1, t0);
+        mgr.record_hook_discovery_failure("example.hooked", id, t0);
         {
             let st = mgr.state.lock().unwrap();
             let p = st.plugins.get("example.hooked").unwrap();
@@ -3681,7 +3720,12 @@ mod archive_safety_tests {
             assert_eq!(p.hook_retry_after, Some(t0 + discovery_backoff(2)));
         }
 
-        mgr.cache_discovered_hooks("example.hooked", 1, 1, Vec::new());
+        // Stale enable_epoch from before a switch must not bump failure backoff.
+        let stale = CallIdentity { enable_epoch: id.enable_epoch + 1, ..id };
+        mgr.record_hook_discovery_failure("example.hooked", stale, t0);
+        assert_eq!(mgr.state.lock().unwrap().plugins["example.hooked"].hook_failures, 2);
+
+        mgr.cache_discovered_hooks("example.hooked", id.reg_id, id.generation, Vec::new());
         let st = mgr.state.lock().unwrap();
         let p = st.plugins.get("example.hooked").unwrap();
         assert_eq!(p.hook_failures, 0);
