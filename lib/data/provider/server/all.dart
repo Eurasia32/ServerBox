@@ -65,6 +65,7 @@ class DuplicateServerIdException implements Exception {
 @Riverpod(keepAlive: true)
 class ServersNotifier extends _$ServersNotifier {
   Future<void> _mutationTail = Future.value();
+  final _pendingRenameTokens = <String, Object>{};
 
   Future<T> _mutate<T>(Future<T> Function() action) async {
     final previous = _mutationTail;
@@ -112,10 +113,19 @@ class ServersNotifier extends _$ServersNotifier {
       ref.read(serverSelectionProvider.notifier).select(null);
     }
     if (newState == state) return;
-    _tellPluginsServersChanged(
-      added: newState.servers.keys.where((id) => !state.servers.containsKey(id)),
-      removed: state.servers.keys.where((id) => !newState.servers.containsKey(id)),
-    );
+    final removedIds = state.servers.keys
+        .where((id) => !newState.servers.containsKey(id))
+        .toList();
+    final addedIds = newState.servers.keys
+        .where((id) => !state.servers.containsKey(id))
+        .toList();
+    for (final id in removedIds) {
+      _pendingRenameTokens.remove(id);
+    }
+    for (final id in addedIds) {
+      _pendingRenameTokens.remove(id);
+    }
+    _tellPluginsServersChanged(added: addedIds, removed: removedIds);
     state = newState;
     if (refreshConnections) {
       await ref.read(serverLifecycleProvider).requestRefresh();
@@ -759,7 +769,10 @@ class ServersNotifier extends _$ServersNotifier {
       tags: newTags,
       manualDisconnectedIds: newManualDisconnected,
     );
-    if (isNew) _tellPluginsServersChanged(added: [spi.id]);
+    if (isNew) {
+      _pendingRenameTokens.remove(spi.id);
+      _tellPluginsServersChanged(added: [spi.id]);
+    }
     if (!skipRefresh) {
       _refreshChanged(spi);
     }
@@ -957,6 +970,9 @@ class ServersNotifier extends _$ServersNotifier {
     );
 
     if (newSpi.id != old.id) {
+      _pendingRenameTokens.remove(old.id);
+      final renameToken = Object();
+      _pendingRenameTokens[newSpi.id] = renameToken;
       if (ref.read(serverSelectionProvider) == old.id) {
         ref.read(serverSelectionProvider.notifier).select(newSpi.id);
       }
@@ -984,7 +1000,12 @@ class ServersNotifier extends _$ServersNotifier {
             )
             // Once what a plugin kept of the server is under its new id.
             .then((_) {
-              if (ref.mounted && state.servers.containsKey(newSpi.id)) {
+              if (!ref.mounted ||
+                  !identical(_pendingRenameTokens[newSpi.id], renameToken)) {
+                return;
+              }
+              _pendingRenameTokens.remove(newSpi.id);
+              if (state.servers.containsKey(newSpi.id)) {
                 _tellPluginsServersChanged(added: [newSpi.id]);
               }
             }),
@@ -1192,6 +1213,7 @@ class ServersNotifier extends _$ServersNotifier {
         confirmedServersLeftWithoutEnabledRoute:
             confirmedServersLeftWithoutEnabledRoute,
       );
+      _pendingRenameTokens.remove(id);
       if (ownedCommandNodeIds.isNotEmpty) {
         unawaited(ProxyCommandTrust.forgetMany(ownedCommandNodeIds));
       }
