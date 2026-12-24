@@ -1426,7 +1426,13 @@ pub async fn plugin_reload(id: String, locale: String) -> Result<PluginInfo, Plu
 pub async fn plugin_set_revocations(raw: String) -> Result<Vec<String>, PluginBridgeError> {
     let mgr = get_manager().await?;
     tokio::task::spawn_blocking(move || {
-        let list = Revocations::read(&raw).map_err(|_| PluginBridgeError::BadSignature)?;
+        let list = Revocations::read(&raw).map_err(|e| match e {
+            "tooLarge" => PluginBridgeError::PackageTooLarge,
+            "malformed" => PluginBridgeError::InvalidArguments {
+                detail: "malformed revocations".to_string(),
+            },
+            _ => PluginBridgeError::BadSignature,
+        })?;
         Ok(mgr.set_revocations(list)?)
     })
     .await
