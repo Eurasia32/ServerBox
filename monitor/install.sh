@@ -384,6 +384,18 @@ refuse() {
     exit 1
 }
 
+# Whether the new version runs on this machine, by the account the agent runs
+# as. Under OpenRC this script is root while that account owns the folder: run
+# by root, what it put there in the meantime would be.
+new_version_runs() {
+    if [ "$(id -u)" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
+        chown -R "$RUN_USER" "$new" &&
+            su -s /bin/sh "$RUN_USER" -c '"$0" --version' "$new/server_box_monitor"
+    else
+        "$new/server_box_monitor" --version
+    fi >/dev/null 2>&1
+}
+
 # Overwrite program files, keep .env and the database.
 #
 # All of them are copied beside their targets first, and the new binary is run
@@ -399,8 +411,7 @@ install_files() {
     if ! cp -r "$pkg" "$new" || ! chmod 755 "$new" "$new/server_box_monitor"; then
         refuse "Copying the new version to $APP_DIR failed. Is the disk full?"
     fi
-    "$new/server_box_monitor" --version >/dev/null 2>&1 ||
-        refuse "The new version does not run on this machine."
+    new_version_runs || refuse "The new version does not run on this machine."
 
     if [ ! -f "$APP_DIR/.env" ]; then
         # Generate a random JWT_SECRET to avoid deploying a weak default
