@@ -1997,7 +1997,7 @@
   "pluginErrBadSignature": "패키지 서명이 올바르지 않습니다",
   "pluginErrReservedPublisher": "예약된 게시자는 공식 서명이 필요합니다",
   "pluginErrPublisherChanged": "서명된 플러그인은 다른 게시자로 교체할 수 없습니다",
-  "pluginErrPublisherKeyChanged": "{publisher}의 다른 플러그인과 같은 키로 서명되지 않았습니다. {publisher}이(가) 실제로 키를 변경했다면 먼저 해당 플러그인을 제거하세요.",
+  "pluginErrPublisherKeyChanged": "{publisher}의 설치된 플러그인과 같은 키로 서명되지 않았습니다. {publisher}이(가) 실제로 키를 변경했다면 먼저 설치된 해당 플러그인을 제거하세요.",
   "pluginPublisherKey": "게시자 키 {key}",
   "pluginErrIdMismatch": "매니페스트 ID `{actual}`이(가) `{expected}`와 일치하지 않습니다",
   "pluginErrCompileFailed": "컴파일 실패: {detail}",

@@ -2008,7 +2008,7 @@
   "pluginErrBadSignature": "امضای بسته نامعتبر است",
   "pluginErrReservedPublisher": "ناشر رزروشده به امضای رسمی نیاز دارد",
   "pluginErrPublisherChanged": "افزونه امضاشده نمی‌تواند با ناشر دیگری جایگزین شود",
-  "pluginErrPublisherKeyChanged": "با کلید دیگر افزونه‌های {publisher} امضا نشده است. اگر {publisher} واقعاً کلیدش را عوض کرده، ابتدا آن افزونه‌ها را حذف کنید.",
+  "pluginErrPublisherKeyChanged": "با کلید افزونه‌های نصب‌شدهٔ {publisher} امضا نشده است. اگر {publisher} واقعاً کلیدش را عوض کرده، ابتدا آن افزونه‌های نصب‌شده را حذف کنید.",
   "pluginPublisherKey": "کلید ناشر {key}",
   "pluginErrIdMismatch": "شناسه مانیفست `{actual}` با `{expected}` مطابقت ندارد",
   "pluginErrCompileFailed": "کامپایل ناموفق بود: {detail}",

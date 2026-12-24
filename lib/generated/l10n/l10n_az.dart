@@ -7106,7 +7106,7 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return '$publisher naşirinin digər plaginlərinin açarı ilə imzalanmayıb. $publisher açarını həqiqətən dəyişibsə, əvvəlcə həmin plaginləri silin.';
+    return '$publisher naşirinin quraşdırılmış plaginlərinin açarı ilə imzalanmayıb. $publisher açarını həqiqətən dəyişibsə, əvvəlcə həmin quraşdırılmış plaginləri silin.';
   }
 
   @override

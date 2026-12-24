@@ -1175,7 +1175,7 @@ const id = {
 	settingsAppRollback: 'Kembali ke {version}',
 	settingsAppRollbackMessage: 'Ganti {name} {current} dengan {version}, beserta izin yang disetujui saat itu?',
 	settingsAppPublisherKey: 'kunci penerbit {key}',
-	settingsAppKeyChanged: 'Tidak ditandatangani dengan kunci aplikasi lain dari penerbit ini. Jika penerbit memang mengganti kuncinya, hapus dahulu aplikasi tersebut.',
+	settingsAppKeyChanged: 'Tidak ditandatangani dengan kunci aplikasi terpasang dari penerbit ini. Jika penerbit memang mengganti kuncinya, hapus dahulu semua aplikasi terpasang dari penerbit ini.',
 	appFaultTrap: 'Aplikasi ini mengalami crash beberapa kali berturut-turut.',
 	appFaultCpu: 'Aplikasi ini memakai CPU terlalu banyak beberapa kali berturut-turut.',
 	appFaultTimeout: 'Aplikasi ini kehabisan waktu beberapa kali berturut-turut.',

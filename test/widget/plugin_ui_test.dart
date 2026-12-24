@@ -111,8 +111,11 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
       throw UnimplementedError();
 
   @override
-  Future<ffi.PluginInfo> rollback(String id, String locale) =>
-      throw UnimplementedError();
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  }) => throw UnimplementedError();
 
   @override
   Future<List<String>> setRevocations(String raw) async => const [];
@@ -524,7 +527,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
   final List<String> rolledBackIds = [];
 
   @override
-  Future<ffi.PluginInfo> rollback(String id) async {
+  Future<ffi.PluginInfo> rollback(String id, {String? expectedVersion}) async {
     rolledBackIds.add(id);
     return state.asData!.value.byId(id)!;
   }

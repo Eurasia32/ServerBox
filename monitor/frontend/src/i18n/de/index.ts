@@ -1175,7 +1175,7 @@ const de = {
 	settingsAppRollback: 'Zurück zu {version}',
 	settingsAppRollbackMessage: '{name} {current} durch {version} ersetzen, mit den damals freigegebenen Berechtigungen?',
 	settingsAppPublisherKey: 'Herausgeberschlüssel {key}',
-	settingsAppKeyChanged: 'Nicht mit dem Schlüssel der anderen Apps dieses Herausgebers signiert. Wenn er den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst diese Apps.',
+	settingsAppKeyChanged: 'Nicht mit dem Schlüssel der installierten Apps dieses Herausgebers signiert. Wenn er den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst alle installierten Apps dieses Herausgebers (einschließlich der aktuellen App).',
 	appFaultTrap: 'Sie ist mehrmals hintereinander abgestürzt.',
 	appFaultCpu: 'Sie hat mehrmals hintereinander zu viel CPU verbraucht.',
 	appFaultTimeout: 'Sie hat mehrmals hintereinander das Zeitlimit überschritten.',

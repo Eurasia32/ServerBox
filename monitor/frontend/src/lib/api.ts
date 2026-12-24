@@ -1226,10 +1226,16 @@ export const api = {
       `/apps/${encodeURIComponent(id)}/approval`,
       { method: 'PUT', body: JSON.stringify({ sha256, permissions, current_password: currentPassword }) },
     ),
-  rollbackApp: (id: string, currentPassword: string) =>
+  rollbackApp: (id: string, currentPassword: string, expectedVersion?: string) =>
     request<InstalledApp>(
       `/apps/${encodeURIComponent(id)}/rollback`,
-      { method: 'POST', body: JSON.stringify({ current_password: currentPassword }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          ...(expectedVersion ? { expected_version: expectedVersion } : {}),
+        }),
+      },
     ),
   /// Lets agents run [commands] of the app, and no other.
   allowAppAgent: (id: string, commands: string[], currentPassword: string) =>

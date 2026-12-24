@@ -1294,7 +1294,7 @@ const en = {
 	settingsAppRollback: 'Go back to {version:string}',
 	settingsAppRollbackMessage: 'Replace {name:string} {current:string} with {version:string}, with the permissions approved for it then?',
 	settingsAppPublisherKey: 'publisher key {key:string}',
-	settingsAppKeyChanged: 'Not signed with the key of the other apps from this publisher. If it really changed its key, remove those apps first.',
+	settingsAppKeyChanged: 'Not signed with the key of the installed apps from this publisher. If it really changed its key, remove all installed apps from this publisher first.',
 	appFaultTrap: 'It crashed several times in a row.',
 	appFaultCpu: 'It used too much CPU several times in a row.',
 	appFaultTimeout: 'It timed out several times in a row.',

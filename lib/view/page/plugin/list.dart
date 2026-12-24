@@ -168,7 +168,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final cur = installedById[entry.id];
     if (cur == null) return true;
     return !cur.isDev &&
-        cur.pendingPermissions.isEmpty &&
+        (cur.pendingPermissions.isEmpty || cur.revoked != null) &&
         entry.updates(cur.version);
   }
 
@@ -1652,7 +1652,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       final updatableEntries = [
         for (final p in selectedPlugins)
           if (!p.isDev &&
-              p.pendingPermissions.isEmpty &&
+              (p.pendingPermissions.isEmpty || p.revoked != null) &&
               (catalogById[p.id]?.updates(p.version) ?? false))
             catalogById[p.id]!,
       ];
@@ -1876,7 +1876,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             final hasUpdate =
                 cur != null &&
                 !cur.isDev &&
-                cur.pendingPermissions.isEmpty &&
+                (cur.pendingPermissions.isEmpty || cur.revoked != null) &&
                 entry.updates(cur.version);
             final upToDate = cur != null && !hasUpdate;
             final actionable = !upToDate;
@@ -1994,7 +1994,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final hasPending = plugin.pendingPermissions.isNotEmpty;
     final hasUpdate =
         !plugin.isDev &&
-        !hasPending &&
+        (!hasPending || plugin.revoked != null) &&
         catalogEntry != null &&
         catalogEntry.updates(plugin.version);
     final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');

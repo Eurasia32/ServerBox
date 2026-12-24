@@ -1997,7 +1997,7 @@
   "pluginErrBadSignature": "Ungültige Paketsignatur",
   "pluginErrReservedPublisher": "Reservierter Herausgeber erfordert offizielle Signatur",
   "pluginErrPublisherChanged": "Signiertes Plugin kann nicht durch anderen Herausgeber ersetzt werden",
-  "pluginErrPublisherKeyChanged": "Nicht mit dem Schlüssel der anderen Plugins von {publisher} signiert. Wenn {publisher} den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst diese Plugins.",
+  "pluginErrPublisherKeyChanged": "Nicht mit dem Schlüssel der installierten Plugins von {publisher} signiert. Wenn {publisher} den Schlüssel wirklich gewechselt hat, entfernen Sie zuerst alle installierten Plugins dieses Herausgebers.",
   "pluginPublisherKey": "Herausgeberschlüssel {key}",
   "pluginErrIdMismatch": "Manifest-ID `{actual}` stimmt nicht mit `{expected}` überein",
   "pluginErrCompileFailed": "Kompilierung fehlgeschlagen: {detail}",
