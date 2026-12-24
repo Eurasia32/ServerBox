@@ -141,6 +141,10 @@ impl Job {
         self.cancel.cancel();
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
     /// What a step the job runs watches to stop.
     pub fn cancel_token(&self) -> Cancel {
         self.cancel.clone()
@@ -233,40 +237,46 @@ impl Job {
     /// Runs [steps] in order, each a shell command; stops at the first that
     /// fails. `Err` carries the summary kept as the stack's `last_error`.
     pub async fn run_steps(&self, steps: &[String]) -> Result<(), String> {
-        self.run_until(steps, &self.cancel).await
-    }
-
-    /// [`Job::run_steps`] for what has to be put back however the job ends:
-    /// cancelling the job does not keep these from running.
-    pub async fn run_after(&self, steps: &[String]) -> Result<(), String> {
-        self.run_until(steps, &Cancel::new()).await
-    }
-
-    async fn run_until(&self, steps: &[String], cancel: &Cancel) -> Result<(), String> {
+        if self.cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
         for (i, step) in steps.iter().enumerate() {
-            if cancel.is_cancelled() {
-                return Err("cancelled".into());
-            }
-            self.push(format!("$ {step}"));
-            let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
-            let run = command::run(Spec { command: step, sudo_password: None, stdin: None, timeout: STEP_TIMEOUT }, tx, cancel);
-            let drain = async {
-                while let Some((_, line)) = rx.recv().await {
-                    self.push(line);
-                }
-            };
-            let (finished, ()) = tokio::join!(run, drain);
-            match finished {
-                Err(e) => return Err(format!("step {}: {e}", i + 1)),
-                Ok(f) if f.cancelled => return Err("cancelled".into()),
-                Ok(f) if f.timed_out => return Err(format!("step {} timed out", i + 1)),
-                Ok(f) if f.exit_code != Some(0) => {
-                    return Err(format!("step {} exited with {}", i + 1, f.exit_code.map_or("a signal".into(), |c| c.to_string())));
-                }
-                Ok(_) => {}
+            if let Err(err) = self.run_one(step, STEP_TIMEOUT, &self.cancel).await {
+                return Err(if err == "cancelled" { err } else { format!("step {} {err}", i + 1) });
             }
         }
         Ok(())
+    }
+
+    /// Runs a single command that must finish even when the job is cancelled
+    /// (such as stopping or restarting containers around a backup), bounded by
+    /// an explicit [timeout] instead of the multi-hour [`STEP_TIMEOUT`].
+    pub async fn run_after_step(&self, step: &str, timeout: Duration) -> Result<(), String> {
+        self.run_one(step, timeout, &Cancel::new()).await
+    }
+
+    async fn run_one(&self, step: &str, timeout: Duration, cancel: &Cancel) -> Result<(), String> {
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        self.push(format!("$ {step}"));
+        let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
+        let run = command::run(Spec { command: step, sudo_password: None, stdin: None, timeout }, tx, cancel);
+        let drain = async {
+            while let Some((_, line)) = rx.recv().await {
+                self.push(line);
+            }
+        };
+        let (finished, ()) = tokio::join!(run, drain);
+        match finished {
+            Err(e) => Err(format!("failed: {e}")),
+            Ok(f) if f.cancelled => Err("cancelled".into()),
+            Ok(f) if f.timed_out => Err("timed out".into()),
+            Ok(f) if f.exit_code != Some(0) => {
+                Err(format!("exited with {}", f.exit_code.map_or("a signal".into(), |c| c.to_string())))
+            }
+            Ok(_) => Ok(()),
+        }
     }
 }
 
