@@ -234,21 +234,26 @@ impl Underway {
         self.stopped.is_empty() && self.unfinished.is_empty()
     }
 
-    fn read(file: &Path) -> Self {
+    /// What [file] keeps, nothing without one. An error leaves the file as it
+    /// is: what it keeps is not known, and not to be written over. One that says
+    /// nothing readable is set aside.
+    fn read(file: &Path) -> std::io::Result<Self> {
         let raw = match read_regular_file(file, MAX_UNDERWAY_BYTES) {
             Ok(raw) => raw,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        };
+        let mut underway: Self = match serde_json::from_slice(&raw) {
+            Ok(underway) => underway,
             Err(e) => {
-                tracing::warn!("container backups: reading {UNDERWAY}: {e}");
-                return Self::default();
+                let aside = file.with_extension("json.bad");
+                std::fs::rename(file, &aside)?;
+                tracing::warn!("container backups: {UNDERWAY} does not parse, kept as {}: {e}", aside.display());
+                Self::default()
             }
         };
-        let mut underway: Self = serde_json::from_slice(&raw).unwrap_or_else(|e| {
-            tracing::warn!("container backups: parsing {UNDERWAY}: {e}");
-            Self::default()
-        });
         underway.stopped.retain(|id| valid_container_id(id));
-        underway
+        Ok(underway)
     }
 }
 
@@ -387,10 +392,7 @@ async fn run_while_down(
         return run_with_helper(job, runtime, replacing.unwrap_or_default()).await;
     };
     let (b, ids) = (backups.clone(), down.ids.clone());
-    blocking(move || b.note_stopped(&ids))
-        .await
-        .ok_or_else(|| "keeping what is stopped: internal".to_string())?
-        .map_err(|e| format!("keeping what is stopped: {e}"))?;
+    kept(blocking(move || b.note_stopped(&ids)).await)?;
     // Complete the stop without cancellation so a killed `docker stop` CLI
     // cannot race with an immediate `docker start` while the daemon is still
     // shutting the container down.
@@ -401,12 +403,15 @@ async fn run_while_down(
     };
     if let (Ok(()), Some(replace)) = (&result, replacing) {
         // First: an agent that ends now leaves them stopped as well.
-        let (b, ids) = (backups.clone(), down.ids.clone());
-        let _ = blocking(move || b.forget_stopped(&ids)).await;
-        result = run_with_helper(job, runtime, replace).await;
-        if result.is_err() {
-            job.push(format!("not started again, their data is incomplete: {}", down.ids.join(" ")));
-            return result;
+        match forget_stopped(backups, down.ids.clone()).await {
+            Err(e) => result = Err(e),
+            Ok(()) => {
+                result = run_with_helper(job, runtime, replace).await;
+                if result.is_err() {
+                    job.push(format!("not started again, their data is incomplete: {}", down.ids.join(" ")));
+                    return result;
+                }
+            }
         }
     }
     let mut start_errors = Vec::new();
@@ -416,8 +421,9 @@ async fn run_while_down(
             // takes a start for done: [`start_left`] looks again.
             Ok(()) if stopped.is_err() => {}
             Ok(()) => {
-                let (b, ids) = (backups.clone(), vec![id]);
-                let _ = blocking(move || b.forget_stopped(&ids)).await;
+                if let Err(e) = forget_stopped(backups, vec![id]).await {
+                    tracing::warn!("container backups: {e}");
+                }
             }
             Err(e) => start_errors.push(format!("{id}: {e}")),
         }
@@ -429,6 +435,16 @@ async fn run_while_down(
         (Err(err), Ok(())) => Err(err),
         (Err(err), Err(start_err)) => Err(format!("{err}; restarting containers failed: {start_err}")),
     }
+}
+
+/// How writing [`UNDERWAY`] on another thread went.
+fn kept(written: Option<std::io::Result<()>>) -> Result<(), String> {
+    written.ok_or_else(|| "keeping what is stopped: internal".to_string())?.map_err(|e| format!("keeping what is stopped: {e}"))
+}
+
+async fn forget_stopped(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Result<(), String> {
+    let b = backups.clone();
+    kept(blocking(move || b.forget_stopped(&ids)).await)
 }
 
 /// Runs [steps], and ends the helper of one that was cut off: the runtime's
@@ -452,7 +468,10 @@ impl ContainerBackups {
                 let dir = Self::dir_beside(f);
                 let dir = std::path::absolute(&dir).unwrap_or(dir);
                 Self {
-                    left: Underway::read(&dir.join(UNDERWAY)),
+                    left: Underway::read(&dir.join(UNDERWAY)).unwrap_or_else(|e| {
+                        tracing::warn!("container backups: reading {UNDERWAY}: {e}");
+                        Underway::default()
+                    }),
                     root: RwLock::new(dir.clone()),
                     default_root: dir,
                     owned: false,
@@ -541,16 +560,14 @@ impl ContainerBackups {
         })
     }
 
-    /// Forgets [ids]: they run again, or are given up.
-    fn forget_stopped(&self, ids: &[String]) {
-        if let Err(e) = self.change_underway(|underway, attempts| {
+    /// Forgets [ids]: they run again, or are not to be started.
+    fn forget_stopped(&self, ids: &[String]) -> std::io::Result<()> {
+        self.change_underway(|underway, attempts| {
             for id in ids {
                 attempts.remove(id);
             }
             underway.stopped.retain(|id| !ids.contains(id));
-        }) {
-            tracing::warn!("container backups: {UNDERWAY}: {e}");
-        }
+        })
     }
 
     /// Counts what was seen of containers left stopped, and forgets those that
@@ -592,7 +609,7 @@ impl ContainerBackups {
     fn change_underway(&self, change: impl FnOnce(&mut Underway, &mut HashMap<String, Attempts>)) -> std::io::Result<()> {
         let mut attempts = self.attempts.locked();
         let file = self.default_root.join(UNDERWAY);
-        let mut underway = Underway::read(&file);
+        let mut underway = Underway::read(&file)?;
         change(&mut underway, &mut attempts);
         underway.stopped.retain(|id| valid_container_id(id));
         underway.stopped.sort();
@@ -609,9 +626,9 @@ impl ContainerBackups {
     }
 
     /// The containers a job stopped and nobody has started again.
-    fn left_stopped(&self) -> Vec<String> {
+    fn left_stopped(&self) -> std::io::Result<Vec<String>> {
         let _held = self.attempts.locked();
-        Underway::read(&self.default_root.join(UNDERWAY)).stopped
+        Ok(Underway::read(&self.default_root.join(UNDERWAY))?.stopped)
     }
 
     /// Removes the backups beside the database that were never finished: a
@@ -1465,7 +1482,14 @@ async fn start_left(state: &AppState) -> bool {
         return false;
     };
     let b = backups.clone();
-    let left = blocking(move || b.left_stopped()).await.unwrap_or_default();
+    let left = match blocking(move || b.left_stopped()).await {
+        Some(Ok(left)) => left,
+        Some(Err(e)) => {
+            tracing::warn!("container backups: reading {UNDERWAY}: {e}");
+            Vec::new()
+        }
+        None => Vec::new(),
+    };
     if left.is_empty() {
         return true;
     }
@@ -1585,6 +1609,8 @@ async fn estimate(state: &AppState, runtime: ContainerType, mounts: &[&Mount]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use sbm_parser::script::shell_quote_unix;
 
     #[test]
     fn a_schedule_falls_due_at_its_slot() {
@@ -1660,7 +1686,7 @@ mod tests {
         }
 
         fn say(&self, word: &str) -> String {
-            format!("echo {word} >> {}", self.said.display())
+            format!("echo {word} >> {}", shell_quote_unix(&self.said.to_string_lossy()))
         }
 
         fn said(&self) -> String {
@@ -1697,7 +1723,7 @@ mod tests {
         let result = p.cancelled_at("archive", p.web(p.say("stop")), Steps::Archive(&steps)).await;
         assert_eq!(result.unwrap_err(), "cancelled");
         assert_eq!(p.said(), "stop\narchive\nstart\n");
-        assert!(p.backups.left_stopped().is_empty());
+        assert!(p.backups.left_stopped().unwrap().is_empty());
     }
 
     /// A start sent before the stop is over would be of containers still running.
@@ -1710,7 +1736,7 @@ mod tests {
         let result = p.cancelled_at("stopping", p.web(stop), Steps::Archive(&steps)).await;
         assert_eq!(result.unwrap_err(), "cancelled");
         assert_eq!(p.said(), "stopping\nstopped\nstart\n");
-        assert!(p.backups.left_stopped().is_empty());
+        assert!(p.backups.left_stopped().unwrap().is_empty());
     }
 
     #[cfg(unix)]
@@ -1721,7 +1747,7 @@ mod tests {
         let err = p.run(p.web(p.say("stop")), Steps::Archive(&["echo step".into()])).await.unwrap_err();
         assert_eq!(err, "cancelled");
         assert_eq!(p.said(), "");
-        assert!(p.backups.left_stopped().is_empty());
+        assert!(p.backups.left_stopped().unwrap().is_empty());
     }
 
     #[cfg(unix)]
@@ -1731,7 +1757,7 @@ mod tests {
         let err = p.run(p.web("exit 1".into()), Steps::Archive(&[p.say("archive")])).await.unwrap_err();
         assert!(err.starts_with("stopping containers failed:"), "{err}");
         assert_eq!(p.said(), "start\n");
-        assert_eq!(p.backups.left_stopped(), ["web"], "the runtime may still stop it");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["web"], "the runtime may still stop it");
     }
 
     #[cfg(unix)]
@@ -1746,8 +1772,20 @@ mod tests {
             let result = if cancel { p.cancelled_at("wipe", down, steps).await } else { p.run(down, steps).await };
             assert!(result.is_err());
             assert_eq!(p.said(), "stop\nverify\nwipe\n");
-            assert!(p.backups.left_stopped().is_empty(), "nor does an agent started later");
+            assert!(p.backups.left_stopped().unwrap().is_empty(), "nor does an agent started later");
         }
+    }
+
+    /// An agent started later would start them on half their data.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_is_replaced_while_the_containers_are_still_to_be_started() {
+        let p = Played::new();
+        let file = shell_quote_unix(&p.backups.default_root.join(UNDERWAY).to_string_lossy());
+        let steps = Steps::Restore { verify: &[format!("rm {file} && mkdir {file}")], replace: &[p.say("wipe")] };
+        let err = p.run(p.web(p.say("stop")), steps).await.unwrap_err();
+        assert!(err.starts_with("keeping what is stopped:"), "{err}");
+        assert_eq!(p.said(), "stop\nstart\n");
     }
 
     #[cfg(unix)]
@@ -1758,7 +1796,7 @@ mod tests {
         let steps = Steps::Restore { verify: &["exit 1".into()], replace: &replace };
         assert!(p.run(p.web(p.say("stop")), steps).await.is_err());
         assert_eq!(p.said(), "stop\nstart\n");
-        assert!(p.backups.left_stopped().is_empty());
+        assert!(p.backups.left_stopped().unwrap().is_empty());
     }
 
     #[cfg(unix)]
@@ -1774,7 +1812,7 @@ mod tests {
         assert!(err.contains("exited with 3"), "{err}");
         assert!(err.contains("restarting containers failed: broken"), "{err}");
         assert_eq!(p.said(), "stop\nstart-healthy\n");
-        assert_eq!(p.backups.left_stopped(), ["broken"]);
+        assert_eq!(p.backups.left_stopped().unwrap(), ["broken"]);
     }
 
     #[cfg(unix)]
@@ -1785,7 +1823,7 @@ mod tests {
         let err = p.run(down, Steps::Archive(&["true".into()])).await.unwrap_err();
         assert!(err.starts_with("restarting containers failed:"), "{err}");
         assert!(err.contains("web"), "{err}");
-        assert_eq!(p.backups.left_stopped(), ["web"]);
+        assert_eq!(p.backups.left_stopped().unwrap(), ["web"]);
     }
 
     #[test]
@@ -1818,11 +1856,11 @@ mod tests {
         for _ in 0..(RESTART_TRIES - 1) {
             assert!(fail(&["reset"]).is_empty());
         }
-        backups.forget_stopped(&["reset".into()]);
+        backups.forget_stopped(&["reset".into()]).unwrap();
         backups.note_stopped(&["reset".into(), "fresh".into()]).unwrap();
 
         assert_eq!(fail(&["old", "reset", "fresh"]), ["old"]);
-        assert_eq!(backups.left_stopped(), ["fresh", "reset"]);
+        assert_eq!(backups.left_stopped().unwrap(), ["fresh", "reset"]);
     }
 
     #[test]
@@ -1884,8 +1922,41 @@ mod tests {
         next.remove_unfinished();
         next.remove_left();
         assert!(!own.exists() && finished.exists() && anothers.exists());
-        next.forget_stopped(&["web".into(), "db".into()]);
+        next.forget_stopped(&["web".into(), "db".into()]).unwrap();
         assert!(!next.default_root.join(UNDERWAY).exists());
+    }
+
+    #[test]
+    fn what_is_kept_of_stopped_containers_is_not_written_over_unread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = ContainerBackups::new(Some(&tmp.path().join("sbm.db")));
+        backups.note_stopped(&["web".into()]).unwrap();
+        let file = backups.default_root.join(UNDERWAY);
+
+        // More than is read of one.
+        let mut long = std::fs::read(&file).unwrap();
+        long.resize(MAX_UNDERWAY_BYTES as usize + 1, b' ');
+        std::fs::write(&file, &long).unwrap();
+        assert!(backups.left_stopped().is_err());
+        assert!(backups.note_stopped(&["db".into()]).is_err());
+        assert!(backups.forget_stopped(&["web".into()]).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), long);
+
+        // One that does not parse is out of the way, and there to be read.
+        std::fs::write(&file, "{").unwrap();
+        backups.note_stopped(&["db".into()]).unwrap();
+        assert_eq!(backups.left_stopped().unwrap(), ["db"]);
+        assert_eq!(std::fs::read(file.with_extension("json.bad")).unwrap(), b"{");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn containers_that_cannot_be_kept_track_of_are_not_stopped() {
+        let p = Played::new();
+        std::fs::create_dir_all(p.backups.default_root.join(UNDERWAY)).unwrap();
+        let err = p.run(p.web(p.say("stop")), Steps::Archive(&[p.say("archive")])).await.unwrap_err();
+        assert!(err.starts_with("keeping what is stopped:"), "{err}");
+        assert_eq!(p.said(), "");
     }
 
     /// A backup's folder in [root], of [files].
