@@ -253,8 +253,14 @@ int? _typed(KeyEvent event) {
     final runes = event.character?.runes;
     if (runes != null && runes.length == 1) {
       final rune = runes.single;
-      // With Ctrl, a control character on some platforms.
-      if (rune >= 0x20 && rune != 0x7f) return rune;
+      // With Ctrl, a control character on some platforms and the layout's letter
+      // on others, where the logical key says which shortcut it is: Ctrl and `с`
+      // on a Russian one is Ctrl+C.
+      final shortcut =
+          keyboard.isControlPressed &&
+          rune > 0x7e &&
+          event.logicalKey.keyId <= 0x7e;
+      if (rune >= 0x20 && rune != 0x7f && !shortcut) return rune;
     }
   }
   final caps = keyboard.lockModesEnabled.contains(KeyboardLockMode.capsLock);

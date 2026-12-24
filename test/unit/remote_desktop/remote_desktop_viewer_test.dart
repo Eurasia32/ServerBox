@@ -108,6 +108,8 @@ void main() {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: '\x03');
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      // As Linux reports it: the layout's letter, Russian here.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: 'с');
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF, character: 'ƒ');
@@ -115,7 +117,7 @@ void main() {
       expect([
         for (final (code, down) in sent)
           if (down) code,
-      ], [0xffe3, 0x63, 0xffe1, 0x43, 0xffe9, 0x66]);
+      ], [0xffe3, 0x63, 0xffe1, 0x43, 0x63, 0xffe9, 0x66]);
     });
   });
 
