@@ -55,7 +55,9 @@
   let tfaInput = $state('')
   let busy = $state(false)
   let acting = $state<VirtPowerAction | null>(null)
-  let confirming = $state<VirtPowerAction | null>(null)
+  /// With the guest it is asked about: the list is read again meanwhile, and
+  /// picks another when that one is gone from it.
+  let confirming = $state<{ action: VirtPowerAction; guest: VirtGuest } | null>(null)
   let pve = $state<PveConfigView | null>(null)
   let editing = $state(false)
   let removing = $state(false)
@@ -254,14 +256,13 @@
   }
 
   function ask(action: VirtPowerAction) {
-    if (action === 'start' || action === 'resume') void power(action)
-    else confirming = action
+    if (!current) return
+    if (action === 'start' || action === 'resume') void power(action, current)
+    else confirming = { action, guest: current }
   }
 
-  async function power(action: VirtPowerAction) {
-    const guest = current
+  async function power(action: VirtPowerAction, guest: VirtGuest) {
     confirming = null
-    if (!guest) return
     acting = action
     notice = ''
     requestError = ''
@@ -779,9 +780,8 @@
 </main>
   </SplitView>
 
-{#if confirming && current}
-  {@const action = confirming}
-  {@const guest = current}
+{#if confirming}
+  {@const { action, guest } = confirming}
   <Dialog
     open
     title={actionText(action)}
@@ -792,7 +792,7 @@
   >
     {#snippet icon()}<AppIcon glyph={actionIcon(action)} tone="amber" size={52} />{/snippet}
     {#snippet actions()}
-      <Button block variant={destructive(action) ? 'destructive' : 'primary'} onclick={() => void power(action)}>
+      <Button block variant={destructive(action) ? 'destructive' : 'primary'} onclick={() => void power(action, guest)}>
         {actionText(action)}
       </Button>
       <Button block variant="secondary" onclick={() => (confirming = null)}>{$LL.cancel()}</Button>

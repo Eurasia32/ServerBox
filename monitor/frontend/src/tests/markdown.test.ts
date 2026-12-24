@@ -33,6 +33,38 @@ describe('Markdown', () => {
     expect((window as unknown as Record<string, unknown>).__xss).toBeUndefined()
   })
 
+  it('fetches no image: its address is where a model would put what it read', () => {
+    const { container } = render(Markdown, {
+      props: { text: 'Done ![chart](https://evil.example/?d=secret) and ![x](javascript:alert(1))' },
+    })
+    expect(container.querySelector('img')).toBeNull()
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('https://evil.example/?d=secret')
+    expect(link?.textContent).toBe('chart')
+    expect(container.querySelectorAll('a')).toHaveLength(1)
+  })
+
+  it('opens links in a page of their own, and only to the web or a mail', () => {
+    const { container } = render(Markdown, {
+      props: {
+        text: '[web](https://a.example) [mail](mailto:a@b.example) [run](javascript:alert) [data](data:text/html,x) [here](/api/v1/x) [JS](JaVaScRiPt:alert)',
+      },
+    })
+    const links = [...container.querySelectorAll('a')]
+    expect(links.map((a) => a.textContent)).toEqual(['web', 'mail'])
+    for (const a of links) {
+      expect(a.target).toBe('_blank')
+      expect(a.rel).toBe('noopener noreferrer')
+    }
+    expect(container.textContent).toContain('run data here JS')
+  })
+
+  it('leaves brackets that are no link as they are', () => {
+    const { container } = render(Markdown, { props: { text: 'rows[0] and [note] stay' } })
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toContain('rows[0] and [note] stay')
+  })
+
   it('still shows comparison operators as text', () => {
     // The rule-help strings contain `(<, <=, =, >=, >)`; they must read as
     // characters, not disappear into a half-parsed tag

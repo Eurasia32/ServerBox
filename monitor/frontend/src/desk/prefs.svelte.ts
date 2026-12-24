@@ -27,6 +27,11 @@ export function defaults(): DeskPreferences {
 }
 
 const SAVE_DELAY_MS = 500
+/// Until what is stored is asked for again, when it could not be read.
+const RETRY_MS = 5000
+
+/// A change to the preferences, made from what they are at the time.
+type Change = (now: DeskPreferences) => Partial<DeskPreferences>
 
 export class DeskPrefs {
   value = $state<DeskPreferences>(defaults())
@@ -39,6 +44,15 @@ export class DeskPrefs {
   #wallpaperSha: string | null = null
   #storage: DeskStorage
   #timer: ReturnType<typeof setTimeout> | null = null
+  /// What is stored has been read. Until then nothing is: it would replace the
+  /// account's desk with the defaults.
+  #read = false
+  /// Changes made here and not known to be stored, made again over whatever is
+  /// read meanwhile.
+  #unsaved: Change[] = []
+  #saves = 0
+  #saving: Promise<void> = Promise.resolve()
+  #closed = false
 
   constructor(storage: DeskStorage) {
     this.#storage = storage
@@ -55,8 +69,10 @@ export class DeskPrefs {
 
   /// Lets [appId] run while hidden, or not.
   setBackground(appId: string, allowed: boolean) {
-    const others = this.value.background_denied.filter((id) => id !== appId)
-    this.update({ background_denied: allowed ? others : [...others, appId] })
+    this.update((now) => {
+      const others = now.background_denied.filter((id) => id !== appId)
+      return { background_denied: allowed ? others : [...others, appId] }
+    })
   }
 
   /// The preset id, or null for the custom image.
@@ -67,27 +83,60 @@ export class DeskPrefs {
 
   async load() {
     try {
-      const { preferences, wallpaperSha, onboarded } = await this.#storage.load()
+      let saves: number
+      let stored: Awaited<ReturnType<DeskStorage['load']>>
+      do {
+        saves = this.#saves
+        stored = await this.#storage.load()
+        // Read before a save that has landed since: not what is stored now.
+      } while (saves !== this.#saves)
+      const { preferences, wallpaperSha, onboarded } = stored
+      this.#read = true
       this.onboarded = onboarded
       // A preference newer than what was stored takes its default.
-      this.value = preferences ? { ...defaults(), ...preferences } : defaults()
+      this.value = this.#unsaved.reduce<DeskPreferences>((now, change) => ({ ...now, ...change(now) }), { ...defaults(), ...preferences })
       if (wallpaperSha !== this.#wallpaperSha) {
-        this.#wallpaperSha = wallpaperSha
         this.#setWallpaperUrl(wallpaperSha ? await this.#storage.wallpaperUrl() : null)
+        this.#wallpaperSha = wallpaperSha
       }
     } catch {
-      // The defaults stand.
+      // What is shown stands: the defaults, or what was read last.
     }
     this.loaded = true
   }
 
-  update(patch: Partial<DeskPreferences>) {
-    this.value = { ...this.value, ...patch }
+  /// [patch] as a function where it is made from what the preferences are.
+  update(patch: Partial<DeskPreferences> | Change) {
+    const change = typeof patch === 'function' ? patch : () => patch
+    this.#unsaved.push(change)
+    this.value = { ...this.value, ...change(this.value) }
+    this.#saveIn(SAVE_DELAY_MS)
+  }
+
+  #saveIn(ms: number) {
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = setTimeout(() => {
       this.#timer = null
-      void this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences).catch(() => {})
-    }, SAVE_DELAY_MS)
+      // One at a time: an earlier one must not land last.
+      this.#saving = this.#saving.then(() => this.#save())
+    }, ms)
+  }
+
+  async #save() {
+    if (!this.#read) await this.load()
+    if (this.#closed) return
+    if (!this.#read) {
+      if (!this.#timer) this.#saveIn(RETRY_MS)
+      return
+    }
+    const sent = [...this.#unsaved]
+    try {
+      await this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences)
+      this.#saves++
+      this.#unsaved = this.#unsaved.filter((change) => !sent.includes(change))
+    } catch {
+      // Sent again with the next change.
+    }
   }
 
   /// The guide is done with, whether it was walked through or skipped.
@@ -107,42 +156,47 @@ export class DeskPrefs {
   }
 
   pin(appId: string) {
-    if (!this.value.dock.includes(appId)) this.update({ dock: [...this.value.dock, appId] })
+    if (this.value.dock.includes(appId)) return
+    this.update((now) => (now.dock.includes(appId) ? {} : { dock: [...now.dock, appId] }))
   }
 
   unpin(appId: string) {
-    this.update({ dock: this.value.dock.filter((id) => id !== appId) })
+    this.update((now) => ({ dock: now.dock.filter((id) => id !== appId) }))
   }
 
   moveInDock(appId: string, to: number) {
-    const dock = this.value.dock.filter((id) => id !== appId)
-    dock.splice(Math.max(0, Math.min(to, dock.length)), 0, appId)
-    this.update({ dock })
+    this.update((now) => {
+      const dock = now.dock.filter((id) => id !== appId)
+      dock.splice(Math.max(0, Math.min(to, dock.length)), 0, appId)
+      return { dock }
+    })
   }
 
   addIcon(icon: Omit<DeskIcon, 'id'>) {
     const id = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `i${Date.now().toString(36)}`
-    this.update({ icons: [...this.value.icons, { ...icon, id }] })
+    this.update((now) => (now.icons.some((i) => i.id === id) ? {} : { icons: [...now.icons, { ...icon, id }] }))
   }
 
   removeIcon(id: string) {
-    this.update({ icons: this.value.icons.filter((i) => i.id !== id) })
+    this.update((now) => ({ icons: now.icons.filter((i) => i.id !== id) }))
   }
 
   renameIcon(id: string, label: string) {
-    this.update({ icons: this.value.icons.map((i) => (i.id === id ? { ...i, label } : i)) })
+    this.update((now) => ({ icons: now.icons.map((i) => (i.id === id ? { ...i, label } : i)) }))
   }
 
   placeIcon(id: string, col: number, row: number) {
-    // A cell holds one icon: whoever was there swaps into the moved one's.
-    const moved = this.value.icons.find((i) => i.id === id)
-    if (!moved) return
-    this.update({
-      icons: this.value.icons.map((i) => {
-        if (i.id === id) return { ...i, col, row }
-        if (i.col === col && i.row === row) return { ...i, col: moved.col ?? null, row: moved.row ?? null }
-        return i
-      }),
+    this.update((now) => {
+      // A cell holds one icon: whoever was there swaps into the moved one's.
+      const moved = now.icons.find((i) => i.id === id)
+      if (!moved) return {}
+      return {
+        icons: now.icons.map((i) => {
+          if (i.id === id) return { ...i, col, row }
+          if (i.col === col && i.row === row) return { ...i, col: moved.col ?? null, row: moved.row ?? null }
+          return i
+        }),
+      }
     })
   }
 
@@ -161,10 +215,11 @@ export class DeskPrefs {
   }
 
   close() {
+    this.#closed = true
     if (this.#timer) {
       clearTimeout(this.#timer)
       this.#timer = null
-      void this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences).catch(() => {})
+      if (this.#read) void this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences).catch(() => {})
     }
     this.#setWallpaperUrl(null)
   }

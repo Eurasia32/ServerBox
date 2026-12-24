@@ -253,6 +253,30 @@ describe('the virtualization page', () => {
     await waitFor(() => expect(loadVirt).toHaveBeenCalledTimes(2))
   })
 
+  it('acts on the guest it asked about, also when the list lost it meanwhile', async () => {
+    const other = guest({ id: 'qemu/200', name: 'other', vmid: 200 })
+    loadVirt.mockResolvedValueOnce(loaded([other, guest({})]))
+    virtPower.mockResolvedValue({ error: null })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(Virt)
+      await fireEvent.click(await screen.findByText('web'))
+      await fireEvent.click(await screen.findByRole('button', { name: ll.virtActForceStop() }))
+      expect(screen.getByText(ll.virtConfirmForce({ name: 'web' }))).toBeInTheDocument()
+
+      // The next reading: `web` has moved to another node, `other` is picked.
+      loadVirt.mockResolvedValue(loaded([other]))
+      await vi.advanceTimersByTimeAsync(10_000)
+      await waitFor(() => expect(loadVirt.mock.calls.length).toBeGreaterThan(1))
+      expect(screen.getByText(ll.virtConfirmForce({ name: 'web' }))).toBeInTheDocument()
+      const buttons = screen.getAllByRole('button', { name: ll.virtActForceStop() })
+      await fireEvent.click(buttons[buttons.length - 1])
+      await waitFor(() => expect(virtPower).toHaveBeenCalledWith('qemu/100', 'force_stop', undefined))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows an unconfirmed certificate and lets the account trust it', async () => {
     loadVirt.mockResolvedValueOnce(
       failed({

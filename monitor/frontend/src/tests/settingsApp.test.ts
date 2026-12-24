@@ -1,6 +1,6 @@
 import { get } from 'svelte/store'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/svelte'
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte'
 import '@testing-library/jest-dom/vitest'
 import SettingsWindowHarness from './fixtures/SettingsWindowHarness.svelte'
 import { Desk } from '../desk/deskState.svelte'
@@ -15,6 +15,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   api: {
     getSettings: vi.fn(),
+    updateSettings: vi.fn(),
     getCustomCmds: vi.fn(),
     getPush: vi.fn(),
     listApiTokens: vi.fn(),
@@ -109,6 +110,23 @@ describe('settings app', () => {
     render(SettingsWindowHarness, { desk, id })
 
     expect(await screen.findByRole('heading', { level: 1, name: (name) => name.includes(ll.serverSettings()) })).toBeInTheDocument()
+  })
+
+  it('keeps a custom command being edited when the settings above it are saved', async () => {
+    mocked.getCustomCmds.mockResolvedValue({ commands: [{ name: 'disk', cmd: 'df -h' }], editable: true })
+    mocked.updateSettings.mockResolvedValue(undefined as never)
+    const { desk, id } = deskWith({ section: 'server' })
+    render(SettingsWindowHarness, { desk, id })
+
+    const name = await screen.findByLabelText(ll.customCmdName())
+    await fireEvent.input(name, { target: { value: 'disks of this box' } })
+    // The page's own Save is in its header, before the commands' one.
+    await fireEvent.click(screen.getAllByRole('button', { name: ll.save() })[0])
+
+    expect(await screen.findByText(ll.settingsSaved())).toBeInTheDocument()
+    expect(mocked.updateSettings).toHaveBeenCalled()
+    await waitFor(() => expect(mocked.getSettings).toHaveBeenCalledTimes(2))
+    expect(await screen.findByLabelText(ll.customCmdName())).toHaveValue('disks of this box')
   })
 
   it('writes the chosen section to the window and shows its panel', async () => {

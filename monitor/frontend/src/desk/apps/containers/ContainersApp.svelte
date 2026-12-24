@@ -50,7 +50,10 @@
   /// The selected container's id, or image's key, in the tab on screen.
   let selected = $state<string | null>(null)
 
-  let view = $state<ContainerView | null>(null)
+  /// The last listing, and what the tab on screen shows of it: none while its
+  /// own is still to come, which is not an empty one.
+  let answered = $state<ContainerView | null>(null)
+  const view = $derived(answered?.part === tab ? answered : null)
   let usage = $state<ContainerView | null>(null)
   let loading = $state(true)
   let error = $state('')
@@ -149,13 +152,13 @@
     error = ''
     try {
       const next = await api.getContainers(part)
-      if (stale(serverId)) return
-      view = next
+      if (stale(serverId) || part !== tab) return
+      answered = next
     } catch (e) {
-      if (stale(serverId)) return
+      if (stale(serverId) || part !== tab) return
       error = errorText(e)
     } finally {
-      if (!stale(serverId)) loading = false
+      if (!stale(serverId) && part === tab) loading = false
     }
   }
 
@@ -209,7 +212,7 @@
       if (stale(serverId)) return
       actionOutput = answer.output ?? ''
       actionExit = answer.exit_code
-      if (answer.part === tab) view = answer
+      if (answer.part === tab) answered = answer
       else void load(tab)
       void loadUsage()
     } catch (e) {
@@ -239,17 +242,22 @@
     runOpen = true
   }
 
+  /// The log asked for last: an earlier one, slow to come, is another's.
+  let logsAsked = 0
+
   async function openLogs(row: ContainerRow) {
     if (!row.id) return
+    const mine = ++logsAsked
     logsFor = row
     logs = ''
     logsError = ''
     try {
       const answer = await api.getContainers('logs', row.id)
+      if (mine !== logsAsked) return
       logs = answer.logs ?? ''
       if (!logs && answer.reason) logsError = answer.reason
     } catch (e) {
-      logsError = errorText(e)
+      if (mine === logsAsked) logsError = errorText(e)
     }
   }
 
@@ -480,7 +488,7 @@
 <SplitView>
   {#snippet sidebar()}
     <SidebarSection
-      title={view?.runtime ? `${view.runtime.kind} ${view.runtime.version ?? ''}`.trim() : undefined}
+      title={answered?.runtime ? `${answered.runtime.kind} ${answered.runtime.version ?? ''}`.trim() : undefined}
     >
       <SidebarItem
         label={$LL.containers()}

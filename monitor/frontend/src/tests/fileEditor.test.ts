@@ -134,6 +134,49 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
+describe('the Files page while a folder is slow to open', () => {
+  const dir = (name: string) => entry({ name, kind: 'dir', size: null })
+
+  /// `/srv` lists at once, each folder under it when told to.
+  function slowFolders() {
+    const waiting: Record<string, (entries: FsEntry[]) => void> = {}
+    mocks.fsList.mockImplementation((path: string) =>
+      path === ROOT ? Promise.resolve([dir('app'), dir('data'), dir('old')]) : new Promise((resolve) => (waiting[path] = resolve)),
+    )
+    return async (path: string, entries: FsEntry[]) => {
+      await vi.waitFor(() => expect(waiting[path]).toBeTruthy())
+      waiting[path](entries)
+    }
+  }
+
+  it('deletes what was asked about, not its namesake in the folder that opened since', async () => {
+    const open = slowFolders()
+    mocks.fsRemove.mockResolvedValue(undefined)
+    render(Files)
+    await fireEvent.dblClick(await screen.findByText('app'))
+    await chooseAction('data', ll.filesDelete())
+    await open('/srv/app', [dir('data')])
+    await vi.waitFor(() => expect(screen.queryByText('old')).toBeNull())
+
+    await fireEvent.click(screen.getByRole('button', { name: ll.filesDelete() }))
+    await vi.waitFor(() => expect(mocks.fsRemove).toHaveBeenCalledWith('/srv/data', true))
+  })
+
+  it('shows the folder asked for last, whichever answers first', async () => {
+    const open = slowFolders()
+    render(Files)
+    await fireEvent.dblClick(await screen.findByText('app'))
+    await fireEvent.dblClick(screen.getByText('data'))
+    await open('/srv/data', [entry({ name: 'in-data.txt' })])
+    expect(await screen.findByText('in-data.txt')).toBeInTheDocument()
+
+    await open('/srv/app', [entry({ name: 'in-app.txt' })])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByText('in-app.txt')).toBeNull()
+    expect(screen.getByText('in-data.txt')).toBeInTheDocument()
+  })
+})
+
 describe('the Files page opening the editor', () => {
   it('refuses a file over the limit without reading it', async () => {
     mocks.fsList.mockResolvedValue([entry({ name: 'big.txt', size: 2 * EDITOR_MAX_BYTES })])
