@@ -33,9 +33,9 @@ class TerminalStatusDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: session,
-      builder: (context, session, _) {
+    return ValBuilder(
+      listenable: session,
+      builder: (session) {
         if (session == null) return idle ?? const SizedBox.shrink();
         return ListenableBuilder(
           listenable: session.status,

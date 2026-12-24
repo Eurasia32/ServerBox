@@ -31,9 +31,9 @@ final class TerminalMetricsBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: Stores.setting.termMetricsBar.listenable(),
-      builder: (context, on, _) {
+    return ValBuilder(
+      listenable: Stores.setting.termMetricsBar.listenable(),
+      builder: (on) {
         if (!on) return const SizedBox.shrink();
         return Consumer(
           builder: (context, ref, _) {

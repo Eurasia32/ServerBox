@@ -1274,9 +1274,9 @@ class SSHPageState extends ConsumerState<SSHPage>
     final visibleListenable = widget.args.visibleListenable;
     final dock = visibleListenable == null
         ? dockBuilder(context, safeBottom: safeBottom, active: true)
-        : ValueListenableBuilder<bool>(
-            valueListenable: visibleListenable,
-            builder: (context, active, _) => dockBuilder(
+        : ValBuilder<bool>(
+            listenable: visibleListenable,
+            builder: (active) => dockBuilder(
               context,
               safeBottom: safeBottom,
               active: active,
@@ -1682,9 +1682,9 @@ class SSHPageState extends ConsumerState<SSHPage>
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: _kVirtKeyDotsHeight,
-      child: ValueListenableBuilder(
-        valueListenable: _virtKeyPage,
-        builder: (_, current, _) => Row(
+      child: ValBuilder(
+        listenable: _virtKeyPage,
+        builder: (current) => Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             for (var i = 0; i < count; i++)

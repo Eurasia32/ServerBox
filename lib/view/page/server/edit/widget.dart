@@ -215,19 +215,18 @@ extension _Widgets on _ServerEditPageState {
                   ],
                 ),
               ),
-              TextButton(
-                onPressed: _undoSwitchToSimple,
-                child: Text(l10n.routeSwitchSimpleUndo),
+              Btn.text(
+                text: l10n.routeSwitchSimpleUndo,
+                onTap: _undoSwitchToSimple,
               ),
-              IconButton(
-                tooltip: libL10n.close,
-                visualDensity: VisualDensity.compact,
+              Btn.icon(
+                text: libL10n.close,
                 icon: Icon(
                   Icons.close,
                   size: 18,
                   color: scheme.onSecondaryContainer,
                 ),
-                onPressed: () => _switchUndo.value = null,
+                onTap: () => _switchUndo.value = null,
               ),
             ],
           ),

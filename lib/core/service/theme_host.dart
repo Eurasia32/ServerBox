@@ -88,7 +88,7 @@ Widget _server(
   double mem,
 ) {
   final scheme = Theme.of(context).colorScheme;
-  return Card(
+  return CardX(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(13, 11, 13, 13),
       child: Column(

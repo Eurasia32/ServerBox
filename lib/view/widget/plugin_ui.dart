@@ -777,8 +777,7 @@ class _PluginUiViewState extends State<PluginUiView> {
           choice = Align(
             alignment: AlignmentDirectional.centerStart,
             widthFactor: 1.0,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            child: EdgeFadeRow(
               child: SegmentedTabs<String?>(
                 selected: selectedValue,
                 segments: [
