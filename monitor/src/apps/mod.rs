@@ -428,7 +428,12 @@ impl Apps {
 
     /// Lets [app_id] run again; false when it was not stopped.
     pub fn resume(&self, app_id: &str) -> bool {
-        self.breakers.locked().remove(app_id).is_some_and(|(_, tripped)| tripped.is_some())
+        let mut breakers = self.breakers.locked();
+        if !breakers.get(app_id).is_some_and(|(_, tripped)| tripped.is_some()) {
+            return false;
+        }
+        breakers.remove(app_id);
+        true
     }
 
     /// Takes in how a call of [app_id]'s [entry] ended: the reason when this one
@@ -630,9 +635,18 @@ mod tests {
         for _ in 1..sbm_app_runtime::breaker::TRIP_AFTER {
             assert_eq!(fault(apps.probe_app_epoch(app)), None);
         }
+        // Calling resume before the breaker trips must not clear the fault count.
+        assert!(!apps.resume(app));
         assert!(fault(apps.probe_app_epoch(app)).is_some());
         assert!(apps.stopped(app).is_some());
+        assert!(apps.resume(app));
+        assert!(apps.stopped(app).is_none());
 
+        // Re-trip and confirm end_all_jobs resets all breakers.
+        for _ in 0..sbm_app_runtime::breaker::TRIP_AFTER {
+            let _ = fault(apps.probe_app_epoch(app));
+        }
+        assert!(apps.stopped(app).is_some());
         apps.end_all_jobs();
         assert!(apps.stopped(app).is_none(), "every app starts over");
     }

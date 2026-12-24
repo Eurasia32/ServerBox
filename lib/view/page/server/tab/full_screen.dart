@@ -42,9 +42,9 @@ extension _FullScreen on _ServerPageState {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          ValueListenableBuilder<Offset>(
-                            valueListenable: _fullScreen.offset,
-                            builder: (context, offset, child) => Padding(
+                          ValBuilder<Offset>.child(
+                            listenable: _fullScreen.offset,
+                            builder: (offset, child) => Padding(
                               padding: const EdgeInsets.all(
                                 FullScreenController.burnInShift,
                               ),

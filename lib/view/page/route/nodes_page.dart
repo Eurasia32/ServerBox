@@ -237,8 +237,7 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
             ],
           ),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        EdgeFadeRow(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: SegmentedTabs<NodeKind?>(
             selected: _kindFilter,
@@ -528,8 +527,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
                 UIs.height13,
               ],
               if (existing == null && !(widget.args?.lockKind ?? false)) ...[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+                EdgeFadeRow(
                   child: SegmentedTabs<NodeKind>(
                     selected: _kind,
                     onSelected: (v) => setState(() {

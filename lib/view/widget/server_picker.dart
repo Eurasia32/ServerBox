@@ -630,8 +630,7 @@ extension _Widgets on _ServerPickerSheetState {
       padding: const EdgeInsets.only(bottom: 10),
       child: SizedBox(
         width: double.infinity,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: EdgeFadeRow(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             spacing: 7,

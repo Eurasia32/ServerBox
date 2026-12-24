@@ -127,8 +127,7 @@ class RemoteDesktopHub extends ConsumerWidget {
                   ),
                   children: [
                     if (filterKeys.length > 1) ...[
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
+                      EdgeFadeRow(
                         child: Row(
                           children: [
                             _FilterChip(

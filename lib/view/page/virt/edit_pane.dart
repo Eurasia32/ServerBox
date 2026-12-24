@@ -302,9 +302,9 @@ mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
       final ui = cs.ref.watch(_virtPaneUiProvider(_paneUiKey));
       return buildWithWidth(ui.indexWidth);
     }
-    return ValueListenableBuilder<_VirtPaneUiState>(
-      valueListenable: _getFallbackUi(),
-      builder: (_, ui, _) => buildWithWidth(ui.indexWidth),
+    return ValBuilder<_VirtPaneUiState>(
+      listenable: _getFallbackUi(),
+      builder: (ui) => buildWithWidth(ui.indexWidth),
     );
   }
 
@@ -809,9 +809,9 @@ mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
       );
       return Reveal(open: open, children: _gapped(rows));
     }
-    return ValueListenableBuilder<_VirtPaneUiState>(
-      valueListenable: _getFallbackUi(),
-      builder: (_, ui, _) =>
+    return ValBuilder<_VirtPaneUiState>(
+      listenable: _getFallbackUi(),
+      builder: (ui) =>
           Reveal(open: ui.open.contains(key), children: _gapped(rows)),
     );
   }
@@ -889,9 +889,9 @@ mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
       );
       return buildRow(open);
     }
-    return ValueListenableBuilder<_VirtPaneUiState>(
-      valueListenable: _getFallbackUi(),
-      builder: (_, ui, _) => buildRow(ui.open.contains(key)),
+    return ValBuilder<_VirtPaneUiState>(
+      listenable: _getFallbackUi(),
+      builder: (ui) => buildRow(ui.open.contains(key)),
     );
   }
 

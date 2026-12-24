@@ -439,9 +439,9 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
       if (includeOverRow && totals.over != null) _saidOver(totals.over!),
       ...eventRows,
     ];
-    return ValueListenableBuilder<int>(
-      valueListenable: DialTraceBuffer.shared.version,
-      builder: (context, _, _) => Column(
+    return ValBuilder<int>(
+      listenable: DialTraceBuffer.shared.version,
+      builder: (_) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

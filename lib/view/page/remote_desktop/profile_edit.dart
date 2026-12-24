@@ -386,11 +386,10 @@ extension _Widgets on _RemoteDesktopProfileEditPageState {
     final available = [
       for (final id in servers.serverOrder) ?servers.servers[id],
     ];
+    final availableById = {for (final s in available) s.id: s};
     if (available.isEmpty && serverId == null) return const SizedBox.shrink();
     final viaServer = serverId != null;
-    final selectedId = available.any((s) => s.id == serverId)
-        ? serverId
-        : null;
+    final selectedId = availableById.containsKey(serverId) ? serverId : null;
     return CardX(
       child: Padding(
         padding: const EdgeInsets.all(13),
@@ -419,28 +418,20 @@ extension _Widgets on _RemoteDesktopProfileEditPageState {
             ),
             if (viaServer && available.isNotEmpty) ...[
               const SizedBox(height: 9),
-              DropdownButtonFormField<String>(
-                key: ValueKey(('rd:edit:server-select', selectedId)),
-                isExpanded: true,
-                initialValue: selectedId,
-                decoration: InputDecoration(
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.dns_outlined, size: 18),
-                  labelText: libL10n.server,
-                  border: const OutlineInputBorder(),
-                ),
-                items: [
-                  for (final s in available)
-                    DropdownMenuItem(
-                      value: s.id,
-                      child: Text(
-                        '${s.name} (${SpiRouteQuery.displayAddrOf(s)})',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
+              InputDropdown<String?>(
+                key: const ValueKey('rd:edit:server-select'),
+                noWrap: true,
+                icon: Icons.dns_outlined,
+                label: libL10n.server,
+                value: selectedId,
+                items: [for (final s in available) s.id],
+                itemText: (id) {
+                  final s = availableById[id];
+                  if (s == null) return id ?? '';
+                  return '${s.name} (${SpiRouteQuery.displayAddrOf(s)})';
+                },
                 onChanged: (value) {
-                  if (value != null) notifier.setServerId(value);
+                  if (value != null && mounted) notifier.setServerId(value);
                 },
               ),
             ],

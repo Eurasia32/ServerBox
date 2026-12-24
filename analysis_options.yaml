@@ -39,6 +39,17 @@ analyzer:
   errors:
     invalid_annotation_target: ignore
 
+# fl_lib's own rules: the raw widgets it replaces. Read by the analysis server
+# only here at the root, and again after it is restarted.
+plugins:
+  fl_lib_lints:
+    path: packages/fl_lib/packages/fl_lib_lints
+    diagnostics:
+      avoid_raw_widget: true
+      avoid_raw_dialog: true
+      avoid_material_page_route: true
+      avoid_bare_scroll_row: true
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`

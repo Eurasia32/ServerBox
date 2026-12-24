@@ -41,6 +41,8 @@ class LoadingRing extends StatelessWidget {
         dimension: size,
         child: Padding(
           padding: EdgeInsets.all(padding),
+          // The app's own ring: `SizedLoading` sizes its stroke otherwise.
+          // ignore: fl_lib_lints/avoid_raw_widget
           child: CircularProgressIndicator(
             strokeWidth: stroke,
             backgroundColor: Theme.of(
