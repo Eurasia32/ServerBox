@@ -236,8 +236,9 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 - **Lifecycle hooks (`sbm:app/hooks`)**: the Monitor asks `subscribed` once per
   approved package and calls `on-event` with `server-connected` (its first
   sample, the first after one failed, and once to an app approved or updated
-  since) and `server-status` (after a sample, at most every 10 seconds), with
-  `server-id` and `transport` both `local`. An event ends after 10 seconds, its
+  since), `server-status` (after a sample, at most every 10 seconds), and
+  `server-disconnected` (`failed`) and `server-error` (`status`) once when
+  samples start failing. `server-id` is `local`. An event ends after 10 seconds, its
   scripts included, and is not retried; an app handles one at a time, and at
   most 4 apps run at once. It may do what a call with no sudo password may,
   except change its schedules or start a task.

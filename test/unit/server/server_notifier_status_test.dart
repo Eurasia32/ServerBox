@@ -11,13 +11,16 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/scripts/shell_func.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart';
 import 'package:server_box/src/rust/api/script.dart' as ffi;
 
 import '../../helpers/fake_agent_health.dart';
+import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 
@@ -150,6 +153,63 @@ void main() {
       expect(await notifier().ensureScriptExec(), same(exec));
       expect(exec.installs, 2, reason: 'installed once it succeeded');
     });
+
+    test('plugins are told how the connection goes', () async {
+      final hooks = RecordingHooks([
+        for (final kind in PluginHookKind.values)
+          if (kind != PluginHookKind.serverStatus) kind,
+      ]);
+      container.dispose();
+      container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(() => _ExecNotifier(exec)),
+          ...hooks.overrides,
+        ],
+      );
+      container.read(serversProvider);
+      await container.read(pluginsProvider.future);
+      final failure = PluginHookEvent.serverError(
+        serverId: spi.id,
+        error: PluginServerErrorKind.status,
+      );
+      final connected = PluginHookEvent.serverConnected(
+        serverId: spi.id,
+        transport: 'local',
+      );
+
+      exec.status = [''];
+      await notifier().refresh();
+      await notifier().refresh();
+      expect(hooks.take(), [failure]);
+
+      TryLimiter.reset(spi.id);
+      exec.status = [_segment('time', '1710000000')];
+      await notifier().refresh();
+      await notifier().refresh();
+      expect(hooks.take(), [connected]);
+
+      exec.status = [''];
+      await notifier().refresh();
+      expect(hooks.take(), [
+        PluginHookEvent.serverDisconnected(
+          serverId: spi.id,
+          reason: PluginDisconnectReason.failed,
+        ),
+        failure,
+      ]);
+
+      exec.status = [_segment('time', '1710000000')];
+      await notifier().refresh();
+      expect(hooks.take(), [connected]);
+      notifier().closeConnection();
+      notifier().closeConnection();
+      expect(hooks.take(), [
+        PluginHookEvent.serverDisconnected(
+          serverId: spi.id,
+          reason: PluginDisconnectReason.closed,
+        ),
+      ]);
+    }, skip: skip);
   });
 
   group('history', () {

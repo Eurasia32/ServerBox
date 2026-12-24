@@ -112,10 +112,29 @@ class ServersNotifier extends _$ServersNotifier {
       ref.read(serverSelectionProvider.notifier).select(null);
     }
     if (newState == state) return;
+    _tellPluginsServersChanged(
+      added: newState.servers.keys.where((id) => !state.servers.containsKey(id)),
+      removed: state.servers.keys.where((id) => !newState.servers.containsKey(id)),
+    );
     state = newState;
     if (refreshConnections) {
       await ref.read(serverLifecycleProvider).requestRefresh();
     }
+  }
+
+  /// Before the plugins' per-server scopes and [state] forget the removed.
+  void _tellPluginsServersChanged({
+    Iterable<String> added = const [],
+    Iterable<String> removed = const [],
+  }) {
+    if (added.isEmpty && removed.isEmpty) return;
+    unawaited(
+      ref.read(pluginHookDispatcherProvider).onServersChanged(
+        container: ref.container,
+        added: added.toList(),
+        removed: removed.toList(),
+      ),
+    );
   }
 
   ServersState _load() {
@@ -719,6 +738,7 @@ class ServersNotifier extends _$ServersNotifier {
     final newServers = Map<String, Spi>.from(state.servers)..[spi.id] = spi;
     final newTags = _calculateTags(newServers);
     final newManualDisconnected = Set<String>.from(state.manualDisconnectedIds);
+    final isNew = !state.servers.containsKey(spi.id);
     if (skipRefresh) {
       if (unapproved) {
         _parkForApproval(spi.id, newManualDisconnected);
@@ -739,6 +759,7 @@ class ServersNotifier extends _$ServersNotifier {
       tags: newTags,
       manualDisconnectedIds: newManualDisconnected,
     );
+    if (isNew) _tellPluginsServersChanged(added: [spi.id]);
     if (!skipRefresh) {
       _refreshChanged(spi);
     }
@@ -1189,6 +1210,7 @@ class ServersNotifier extends _$ServersNotifier {
       try {
         ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(id);
         final pluginSvc = ref.read(pluginServiceProvider);
+        _tellPluginsServersChanged(removed: [id]);
         try {
           pluginSvc.removeAllowedServer(id);
         } catch (e, s) {

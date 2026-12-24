@@ -1,0 +1,88 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+
+/// An enabled plugin subscribed to [kinds].
+ffi.PluginInfo hookedPlugin(List<ffi.PluginHookKind> kinds) => ffi.PluginInfo(
+  id: 'example.hooked',
+  version: '1.0.0',
+  title: 'Hooked',
+  description: null,
+  glyph: 'code',
+  tone: 'teal',
+  permissions: const ['status'],
+  execAllow: const [],
+  httpAllow: const [],
+  os: const [],
+  approvedPermissions: const ['status'],
+  pendingPermissions: const [],
+  signer: null,
+  wasmDigest: 'd',
+  generation: BigInt.one,
+  enabled: true,
+  isDev: false,
+  hasNativeUi: false,
+  hasServerCard: false,
+  hasProbes: false,
+  hasHooks: true,
+  subscribedHooks: kinds,
+  hasWebUi: false,
+  methods: const [],
+  sourcePath: '/tmp/h',
+);
+
+/// The one [hookedPlugin] loaded, and what the app told it.
+final class RecordingHooks implements PluginFfiAdapter {
+  RecordingHooks(this.kinds);
+
+  final List<ffi.PluginHookKind> kinds;
+
+  final events = <ffi.PluginHookEvent>[];
+
+  /// The plugins each event was kept from.
+  final excluded = <List<String>>[];
+
+  late final service = PluginService(ffiAdapter: this);
+
+  List<Override> get overrides => [
+    pluginServiceProvider.overrideWithValue(service),
+    pluginsProvider.overrideWith(() => _Loaded(hookedPlugin(kinds))),
+  ];
+
+  /// What was told since this was last asked.
+  List<ffi.PluginHookEvent> take() {
+    final taken = [...events];
+    events.clear();
+    excluded.clear();
+    return taken;
+  }
+
+  @override
+  Future<List<String>> dispatchHook(
+    ffi.PluginHookEvent event,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    String? targetId,
+    List<String>? excludedPlugins,
+    String? locale,
+  }) async {
+    events.add(event);
+    excluded.add(excludedPlugins ?? const []);
+    return const [];
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Loaded extends PluginsNotifier {
+  _Loaded(this.plugin);
+
+  final ffi.PluginInfo plugin;
+
+  @override
+  Future<PluginsState> build() async => PluginsState(plugins: [plugin]);
+}

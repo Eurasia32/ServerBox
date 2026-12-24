@@ -27,16 +27,16 @@
 
 // Section: imports
 
+use crate::api::pve::*;
 use crate::api::remote_desktop::*;
+use crate::api::plugin::*;
+use crate::api::virt::*;
+use crate::api::agent_pipe::*;
+use crate::api::bmc::*;
+use crate::api::cloudflare::*;
 use crate::api::ssh_crypto::*;
 use crate::api::control_master::*;
-use crate::api::plugin::*;
-use crate::api::bmc::*;
-use crate::api::agent_pipe::*;
-use crate::api::virt::*;
-use crate::api::pve::*;
-use crate::api::mosh::*;
-use crate::api::cloudflare::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::mosh::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};
 
@@ -9669,6 +9669,17 @@ return crate::api::plugin::PluginBridgeError::Io{detail: var_detail}; }
  _ => { unimplemented!(""); }}}
                 }
                 
+                impl SseDecode for crate::api::plugin::PluginDisconnectReason {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::plugin::PluginDisconnectReason::Closed,
+1 => crate::api::plugin::PluginDisconnectReason::Edited,
+2 => crate::api::plugin::PluginDisconnectReason::Failed,
+            _ => unreachable!("Invalid variant for PluginDisconnectReason: {}", inner),
+        };}
+                }
+                
                 impl SseDecode for crate::api::plugin::PluginExpectedInstall {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_generation = <u64>::sse_decode(deserializer);
@@ -9700,6 +9711,16 @@ return crate::api::plugin::PluginHookEvent::ServerConnected{server_id: var_serve
 1 => { let mut var_serverId = <String>::sse_decode(deserializer);
 let mut var_transport = <String>::sse_decode(deserializer);
 return crate::api::plugin::PluginHookEvent::ServerStatus{server_id: var_serverId, transport: var_transport}; }
+2 => { let mut var_serverId = <String>::sse_decode(deserializer);
+let mut var_reason = <crate::api::plugin::PluginDisconnectReason>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::ServerDisconnected{server_id: var_serverId, reason: var_reason}; }
+3 => { let mut var_serverId = <String>::sse_decode(deserializer);
+let mut var_error = <crate::api::plugin::PluginServerErrorKind>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::ServerError{server_id: var_serverId, error: var_error}; }
+4 => { let mut var_serverId = <String>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::ServerAdded{server_id: var_serverId}; }
+5 => { let mut var_serverId = <String>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::ServerRemoved{server_id: var_serverId}; }
  _ => { unimplemented!(""); }}}
                 }
                 
@@ -9709,6 +9730,10 @@ return crate::api::plugin::PluginHookEvent::ServerStatus{server_id: var_serverId
         return match inner {
             0 => crate::api::plugin::PluginHookKind::ServerConnected,
 1 => crate::api::plugin::PluginHookKind::ServerStatus,
+2 => crate::api::plugin::PluginHookKind::ServerDisconnected,
+3 => crate::api::plugin::PluginHookKind::ServerError,
+4 => crate::api::plugin::PluginHookKind::ServerAdded,
+5 => crate::api::plugin::PluginHookKind::ServerRemoved,
             _ => unreachable!("Invalid variant for PluginHookKind: {}", inner),
         };}
                 }
@@ -9960,6 +9985,20 @@ return crate::api::plugin::PluginScheduleCadence::Monthly{day: var_day, hour: va
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_tsMs = <u64>::sse_decode(deserializer);
 let mut var_value = <f64>::sse_decode(deserializer);
 return crate::api::plugin::PluginSeriesPoint{ts_ms: var_tsMs, value: var_value};}
+                }
+                
+                impl SseDecode for crate::api::plugin::PluginServerErrorKind {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::plugin::PluginServerErrorKind::Unreachable,
+1 => crate::api::plugin::PluginServerErrorKind::Authentication,
+2 => crate::api::plugin::PluginServerErrorKind::Verification,
+3 => crate::api::plugin::PluginServerErrorKind::Interaction,
+4 => crate::api::plugin::PluginServerErrorKind::Configuration,
+5 => crate::api::plugin::PluginServerErrorKind::Status,
+            _ => unreachable!("Invalid variant for PluginServerErrorKind: {}", inner),
+        };}
                 }
                 
                 impl SseDecode for crate::api::plugin::PluginStoreEntry {
@@ -14864,6 +14903,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::plugin::PluginBridgeError> fo
             }
         }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+            impl flutter_rust_bridge::IntoDart for crate::api::plugin::PluginDisconnectReason {
+                fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+                    match self {
+                    Self::Closed => 0.into_dart(),
+Self::Edited => 1.into_dart(),
+Self::Failed => 2.into_dart(),
+                    _ => unreachable!(),
+                }
+                }
+            }
+            impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::plugin::PluginDisconnectReason {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::plugin::PluginDisconnectReason> for crate::api::plugin::PluginDisconnectReason {
+            fn into_into_dart(self) -> crate::api::plugin::PluginDisconnectReason {
+                self
+            }
+        }
+// Codec=Dco (DartCObject based), see doc to use other codecs
             impl flutter_rust_bridge::IntoDart for crate::api::plugin::PluginExpectedInstall {
                 fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
                     [
@@ -14908,6 +14964,16 @@ transport.into_into_dart().into_dart()].into_dart() }
 crate::api::plugin::PluginHookEvent::ServerStatus{server_id,transport} => { [1.into_dart(),
 server_id.into_into_dart().into_dart(),
 transport.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::ServerDisconnected{server_id,reason} => { [2.into_dart(),
+server_id.into_into_dart().into_dart(),
+reason.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::ServerError{server_id,error} => { [3.into_dart(),
+server_id.into_into_dart().into_dart(),
+error.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::ServerAdded{server_id} => { [4.into_dart(),
+server_id.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::ServerRemoved{server_id} => { [5.into_dart(),
+server_id.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
                 }
             }
@@ -14923,6 +14989,10 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::plugin::PluginHookEvent> for 
                     match self {
                     Self::ServerConnected => 0.into_dart(),
 Self::ServerStatus => 1.into_dart(),
+Self::ServerDisconnected => 2.into_dart(),
+Self::ServerError => 3.into_dart(),
+Self::ServerAdded => 4.into_dart(),
+Self::ServerRemoved => 5.into_dart(),
                     _ => unreachable!(),
                 }
                 }
@@ -15273,6 +15343,26 @@ self.value.into_into_dart().into_dart()
             impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::plugin::PluginSeriesPoint {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::plugin::PluginSeriesPoint> for crate::api::plugin::PluginSeriesPoint {
             fn into_into_dart(self) -> crate::api::plugin::PluginSeriesPoint {
+                self
+            }
+        }
+// Codec=Dco (DartCObject based), see doc to use other codecs
+            impl flutter_rust_bridge::IntoDart for crate::api::plugin::PluginServerErrorKind {
+                fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+                    match self {
+                    Self::Unreachable => 0.into_dart(),
+Self::Authentication => 1.into_dart(),
+Self::Verification => 2.into_dart(),
+Self::Interaction => 3.into_dart(),
+Self::Configuration => 4.into_dart(),
+Self::Status => 5.into_dart(),
+                    _ => unreachable!(),
+                }
+                }
+            }
+            impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::plugin::PluginServerErrorKind {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::plugin::PluginServerErrorKind> for crate::api::plugin::PluginServerErrorKind {
+            fn into_into_dart(self) -> crate::api::plugin::PluginServerErrorKind {
                 self
             }
         }
@@ -20669,6 +20759,14 @@ crate::api::plugin::PluginBridgeError::Io{detail} => { <i32>::sse_encode(26, ser
  _ => { unimplemented!(""); }}}
                 }
                 
+                impl SseEncode for crate::api::plugin::PluginDisconnectReason {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<i32>::sse_encode(match self {crate::api::plugin::PluginDisconnectReason::Closed => { 0 }
+crate::api::plugin::PluginDisconnectReason::Edited => { 1 }
+crate::api::plugin::PluginDisconnectReason::Failed => { 2 }
+ _ => { unimplemented!(""); }}, serializer);}
+                }
+                
                 impl SseEncode for crate::api::plugin::PluginExpectedInstall {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<u64>::sse_encode(self.generation, serializer);
@@ -20695,6 +20793,16 @@ crate::api::plugin::PluginExportKind::Background => { 5 }
 crate::api::plugin::PluginHookEvent::ServerStatus{server_id,transport} => { <i32>::sse_encode(1, serializer); <String>::sse_encode(server_id, serializer);
 <String>::sse_encode(transport, serializer);
  }
+crate::api::plugin::PluginHookEvent::ServerDisconnected{server_id,reason} => { <i32>::sse_encode(2, serializer); <String>::sse_encode(server_id, serializer);
+<crate::api::plugin::PluginDisconnectReason>::sse_encode(reason, serializer);
+ }
+crate::api::plugin::PluginHookEvent::ServerError{server_id,error} => { <i32>::sse_encode(3, serializer); <String>::sse_encode(server_id, serializer);
+<crate::api::plugin::PluginServerErrorKind>::sse_encode(error, serializer);
+ }
+crate::api::plugin::PluginHookEvent::ServerAdded{server_id} => { <i32>::sse_encode(4, serializer); <String>::sse_encode(server_id, serializer);
+ }
+crate::api::plugin::PluginHookEvent::ServerRemoved{server_id} => { <i32>::sse_encode(5, serializer); <String>::sse_encode(server_id, serializer);
+ }
  _ => { unimplemented!(""); }}}
                 }
                 
@@ -20702,6 +20810,10 @@ crate::api::plugin::PluginHookEvent::ServerStatus{server_id,transport} => { <i32
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<i32>::sse_encode(match self {crate::api::plugin::PluginHookKind::ServerConnected => { 0 }
 crate::api::plugin::PluginHookKind::ServerStatus => { 1 }
+crate::api::plugin::PluginHookKind::ServerDisconnected => { 2 }
+crate::api::plugin::PluginHookKind::ServerError => { 3 }
+crate::api::plugin::PluginHookKind::ServerAdded => { 4 }
+crate::api::plugin::PluginHookKind::ServerRemoved => { 5 }
  _ => { unimplemented!(""); }}, serializer);}
                 }
                 
@@ -20937,6 +21049,17 @@ crate::api::plugin::PluginScheduleCadence::Monthly{day,hour,minute} => { <i32>::
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<u64>::sse_encode(self.ts_ms, serializer);
 <f64>::sse_encode(self.value, serializer);}
+                }
+                
+                impl SseEncode for crate::api::plugin::PluginServerErrorKind {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<i32>::sse_encode(match self {crate::api::plugin::PluginServerErrorKind::Unreachable => { 0 }
+crate::api::plugin::PluginServerErrorKind::Authentication => { 1 }
+crate::api::plugin::PluginServerErrorKind::Verification => { 2 }
+crate::api::plugin::PluginServerErrorKind::Interaction => { 3 }
+crate::api::plugin::PluginServerErrorKind::Configuration => { 4 }
+crate::api::plugin::PluginServerErrorKind::Status => { 5 }
+ _ => { unimplemented!(""); }}, serializer);}
                 }
                 
                 impl SseEncode for crate::api::plugin::PluginStoreEntry {
@@ -22533,16 +22656,16 @@ crate::api::virt_libvirt::VirtResourceOp::NetDelete{name} => { <i32>::sse_encode
 
 // Section: imports
 
+use crate::api::pve::*;
 use crate::api::remote_desktop::*;
+use crate::api::plugin::*;
+use crate::api::virt::*;
+use crate::api::agent_pipe::*;
+use crate::api::bmc::*;
+use crate::api::cloudflare::*;
 use crate::api::ssh_crypto::*;
 use crate::api::control_master::*;
-use crate::api::plugin::*;
-use crate::api::bmc::*;
-use crate::api::agent_pipe::*;
-use crate::api::virt::*;
-use crate::api::pve::*;
-use crate::api::mosh::*;
-use crate::api::cloudflare::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::mosh::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
 
@@ -22769,16 +22892,16 @@ flutter_rust_bridge::frb_generated_boilerplate_io!();
 
 // Section: imports
 
+use crate::api::pve::*;
 use crate::api::remote_desktop::*;
+use crate::api::plugin::*;
+use crate::api::virt::*;
+use crate::api::agent_pipe::*;
+use crate::api::bmc::*;
+use crate::api::cloudflare::*;
 use crate::api::ssh_crypto::*;
 use crate::api::control_master::*;
-use crate::api::plugin::*;
-use crate::api::bmc::*;
-use crate::api::agent_pipe::*;
-use crate::api::virt::*;
-use crate::api::pve::*;
-use crate::api::mosh::*;
-use crate::api::cloudflare::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::mosh::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
                 use flutter_rust_bridge::for_generated::wasm_bindgen;

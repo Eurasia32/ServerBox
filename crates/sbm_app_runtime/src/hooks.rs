@@ -18,16 +18,37 @@ pub const DISCOVERY_MAX_BACKOFF: Duration = Duration::from_secs(300);
 pub enum HookKind {
     ServerConnected,
     ServerStatus,
+    ServerDisconnected,
+    ServerError,
+    ServerAdded,
+    ServerRemoved,
 }
 
 impl HookKind {
+    pub const ALL: [Self; 6] = [
+        Self::ServerConnected,
+        Self::ServerStatus,
+        Self::ServerDisconnected,
+        Self::ServerError,
+        Self::ServerAdded,
+        Self::ServerRemoved,
+    ];
+
+    /// The case both `hook-kind` and `hook-event` give it.
+    pub const fn wit_name(self) -> &'static str {
+        match self {
+            Self::ServerConnected => "server-connected",
+            Self::ServerStatus => "server-status",
+            Self::ServerDisconnected => "server-disconnected",
+            Self::ServerError => "server-error",
+            Self::ServerAdded => "server-added",
+            Self::ServerRemoved => "server-removed",
+        }
+    }
+
     /// The kind [name] stands for, or `None` for one this host does not know.
     pub fn from_wit_enum(name: &str) -> Option<Self> {
-        match name {
-            "server-connected" => Some(Self::ServerConnected),
-            "server-status" => Some(Self::ServerStatus),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|k| k.wit_name() == name)
     }
 }
 
@@ -39,12 +60,61 @@ pub struct ServerEvent {
     pub transport: String,
 }
 
+/// Why a server that was answering no longer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisconnectReason {
+    Closed,
+    Edited,
+    Failed,
+}
+
+impl DisconnectReason {
+    const fn wit_name(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Edited => "edited",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// What kept a server from being reached or read. A kind and no text: an
+/// error's own words may name hosts, accounts and commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerErrorKind {
+    Unreachable,
+    Authentication,
+    Verification,
+    Interaction,
+    Configuration,
+    Status,
+}
+
+impl ServerErrorKind {
+    const fn wit_name(self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::Authentication => "authentication",
+            Self::Verification => "verification",
+            Self::Interaction => "interaction",
+            Self::Configuration => "configuration",
+            Self::Status => "status",
+        }
+    }
+}
+
 /// Typed lifecycle event delivered to `sbm:app/hooks.on-event`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum HookEvent {
     ServerConnected(ServerEvent),
     ServerStatus(ServerEvent),
+    ServerDisconnected { server_id: String, reason: DisconnectReason },
+    ServerError { server_id: String, error: ServerErrorKind },
+    ServerAdded { server_id: String },
+    ServerRemoved { server_id: String },
 }
 
 impl HookEvent {
@@ -52,6 +122,10 @@ impl HookEvent {
         match self {
             Self::ServerConnected(_) => HookKind::ServerConnected,
             Self::ServerStatus(_) => HookKind::ServerStatus,
+            Self::ServerDisconnected { .. } => HookKind::ServerDisconnected,
+            Self::ServerError { .. } => HookKind::ServerError,
+            Self::ServerAdded { .. } => HookKind::ServerAdded,
+            Self::ServerRemoved { .. } => HookKind::ServerRemoved,
         }
     }
 }
@@ -105,23 +179,21 @@ pub fn discovery_backoff(failures: u32) -> Duration {
 
 /// Encodes a [`HookEvent`] into the WIT `Val` expected by `sbm:app/hooks.on-event`.
 pub fn encode_hook_event_val(event: &HookEvent) -> Val {
-    match event {
-        HookEvent::ServerConnected(ev) => Val::Variant(
-            "server-connected".into(),
-            Some(Box::new(encode_server_event_val(ev))),
-        ),
-        HookEvent::ServerStatus(ev) => Val::Variant(
-            "server-status".into(),
-            Some(Box::new(encode_server_event_val(ev))),
-        ),
-    }
-}
-
-fn encode_server_event_val(ev: &ServerEvent) -> Val {
-    Val::Record(vec![
-        ("server-id".into(), Val::String(ev.server_id.clone())),
-        ("transport".into(), Val::String(ev.transport.clone())),
-    ])
+    let (server_id, detail) = match event {
+        HookEvent::ServerConnected(ev) | HookEvent::ServerStatus(ev) => {
+            (&ev.server_id, Some(("transport", Val::String(ev.transport.clone()))))
+        }
+        HookEvent::ServerDisconnected { server_id, reason } => {
+            (server_id, Some(("reason", Val::Enum(reason.wit_name().into()))))
+        }
+        HookEvent::ServerError { server_id, error } => {
+            (server_id, Some(("kind", Val::Enum(error.wit_name().into()))))
+        }
+        HookEvent::ServerAdded { server_id } | HookEvent::ServerRemoved { server_id } => (server_id, None),
+    };
+    let mut fields = vec![("server-id".to_string(), Val::String(server_id.clone()))];
+    fields.extend(detail.map(|(name, val)| (name.to_string(), val)));
+    Val::Variant(event.kind().wit_name().into(), Some(Box::new(Val::Record(fields))))
 }
 
 #[cfg(test)]

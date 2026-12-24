@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart';
+import 'package:fl_lib/fl_lib.dart' show Err;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
+import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -14,6 +19,13 @@ final class PluginHookDispatcher {
   static final _log = Logger('PluginHooks');
 
   final Map<String, DateTime> _lastStatusAt = {};
+
+  /// Servers that answered since they last failed or were closed.
+  final Set<String> _connected = {};
+
+  /// What each failing server's plugins were last told, so the polls that go
+  /// on failing the same way say nothing.
+  final Map<String, ffi.PluginServerErrorKind> _failing = {};
   final Set<String> _inFlight = {};
   bool _disposed = false;
 
@@ -26,21 +38,15 @@ final class PluginHookDispatcher {
     required String transport,
   }) async {
     if (_disposed) return;
-    final PluginsState? state;
-    try {
-      // Avoid bootstrapping the Wasmtime runtime if pluginsProvider has never
-      // been initialized or no enabled plugins exist.
-      if (!container.read(pluginsProvider.exists)) return;
-      state = container.read(pluginsProvider).asData?.value;
-    } on StateError {
-      return;
-    }
-    if (state == null || state.plugins.isEmpty) return;
+    _connected.add(serverId);
+    _failing.remove(serverId);
+    final plugins = _pluginsOf(container);
+    if (plugins.isEmpty) return;
 
     final tasks = <Future<void>>[];
 
     if (justConnected &&
-        _hasHookSubscriber(state.plugins, ffi.PluginHookKind.serverConnected)) {
+        _hasHookSubscriber(plugins, ffi.PluginHookKind.serverConnected)) {
       tasks.add(
         _dispatchOnce(
           container: container,
@@ -54,7 +60,7 @@ final class PluginHookDispatcher {
       );
     }
 
-    if (_hasHookSubscriber(state.plugins, ffi.PluginHookKind.serverStatus)) {
+    if (_hasHookSubscriber(plugins, ffi.PluginHookKind.serverStatus)) {
       final now = DateTime.now();
       final last = _lastStatusAt[serverId];
       final key = '${ffi.PluginHookKind.serverStatus.name}::$serverId';
@@ -79,6 +85,129 @@ final class PluginHookDispatcher {
     if (tasks.isNotEmpty) {
       await Future.wait(tasks);
     }
+  }
+
+  /// A refresh of [serverId] failed with [error]: `serverDisconnected` when it
+  /// had been answering, and `serverError` once until it answers again or
+  /// fails another way.
+  Future<void> onServerFailed({
+    required ProviderContainer container,
+    required String serverId,
+    required Err? error,
+  }) async {
+    if (_disposed) return;
+    final wasConnected = _connected.remove(serverId);
+    final plugins = _pluginsOf(container);
+    if (plugins.isEmpty) return;
+    final kind = serverErrorKindOf(error);
+    final tellError =
+        _failing[serverId] != kind &&
+        _hasHookSubscriber(plugins, ffi.PluginHookKind.serverError);
+    if (tellError) _failing[serverId] = kind;
+    await Future.wait([
+      if (wasConnected &&
+          _hasHookSubscriber(plugins, ffi.PluginHookKind.serverDisconnected))
+        _dispatchOnce(
+          container: container,
+          serverId: serverId,
+          kind: ffi.PluginHookKind.serverDisconnected,
+          event: ffi.PluginHookEvent.serverDisconnected(
+            serverId: serverId,
+            reason: ffi.PluginDisconnectReason.failed,
+          ),
+        ),
+      if (tellError)
+        _dispatchOnce(
+          container: container,
+          serverId: serverId,
+          kind: ffi.PluginHookKind.serverError,
+          event: ffi.PluginHookEvent.serverError(
+            serverId: serverId,
+            error: kind,
+          ),
+        ),
+    ]);
+  }
+
+  /// [serverId]'s connection was ended on this side, for [reason].
+  Future<void> onServerClosed({
+    required ProviderContainer container,
+    required String serverId,
+    required ffi.PluginDisconnectReason reason,
+  }) async {
+    if (_disposed) return;
+    _failing.remove(serverId);
+    if (!_connected.remove(serverId)) return;
+    await _dispatchIfSubscribed(
+      container: container,
+      serverId: serverId,
+      kind: ffi.PluginHookKind.serverDisconnected,
+      event: ffi.PluginHookEvent.serverDisconnected(
+        serverId: serverId,
+        reason: reason,
+      ),
+    );
+  }
+
+  /// [added] and [removed] servers. Called while the plugins' per-server scopes
+  /// still name the removed ones, so a plugin hears only of its own.
+  Future<void> onServersChanged({
+    required ProviderContainer container,
+    Iterable<String> added = const [],
+    Iterable<String> removed = const [],
+  }) async {
+    if (_disposed) return;
+    final tasks = <Future<void>>[];
+    for (final id in removed) {
+      _connected.remove(id);
+      _failing.remove(id);
+      _lastStatusAt.remove(id);
+      tasks.add(
+        _dispatchIfSubscribed(
+          container: container,
+          serverId: id,
+          kind: ffi.PluginHookKind.serverRemoved,
+          event: ffi.PluginHookEvent.serverRemoved(serverId: id),
+        ),
+      );
+    }
+    for (final id in added) {
+      tasks.add(
+        _dispatchIfSubscribed(
+          container: container,
+          serverId: id,
+          kind: ffi.PluginHookKind.serverAdded,
+          event: ffi.PluginHookEvent.serverAdded(serverId: id),
+        ),
+      );
+    }
+    await Future.wait(tasks);
+  }
+
+  /// The loaded plugins, without bootstrapping the Wasmtime runtime when
+  /// [pluginsProvider] has never been initialized.
+  static List<ffi.PluginInfo> _pluginsOf(ProviderContainer container) {
+    try {
+      if (!container.read(pluginsProvider.exists)) return const [];
+      return container.read(pluginsProvider).asData?.value.plugins ?? const [];
+    } on StateError {
+      return const [];
+    }
+  }
+
+  Future<void> _dispatchIfSubscribed({
+    required ProviderContainer container,
+    required String serverId,
+    required ffi.PluginHookKind kind,
+    required ffi.PluginHookEvent event,
+  }) async {
+    if (!_hasHookSubscriber(_pluginsOf(container), kind)) return;
+    await _dispatchOnce(
+      container: container,
+      serverId: serverId,
+      kind: kind,
+      event: event,
+    );
   }
 
   void _pruneStatusTimestamps(DateTime now) {
@@ -132,6 +261,64 @@ final class PluginHookDispatcher {
   void dispose() {
     _disposed = true;
     _lastStatusAt.clear();
+    _connected.clear();
+    _failing.clear();
     _inFlight.clear();
   }
 }
+
+/// What a plugin is told of [error]: its kind, never its words, which may name
+/// hosts, accounts and commands.
+ffi.PluginServerErrorKind serverErrorKindOf(Err? error) {
+  if (error == null) return ffi.PluginServerErrorKind.unreachable;
+  if (error case SSHErr(
+    type: SSHErrType.interactiveAuth || SSHErrType.passwordChangeRequired,
+  )) {
+    return ffi.PluginServerErrorKind.interaction;
+  }
+  return switch (classifyDialFailure(error)) {
+    DialFailureClass.verificationMismatch ||
+    DialFailureClass.firstContact => ffi.PluginServerErrorKind.verification,
+    DialFailureClass.authentication => ffi.PluginServerErrorKind.authentication,
+    DialFailureClass.unapprovedCommand ||
+    DialFailureClass.userDecision => ffi.PluginServerErrorKind.interaction,
+    DialFailureClass.configuration => ffi.PluginServerErrorKind.configuration,
+    DialFailureClass.proxyDenial => ffi.PluginServerErrorKind.unreachable,
+    DialFailureClass.unreachable =>
+      _answered(error)
+          ? ffi.PluginServerErrorKind.status
+          : ffi.PluginServerErrorKind.unreachable,
+  };
+}
+
+/// Whether [error] is of a server that was reached, and not of its connection.
+bool _answered(Err error) => switch (error) {
+  SSHErr(:final type, :final cause) => switch (type) {
+    SSHErrType.segments ||
+    SSHErrType.writeScript ||
+    SSHErrType.getStatus => !_isConnectionLoss(cause),
+    _ => false,
+  },
+  MonitorHttpErr(:final type) => switch (type) {
+    MonitorHttpErrType.invalidResponse ||
+    MonitorHttpErrType.notGranted ||
+    MonitorHttpErrType.forbidden ||
+    MonitorHttpErrType.notFound ||
+    MonitorHttpErrType.badRequest => true,
+    _ => false,
+  },
+  LocalServerErr() => true,
+  _ => false,
+};
+
+bool _isConnectionLoss(Object? cause) => switch (cause) {
+  SSHSocketError() ||
+  SSHStateError() ||
+  SSHKeepAliveError() ||
+  SSHHandshakeError() ||
+  SocketException() ||
+  TimeoutException() ||
+  HandshakeException() ||
+  HttpException() => true,
+  _ => false,
+};

@@ -11,7 +11,7 @@ part 'plugin.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -410,6 +410,18 @@ sealed class PluginBridgeError
       PluginBridgeError_Io;
 }
 
+/// Why a server that was answering no longer is.
+enum PluginDisconnectReason {
+  /// Closed by the person or the app.
+  closed,
+
+  /// Its configuration changed.
+  edited,
+
+  /// It stopped answering.
+  failed,
+}
+
 /// Expected live plugin state enforced atomically at commit time so
 /// automatic updates cannot downgrade or reinstall a changed/removed plugin.
 class PluginExpectedInstall {
@@ -451,9 +463,28 @@ sealed class PluginHookEvent with _$PluginHookEvent {
     required String serverId,
     required String transport,
   }) = PluginHookEvent_ServerStatus;
+  const factory PluginHookEvent.serverDisconnected({
+    required String serverId,
+    required PluginDisconnectReason reason,
+  }) = PluginHookEvent_ServerDisconnected;
+  const factory PluginHookEvent.serverError({
+    required String serverId,
+    required PluginServerErrorKind error,
+  }) = PluginHookEvent_ServerError;
+  const factory PluginHookEvent.serverAdded({required String serverId}) =
+      PluginHookEvent_ServerAdded;
+  const factory PluginHookEvent.serverRemoved({required String serverId}) =
+      PluginHookEvent_ServerRemoved;
 }
 
-enum PluginHookKind { serverConnected, serverStatus }
+enum PluginHookKind {
+  serverConnected,
+  serverStatus,
+  serverDisconnected,
+  serverError,
+  serverAdded,
+  serverRemoved,
+}
 
 @freezed
 sealed class PluginHostCall with _$PluginHostCall {
@@ -991,6 +1022,16 @@ class PluginSeriesPoint {
           runtimeType == other.runtimeType &&
           tsMs == other.tsMs &&
           value == other.value;
+}
+
+/// What kept a server from being reached or read.
+enum PluginServerErrorKind {
+  unreachable,
+  authentication,
+  verification,
+  interaction,
+  configuration,
+  status,
 }
 
 /// Single key-value entry returned by `sbm:app/store.list-entries`.

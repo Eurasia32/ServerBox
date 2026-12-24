@@ -6,6 +6,11 @@
 //!   sample failed, and once to an app approved or replaced since.
 //! - `server-status`: a sample was taken, at most every
 //!   [`STATUS_MIN_INTERVAL`] per app.
+//! - `server-disconnected` and `server-error`: a sample failed, once until one
+//!   succeeds; the first only when there was a connection to lose.
+//!
+//! `server-added` and `server-removed` are the App's: an agent has the one
+//! server.
 //!
 //! Best effort, as in the App: an event is delivered once and a failure is
 //! logged. Each app is visited on its own, one visit at a time, so a slow hook
@@ -16,7 +21,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sbm_app_runtime::hooks::{HookEvent, HookKind, ServerEvent, discovery_backoff};
+use sbm_app_runtime::hooks::{
+    DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, discovery_backoff,
+};
 use tokio::task::JoinSet;
 
 use crate::api::app_backend::{Approved, approved};
@@ -30,6 +37,26 @@ pub const STATUS_MIN_INTERVAL: Duration = Duration::from_secs(10);
 /// The one server an agent has, and how it is reached.
 const LOCAL: &str = "local";
 
+/// How the machine's samples go, as the apps are told of it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Machine {
+    /// None taken yet.
+    #[default]
+    Unknown,
+    Up,
+    Down,
+}
+
+/// How often each of these began, so an app is told of each once.
+#[derive(Clone, Copy, Default)]
+struct Turns {
+    machine: Machine,
+    connections: u64,
+    /// Connections lost, and failures whether or not there was one.
+    losses: u64,
+    failures: u64,
+}
+
 /// What is known of one app since it was last approved or replaced.
 #[derive(Default)]
 struct AppHooks {
@@ -38,31 +65,37 @@ struct AppHooks {
     /// Consecutive transient failures to learn them, and when to ask again.
     attempts: u32,
     retry_at: Option<Instant>,
-    /// The connection it was last told of: 0 for none.
+    /// The turns it was last told of: 0 for none.
     connection: u64,
+    loss: u64,
+    failure: u64,
     status_at: Option<Instant>,
 }
 
 impl AppHooks {
     /// The kinds due, in the order they are told.
-    fn due(&self, connection: u64, now: Instant) -> Vec<HookKind> {
+    fn due(&self, turns: Turns, now: Instant) -> Vec<HookKind> {
         let Some(kinds) = &self.kinds else { return Vec::new() };
         let status_due = self
             .status_at
             .is_none_or(|at| now.saturating_duration_since(at) >= STATUS_MIN_INTERVAL);
-        [
-            (HookKind::ServerConnected, self.connection != connection),
-            (HookKind::ServerStatus, status_due),
-        ]
-        .into_iter()
-        .filter(|(k, due)| *due && kinds.contains(k))
-        .map(|(k, _)| k)
-        .collect()
+        let due = match turns.machine {
+            Machine::Unknown => return Vec::new(),
+            Machine::Up => [
+                (HookKind::ServerConnected, self.connection != turns.connections),
+                (HookKind::ServerStatus, status_due),
+            ],
+            Machine::Down => [
+                (HookKind::ServerDisconnected, self.loss != turns.losses),
+                (HookKind::ServerError, self.failure != turns.failures),
+            ],
+        };
+        due.into_iter().filter(|(k, due)| *due && kinds.contains(k)).map(|(k, _)| k).collect()
     }
 
-    fn worth_a_visit(&self, connection: u64, now: Instant) -> bool {
+    fn worth_a_visit(&self, turns: Turns, now: Instant) -> bool {
         match self.kinds {
-            Some(_) => !self.due(connection, now).is_empty(),
+            Some(_) => !self.due(turns, now).is_empty(),
             None => self.retry_at.is_none_or(|at| now >= at),
         }
     }
@@ -71,9 +104,7 @@ impl AppHooks {
 /// `sbm:app/hooks` dispatch state, in [`super::Apps`].
 #[derive(Default)]
 pub struct Hooks {
-    /// Whether the last sample succeeded, and how many times that began.
-    up: bool,
-    connection: u64,
+    turns: Turns,
     apps: HashMap<String, AppHooks>,
     /// Apps being visited. Apart from `apps`: a visit outlives a
     /// [`Hooks::forget`] until it notices.
@@ -82,10 +113,21 @@ pub struct Hooks {
 
 impl Hooks {
     fn sampled(&mut self, ok: bool) {
-        if ok && !self.up {
-            self.connection += 1;
+        let turns = &mut self.turns;
+        match (ok, turns.machine) {
+            (true, Machine::Up) | (false, Machine::Down) => {}
+            (true, _) => {
+                turns.machine = Machine::Up;
+                turns.connections += 1;
+            }
+            (false, was) => {
+                turns.machine = Machine::Down;
+                turns.failures += 1;
+                if was == Machine::Up {
+                    turns.losses += 1;
+                }
+            }
         }
-        self.up = ok;
     }
 
     /// [app_id] was approved, replaced or removed: subscribed and told anew.
@@ -94,27 +136,35 @@ impl Hooks {
     }
 
     fn begin_visit(&mut self, app_id: &str, now: Instant) -> bool {
-        let connection = self.connection;
-        self.apps.get(app_id).is_none_or(|a| a.worth_a_visit(connection, now))
+        let turns = self.turns;
+        self.apps.get(app_id).is_none_or(|a| a.worth_a_visit(turns, now))
             && self.visiting.insert(app_id.to_string())
     }
 
     /// The events due to [app_id], marked as delivered.
     fn claim(&mut self, app_id: &str, now: Instant) -> Vec<HookKind> {
-        let connection = self.connection;
+        let turns = self.turns;
         let Some(app) = self.apps.get_mut(app_id) else { return Vec::new() };
-        let due = app.due(connection, now);
+        let due = app.due(turns, now);
         for kind in &due {
             match kind {
-                HookKind::ServerConnected => app.connection = connection,
+                HookKind::ServerConnected => app.connection = turns.connections,
                 HookKind::ServerStatus => app.status_at = Some(now),
+                HookKind::ServerDisconnected => app.loss = turns.losses,
+                HookKind::ServerError => app.failure = turns.failures,
+                HookKind::ServerAdded | HookKind::ServerRemoved => {}
             }
         }
         due
     }
 
     fn learned(&mut self, app_id: &str, kinds: Option<Vec<HookKind>>, now: Instant) {
-        let app = self.apps.entry(app_id.to_string()).or_default();
+        // A connection lost before the app was here is not its to hear of.
+        let losses = self.turns.losses;
+        let app = self
+            .apps
+            .entry(app_id.to_string())
+            .or_insert_with(|| AppHooks { loss: losses, ..Default::default() });
         if kinds.is_some() {
             app.attempts = 0;
             app.retry_at = None;
@@ -196,8 +246,9 @@ impl Visit {
             if !self.current() {
                 return;
             }
+            let Some(event) = event(kind) else { continue };
             let ctx = Ctx::for_hook(self.grant(&app), self.epoch);
-            if let Err(e) = backend.invoke_hook(&event(kind), ctx, cancel.clone()).await {
+            if let Err(e) = backend.invoke_hook(&event, ctx, cancel.clone()).await {
                 tracing::warn!(app = %self.app_id, hook = ?kind, "hook failed: {e:?}");
             }
         }
@@ -218,16 +269,23 @@ impl Visit {
     }
 }
 
-fn event(kind: HookKind) -> HookEvent {
-    let server = ServerEvent { server_id: LOCAL.into(), transport: LOCAL.into() };
-    match kind {
-        HookKind::ServerConnected => HookEvent::ServerConnected(server),
-        HookKind::ServerStatus => HookEvent::ServerStatus(server),
-    }
+/// The event of a [kind] [`AppHooks::due`] gives.
+fn event(kind: HookKind) -> Option<HookEvent> {
+    let server_id = LOCAL.to_string();
+    let server = || ServerEvent { server_id: LOCAL.into(), transport: LOCAL.into() };
+    Some(match kind {
+        HookKind::ServerConnected => HookEvent::ServerConnected(server()),
+        HookKind::ServerStatus => HookEvent::ServerStatus(server()),
+        HookKind::ServerDisconnected => {
+            HookEvent::ServerDisconnected { server_id, reason: DisconnectReason::Failed }
+        }
+        HookKind::ServerError => HookEvent::ServerError { server_id, error: ServerErrorKind::Status },
+        HookKind::ServerAdded | HookKind::ServerRemoved => return None,
+    })
 }
 
 /// A sample was taken ([ok]) or failed: tells the apps, detached from the
-/// monitoring loop. A failure is told of by the connection after it.
+/// monitoring loop.
 pub fn spawn_sampled(state: Arc<AppState>, ok: bool) {
     tokio::spawn(async move { sampled_at(&state, ok, Instant::now()).await });
 }
@@ -235,9 +293,6 @@ pub fn spawn_sampled(state: Arc<AppState>, ok: bool) {
 /// [`spawn_sampled`] at [now], done once every visit it began is.
 pub async fn sampled_at(state: &Arc<AppState>, ok: bool, now: Instant) {
     state.apps.hooks.locked().sampled(ok);
-    if !ok {
-        return;
-    }
     let ids: Vec<String> = match sqlx::query_scalar(
         "SELECT p.app_id FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' \
@@ -267,7 +322,7 @@ pub async fn sampled_at(state: &Arc<AppState>, ok: bool, now: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use HookKind::{ServerConnected, ServerStatus};
+    use HookKind::{ServerConnected, ServerDisconnected, ServerError, ServerStatus};
 
     const APP: &str = "acme.notes";
 
@@ -288,9 +343,36 @@ mod tests {
         // Failed twice in a row: one connection lost, one made.
         h.sampled(false);
         h.sampled(false);
+        assert_eq!(h.claim(APP, t0), []);
         h.sampled(true);
         assert_eq!(h.claim(APP, t0), [ServerConnected]);
         assert_eq!(h.claim(APP, t0), []);
+    }
+
+    #[test]
+    fn an_outage_is_told_once_and_a_loss_only_after_a_connection() {
+        let t0 = Instant::now();
+        let mut h = hooks(&[ServerError, ServerDisconnected]);
+        assert_eq!(h.claim(APP, t0), []);
+        h.sampled(false);
+        assert_eq!(h.claim(APP, t0), [ServerDisconnected, ServerError]);
+        h.sampled(false);
+        assert_eq!(h.claim(APP, t0), []);
+
+        // An app that comes while it lasts hears that it fails, not that it was lost.
+        h.learned("acme.late", Some(vec![ServerDisconnected, ServerError]), t0);
+        assert_eq!(h.claim("acme.late", t0), [ServerError]);
+
+        h.sampled(true);
+        h.sampled(false);
+        assert_eq!(h.claim(APP, t0), [ServerDisconnected, ServerError]);
+        assert_eq!(h.claim("acme.late", t0), [ServerDisconnected, ServerError]);
+
+        // Failing since the agent started: nothing was lost.
+        let mut h = Hooks::default();
+        h.sampled(false);
+        h.learned(APP, Some(vec![ServerDisconnected, ServerError]), t0);
+        assert_eq!(h.claim(APP, t0), [ServerError]);
     }
 
     #[test]
@@ -328,5 +410,12 @@ mod tests {
         assert!(!h.begin_visit(APP, t0 + Duration::from_secs(3600)));
         h.forget(APP);
         assert!(h.begin_visit(APP, t0));
+    }
+
+    #[test]
+    fn what_is_due_has_an_event() {
+        for kind in [ServerConnected, ServerStatus, ServerDisconnected, ServerError] {
+            assert_eq!(event(kind).map(|e| e.kind()), Some(kind));
+        }
     }
 }

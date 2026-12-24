@@ -1,0 +1,112 @@
+import 'dart:io';
+
+import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart';
+
+import '../../helpers/plugin_hooks.dart';
+import '../../helpers/route_fixture.dart';
+
+/// Servers added, removed and edited, as the plugins hear of them.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tempDir;
+  late RecordingHooks hooks;
+  late ProviderContainer container;
+
+  setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('sbm-server-hooks-');
+    Paths.doc = tempDir.path;
+  });
+
+  tearDownAll(() async => tempDir.delete(recursive: true));
+
+  setUp(() async {
+    SqliteDb.openInMemory();
+    await Stores.init();
+    hooks = RecordingHooks(const [
+      PluginHookKind.serverAdded,
+      PluginHookKind.serverRemoved,
+      PluginHookKind.serverDisconnected,
+    ]);
+    container = ProviderContainer(overrides: hooks.overrides);
+  });
+
+  tearDown(() async {
+    container.dispose();
+    await getIt.reset();
+    await SqliteDb.close();
+  });
+
+  /// The servers and the plugin loaded, as once the app has started.
+  Future<void> start() async {
+    container.read(serversProvider);
+    await container.read(pluginsProvider.future);
+  }
+
+  test('the servers there at the start are not added ones', () async {
+    seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
+    await start();
+    await container.read(serversProvider.notifier).reload();
+    expect(hooks.take(), isEmpty);
+  });
+
+  test('a sync that adds and removes servers tells of each', () async {
+    seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
+    await start();
+    Stores.server.deleteById('a');
+    seedSshServer(id: 'b', name: 'b', host: '10.0.0.2');
+    await container.read(serversProvider.notifier).reload();
+    expect(hooks.take(), const [
+      PluginHookEvent.serverRemoved(serverId: 'a'),
+      PluginHookEvent.serverAdded(serverId: 'b'),
+    ]);
+  });
+
+  test('a removed server is told to the plugins that had it', () async {
+    final mine = seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
+    final other = seedSshServer(id: 'b', name: 'b', host: '10.0.0.2');
+    await start();
+    hooks.service.setAllowedServers('example.hooked', [mine.id]);
+
+    final servers = container.read(serversProvider.notifier);
+    await servers.delServer(mine.id);
+    expect(hooks.events, const [PluginHookEvent.serverRemoved(serverId: 'a')]);
+    expect(hooks.excluded, [isEmpty]);
+    hooks.take();
+
+    await servers.delServer(other.id);
+    expect(hooks.excluded, [
+      ['example.hooked'],
+    ]);
+  });
+
+  test('an edit that reconnects says why the connection ended', () async {
+    final spi = seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
+    await start();
+    final notifier = container.read(serverProvider(spi.id).notifier);
+    await container.read(pluginHookDispatcherProvider).onServerRefreshed(
+      container: container,
+      serverId: spi.id,
+      justConnected: true,
+      transport: 'ssh',
+    );
+
+    notifier.updateSpi(spi.copyWith(name: 'renamed'));
+    expect(hooks.take(), isEmpty);
+
+    notifier.updateSpi(spi.copyWith(routes: const []));
+    expect(hooks.take(), const [
+      PluginHookEvent.serverDisconnected(
+        serverId: 'a',
+        reason: PluginDisconnectReason.edited,
+      ),
+    ]);
+  });
+}

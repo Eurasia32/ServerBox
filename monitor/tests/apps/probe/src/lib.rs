@@ -1,6 +1,6 @@
 wit_bindgen::generate!({ path: ["../../../wit", "../../../wit-monitor", "wit"], world: "test:probe/probe", generate_all });
 
-use exports::sbm::app::hooks::{self, HookEvent, HookKind};
+use exports::sbm::app::hooks::{self, DisconnectReason, HookEvent, HookKind, ServerErrorKind};
 use exports::test::probe::api::{self, Echoed, Shade, Shape};
 use exports::test::probe::jobs;
 use sbm::app::types::Error;
@@ -170,13 +170,21 @@ impl jobs::Guest for Probe {
 
 impl hooks::Guest for Probe {
     fn subscribed() -> Result<Vec<HookKind>, Error> {
-        Ok(vec![HookKind::ServerStatus, HookKind::ServerConnected])
+        Ok(vec![
+            HookKind::ServerStatus,
+            HookKind::ServerConnected,
+            HookKind::ServerError,
+            HookKind::ServerDisconnected,
+        ])
     }
 
     fn on_event(event: HookEvent) -> Result<(), Error> {
         let told = match event {
             HookEvent::ServerConnected(ev) => format!("connected {} {}", ev.server_id, ev.transport),
             HookEvent::ServerStatus(ev) => format!("status {} {}", ev.server_id, ev.transport),
+            HookEvent::ServerDisconnected(ev) if ev.reason == DisconnectReason::Failed => format!("disconnected {} failed", ev.server_id),
+            HookEvent::ServerError(ev) if ev.kind == ServerErrorKind::Status => format!("error {} status", ev.server_id),
+            _ => "unexpected".into(),
         };
         let kept = |key: &str| <Probe as api::Guest>::get(key.into()).map(Option::unwrap_or_default);
         let keep = |key: &str, value: String| <Probe as api::Guest>::put(key.into(), value);

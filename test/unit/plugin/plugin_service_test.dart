@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dio/dio.dart';
+import 'package:fl_lib/fl_lib.dart' show Err;
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,7 @@ import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/agent/plugin_tools.dart';
 import 'package:server_box/view/page/plugin/error.dart';
 
+import '../../helpers/plugin_hooks.dart';
 import '../../helpers/test_db.dart';
 
 final class _FakeCancelHandle implements PluginCancelHandle {
@@ -56,6 +58,11 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   String? lastInvokeResult;
   final List<ffi.PluginHookEvent> dispatchedHooks = [];
   ffi.PluginHookEvent? lastHookEvent;
+  final List<String?> hookTargets = [];
+
+  /// Called by every hook, and what the host answered.
+  ffi.PluginHostCall? hookProbe;
+  ffi.PluginHostReply? hookProbeReply;
   Future<String> Function(
     ffi.PluginInvokeRequest req,
     PluginCancelHandle cancel,
@@ -179,6 +186,10 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }) async {
     dispatchedHooks.add(event);
     lastHookEvent = event;
+    hookTargets.add(targetId);
+    if (hookProbe case final probe?) {
+      hookProbeReply = await hostCall('example.hooked', probe);
+    }
     await hostCall(
       'example.uptime',
       ffi.PluginHostCall.storeSet(
@@ -1483,36 +1494,10 @@ void main() {
             () => _FixedPluginsNotifier(
               PluginsState(
                 plugins: [
-                  ffi.PluginInfo(
-                    id: 'example.hooked',
-                    version: '1.0.0',
-                    title: 'Hooked',
-                    description: null,
-                    glyph: 'code',
-                    tone: 'teal',
-                    permissions: const ['status'],
-                    execAllow: const [],
-                    httpAllow: const [],
-                    os: const [],
-                    approvedPermissions: const ['status'],
-                    pendingPermissions: const [],
-                    signer: null,
-                    wasmDigest: 'd',
-                    generation: BigInt.one,
-                    enabled: true,
-                    isDev: false,
-                    hasNativeUi: false,
-                    hasServerCard: false,
-                    hasProbes: false,
-                    hasHooks: true,
-                    subscribedHooks: const [
-                      ffi.PluginHookKind.serverConnected,
-                      ffi.PluginHookKind.serverStatus,
-                    ],
-                    hasWebUi: false,
-                    methods: const [],
-                    sourcePath: '/tmp/h',
-                  ),
+                  hookedPlugin(const [
+                    ffi.PluginHookKind.serverConnected,
+                    ffi.PluginHookKind.serverStatus,
+                  ]),
                 ],
               ),
             ),
@@ -1555,6 +1540,224 @@ void main() {
         transport: 'ssh',
       );
     });
+    Future<
+      ({
+        PluginHookDispatcher dispatcher,
+        _FakeFfiAdapter fake,
+        ProviderContainer container,
+      })
+    >
+    warmDispatcher() async {
+      final fake = _FakeFfiAdapter();
+      final svc = PluginService(ffiAdapter: fake);
+      final tmp = await Directory.systemTemp.createTemp('sbm_hook_test_');
+      addTearDown(() => tmp.delete(recursive: true));
+      await svc.init(rootDir: tmp);
+      final container = ProviderContainer(
+        overrides: [
+          pluginServiceProvider.overrideWithValue(svc),
+          pluginsProvider.overrideWith(
+            () => _FixedPluginsNotifier(
+              PluginsState(
+                plugins: [hookedPlugin(ffi.PluginHookKind.values)],
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(pluginsProvider.future);
+      return (
+        dispatcher: PluginHookDispatcher(),
+        fake: fake,
+        container: container,
+      );
+    }
+
+    test('an outage is told once, and again when it fails another way', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      Future<void> fail(Err error) => dispatcher.onServerFailed(
+        container: container,
+        serverId: 'srv-1',
+        error: error,
+      );
+      const refused = SSHErr(
+        type: SSHErrType.connect,
+        cause: SocketException('refused'),
+      );
+
+      // Never answered: an error, and no connection lost.
+      await fail(refused);
+      await fail(refused);
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverError(
+          serverId: 'srv-1',
+          error: ffi.PluginServerErrorKind.unreachable,
+        ),
+      ]);
+
+      fake.dispatchedHooks.clear();
+      await fail(const SSHErr(type: SSHErrType.auth));
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverError(
+          serverId: 'srv-1',
+          error: ffi.PluginServerErrorKind.authentication,
+        ),
+      ]);
+
+      await dispatcher.onServerRefreshed(
+        container: container,
+        serverId: 'srv-1',
+        justConnected: true,
+        transport: 'ssh',
+      );
+      fake.dispatchedHooks.clear();
+      await fail(refused);
+      await fail(refused);
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverDisconnected(
+          serverId: 'srv-1',
+          reason: ffi.PluginDisconnectReason.failed,
+        ),
+        ffi.PluginHookEvent.serverError(
+          serverId: 'srv-1',
+          error: ffi.PluginServerErrorKind.unreachable,
+        ),
+      ]);
+    });
+
+    test('closing tells only of a server that was answering', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      Future<void> close(ffi.PluginDisconnectReason reason) =>
+          dispatcher.onServerClosed(
+            container: container,
+            serverId: 'srv-1',
+            reason: reason,
+          );
+      await close(ffi.PluginDisconnectReason.closed);
+      expect(fake.dispatchedHooks, isEmpty);
+
+      await dispatcher.onServerRefreshed(
+        container: container,
+        serverId: 'srv-1',
+        justConnected: true,
+        transport: 'ssh',
+      );
+      fake.dispatchedHooks.clear();
+      await close(ffi.PluginDisconnectReason.edited);
+      await close(ffi.PluginDisconnectReason.closed);
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverDisconnected(
+          serverId: 'srv-1',
+          reason: ffi.PluginDisconnectReason.edited,
+        ),
+      ]);
+    });
+
+    test('a removed server is not told as disconnected too', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      await dispatcher.onServerRefreshed(
+        container: container,
+        serverId: 'srv-1',
+        justConnected: true,
+        transport: 'ssh',
+      );
+      fake.dispatchedHooks.clear();
+      fake.hookTargets.clear();
+      await dispatcher.onServersChanged(
+        container: container,
+        added: ['srv-2'],
+        removed: ['srv-1'],
+      );
+      await dispatcher.onServerClosed(
+        container: container,
+        serverId: 'srv-1',
+        reason: ffi.PluginDisconnectReason.closed,
+      );
+      expect(fake.dispatchedHooks, const [
+        ffi.PluginHookEvent.serverRemoved(serverId: 'srv-1'),
+        ffi.PluginHookEvent.serverAdded(serverId: 'srv-2'),
+      ]);
+      // Nothing of a removed server is left to write to.
+      expect(fake.hookTargets, [null, 'srv-2']);
+    });
+
+    test('a hook of a server that is not connected runs no command', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      fake.hookProbe = const ffi.PluginHostCall.exec(script: 'id');
+      await dispatcher.onServerFailed(
+        container: container,
+        serverId: 'srv-1',
+        error: const SSHErr(type: SSHErrType.connect),
+      );
+      expect(
+        fake.hookProbeReply,
+        const ffi.PluginHostReply.unavailable(detail: 'serverNotConnected'),
+      );
+    });
+
+    test('an error is told by its kind', () {
+      const loss = SocketException('reset');
+      final cases = <(Err?, ffi.PluginServerErrorKind)>[
+        (null, ffi.PluginServerErrorKind.unreachable),
+        (
+          const SSHErr(type: SSHErrType.connect, cause: loss),
+          ffi.PluginServerErrorKind.unreachable,
+        ),
+        (
+          const SSHErr(type: SSHErrType.getStatus, cause: loss),
+          ffi.PluginServerErrorKind.unreachable,
+        ),
+        (
+          const SSHErr(type: SSHErrType.getStatus, cause: FormatException()),
+          ffi.PluginServerErrorKind.status,
+        ),
+        (
+          const SSHErr(type: SSHErrType.segments),
+          ffi.PluginServerErrorKind.status,
+        ),
+        (
+          const SSHErr(type: SSHErrType.auth),
+          ffi.PluginServerErrorKind.authentication,
+        ),
+        (
+          const SSHErr(type: SSHErrType.interactiveAuth),
+          ffi.PluginServerErrorKind.interaction,
+        ),
+        (
+          const SSHErr(type: SSHErrType.noPrivateKey),
+          ffi.PluginServerErrorKind.configuration,
+        ),
+        (
+          const MonitorHttpErr(type: MonitorHttpErrType.net),
+          ffi.PluginServerErrorKind.unreachable,
+        ),
+        (
+          const MonitorHttpErr(type: MonitorHttpErrType.certChanged),
+          ffi.PluginServerErrorKind.verification,
+        ),
+        (
+          const MonitorHttpErr(type: MonitorHttpErrType.loginFailed),
+          ffi.PluginServerErrorKind.authentication,
+        ),
+        (
+          const MonitorHttpErr(type: MonitorHttpErrType.agentTooOld),
+          ffi.PluginServerErrorKind.configuration,
+        ),
+        (
+          const MonitorHttpErr(type: MonitorHttpErrType.invalidResponse),
+          ffi.PluginServerErrorKind.status,
+        ),
+        (
+          const LocalServerErr(type: LocalServerErrType.getStatus),
+          ffi.PluginServerErrorKind.status,
+        ),
+      ];
+      for (final (error, kind) in cases) {
+        expect(serverErrorKindOf(error), kind, reason: '$error');
+      }
+    });
+
     test('startJob streams job.line output and propagates cancellation', () async {
       final tmp = await Directory.systemTemp.createTemp('plugin_job_test_');
       addTearDown(() => tmp.delete(recursive: true));

@@ -14,7 +14,9 @@ wit_bindgen::generate!({
 });
 
 use exports::example::native_demo::api::Guest as ApiGuest;
-use exports::sbm::app::hooks::{Guest as HooksGuest, HookEvent, HookKind};
+use exports::sbm::app::hooks::{
+    DisconnectReason, Guest as HooksGuest, HookEvent, HookKind, ServerErrorKind,
+};
 use exports::sbm::app::ui::Guest as UiGuest;
 use sbm::app::metrics;
 use sbm::app::types::Error;
@@ -31,6 +33,7 @@ sbm_plugin_sdk::define_store!(mod kv, super::sbm::app::store, super::sbm::app::t
 const KEY_NOTE: &str = "note";
 const KEY_COUNT: &str = "refresh_count";
 const KEY_LAST_SERVER: &str = "last_server";
+const KEY_LAST_EVENT: &str = "last_event";
 
 fn read_count() -> u64 {
     kv::get_json::<u64>(KEY_COUNT).ok().flatten().unwrap_or(0)
@@ -68,6 +71,7 @@ fn snapshot_rows(host_name: &str, uptime: &str, cpu_num: f64, last_server: &str,
         { "id": "cpu", "name": "CPU Usage", "group": "perf", "value": format!("{cpu_num:.1}%"), "load": (cpu_num / 100.0).clamp(0.0, 1.0) },
         { "id": "uptime", "name": "Uptime", "group": "system", "value": uptime, "load": 0.25 },
         { "id": "hook", "name": "Last Hook Server", "group": "hook", "value": last_server, "load": 0.1 },
+        { "id": "event", "name": "Last Hook Event", "group": "hook", "value": read_string(KEY_LAST_EVENT, "-"), "load": 0.1 },
         { "id": "refreshes", "name": "Refresh Count", "group": "perf", "value": count.to_string(), "load": ((count % 10) as f64) / 10.0 }
     ])
 }
@@ -316,14 +320,44 @@ impl UiGuest for NativeDemo {
 
 impl HooksGuest for NativeDemo {
     fn subscribed() -> Result<Vec<HookKind>, Error> {
-        Ok(vec![HookKind::ServerConnected])
+        Ok(vec![
+            HookKind::ServerConnected,
+            HookKind::ServerDisconnected,
+            HookKind::ServerError,
+            HookKind::ServerAdded,
+            HookKind::ServerRemoved,
+        ])
     }
 
     fn on_event(event: HookEvent) -> Result<(), Error> {
-        match event {
-            HookEvent::ServerConnected(ev) => kv::set_json(KEY_LAST_SERVER, &ev.server_id),
-            HookEvent::ServerStatus(_) => Ok(()),
-        }
+        let (server_id, told) = match event {
+            HookEvent::ServerConnected(ev) => (ev.server_id, format!("connected over {}", ev.transport)),
+            HookEvent::ServerDisconnected(ev) => {
+                let why = match ev.reason {
+                    DisconnectReason::Closed => "closed",
+                    DisconnectReason::Edited => "edited",
+                    DisconnectReason::Failed => "failed",
+                };
+                (ev.server_id, format!("disconnected: {why}"))
+            }
+            HookEvent::ServerError(ev) => {
+                let what = match ev.kind {
+                    ServerErrorKind::Unreachable => "unreachable",
+                    ServerErrorKind::Authentication => "authentication",
+                    ServerErrorKind::Verification => "verification",
+                    ServerErrorKind::Interaction => "interaction",
+                    ServerErrorKind::Configuration => "configuration",
+                    ServerErrorKind::Status => "status",
+                };
+                (ev.server_id, format!("error: {what}"))
+            }
+            HookEvent::ServerAdded(ev) => (ev.server_id, "added".into()),
+            HookEvent::ServerRemoved(ev) => (ev.server_id, "removed".into()),
+            // Not subscribed to: every refresh.
+            HookEvent::ServerStatus(_) => return Ok(()),
+        };
+        kv::set_json(KEY_LAST_SERVER, &server_id)?;
+        kv::set_json(KEY_LAST_EVENT, &told)
     }
 }
 

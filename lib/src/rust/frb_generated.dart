@@ -22358,6 +22358,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginDisconnectReason dco_decode_plugin_disconnect_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PluginDisconnectReason.values[raw as int];
+  }
+
+  @protected
   PluginExpectedInstall dco_decode_plugin_expected_install(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -22389,6 +22395,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return PluginHookEvent_ServerStatus(
           serverId: dco_decode_String(raw[1]),
           transport: dco_decode_String(raw[2]),
+        );
+      case 2:
+        return PluginHookEvent_ServerDisconnected(
+          serverId: dco_decode_String(raw[1]),
+          reason: dco_decode_plugin_disconnect_reason(raw[2]),
+        );
+      case 3:
+        return PluginHookEvent_ServerError(
+          serverId: dco_decode_String(raw[1]),
+          error: dco_decode_plugin_server_error_kind(raw[2]),
+        );
+      case 4:
+        return PluginHookEvent_ServerAdded(serverId: dco_decode_String(raw[1]));
+      case 5:
+        return PluginHookEvent_ServerRemoved(
+          serverId: dco_decode_String(raw[1]),
         );
       default:
         throw Exception("unreachable");
@@ -22744,6 +22766,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tsMs: dco_decode_u_64(arr[0]),
       value: dco_decode_f_64(arr[1]),
     );
+  }
+
+  @protected
+  PluginServerErrorKind dco_decode_plugin_server_error_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PluginServerErrorKind.values[raw as int];
   }
 
   @protected
@@ -30800,6 +30828,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginDisconnectReason sse_decode_plugin_disconnect_reason(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PluginDisconnectReason.values[inner];
+  }
+
+  @protected
   PluginExpectedInstall sse_decode_plugin_expected_install(
     SseDeserializer deserializer,
   ) {
@@ -30841,6 +30878,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           serverId: var_serverId,
           transport: var_transport,
         );
+      case 2:
+        var var_serverId = sse_decode_String(deserializer);
+        var var_reason = sse_decode_plugin_disconnect_reason(deserializer);
+        return PluginHookEvent_ServerDisconnected(
+          serverId: var_serverId,
+          reason: var_reason,
+        );
+      case 3:
+        var var_serverId = sse_decode_String(deserializer);
+        var var_error = sse_decode_plugin_server_error_kind(deserializer);
+        return PluginHookEvent_ServerError(
+          serverId: var_serverId,
+          error: var_error,
+        );
+      case 4:
+        var var_serverId = sse_decode_String(deserializer);
+        return PluginHookEvent_ServerAdded(serverId: var_serverId);
+      case 5:
+        var var_serverId = sse_decode_String(deserializer);
+        return PluginHookEvent_ServerRemoved(serverId: var_serverId);
       default:
         throw UnimplementedError('');
     }
@@ -31287,6 +31344,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tsMs = sse_decode_u_64(deserializer);
     var var_value = sse_decode_f_64(deserializer);
     return PluginSeriesPoint(tsMs: var_tsMs, value: var_value);
+  }
+
+  @protected
+  PluginServerErrorKind sse_decode_plugin_server_error_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PluginServerErrorKind.values[inner];
   }
 
   @protected
@@ -39321,6 +39387,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_plugin_disconnect_reason(
+    PluginDisconnectReason self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_plugin_expected_install(
     PluginExpectedInstall self,
     SseSerializer serializer,
@@ -39361,6 +39436,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(1, serializer);
         sse_encode_String(serverId, serializer);
         sse_encode_String(transport, serializer);
+      case PluginHookEvent_ServerDisconnected(
+        serverId: final serverId,
+        reason: final reason,
+      ):
+        sse_encode_i_32(2, serializer);
+        sse_encode_String(serverId, serializer);
+        sse_encode_plugin_disconnect_reason(reason, serializer);
+      case PluginHookEvent_ServerError(
+        serverId: final serverId,
+        error: final error,
+      ):
+        sse_encode_i_32(3, serializer);
+        sse_encode_String(serverId, serializer);
+        sse_encode_plugin_server_error_kind(error, serializer);
+      case PluginHookEvent_ServerAdded(serverId: final serverId):
+        sse_encode_i_32(4, serializer);
+        sse_encode_String(serverId, serializer);
+      case PluginHookEvent_ServerRemoved(serverId: final serverId):
+        sse_encode_i_32(5, serializer);
+        sse_encode_String(serverId, serializer);
     }
   }
 
@@ -39731,6 +39826,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self.tsMs, serializer);
     sse_encode_f_64(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_plugin_server_error_kind(
+    PluginServerErrorKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

@@ -60,6 +60,7 @@ The canonical contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates
   - Shared types (`use sbm:app/types@0.1.0.{...}`): `error`, `os`, `output`.
   - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
   - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), plus optional plugin-named `api` / `jobs`.
+  - Lifecycle hooks (`sbm:app/hooks`): see [Lifecycle hooks](#lifecycle-hooks).
 - **Monitor-only (`sbm:monitor@0.1.0`)**: `agent`, streaming/download `http`, persistent `series`, `notify`, `schedule`, and `background` export.
 
 Install-time import checking enforces that components importing `sbm:app/shell`, `sbm:app/root`, `sbm:app/http`, `sbm:monitor/http`, `sbm:monitor/notify`, `sbm:monitor/schedule`, or exporting `sbm:monitor/background` declare the matching permission in `manifest.json`.
@@ -76,6 +77,26 @@ world sensors {
   export sbm:app/probes@0.1.0;
 }
 ```
+
+## Lifecycle hooks
+
+A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed` and gets each event in `on-event`:
+
+| Event | When | Payload besides `server-id` | App | Monitor |
+|---|---|---|---|---|
+| `server-connected` | A server starts answering, also after a failure | `transport` | yes | yes |
+| `server-status` | Its status was read, at most every 10 seconds per server | `transport` | yes | yes |
+| `server-disconnected` | A server that was answering no longer is | `reason`: `closed`, `edited`, `failed` | yes | `failed` |
+| `server-error` | It could not be reached or read; once per outage, and again when the kind changes | `kind`: `unreachable`, `authentication`, `verification`, `interaction`, `configuration`, `status` | yes | `status` |
+| `server-added`, `server-removed` | A server was added to or removed from the App, a sync included | — | yes | — |
+
+- An event ends after 10 seconds, is not retried, and runs with the approved permissions and no sudo password. Events of different kinds may run at the same time in the App.
+- Payloads hold ids and kinds only: no address, name or error text. A plugin limited to some servers hears of those alone.
+- In the App, commands (`shell`, `argv`, `root`) answer `unavailable("serverNotConnected")` in every event but `server-connected` and `server-status`. In `server-removed` the server's store is gone, so `store` is the plugin's own, shared by no server.
+- Monitor tells of its own machine: `server-id` and `transport` are `local`. An app approved or updated while it runs gets `server-connected` once more.
+- A host skips kinds it does not know. Hosts released before `server-disconnected` existed drop the whole subscription instead, so subscribe to `server-connected` and `server-status` alone when a plugin has to work there.
+
+`monitor/examples/plugin-native-demo` keeps the last event it was told of.
 
 ## Compatibility
 

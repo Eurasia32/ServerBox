@@ -8,7 +8,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use sbm_app_runtime::engine::build_engine;
-use sbm_app_runtime::hooks::{HookEvent, HookKind, ServerEvent};
+use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent};
 use sbm_app_runtime::manager::{InvokeFailure, ManagerError, PluginEvent, PluginManager};
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue};
 use sbm_app_runtime::runtime::{AppError, AppHost, ExecOutput, ExportKind, InvokeError};
@@ -264,7 +264,10 @@ async fn native_ui_component_render_and_event_roundtrip() {
     });
     mgr.hydrate_hooks().await;
     let hydrated = mgr.list("en");
-    assert_eq!(hydrated[0].subscribed_hooks, vec![HookKind::ServerConnected]);
+    assert_eq!(
+        hydrated[0].subscribed_hooks,
+        HookKind::ALL.into_iter().filter(|k| *k != HookKind::ServerStatus).collect::<Vec<_>>()
+    );
 
     // Reactive `ui.spec` + `ui.action` roundtrip validated against DAG & patch bounds.
     let raw_spec = mgr.invoke("example.native_demo", ExportKind::Ui, "spec", &json!({}), host.clone()).await.unwrap();
@@ -332,6 +335,36 @@ async fn native_ui_component_render_and_event_roundtrip() {
     let bump_res = sbm_app_runtime::ui::parse_ui_action_result_str(bumped.as_str().unwrap()).unwrap();
     assert_eq!(bump_res.patch.get("count").and_then(|v| v.as_u64()), Some(1));
     assert!(bumped.as_str().unwrap().contains("srv-42"));
+
+    // Every other event and reason reaches the guest as its own WIT type.
+    let id = || "srv-7".to_string();
+    let mut told = vec![
+        (HookEvent::ServerAdded { server_id: id() }, "added".to_string()),
+        (HookEvent::ServerRemoved { server_id: id() }, "removed".to_string()),
+    ];
+    for (reason, word) in [
+        (DisconnectReason::Closed, "closed"),
+        (DisconnectReason::Edited, "edited"),
+        (DisconnectReason::Failed, "failed"),
+    ] {
+        told.push((HookEvent::ServerDisconnected { server_id: id(), reason }, format!("disconnected: {word}")));
+    }
+    for (error, word) in [
+        (ServerErrorKind::Unreachable, "unreachable"),
+        (ServerErrorKind::Authentication, "authentication"),
+        (ServerErrorKind::Verification, "verification"),
+        (ServerErrorKind::Interaction, "interaction"),
+        (ServerErrorKind::Configuration, "configuration"),
+        (ServerErrorKind::Status, "status"),
+    ] {
+        told.push((HookEvent::ServerError { server_id: id(), error }, format!("error: {word}")));
+    }
+    for (event, expected) in told {
+        let fired = mgr.dispatch_hook(&event, |_| host.clone()).await;
+        assert!(matches!(&fired[..], [(_, Ok(()))]), "{event:?}: {fired:?}");
+        let kept = host.store_get("default".into(), "last_event".into()).await.unwrap().unwrap();
+        assert_eq!(serde_json::from_slice::<String>(&kept).unwrap(), expected);
+    }
 
     let ping = mgr.invoke("example.native_demo", ExportKind::Api, "ping", &json!({}), host).await.unwrap();
     assert_eq!(ping, "pong from demo-box (refreshes: 1)");

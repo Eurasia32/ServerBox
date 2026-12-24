@@ -65,7 +65,7 @@ Security guarantees:
 - **Exports**:
   - `sbm:app/ui@0.1.0`: `spec()`, `action(action-id, payload)`, `card()`.
   - `sbm:app/probes@0.1.0`: `spec() -> list<probe-def>`, `parse(results)` (tiers: `fast`, `medium`, `slow`, `on-demand`; sources: `read-files` zero-fork allowlist or `exec-cmd`).
-  - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`).
+  - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`; 10 s per event, no sudo password, not retried). Commands work only in the first two in the App. Monitor sends the first four, for its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
   - Plugin-named `api` and `jobs` interfaces for custom RPCs and streaming jobs.
 
 ### Monitor-only (`sbm:monitor@0.1.0`)

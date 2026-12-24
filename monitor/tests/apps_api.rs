@@ -498,8 +498,10 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     hooks::sampled_at(&state, true, after(11)).await;
     assert_eq!(told(&srv).await, [STATUS]);
 
-    // A sample that fails, then one that succeeds: a new connection.
+    // A sample that fails, told once; then one that succeeds: a new connection.
     hooks::sampled_at(&state, false, after(12)).await;
+    assert_eq!(told(&srv).await, ["disconnected local failed", "error local status"]);
+    hooks::sampled_at(&state, false, after(13)).await;
     assert_eq!(told(&srv).await, Vec::<String>::new());
     hooks::sampled_at(&state, true, after(14)).await;
     assert_eq!(told(&srv).await, [CONNECTED]);

@@ -51,6 +51,7 @@ import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/persistent_shell.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/src/rust/api/script.dart' as ffi;
 
 part 'single.g.dart';
@@ -798,6 +799,7 @@ class ServerNotifier extends _$ServerNotifier
       agentVersion: null,
       agentCapabilities: null,
     );
+    _tellPluginsClosed(ffi_plugin.PluginDisconnectReason.edited);
   }
 
   /// Publishes [caps] fetched outside the status poller (for example by a
@@ -973,6 +975,13 @@ class ServerNotifier extends _$ServerNotifier
     );
     if (!_deleted && ref.mounted) {
       publishCoreServerOffline(ref, state.spi.id);
+      unawaited(
+        ref.read(pluginHookDispatcherProvider).onServerFailed(
+          container: ref.container,
+          serverId: state.spi.id,
+          error: status.err,
+        ),
+      );
     }
   }
 
@@ -997,7 +1006,18 @@ class ServerNotifier extends _$ServerNotifier
     );
     if (!_deleted && ref.mounted) {
       publishCoreServerOffline(ref, state.spi.id);
+      _tellPluginsClosed(ffi_plugin.PluginDisconnectReason.closed);
     }
+  }
+
+  void _tellPluginsClosed(ffi_plugin.PluginDisconnectReason reason) {
+    unawaited(
+      ref.read(pluginHookDispatcherProvider).onServerClosed(
+        container: ref.container,
+        serverId: state.spi.id,
+        reason: reason,
+      ),
+    );
   }
 
   /// The generation of the refresh in flight, or null when there is none.

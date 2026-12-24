@@ -180,6 +180,35 @@ void main() {
         '"local-e2e"',
       );
 
+      // The other lifecycle events, each through the codec and into the guest.
+      const id = 'local-e2e';
+      for (final (event, told) in <(ffi.PluginHookEvent, String)>[
+        (const ffi.PluginHookEvent.serverAdded(serverId: id), 'added'),
+        (const ffi.PluginHookEvent.serverRemoved(serverId: id), 'removed'),
+        for (final reason in ffi.PluginDisconnectReason.values)
+          (
+            ffi.PluginHookEvent.serverDisconnected(serverId: id, reason: reason),
+            'disconnected: ${reason.name}',
+          ),
+        for (final error in ffi.PluginServerErrorKind.values)
+          (
+            ffi.PluginHookEvent.serverError(serverId: id, error: error),
+            'error: ${error.name}',
+          ),
+      ]) {
+        expect(
+          await svc.dispatchHook(container: container, event: event),
+          contains('example.native_demo'),
+          reason: told,
+        );
+        expect(
+          utf8.decode(
+            (await svc.store.get('example.native_demo', 'default', 'last_event'))!,
+          ),
+          '"$told"',
+        );
+      }
+
       // 4. Push hot reload via CLI again and verify generation advances cleanly.
       final push2 = await Process.run('python3', [
         'scripts/plugin-dev.py',

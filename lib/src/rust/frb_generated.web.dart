@@ -1717,6 +1717,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PluginBridgeError dco_decode_plugin_bridge_error(dynamic raw);
 
   @protected
+  PluginDisconnectReason dco_decode_plugin_disconnect_reason(dynamic raw);
+
+  @protected
   PluginExpectedInstall dco_decode_plugin_expected_install(dynamic raw);
 
   @protected
@@ -1766,6 +1769,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginSeriesPoint dco_decode_plugin_series_point(dynamic raw);
+
+  @protected
+  PluginServerErrorKind dco_decode_plugin_server_error_kind(dynamic raw);
 
   @protected
   PluginStoreEntry dco_decode_plugin_store_entry(dynamic raw);
@@ -4045,6 +4051,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginDisconnectReason sse_decode_plugin_disconnect_reason(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginExpectedInstall sse_decode_plugin_expected_install(
     SseDeserializer deserializer,
   );
@@ -4108,6 +4119,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginSeriesPoint sse_decode_plugin_series_point(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginServerErrorKind sse_decode_plugin_server_error_kind(
     SseDeserializer deserializer,
   );
 
@@ -6918,6 +6934,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_plugin_disconnect_reason(
+    PluginDisconnectReason self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_plugin_expected_install(
     PluginExpectedInstall self,
     SseSerializer serializer,
@@ -7010,6 +7032,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_series_point(
     PluginSeriesPoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_server_error_kind(
+    PluginServerErrorKind self,
     SseSerializer serializer,
   );
 

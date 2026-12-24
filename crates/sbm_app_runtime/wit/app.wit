@@ -255,8 +255,20 @@ interface hooks {
   use types.{error};
 
   enum hook-kind {
+    /// A server started answering, also after it had failed.
     server-connected,
+    /// A server's status was read (throttled per server).
     server-status,
+    /// A server that was answering no longer is.
+    server-disconnected,
+    /// A server could not be reached or read: once per outage, and again when
+    /// the reason changes.
+    server-error,
+    /// A server was added to the App. Never sent by Monitor.
+    server-added,
+    /// A server was removed from the App: its store is gone, and it is not told
+    /// as disconnected. Never sent by Monitor.
+    server-removed,
   }
 
   record server-event {
@@ -264,9 +276,51 @@ interface hooks {
     transport: string,
   }
 
+  enum disconnect-reason {
+    /// Closed by the person or the App.
+    closed,
+    /// Its configuration changed; it is connected again with the new one.
+    edited,
+    /// It stopped answering (`server-error` tells why).
+    failed,
+  }
+
+  record server-disconnect {
+    server-id: string,
+    reason: disconnect-reason,
+  }
+
+  enum server-error-kind {
+    /// No answer: refused, timed out, or the network or a hop is down.
+    unreachable,
+    /// The server refused the credentials.
+    authentication,
+    /// Its host key or certificate is not one that was accepted.
+    verification,
+    /// It waits for a person: a prompt, a sign-in, an approval.
+    interaction,
+    /// Its configuration cannot be used as it is.
+    configuration,
+    /// It answered, and its status could not be read.
+    status,
+  }
+
+  record server-failure {
+    server-id: string,
+    kind: server-error-kind,
+  }
+
+  record server-ref {
+    server-id: string,
+  }
+
   variant hook-event {
     server-connected(server-event),
     server-status(server-event),
+    server-disconnected(server-disconnect),
+    server-error(server-failure),
+    server-added(server-ref),
+    server-removed(server-ref),
   }
 
   /// Returns the hook kinds this plugin subscribes to (cached per generation).

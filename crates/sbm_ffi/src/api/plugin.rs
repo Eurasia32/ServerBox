@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
-use sbm_app_runtime::hooks::{HookEvent, HookKind, ServerEvent};
+use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent};
 use sbm_app_runtime::manager::{
     ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
@@ -250,6 +250,10 @@ impl From<PackagePreview> for PluginPreview {
 pub enum PluginHookKind {
     ServerConnected,
     ServerStatus,
+    ServerDisconnected,
+    ServerError,
+    ServerAdded,
+    ServerRemoved,
 }
 
 impl From<HookKind> for PluginHookKind {
@@ -257,6 +261,55 @@ impl From<HookKind> for PluginHookKind {
         match k {
             HookKind::ServerConnected => Self::ServerConnected,
             HookKind::ServerStatus => Self::ServerStatus,
+            HookKind::ServerDisconnected => Self::ServerDisconnected,
+            HookKind::ServerError => Self::ServerError,
+            HookKind::ServerAdded => Self::ServerAdded,
+            HookKind::ServerRemoved => Self::ServerRemoved,
+        }
+    }
+}
+
+/// Why a server that was answering no longer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginDisconnectReason {
+    /// Closed by the person or the app.
+    Closed,
+    /// Its configuration changed.
+    Edited,
+    /// It stopped answering.
+    Failed,
+}
+
+impl From<PluginDisconnectReason> for DisconnectReason {
+    fn from(r: PluginDisconnectReason) -> Self {
+        match r {
+            PluginDisconnectReason::Closed => Self::Closed,
+            PluginDisconnectReason::Edited => Self::Edited,
+            PluginDisconnectReason::Failed => Self::Failed,
+        }
+    }
+}
+
+/// What kept a server from being reached or read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginServerErrorKind {
+    Unreachable,
+    Authentication,
+    Verification,
+    Interaction,
+    Configuration,
+    Status,
+}
+
+impl From<PluginServerErrorKind> for ServerErrorKind {
+    fn from(k: PluginServerErrorKind) -> Self {
+        match k {
+            PluginServerErrorKind::Unreachable => Self::Unreachable,
+            PluginServerErrorKind::Authentication => Self::Authentication,
+            PluginServerErrorKind::Verification => Self::Verification,
+            PluginServerErrorKind::Interaction => Self::Interaction,
+            PluginServerErrorKind::Configuration => Self::Configuration,
+            PluginServerErrorKind::Status => Self::Status,
         }
     }
 }
@@ -265,6 +318,10 @@ impl From<HookKind> for PluginHookKind {
 pub enum PluginHookEvent {
     ServerConnected { server_id: String, transport: String },
     ServerStatus { server_id: String, transport: String },
+    ServerDisconnected { server_id: String, reason: PluginDisconnectReason },
+    ServerError { server_id: String, error: PluginServerErrorKind },
+    ServerAdded { server_id: String },
+    ServerRemoved { server_id: String },
 }
 
 impl From<PluginHookEvent> for HookEvent {
@@ -276,6 +333,14 @@ impl From<PluginHookEvent> for HookEvent {
             PluginHookEvent::ServerStatus { server_id, transport } => {
                 Self::ServerStatus(ServerEvent { server_id, transport })
             }
+            PluginHookEvent::ServerDisconnected { server_id, reason } => {
+                Self::ServerDisconnected { server_id, reason: reason.into() }
+            }
+            PluginHookEvent::ServerError { server_id, error } => {
+                Self::ServerError { server_id, error: error.into() }
+            }
+            PluginHookEvent::ServerAdded { server_id } => Self::ServerAdded { server_id },
+            PluginHookEvent::ServerRemoved { server_id } => Self::ServerRemoved { server_id },
         }
     }
 }
