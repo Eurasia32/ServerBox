@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Geçersiz bildirim: {detail}",
   "pluginErrUnsupportedKind": "Desteklenmeyen tür: {kind}",
   "pluginErrUnsupportedApi": "Desteklenmeyen API sürümü: {version}",
+  "pluginErrHostTooOld": "ServerBox {version} veya daha yeni bir sürüm gerekir",
+  "pluginErrHostTooNew": "Yalnızca ServerBox {version} ve önceki sürümlerde çalışır",
   "pluginErrBadSignature": "Geçersiz paket imzası",
   "pluginErrReservedPublisher": "Ayrılmış yayıncı resmi imza gerektirir",
   "pluginErrPublisherChanged": "İmzalı eklenti farklı bir yayıncıyla değiştirilemez",

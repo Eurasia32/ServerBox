@@ -187,6 +187,90 @@ pub fn supports_host(hosts: &[String], kind: &str, host: &str) -> bool {
     }
 }
 
+/// A host's release as `major.minor.patch`: what `minHostVersion` and
+/// `maxHostVersion` are compared with. The App and Monitor number theirs
+/// apart, so a version means nothing without its host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HostVersion([u32; 3]);
+
+impl HostVersion {
+    /// [text] as three plain numbers.
+    fn parse_exact(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let mut out = [0u32; 3];
+        for slot in &mut out {
+            let part = parts.next()?;
+            if part.is_empty() || part.len() > 9 || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            *slot = part.parse().ok()?;
+        }
+        parts.next().is_none().then_some(Self(out))
+    }
+
+    /// A host's own version: `0.7.0-beta.1` counts as the `0.7.0` it leads to,
+    /// having the contract a package asks for.
+    pub fn of_host(text: &str) -> Option<Self> {
+        Self::parse_exact(text.trim().split(['-', '+']).next()?)
+    }
+}
+
+impl std::fmt::Display for HostVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
+/// The host a package is about to run on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Host {
+    /// One of [`KNOWN_HOSTS`].
+    pub name: &'static str,
+    pub version: HostVersion,
+}
+
+/// Validates `minHostVersion` and `maxHostVersion`: known hosts, plain
+/// `major.minor.patch` versions, and a range that is not empty.
+pub fn validate_host_versions(
+    min: &BTreeMap<String, String>,
+    max: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (field, versions) in [("minHostVersion", min), ("maxHostVersion", max)] {
+        for (host, version) in versions {
+            if !KNOWN_HOSTS.contains(&host.as_str()) {
+                return Err(format!("{field}: unknown host `{host}`"));
+            }
+            if HostVersion::parse_exact(version).is_none() {
+                return Err(format!("{field}: `{version}` is not major.minor.patch"));
+            }
+        }
+    }
+    for (host, low) in min {
+        let high = max.get(host).and_then(|v| HostVersion::parse_exact(v));
+        if high.is_some_and(|high| HostVersion::parse_exact(low) > Some(high)) {
+            return Err(format!("minHostVersion is above maxHostVersion for `{host}`"));
+        }
+    }
+    Ok(())
+}
+
+/// [`Manifest::check_host_version`] for a catalog entry's own copy of the range.
+pub fn check_host_version(
+    min: &BTreeMap<String, String>,
+    max: &BTreeMap<String, String>,
+    host: Host,
+) -> Result<(), PackageError> {
+    let bound = |versions: &BTreeMap<String, String>| {
+        versions.get(host.name).and_then(|v| HostVersion::parse_exact(v))
+    };
+    let (min, max) = (bound(min), bound(max));
+    if min.is_some_and(|min| host.version < min) || max.is_some_and(|max| host.version > max) {
+        return Err(PackageError::HostVersion { host, min, max });
+    }
+    Ok(())
+}
+
 /// Desk window size dimensions declared in Monitor `manifest.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestSize {
@@ -241,6 +325,12 @@ pub struct Manifest {
     pub os: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// The oldest and newest release of each host (`app`, `monitor`) the package
+    /// runs on, both included. A host with no entry is not limited.
+    #[serde(default, rename = "minHostVersion", skip_serializing_if = "BTreeMap::is_empty")]
+    pub min_host_version: BTreeMap<String, String>,
+    #[serde(default, rename = "maxHostVersion", skip_serializing_if = "BTreeMap::is_empty")]
+    pub max_host_version: BTreeMap<String, String>,
     #[serde(default, rename = "cardSlot", skip_serializing_if = "Option::is_none")]
     pub card_slot: Option<String>,
     /// Allowlisted executables for `sbm:app/argv::exec` (`exec-argv` permission).
@@ -260,6 +350,12 @@ impl Manifest {
 
     pub fn supports_host(&self, host: &str) -> bool {
         supports_host(&self.hosts, &self.kind, host)
+    }
+
+    /// Refuses a [host] older or newer than the package runs on. Asked before a
+    /// package is installed or updated; one already installed goes on running.
+    pub fn check_host_version(&self, host: Host) -> Result<(), PackageError> {
+        check_host_version(&self.min_host_version, &self.max_host_version, host)
     }
 
     /// Whether the manifest targets a machine matching any entry in [systems]
@@ -346,6 +442,8 @@ impl Manifest {
             return Err(PackageError::InvalidManifest("invalid cardSlot".into()));
         }
         validate_hosts(&self.hosts).map_err(PackageError::InvalidManifest)?;
+        validate_host_versions(&self.min_host_version, &self.max_host_version)
+            .map_err(PackageError::InvalidManifest)?;
         validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
@@ -462,6 +560,12 @@ pub enum PackageError {
     UnsupportedKind(String),
     #[error("package does not support host `{0}`")]
     UnsupportedHost(&'static str),
+    #[error("package does not run on {} {}", host.name, host.version)]
+    HostVersion {
+        host: Host,
+        min: Option<HostVersion>,
+        max: Option<HostVersion>,
+    },
     #[error("unsupported API version: {0}")]
     UnsupportedApi(u32),
     #[error("bad package signature")]
@@ -1290,6 +1394,50 @@ mod tests {
         let bad_slot = br#"{"publisher":"acme","name":"demo","version":"1.0.0","api":2,"kind":"wasm","title":"Demo","cardSlot":"sidebar"}"#;
         let pkg = make_fsba(&[("manifest.json", bad_slot), ("backend.wasm", b"\0asm\x01\0\0\0")]);
         assert!(matches!(load_fsba(&pkg), Err(PackageError::InvalidManifest(_))));
+    }
+
+    #[test]
+    fn host_versions_bound_both_ends_and_each_host_apart() {
+        let manifest = |min: serde_json::Value, max: serde_json::Value| -> Manifest {
+            serde_json::from_value(serde_json::json!({
+                "publisher": "acme", "name": "notes", "version": "1.0.0", "api": 2, "kind": "wasm",
+                "title": "Notes", "minHostVersion": min, "maxHostVersion": max,
+            }))
+            .unwrap()
+        };
+        let on = |name, version| Host { name, version: HostVersion::of_host(version).unwrap() };
+        let none = serde_json::json!({});
+
+        let m = manifest(
+            serde_json::json!({ "app": "1.0.2206", "monitor": "0.7.0" }),
+            serde_json::json!({ "app": "1.0.2300" }),
+        );
+        m.validate(None).unwrap();
+        for (host, version, ok) in [
+            ("app", "1.0.2205", false),
+            ("app", "1.0.2206", true),
+            ("app", "1.0.2300", true),
+            ("app", "1.0.2301", false),
+            ("monitor", "0.6.9", false),
+            ("monitor", "0.7.0-beta.1", true),
+            ("monitor", "0.10.0", true),
+            ("monitor", "9.0.0+build", true),
+        ] {
+            assert_eq!(m.check_host_version(on(host, version)).is_ok(), ok, "{host} {version}");
+        }
+        assert!(manifest(none.clone(), none.clone()).check_host_version(on("app", "0.0.1")).is_ok());
+
+        for (min, max) in [
+            (serde_json::json!({ "desktop": "1.0.0" }), none.clone()),
+            (serde_json::json!({ "app": "1.0" }), none.clone()),
+            (serde_json::json!({ "app": "1.0.0-beta" }), none.clone()),
+            (serde_json::json!({ "app": "1.0.x" }), none.clone()),
+            (none.clone(), serde_json::json!({ "app": "" })),
+            (serde_json::json!({ "app": "2.0.0" }), serde_json::json!({ "app": "1.9.9" })),
+        ] {
+            let refused = manifest(min.clone(), max.clone()).validate(None);
+            assert!(matches!(refused, Err(PackageError::InvalidManifest(_))), "{min} {max}: {refused:?}");
+        }
     }
 
     #[test]

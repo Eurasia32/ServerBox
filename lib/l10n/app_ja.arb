@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "無効なマニフェスト: {detail}",
   "pluginErrUnsupportedKind": "未対応の種類: {kind}",
   "pluginErrUnsupportedApi": "未対応の API バージョン: {version}",
+  "pluginErrHostTooOld": "ServerBox {version} 以降が必要です",
+  "pluginErrHostTooNew": "ServerBox {version} までのバージョンでのみ動作します",
   "pluginErrBadSignature": "パッケージ署名が不正です",
   "pluginErrReservedPublisher": "予約済みパブリッシャーには公式署名が必要です",
   "pluginErrPublisherChanged": "署名済みプラグインは別のパブリッシャーで置き換えられません",

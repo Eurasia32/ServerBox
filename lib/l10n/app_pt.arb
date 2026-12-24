@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Manifesto inválido: {detail}",
   "pluginErrUnsupportedKind": "Tipo não suportado: {kind}",
   "pluginErrUnsupportedApi": "Versão de API não suportada: {version}",
+  "pluginErrHostTooOld": "Requer o ServerBox {version} ou superior",
+  "pluginErrHostTooNew": "Funciona apenas com o ServerBox até a versão {version}",
   "pluginErrBadSignature": "Assinatura do pacote inválida",
   "pluginErrReservedPublisher": "Publicador reservado exige assinatura oficial",
   "pluginErrPublisherChanged": "Plugin assinado não pode ser substituído por outro publicador",

@@ -1987,6 +1987,8 @@
   "pluginErrInvalidManifest": "مانیفست نامعتبر: {detail}",
   "pluginErrUnsupportedKind": "نوع پشتیبانی‌نشده: {kind}",
   "pluginErrUnsupportedApi": "نسخه API پشتیبانی‌نشده: {version}",
+  "pluginErrHostTooOld": "به ServerBox نسخهٔ {version} یا جدیدتر نیاز دارد",
+  "pluginErrHostTooNew": "فقط روی ServerBox تا نسخهٔ {version} اجرا می‌شود",
   "pluginErrBadSignature": "امضای بسته نامعتبر است",
   "pluginErrReservedPublisher": "ناشر رزروشده به امضای رسمی نیاز دارد",
   "pluginErrPublisherChanged": "افزونه امضاشده نمی‌تواند با ناشر دیگری جایگزین شود",

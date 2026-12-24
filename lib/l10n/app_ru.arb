@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Некорректный манифест: {detail}",
   "pluginErrUnsupportedKind": "Неподдерживаемый тип: {kind}",
   "pluginErrUnsupportedApi": "Неподдерживаемая версия API: {version}",
+  "pluginErrHostTooOld": "Требуется ServerBox {version} или новее",
+  "pluginErrHostTooNew": "Работает только с ServerBox до версии {version} включительно",
   "pluginErrBadSignature": "Недействительная подпись пакета",
   "pluginErrReservedPublisher": "Зарезервированный издатель требует официальной подписи",
   "pluginErrPublisherChanged": "Подписанный плагин нельзя заменить пакетом другого издателя",

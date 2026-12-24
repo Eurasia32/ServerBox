@@ -19,8 +19,16 @@ PluginCancelToken pluginCancelToken() =>
 
 /// Initializes the global plugin manager rooted at [root_dir] and starts the
 /// local dev-directory hot-reload watcher. Safe to call repeatedly.
-Future<void> pluginInit({required String rootDir}) =>
-    RustLib.instance.api.crateApiPluginPluginInit(rootDir: rootDir);
+///
+/// [host_version] is this app's own (`1.0.<build>`), for packages that name the
+/// versions they run on.
+Future<void> pluginInit({
+  required String rootDir,
+  required String hostVersion,
+}) => RustLib.instance.api.crateApiPluginPluginInit(
+  rootDir: rootDir,
+  hostVersion: hostVersion,
+);
 
 /// Subscribes to plugin installation, hot-reload, permission, toggle, and removal events.
 Future<PluginEventCursor> pluginSubscribeEvents() =>
@@ -368,6 +376,13 @@ sealed class PluginBridgeError
       PluginBridgeError_UnsupportedKind;
   const factory PluginBridgeError.unsupportedApi({required int version}) =
       PluginBridgeError_UnsupportedApi;
+
+  /// The package runs on this app from [min] to [max], and it is [current].
+  const factory PluginBridgeError.hostVersion({
+    required String current,
+    String? min,
+    String? max,
+  }) = PluginBridgeError_HostVersion;
   const factory PluginBridgeError.badSignature() =
       PluginBridgeError_BadSignature;
   const factory PluginBridgeError.reservedPublisher() =

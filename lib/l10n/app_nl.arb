@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Ongeldig manifest: {detail}",
   "pluginErrUnsupportedKind": "Niet-ondersteund type: {kind}",
   "pluginErrUnsupportedApi": "Niet-ondersteunde API-versie: {version}",
+  "pluginErrHostTooOld": "Vereist ServerBox {version} of nieuwer",
+  "pluginErrHostTooNew": "Werkt alleen met ServerBox tot en met {version}",
   "pluginErrBadSignature": "Ongeldige pakkethandtekening",
   "pluginErrReservedPublisher": "Gereserveerde uitgever vereist een officiële handtekening",
   "pluginErrPublisherChanged": "Ondertekende plugin kan niet door een andere uitgever worden vervangen",

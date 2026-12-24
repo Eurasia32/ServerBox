@@ -16,6 +16,7 @@ import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
+import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_diagnostics.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
@@ -279,7 +280,10 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   const _RealPluginFfiAdapter();
 
   @override
-  Future<void> init(String rootDir) => ffi.pluginInit(rootDir: rootDir);
+  Future<void> init(String rootDir) => ffi.pluginInit(
+    rootDir: rootDir,
+    hostVersion: PluginCatalog.hostVersion,
+  );
 
   @override
   Future<ffi.PluginEventCursor> subscribeEvents() => ffi.pluginSubscribeEvents();

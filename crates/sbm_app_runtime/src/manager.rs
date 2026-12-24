@@ -19,7 +19,7 @@ use crate::hooks::{HookEvent, HookKind, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
 use crate::package::{
-    LoadedPackage, MAX_PACKAGE_BYTES, Manifest, PackageError, load_dev_dir, load_fsba, read_bounded,
+    Host, LoadedPackage, MAX_PACKAGE_BYTES, Manifest, PackageError, load_dev_dir, load_fsba, read_bounded,
     read_dev_dir_image_asset, read_file_bounded, read_fsba_image_asset,
 };
 use crate::probes::{
@@ -635,6 +635,9 @@ fn permission_sets_equal(a: &[String], b: &[String]) -> bool {
 /// isolated invocation.
 pub struct PluginManager {
     root: PathBuf,
+    /// This host, for `minHostVersion`/`maxHostVersion`; unknown in tests that
+    /// do not ask.
+    host: Option<Host>,
     engine: Engine,
     state: Mutex<RegistryState>,
     /// Serializes state commits and `registry.json` persistence so concurrent
@@ -696,6 +699,7 @@ impl PluginManager {
         let (events, _) = broadcast::channel(64);
         let mgr = Self {
             root,
+            host: None,
             engine,
             state: Mutex::new(RegistryState::new()),
             commit_lock: Mutex::new(()),
@@ -706,6 +710,16 @@ impl PluginManager {
         };
         mgr.restore_from_disk();
         Ok(mgr)
+    }
+
+    /// The host packages have to run on to be installed or updated.
+    pub fn with_host(mut self, host: Host) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    fn check_host(host: Option<Host>, pkg: &LoadedPackage) -> Result<(), PackageError> {
+        host.map_or(Ok(()), |host| pkg.manifest.check_host_version(host))
     }
 
     /// Returns the shared host [`MetricStore`] backing `sbm:app/metrics`.
@@ -1081,14 +1095,18 @@ impl PluginManager {
     }
 
     /// Inspects a `.fsba` archive without installing or compiling it.
-    pub fn inspect_fsba(bytes: &[u8], locale: &str) -> Result<PackagePreview, ManagerError> {
+    /// A package [host] cannot run is refused here, before anyone is asked to
+    /// approve it.
+    pub fn inspect_fsba(bytes: &[u8], locale: &str, host: Option<Host>) -> Result<PackagePreview, ManagerError> {
         let pkg = load_fsba(bytes)?;
+        Self::check_host(host, &pkg)?;
         Ok(preview_of(&pkg, locale))
     }
 
     /// Inspects a local development directory without mounting or compiling it.
-    pub fn inspect_dev_dir(dir: &Path, locale: &str) -> Result<PackagePreview, ManagerError> {
+    pub fn inspect_dev_dir(dir: &Path, locale: &str, host: Option<Host>) -> Result<PackagePreview, ManagerError> {
         let pkg = load_dev_dir(dir)?;
+        Self::check_host(host, &pkg)?;
         Ok(preview_of(&pkg, locale))
     }
 
@@ -1212,6 +1230,7 @@ impl PluginManager {
         expected_state: Option<&ExpectedInstallState>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_fsba(bytes)?;
+        Self::check_host(self.host, &pkg)?;
         if approve_permissions {
             if let Some(reviewed) = reviewed_permissions
                 && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
@@ -1297,6 +1316,7 @@ impl PluginManager {
         reviewed_http_allow: Option<&[String]>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_dev_dir(&dir)?;
+        Self::check_host(self.host, &pkg)?;
         if approve_permissions {
             if let Some(reviewed) = reviewed_permissions
                 && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
@@ -1359,7 +1379,8 @@ impl PluginManager {
         };
         let loaded = match &source {
             PluginSource::Installed { file } => read_fsba_with_fingerprint(file),
-            PluginSource::DevDir { dir } => load_dev_dir(dir).map(|pkg| (pkg, None)),
+            PluginSource::DevDir { dir } => load_dev_dir(dir)
+                .and_then(|pkg| Self::check_host(self.host, &pkg).map(|()| (pkg, None))),
         };
         let (pkg, file_fp) = match loaded {
             Ok(pair) => pair,

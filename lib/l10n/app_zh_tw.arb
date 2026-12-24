@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "無效的資訊清單：{detail}",
   "pluginErrUnsupportedKind": "不支援的類型：{kind}",
   "pluginErrUnsupportedApi": "不支援的 API 版本：{version}",
+  "pluginErrHostTooOld": "需要 ServerBox {version} 或更新版本",
+  "pluginErrHostTooNew": "僅支援 ServerBox {version} 及更早版本",
   "pluginErrBadSignature": "套件簽章無效",
   "pluginErrReservedPublisher": "保留的發佈者需要官方簽章",
   "pluginErrPublisherChanged": "已簽章外掛不可由不同發佈者取代",

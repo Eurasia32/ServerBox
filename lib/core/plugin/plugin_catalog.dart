@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 /// Single plugin entry offered by a static `.fsba` catalog JSON index.
@@ -30,6 +31,10 @@ final class PluginCatalogEntry {
   final String kind;
   final int? size;
   final List<String> permissions;
+
+  /// The oldest and newest ServerBox it runs on, both included.
+  final String? minAppVersion;
+  final String? maxAppVersion;
   final String sourceUrl;
   final bool isOfficial;
 
@@ -50,6 +55,8 @@ final class PluginCatalogEntry {
     this.kind = 'wasm',
     this.size,
     this.permissions = const [],
+    this.minAppVersion,
+    this.maxAppVersion,
     this.sourceUrl = '',
     this.isOfficial = false,
   });
@@ -64,6 +71,17 @@ final class PluginCatalogEntry {
       'app' => kind == 'wasm',
       _ => false,
     };
+  }
+
+  /// Whether ServerBox [version] is within what the package runs on. The
+  /// package's own manifest is what decides once it is downloaded.
+  bool runsOnApp(String version) {
+    final host = _Semver.tryParse(version);
+    if (host == null) return true;
+    final min = minAppVersion == null ? null : _Semver.tryParse(minAppVersion!);
+    final max = maxAppVersion == null ? null : _Semver.tryParse(maxAppVersion!);
+    return (min == null || host.compareTo(min) >= 0) &&
+        (max == null || host.compareTo(max) <= 0);
   }
 
   bool get hasTrustedFirstPartyClaim =>
@@ -189,6 +207,12 @@ final class PluginCatalogEntry {
       }
     }
 
+    String? appVersion(String field) {
+      final versions = raw[field] ?? manifest[field];
+      final version = versions is Map ? versions['app'] : null;
+      return version is String ? version : null;
+    }
+
     final rawSize = raw['size'];
     final size = rawSize is int && rawSize > 0 ? rawSize : null;
 
@@ -209,6 +233,8 @@ final class PluginCatalogEntry {
       kind: kind,
       size: size,
       permissions: perms,
+      minAppVersion: appVersion('minHostVersion'),
+      maxAppVersion: appVersion('maxHostVersion'),
       sourceUrl: sourceUrl ?? baseUri.toString(),
       isOfficial: isOfficial,
     );
@@ -617,12 +643,17 @@ final class PluginCatalog {
     return r.compareTo(l) > 0;
   }
 
+  /// This app, as `minHostVersion` and `maxHostVersion` compare it: the
+  /// `version` in `pubspec.yaml` without its build.
+  static const hostVersion = '1.0.${BuildData.build}';
+
   /// Returns catalog entries with strictly newer SemVer versions for eligible
-  /// installed plugins (non-dev, no pending permissions).
+  /// installed plugins (non-dev, no pending permissions) that run on this app.
   static Map<String, PluginCatalogEntry> computeAvailableUpdates(
     List<ffi.PluginInfo> installed,
-    List<PluginCatalogEntry> catalog,
-  ) {
+    List<PluginCatalogEntry> catalog, {
+    String appVersion = hostVersion,
+  }) {
     if (installed.isEmpty || catalog.isEmpty) return const {};
     final catalogById = <String, PluginCatalogEntry>{};
     for (final e in catalog) {
@@ -633,7 +664,8 @@ final class PluginCatalog {
       if (p.isDev || p.pendingPermissions.isNotEmpty) continue;
       final entry = catalogById[p.id];
       if (entry == null) continue;
-      if (isUpdateAvailable(entry.version, p.version)) {
+      if (isUpdateAvailable(entry.version, p.version) &&
+          entry.runsOnApp(appVersion)) {
         out[p.id] = entry;
       }
     }

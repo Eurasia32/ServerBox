@@ -1362,7 +1362,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<bool> crateApiPluginPluginHasProbePlugins();
 
-  Future<void> crateApiPluginPluginInit({required String rootDir});
+  Future<void> crateApiPluginPluginInit({
+    required String rootDir,
+    required String hostVersion,
+  });
 
   Future<PluginPreview> crateApiPluginPluginInspectDevDir({
     required String dir,
@@ -12155,12 +12158,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "plugin_has_probe_plugins", argNames: []);
 
   @override
-  Future<void> crateApiPluginPluginInit({required String rootDir}) {
+  Future<void> crateApiPluginPluginInit({
+    required String rootDir,
+    required String hostVersion,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(rootDir, serializer);
+          sse_encode_String(hostVersion, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12173,14 +12180,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginInitConstMeta,
-        argValues: [rootDir],
+        argValues: [rootDir, hostVersion],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPluginPluginInitConstMeta =>
-      const TaskConstMeta(debugName: "plugin_init", argNames: ["rootDir"]);
+  TaskConstMeta get kCrateApiPluginPluginInitConstMeta => const TaskConstMeta(
+    debugName: "plugin_init",
+    argNames: ["rootDir", "hostVersion"],
+  );
 
   @override
   Future<PluginPreview> crateApiPluginPluginInspectDevDir({
@@ -22301,56 +22310,62 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           version: dco_decode_u_32(raw[1]),
         );
       case 9:
-        return PluginBridgeError_BadSignature();
+        return PluginBridgeError_HostVersion(
+          current: dco_decode_String(raw[1]),
+          min: dco_decode_opt_String(raw[2]),
+          max: dco_decode_opt_String(raw[3]),
+        );
       case 10:
-        return PluginBridgeError_ReservedPublisher();
+        return PluginBridgeError_BadSignature();
       case 11:
-        return PluginBridgeError_PublisherChanged();
+        return PluginBridgeError_ReservedPublisher();
       case 12:
+        return PluginBridgeError_PublisherChanged();
+      case 13:
         return PluginBridgeError_IdMismatch(
           expected: dco_decode_String(raw[1]),
           actual: dco_decode_String(raw[2]),
         );
-      case 13:
+      case 14:
         return PluginBridgeError_CompileFailed(
           detail: dco_decode_String(raw[1]),
         );
-      case 14:
-        return PluginBridgeError_NotFound(id: dco_decode_String(raw[1]));
       case 15:
-        return PluginBridgeError_Disabled(id: dco_decode_String(raw[1]));
+        return PluginBridgeError_NotFound(id: dco_decode_String(raw[1]));
       case 16:
+        return PluginBridgeError_Disabled(id: dco_decode_String(raw[1]));
+      case 17:
         return PluginBridgeError_UnknownMethod(
           method: dco_decode_String(raw[1]),
         );
-      case 17:
+      case 18:
         return PluginBridgeError_InvalidArguments(
           detail: dco_decode_String(raw[1]),
         );
-      case 18:
+      case 19:
         return PluginBridgeError_PermissionDenied(
           permission: dco_decode_String(raw[1]),
         );
-      case 19:
+      case 20:
         return PluginBridgeError_AppError(
           code: dco_decode_String(raw[1]),
           message: dco_decode_String(raw[2]),
         );
-      case 20:
-        return PluginBridgeError_Trap(detail: dco_decode_String(raw[1]));
       case 21:
-        return PluginBridgeError_DeadlineExceeded();
+        return PluginBridgeError_Trap(detail: dco_decode_String(raw[1]));
       case 22:
-        return PluginBridgeError_Cancelled();
+        return PluginBridgeError_DeadlineExceeded();
       case 23:
+        return PluginBridgeError_Cancelled();
+      case 24:
         return PluginBridgeError_InvalidUiTree(
           detail: dco_decode_String(raw[1]),
         );
-      case 24:
-        return PluginBridgeError_PermissionsChanged();
       case 25:
-        return PluginBridgeError_Superseded(id: dco_decode_String(raw[1]));
+        return PluginBridgeError_PermissionsChanged();
       case 26:
+        return PluginBridgeError_Superseded(id: dco_decode_String(raw[1]));
+      case 27:
         return PluginBridgeError_Io(detail: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -30770,56 +30785,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_version = sse_decode_u_32(deserializer);
         return PluginBridgeError_UnsupportedApi(version: var_version);
       case 9:
-        return PluginBridgeError_BadSignature();
+        var var_current = sse_decode_String(deserializer);
+        var var_min = sse_decode_opt_String(deserializer);
+        var var_max = sse_decode_opt_String(deserializer);
+        return PluginBridgeError_HostVersion(
+          current: var_current,
+          min: var_min,
+          max: var_max,
+        );
       case 10:
-        return PluginBridgeError_ReservedPublisher();
+        return PluginBridgeError_BadSignature();
       case 11:
-        return PluginBridgeError_PublisherChanged();
+        return PluginBridgeError_ReservedPublisher();
       case 12:
+        return PluginBridgeError_PublisherChanged();
+      case 13:
         var var_expected = sse_decode_String(deserializer);
         var var_actual = sse_decode_String(deserializer);
         return PluginBridgeError_IdMismatch(
           expected: var_expected,
           actual: var_actual,
         );
-      case 13:
+      case 14:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_CompileFailed(detail: var_detail);
-      case 14:
-        var var_id = sse_decode_String(deserializer);
-        return PluginBridgeError_NotFound(id: var_id);
       case 15:
         var var_id = sse_decode_String(deserializer);
-        return PluginBridgeError_Disabled(id: var_id);
+        return PluginBridgeError_NotFound(id: var_id);
       case 16:
+        var var_id = sse_decode_String(deserializer);
+        return PluginBridgeError_Disabled(id: var_id);
+      case 17:
         var var_method = sse_decode_String(deserializer);
         return PluginBridgeError_UnknownMethod(method: var_method);
-      case 17:
+      case 18:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_InvalidArguments(detail: var_detail);
-      case 18:
+      case 19:
         var var_permission = sse_decode_String(deserializer);
         return PluginBridgeError_PermissionDenied(permission: var_permission);
-      case 19:
+      case 20:
         var var_code = sse_decode_String(deserializer);
         var var_message = sse_decode_String(deserializer);
         return PluginBridgeError_AppError(code: var_code, message: var_message);
-      case 20:
+      case 21:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_Trap(detail: var_detail);
-      case 21:
-        return PluginBridgeError_DeadlineExceeded();
       case 22:
-        return PluginBridgeError_Cancelled();
+        return PluginBridgeError_DeadlineExceeded();
       case 23:
+        return PluginBridgeError_Cancelled();
+      case 24:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_InvalidUiTree(detail: var_detail);
-      case 24:
-        return PluginBridgeError_PermissionsChanged();
       case 25:
+        return PluginBridgeError_PermissionsChanged();
+      case 26:
         var var_id = sse_decode_String(deserializer);
         return PluginBridgeError_Superseded(id: var_id);
-      case 26:
+      case 27:
         var var_detail = sse_decode_String(deserializer);
         return PluginBridgeError_Io(detail: var_detail);
       default:
@@ -39330,58 +39354,67 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case PluginBridgeError_UnsupportedApi(version: final version):
         sse_encode_i_32(8, serializer);
         sse_encode_u_32(version, serializer);
-      case PluginBridgeError_BadSignature():
+      case PluginBridgeError_HostVersion(
+        current: final current,
+        min: final min,
+        max: final max,
+      ):
         sse_encode_i_32(9, serializer);
-      case PluginBridgeError_ReservedPublisher():
+        sse_encode_String(current, serializer);
+        sse_encode_opt_String(min, serializer);
+        sse_encode_opt_String(max, serializer);
+      case PluginBridgeError_BadSignature():
         sse_encode_i_32(10, serializer);
-      case PluginBridgeError_PublisherChanged():
+      case PluginBridgeError_ReservedPublisher():
         sse_encode_i_32(11, serializer);
+      case PluginBridgeError_PublisherChanged():
+        sse_encode_i_32(12, serializer);
       case PluginBridgeError_IdMismatch(
         expected: final expected,
         actual: final actual,
       ):
-        sse_encode_i_32(12, serializer);
+        sse_encode_i_32(13, serializer);
         sse_encode_String(expected, serializer);
         sse_encode_String(actual, serializer);
       case PluginBridgeError_CompileFailed(detail: final detail):
-        sse_encode_i_32(13, serializer);
+        sse_encode_i_32(14, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_NotFound(id: final id):
-        sse_encode_i_32(14, serializer);
-        sse_encode_String(id, serializer);
-      case PluginBridgeError_Disabled(id: final id):
         sse_encode_i_32(15, serializer);
         sse_encode_String(id, serializer);
-      case PluginBridgeError_UnknownMethod(method: final method):
+      case PluginBridgeError_Disabled(id: final id):
         sse_encode_i_32(16, serializer);
+        sse_encode_String(id, serializer);
+      case PluginBridgeError_UnknownMethod(method: final method):
+        sse_encode_i_32(17, serializer);
         sse_encode_String(method, serializer);
       case PluginBridgeError_InvalidArguments(detail: final detail):
-        sse_encode_i_32(17, serializer);
+        sse_encode_i_32(18, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_PermissionDenied(permission: final permission):
-        sse_encode_i_32(18, serializer);
+        sse_encode_i_32(19, serializer);
         sse_encode_String(permission, serializer);
       case PluginBridgeError_AppError(code: final code, message: final message):
-        sse_encode_i_32(19, serializer);
+        sse_encode_i_32(20, serializer);
         sse_encode_String(code, serializer);
         sse_encode_String(message, serializer);
       case PluginBridgeError_Trap(detail: final detail):
-        sse_encode_i_32(20, serializer);
+        sse_encode_i_32(21, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_DeadlineExceeded():
-        sse_encode_i_32(21, serializer);
-      case PluginBridgeError_Cancelled():
         sse_encode_i_32(22, serializer);
-      case PluginBridgeError_InvalidUiTree(detail: final detail):
+      case PluginBridgeError_Cancelled():
         sse_encode_i_32(23, serializer);
+      case PluginBridgeError_InvalidUiTree(detail: final detail):
+        sse_encode_i_32(24, serializer);
         sse_encode_String(detail, serializer);
       case PluginBridgeError_PermissionsChanged():
-        sse_encode_i_32(24, serializer);
-      case PluginBridgeError_Superseded(id: final id):
         sse_encode_i_32(25, serializer);
+      case PluginBridgeError_Superseded(id: final id):
+        sse_encode_i_32(26, serializer);
         sse_encode_String(id, serializer);
       case PluginBridgeError_Io(detail: final detail):
-        sse_encode_i_32(26, serializer);
+        sse_encode_i_32(27, serializer);
         sse_encode_String(detail, serializer);
     }
   }

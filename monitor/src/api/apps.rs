@@ -194,6 +194,12 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     if !m.supports_host("monitor") {
         return Err(refused("unsupportedHost"));
     }
+    if sbm_app_runtime::package::validate_host_versions(&m.min_host_version, &m.max_host_version).is_err() {
+        return Err(refused("invalidHostVersion"));
+    }
+    if m.check_host_version(crate::apps::host()).is_err() {
+        return Err(refused("unsupportedHostVersion"));
+    }
     Ok(())
 }
 
@@ -1492,6 +1498,8 @@ mod tests {
             opens: Some(Opens { dirs: false, ext: vec!["md".into(), "txt".into()] }),
             keywords: vec![],
             os: Vec::new(),
+            min_host_version: BTreeMap::new(),
+            max_host_version: BTreeMap::new(),
             hosts: Vec::new(),
             card_slot: None,
             exec_allow: Vec::new(),
@@ -1549,6 +1557,9 @@ mod tests {
             (|m| m.hosts = vec!["cli".into()], "invalidHosts"),
             (|m| m.hosts = vec!["monitor".into(), "monitor".into()], "invalidHosts"),
             (|m| m.hosts = vec!["app".into()], "unsupportedHost"),
+            (|m| m.min_host_version = [("monitor".into(), "1".into())].into(), "invalidHostVersion"),
+            (|m| m.min_host_version = [("monitor".into(), "999.0.0".into())].into(), "unsupportedHostVersion"),
+            (|m| m.max_host_version = [("monitor".into(), "0.0.1".into())].into(), "unsupportedHostVersion"),
             (|m| m.http_allow = vec!["169.254.169.254".into()], "invalidHttpAllow"),
             (|m| m.http_allow = vec!["*".into()], "invalidHttpAllow"),
         ];
@@ -1557,6 +1568,11 @@ mod tests {
             change(&mut m);
             assert_eq!(check_manifest(&m, false).map_err(|r| r.error), Err(code), "{m:?}");
         }
+
+        // The App's own range says nothing of this host.
+        let mut for_a_newer_app = manifest();
+        for_a_newer_app.min_host_version = [("app".into(), "999.0.0".into())].into();
+        assert_eq!(check_manifest(&for_a_newer_app, false), Ok(()));
 
         // Forward compatibility: unknown optional fields in manifest.json are ignored.
         let mut with_future_field = serde_json::to_value(manifest()).unwrap();

@@ -15,7 +15,7 @@ use sbm_app_runtime::manager::{
     PluginSnapshot,
 };
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
-use sbm_app_runtime::package::PackageError;
+use sbm_app_runtime::package::{Host, HostVersion, PackageError};
 use sbm_app_runtime::probes::{
     CompiledSshBatch, MAX_CMD_OUTPUT_BYTES, MIN_PROBE_TIMEOUT_MS, ProbeCmdOutput, ProbePayload,
     ProbePlan, ProbeSource, compile_ssh_batch, monotonic_ms, parse_ssh_batch_output,
@@ -42,6 +42,8 @@ struct RuntimeSlot {
 
 static RUNTIME: OnceLock<Mutex<Option<RuntimeSlot>>> = OnceLock::new();
 static SHARED_METRICS: OnceLock<Arc<MetricStore>> = OnceLock::new();
+/// This app, as [`plugin_init`] was told.
+static HOST: OnceLock<Host> = OnceLock::new();
 
 fn slot_lock() -> &'static Mutex<Option<RuntimeSlot>> {
     RUNTIME.get_or_init(|| Mutex::new(None))
@@ -73,6 +75,8 @@ pub enum PluginBridgeError {
     InvalidManifest { detail: String },
     UnsupportedKind { kind: String },
     UnsupportedApi { version: u32 },
+    /// The package runs on this app from [min] to [max], and it is [current].
+    HostVersion { current: String, min: Option<String>, max: Option<String> },
     BadSignature,
     ReservedPublisher,
     PublisherChanged,
@@ -105,6 +109,11 @@ impl From<PackageError> for PluginBridgeError {
             PackageError::UnsupportedKind(kind) => Self::UnsupportedKind { kind },
             PackageError::UnsupportedHost(host) => Self::InvalidManifest {
                 detail: format!("package does not support host `{host}`"),
+            },
+            PackageError::HostVersion { host, min, max } => Self::HostVersion {
+                current: host.version.to_string(),
+                min: min.map(|v| v.to_string()),
+                max: max.map(|v| v.to_string()),
             },
             PackageError::UnsupportedApi(version) => Self::UnsupportedApi { version },
             PackageError::BadSignature => Self::BadSignature,
@@ -1102,15 +1111,23 @@ impl AppHost for DartHostBridge {
 
 /// Initializes the global plugin manager rooted at [root_dir] and starts the
 /// local dev-directory hot-reload watcher. Safe to call repeatedly.
-pub async fn plugin_init(root_dir: String) -> Result<(), PluginBridgeError> {
+///
+/// [host_version] is this app's own (`1.0.<build>`), for packages that name the
+/// versions they run on.
+pub async fn plugin_init(root_dir: String, host_version: String) -> Result<(), PluginBridgeError> {
     let mut guard = slot_lock().lock().await;
     if guard.is_some() {
         return Ok(());
     }
+    let version = HostVersion::of_host(&host_version).ok_or_else(|| PluginBridgeError::InvalidArguments {
+        detail: format!("host version `{host_version}`"),
+    })?;
+    let host = *HOST.get_or_init(|| Host { name: "app", version });
     let root = PathBuf::from(root_dir);
     let metrics = shared_metrics();
     let mgr = tokio::task::spawn_blocking(move || {
         PluginManager::with_engine_and_metrics(root, shared_engine().clone(), metrics)
+            .map(|mgr| mgr.with_host(host))
     })
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
@@ -1129,7 +1146,7 @@ pub async fn plugin_subscribe_events() -> Result<PluginEventCursor, PluginBridge
 
 /// Inspects a `.fsba` package without installing or compiling it.
 pub async fn plugin_inspect_fsba(bytes: Vec<u8>, locale: String) -> Result<PluginPreview, PluginBridgeError> {
-    let preview = tokio::task::spawn_blocking(move || PluginManager::inspect_fsba(&bytes, &locale))
+    let preview = tokio::task::spawn_blocking(move || PluginManager::inspect_fsba(&bytes, &locale, HOST.get().copied()))
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
     Ok(preview.into())
@@ -1137,7 +1154,7 @@ pub async fn plugin_inspect_fsba(bytes: Vec<u8>, locale: String) -> Result<Plugi
 
 /// Inspects a local dev directory without mounting or compiling it.
 pub async fn plugin_inspect_dev_dir(dir: String, locale: String) -> Result<PluginPreview, PluginBridgeError> {
-    let preview = tokio::task::spawn_blocking(move || PluginManager::inspect_dev_dir(&PathBuf::from(dir), &locale))
+    let preview = tokio::task::spawn_blocking(move || PluginManager::inspect_dev_dir(&PathBuf::from(dir), &locale, HOST.get().copied()))
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
     Ok(preview.into())

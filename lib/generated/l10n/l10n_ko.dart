@@ -6766,6 +6766,16 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'ServerBox $version 이상이 필요합니다';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'ServerBox $version 이하에서만 작동합니다';
+  }
+
+  @override
   String get pluginErrBadSignature => '패키지 서명이 올바르지 않습니다';
 
   @override

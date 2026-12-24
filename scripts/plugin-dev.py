@@ -2353,8 +2353,9 @@ jobs:
                     checksum_pairs.append((icon_rel_url, icon_sha))
                     entry["iconUrl"] = icon_rel_url
                     entry["iconSha256"] = icon_sha
-                if "hosts" in manifest:
-                    entry["hosts"] = manifest["hosts"]
+                for field in ("hosts", "minHostVersion", "maxHostVersion"):
+                    if field in manifest:
+                        entry[field] = manifest[field]
                 if "description" in manifest:
                     entry["description"] = manifest["description"]
                 if signing_key_der is not None:

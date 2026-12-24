@@ -6659,6 +6659,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return '需要 ServerBox $version 或更高版本';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return '仅支持 ServerBox $version 及更早版本';
+  }
+
+  @override
   String get pluginErrBadSignature => '插件包签名无效';
 
   @override
@@ -13891,6 +13901,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String pluginErrUnsupportedApi(String version) {
     return '不支援的 API 版本：$version';
+  }
+
+  @override
+  String pluginErrHostTooOld(String version) {
+    return '需要 ServerBox $version 或更新版本';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return '僅支援 ServerBox $version 及更早版本';
   }
 
   @override

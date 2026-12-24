@@ -7016,6 +7016,16 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'Memerlukan ServerBox $version atau yang lebih baru';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'Hanya berjalan di ServerBox hingga $version';
+  }
+
+  @override
   String get pluginErrBadSignature => 'Tanda tangan paket tidak valid';
 
   @override

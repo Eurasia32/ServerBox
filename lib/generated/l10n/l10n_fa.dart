@@ -7058,6 +7058,16 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'به ServerBox نسخهٔ $version یا جدیدتر نیاز دارد';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'فقط روی ServerBox تا نسخهٔ $version اجرا می‌شود';
+  }
+
+  @override
   String get pluginErrBadSignature => 'امضای بسته نامعتبر است';
 
   @override

@@ -34,6 +34,14 @@ const MAX_BACKGROUND_RUNS: usize = 4;
 /// from the calls'. One more waits its turn.
 const MAX_HOOK_RUNS: usize = 4;
 
+/// This agent, for `minHostVersion` and `maxHostVersion`.
+pub fn host() -> sbm_app_runtime::package::Host {
+    use sbm_app_runtime::package::HostVersion;
+    static VERSION: std::sync::LazyLock<HostVersion> =
+        std::sync::LazyLock::new(|| HostVersion::of_host(env!("CARGO_PKG_VERSION")).expect("a semver version"));
+    sbm_app_runtime::package::Host { name: "monitor", version: *VERSION }
+}
+
 /// How a job ended, beside its lines: the function's value or its error.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

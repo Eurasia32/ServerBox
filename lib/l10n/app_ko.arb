@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "잘못된 매니페스트: {detail}",
   "pluginErrUnsupportedKind": "지원되지 않는 유형: {kind}",
   "pluginErrUnsupportedApi": "지원되지 않는 API 버전: {version}",
+  "pluginErrHostTooOld": "ServerBox {version} 이상이 필요합니다",
+  "pluginErrHostTooNew": "ServerBox {version} 이하에서만 작동합니다",
   "pluginErrBadSignature": "패키지 서명이 올바르지 않습니다",
   "pluginErrReservedPublisher": "예약된 게시자는 공식 서명이 필요합니다",
   "pluginErrPublisherChanged": "서명된 플러그인은 다른 게시자로 교체할 수 없습니다",

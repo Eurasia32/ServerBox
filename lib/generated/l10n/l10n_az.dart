@@ -7017,6 +7017,16 @@ class AppLocalizationsAz extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'ServerBox $version və ya daha yeni versiya tələb olunur';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'Yalnız ServerBox $version və daha əvvəlki versiyalarda işləyir';
+  }
+
+  @override
   String get pluginErrBadSignature => 'Yanlış paket imzası';
 
   @override

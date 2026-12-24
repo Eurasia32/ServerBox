@@ -6763,6 +6763,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'ServerBox $version 以降が必要です';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'ServerBox $version までのバージョンでのみ動作します';
+  }
+
+  @override
   String get pluginErrBadSignature => 'パッケージ署名が不正です';
 
   @override

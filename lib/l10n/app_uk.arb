@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Некоректний маніфест: {detail}",
   "pluginErrUnsupportedKind": "Непідтримуваний тип: {kind}",
   "pluginErrUnsupportedApi": "Непідтримувана версія API: {version}",
+  "pluginErrHostTooOld": "Потрібен ServerBox {version} або новіший",
+  "pluginErrHostTooNew": "Працює лише з ServerBox до версії {version} включно",
   "pluginErrBadSignature": "Недійсний підпис пакунка",
   "pluginErrReservedPublisher": "Зарезервований видавець потребує офіційного підпису",
   "pluginErrPublisherChanged": "Підписаний плагін не можна замінити пакунком іншого видавця",

@@ -7077,6 +7077,16 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'Требуется ServerBox $version или новее';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'Работает только с ServerBox до версии $version включительно';
+  }
+
+  @override
   String get pluginErrBadSignature => 'Недействительная подпись пакета';
 
   @override

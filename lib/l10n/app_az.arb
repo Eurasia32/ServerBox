@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Yanlış manifest: {detail}",
   "pluginErrUnsupportedKind": "Dəstəklənməyən növ: {kind}",
   "pluginErrUnsupportedApi": "Dəstəklənməyən API versiyası: {version}",
+  "pluginErrHostTooOld": "ServerBox {version} və ya daha yeni versiya tələb olunur",
+  "pluginErrHostTooNew": "Yalnız ServerBox {version} və daha əvvəlki versiyalarda işləyir",
   "pluginErrBadSignature": "Yanlış paket imzası",
   "pluginErrReservedPublisher": "Qorunan naşir üçün rəsmi imza tələb olunur",
   "pluginErrPublisherChanged": "İmzalanmış plagin başqa naşirlə əvəz edilə bilməz",

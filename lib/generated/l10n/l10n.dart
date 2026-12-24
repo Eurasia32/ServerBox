@@ -11993,6 +11993,18 @@ abstract class AppLocalizations {
   /// **'Unsupported API version: {version}'**
   String pluginErrUnsupportedApi(String version);
 
+  /// No description provided for @pluginErrHostTooOld.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs ServerBox {version} or newer'**
+  String pluginErrHostTooOld(String version);
+
+  /// No description provided for @pluginErrHostTooNew.
+  ///
+  /// In en, this message translates to:
+  /// **'Only runs on ServerBox up to {version}'**
+  String pluginErrHostTooNew(String version);
+
   /// No description provided for @pluginErrBadSignature.
   ///
   /// In en, this message translates to:

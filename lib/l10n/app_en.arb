@@ -8350,6 +8350,22 @@
       }
     }
   },
+  "pluginErrHostTooOld": "Needs ServerBox {version} or newer",
+  "@pluginErrHostTooOld": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginErrHostTooNew": "Only runs on ServerBox up to {version}",
+  "@pluginErrHostTooNew": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "pluginErrBadSignature": "Invalid package signature",
   "pluginErrReservedPublisher": "Reserved publisher requires first-party signature",
   "pluginErrPublisherChanged": "Signed plugin cannot be replaced by a different publisher",

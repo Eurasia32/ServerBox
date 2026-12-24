@@ -7074,6 +7074,16 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'Потрібен ServerBox $version або новіший';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'Працює лише з ServerBox до версії $version включно';
+  }
+
+  @override
   String get pluginErrBadSignature => 'Недійсний підпис пакунка';
 
   @override

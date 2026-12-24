@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Manifeste invalide : {detail}",
   "pluginErrUnsupportedKind": "Type non pris en charge : {kind}",
   "pluginErrUnsupportedApi": "Version d’API non prise en charge : {version}",
+  "pluginErrHostTooOld": "Nécessite ServerBox {version} ou une version ultérieure",
+  "pluginErrHostTooNew": "Fonctionne uniquement avec ServerBox jusqu’à la version {version}",
   "pluginErrBadSignature": "Signature du paquet invalide",
   "pluginErrReservedPublisher": "Éditeur réservé nécessitant une signature officielle",
   "pluginErrPublisherChanged": "Un greffon signé ne peut pas être remplacé par un autre éditeur",

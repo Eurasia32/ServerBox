@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "Ungültiges Manifest: {detail}",
   "pluginErrUnsupportedKind": "Nicht unterstützter Typ: {kind}",
   "pluginErrUnsupportedApi": "Nicht unterstützte API-Version: {version}",
+  "pluginErrHostTooOld": "Benötigt ServerBox {version} oder neuer",
+  "pluginErrHostTooNew": "Läuft nur mit ServerBox bis {version}",
   "pluginErrBadSignature": "Ungültige Paketsignatur",
   "pluginErrReservedPublisher": "Reservierter Herausgeber erfordert offizielle Signatur",
   "pluginErrPublisherChanged": "Signiertes Plugin kann nicht durch anderen Herausgeber ersetzt werden",

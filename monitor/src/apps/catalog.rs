@@ -106,6 +106,18 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
             }
             Some(_) => continue,
         };
+        let host_versions = |field: &str| -> Option<std::collections::BTreeMap<String, String>> {
+            match obj.get(field).or_else(|| manifest_obj.and_then(|m| m.get(field))) {
+                None | Some(serde_json::Value::Null) => Some(Default::default()),
+                Some(v) => serde_json::from_value(v.clone()).ok(),
+            }
+        };
+        let (Some(min_host), Some(max_host)) = (host_versions("minHostVersion"), host_versions("maxHostVersion")) else {
+            continue;
+        };
+        if sbm_app_runtime::package::validate_host_versions(&min_host, &max_host).is_err() {
+            continue;
+        }
         let kind = obj
             .get("kind")
             .or_else(|| manifest_obj.and_then(|m| m.get("kind")))
@@ -168,7 +180,9 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
             _ => None,
         };
         valid_seen += 1;
-        if !sbm_app_runtime::package::supports_host(&hosts, kind, "monitor") {
+        if !sbm_app_runtime::package::supports_host(&hosts, kind, "monitor")
+            || sbm_app_runtime::package::check_host_version(&min_host, &max_host, super::host()).is_err()
+        {
             continue;
         }
         if seen.insert(id.to_string()) {

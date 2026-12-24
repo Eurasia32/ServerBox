@@ -757,6 +757,36 @@ void main() {
     expect(updates['serverbox.gpu']?.isOfficial, isTrue);
   });
 
+  test('an update this app is too old or too new for is not offered', () {
+    PluginCatalogEntry entry(Map<String, Object?> range) =>
+        PluginCatalogEntry.tryParse({
+          'id': 'acme.notes',
+          'version': '2.0.0',
+          'manifest': range,
+        }, Uri.parse('https://example.com/index.json'))!;
+    Iterable<String> updates(PluginCatalogEntry entry, String app) =>
+        PluginCatalog.computeAvailableUpdates(
+          [_info(id: 'acme.notes', version: '1.0.0')],
+          [entry],
+          appVersion: app,
+        ).keys;
+
+    final ranged = entry({
+      'minHostVersion': {'app': '1.0.2206', 'monitor': '9.0.0'},
+      'maxHostVersion': {'app': '1.0.2300'},
+    });
+    expect(updates(ranged, '1.0.2205'), isEmpty);
+    expect(updates(ranged, '1.0.2206'), ['acme.notes']);
+    expect(updates(ranged, '1.0.2300'), ['acme.notes']);
+    expect(updates(ranged, '1.0.2301'), isEmpty);
+    expect(updates(entry(const {}), '1.0.1'), ['acme.notes']);
+  });
+
+  test('this app names the version pubspec.yaml does', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    expect(pubspec, contains('\nversion: ${PluginCatalog.hostVersion}+'));
+  });
+
   test('PluginCatalog ignores oversized SemVer components without aborting update checks', () {
     final huge = '${'9' * 40}.0.0';
     final hugePre = '1.0.0-${'9' * 40}';

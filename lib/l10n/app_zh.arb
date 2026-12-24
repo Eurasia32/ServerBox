@@ -1976,6 +1976,8 @@
   "pluginErrInvalidManifest": "清单无效：{detail}",
   "pluginErrUnsupportedKind": "不支持的类型：{kind}",
   "pluginErrUnsupportedApi": "不支持的 API 版本：{version}",
+  "pluginErrHostTooOld": "需要 ServerBox {version} 或更高版本",
+  "pluginErrHostTooNew": "仅支持 ServerBox {version} 及更早版本",
   "pluginErrBadSignature": "插件包签名无效",
   "pluginErrReservedPublisher": "保留的发布者命名空间需要官方签名",
   "pluginErrPublisherChanged": "已签名插件不能被不同发布者替换",

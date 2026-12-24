@@ -7118,6 +7118,16 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String pluginErrHostTooOld(String version) {
+    return 'Nécessite ServerBox $version ou une version ultérieure';
+  }
+
+  @override
+  String pluginErrHostTooNew(String version) {
+    return 'Fonctionne uniquement avec ServerBox jusqu’à la version $version';
+  }
+
+  @override
   String get pluginErrBadSignature => 'Signature du paquet invalide';
 
   @override
