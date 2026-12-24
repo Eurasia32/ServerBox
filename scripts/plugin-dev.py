@@ -669,10 +669,50 @@ def _revocation_error(entry: object) -> str | None:
     if not isinstance(versions, list) or not all(isinstance(v, str) and v for v in versions):
         return "`versions` is a list of version strings"
     reason = entry.get("reason")
-    texts = list(reason.values()) if isinstance(reason, dict) else [reason]
-    if not texts or not all(isinstance(t, str) and t for t in texts):
+    if isinstance(reason, dict):
+        if not reason or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v
+            for k, v in reason.items()
+        ):
+            return "`reason` is a text, or one by locale"
+    elif not (isinstance(reason, str) and reason):
         return "`reason` is a text, or one by locale"
     return None
+
+
+MAX_REVOCATION_LIST_BYTES = 256 << 10
+
+
+def _validate_revocations_envelope(doc: object) -> None:
+    if not isinstance(doc, dict):
+        raise RuntimeError("revocations.json must be a JSON object")
+    expected_keys = {"list", "key", "signature"}
+    if set(doc.keys()) != expected_keys:
+        raise RuntimeError("revocations.json must contain only `list`, `key`, and `signature`")
+    for field in ("list", "key", "signature"):
+        val = doc.get(field)
+        if not isinstance(val, str) or not val:
+            raise RuntimeError(f"revocations.json missing non-empty string `{field}`")
+    if len(json.dumps(doc, ensure_ascii=False).encode("utf-8")) > 2 * MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations.json envelope exceeds {2 * MAX_REVOCATION_LIST_BYTES} bytes")
+    raw_list = doc["list"]
+    if len(raw_list.encode("utf-8")) > MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations.json `list` exceeds {MAX_REVOCATION_LIST_BYTES} bytes")
+    parsed = json.loads(raw_list)
+    issued = parsed.get("issued") if isinstance(parsed, dict) else None
+    if (
+        not isinstance(parsed, dict)
+        or not isinstance(issued, int)
+        or isinstance(issued, bool)
+        or not (0 <= issued < (1 << 64))
+    ):
+        raise RuntimeError("revocations.json `list` must have uint64 `issued`")
+    entries = parsed.get("entries")
+    if not isinstance(entries, list):
+        raise RuntimeError("revocations.json `list` must have array `entries`")
+    for entry in entries:
+        if why := _revocation_error(entry):
+            raise RuntimeError(f"revocations.json entry invalid: {why}: {entry!r}")
 
 
 def cmd_sign_revocations(args: argparse.Namespace) -> int:
@@ -685,6 +725,8 @@ def cmd_sign_revocations(args: argparse.Namespace) -> int:
         if why := _revocation_error(entry):
             raise RuntimeError(f"{args.entries}: {why}: {entry!r}")
     text = json.dumps({"issued": int(time.time()), "entries": entries}, ensure_ascii=False)
+    if len(text.encode("utf-8")) > MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations list exceeds {MAX_REVOCATION_LIST_BYTES} bytes")
     digest = hashlib.sha256(b"serverbox-revocations\n" + text.encode("utf-8")).digest()
     signed = json.loads(_sign_digest(digest, _load_signing_key_der(), key_id=args.key_id))
     args.output.write_text(json.dumps({"list": text, **signed}, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -725,11 +767,19 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     )
     if res.returncode != 0:
         raise RuntimeError(f"openssl genpkey failed: {res.stderr.decode('utf-8', errors='replace').strip()}")
-    fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(base64.b64encode(res.stdout) + b"\n")
+    fingerprint = _publisher_fingerprint(_publisher_public_key_der(res.stdout))
+    try:
+        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as exc:
+        raise RuntimeError(f"{args.output} already exists") from exc
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(base64.b64encode(res.stdout) + b"\n")
+    except Exception:
+        Path(args.output).unlink(missing_ok=True)
+        raise
     print(f"wrote {args.output}: keep it, every later version has to be signed with it")
-    print(f"publisher key {_publisher_fingerprint(_publisher_public_key_der(res.stdout))}")
+    print(f"publisher key {fingerprint}")
     return 0
 
 
@@ -2520,7 +2570,9 @@ jobs:
             }
             revocations = args.plugins_dir / "revocations.json"
             if revocations.is_file():
-                index_doc["revocations"] = json.loads(revocations.read_text(encoding="utf-8"))
+                rev_doc = json.loads(revocations.read_text(encoding="utf-8"))
+                _validate_revocations_envelope(rev_doc)
+                index_doc["revocations"] = rev_doc
             index_path = out_dir / "index.json"
             index_path.write_text(
                 json.dumps(index_doc, ensure_ascii=False, indent=2) + "\n",
