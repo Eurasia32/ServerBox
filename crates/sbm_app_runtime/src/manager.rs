@@ -225,6 +225,14 @@ struct PreviousPackage {
     file: PathBuf,
     /// What was approved for that very package.
     approved_permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publisher_key: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    content_digest: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    wasm_digest: String,
 }
 
 /// Persisted index entry so installed plugins, dev mounts, and approved
@@ -836,10 +844,13 @@ impl PluginManager {
             dev_watch_notify: Arc::new(tokio::sync::Notify::new()),
             revocations: Mutex::default(),
         };
-        if let Ok(raw) = std::fs::read_to_string(mgr.revocations_path())
-            && let Ok(list) = Revocations::read(&raw)
-        {
-            *mgr.revocations.lock().unwrap_or_else(|e| e.into_inner()) = list;
+        match std::fs::read_to_string(mgr.revocations_path()) {
+            Ok(raw) => match Revocations::read(&raw) {
+                Ok(list) => *mgr.revocations.lock().unwrap_or_else(|e| e.into_inner()) = list,
+                Err(e) => eprintln!("[sbm_app_runtime] ignoring invalid revoked.json: {e}"),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("[sbm_app_runtime] failed to read revoked.json: {e}"),
         }
         mgr.restore_from_disk();
         Ok(mgr)
@@ -861,11 +872,22 @@ impl PluginManager {
         // To the end: nothing is installed, replaced or turned on between the list
         // and what it means for the plugins here.
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let reasons = || -> BTreeMap<String, Option<String>> {
+        type RevocationSummary = (Option<serde_json::Value>, Option<String>, Option<Tripped>);
+        let state_summary = || -> BTreeMap<String, RevocationSummary> {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.plugins.iter().map(|(id, p)| (id.clone(), self.revoked(p, "en"))).collect()
+            let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+            st.plugins
+                .iter()
+                .map(|(id, p)| {
+                    let reason = matches!(p.source, PluginSource::Installed { .. })
+                        .then(|| list.of(&p.manifest, p.publisher_key.as_deref()).map(|e| e.reason.clone()))
+                        .flatten();
+                    let prev_ver = p.previous.as_ref().map(|o| o.version.clone());
+                    (id.clone(), (reason, prev_ver, p.tripped))
+                })
+                .collect()
         };
-        let before = reasons();
+        let before = state_summary();
         let kept = {
             let mut current = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
             if !current.is_older_than(&list) {
@@ -880,9 +902,10 @@ impl PluginManager {
         for id in &off {
             eprintln!("[sbm_app_runtime] {id} turned off: withdrawn");
         }
-        // One that was off already, or is no longer withdrawn, reads otherwise.
-        for (id, reason) in reasons() {
-            if off.contains(&id) || before.get(&id) == Some(&reason) {
+        // One that was off already, dropped a revoked previous archive, or
+        // changed its revocation state reads otherwise.
+        for (id, summary) in state_summary() {
+            if off.contains(&id) || before.get(&id) == Some(&summary) {
                 continue;
             }
             let enabled = self.state.lock().unwrap_or_else(|e| e.into_inner()).plugins.get(&id).is_some_and(|p| p.enabled);
@@ -896,30 +919,55 @@ impl PluginManager {
     /// names of those kept to go back to. The ids turned off. For a caller that
     /// holds `commit_lock`, or that nobody else can be beside.
     fn hold_to_revocations(&self) -> Result<Vec<String>, ManagerError> {
-        let (records, off, stale) = {
+        let (records, off, tripped_withdrawn, stale) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
             let mut stale = Vec::new();
-            for p in st.plugins.values_mut() {
-                let list = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
-                let id = p.manifest.id();
+            let mut off = Vec::new();
+            let mut tripped_withdrawn = Vec::new();
+            for (id, p) in st.plugins.iter_mut() {
                 // Signed as the version in use, or it was not kept.
-                stale.extend(p.previous.take_if(|old| list.find(&id, &old.version, p.publisher_key.as_deref()).is_some()));
+                stale.extend(
+                    p.previous
+                        .take_if(|old| list.find(id, &old.version, p.publisher_key.as_deref()).is_some()),
+                );
+                let is_revoked = matches!(p.source, PluginSource::Installed { .. })
+                    && list.of(&p.manifest, p.publisher_key.as_deref()).is_some();
+                if is_revoked {
+                    if p.enabled {
+                        off.push(id.clone());
+                    } else if p.tripped.is_some() {
+                        tripped_withdrawn.push(id.clone());
+                    }
+                }
             }
-            let off: Vec<String> =
-                st.plugins.iter().filter(|(_, p)| p.enabled && self.revoked(p, "en").is_some()).map(|(id, _)| id.clone()).collect();
-            if off.is_empty() && stale.is_empty() {
+            drop(list);
+            if off.is_empty() && tripped_withdrawn.is_empty() && stale.is_empty() {
                 return Ok(off);
             }
             let mut records = st.records();
-            for rec in records.iter_mut().filter(|rec| off.contains(&rec.id)) {
+            for rec in records
+                .iter_mut()
+                .filter(|rec| off.contains(&rec.id) || tripped_withdrawn.contains(&rec.id))
+            {
                 Off::Withdrawn.record(rec, false);
             }
-            (records, off, stale)
+            (records, off, tripped_withdrawn, stale)
         };
         let written = self.write_registry_records(records);
         // Off now, whether or not that could be written down.
         for id in &off {
             self.apply_switch(id, false, Off::Withdrawn);
+        }
+        if !tripped_withdrawn.is_empty() {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &tripped_withdrawn {
+                if let Some(entry) = st.plugins.get_mut(id) {
+                    entry.tripped = None;
+                    entry.withdrawn = true;
+                    entry.enable_epoch = entry.enable_epoch.wrapping_add(1);
+                }
+            }
         }
         written?;
         for old in stale {
@@ -1549,6 +1597,22 @@ impl PluginManager {
         if pkg.manifest.id() != id {
             return Err(ManagerError::IdMismatch { expected: id.to_string(), actual: pkg.manifest.id() });
         }
+        if pkg.signer != previous.signer {
+            return Err(ManagerError::PublisherChanged);
+        }
+        if pkg.publisher_key != previous.publisher_key {
+            return Err(ManagerError::PublisherKeyChanged { publisher: pkg.manifest.publisher.clone() });
+        }
+        if pkg.manifest.version != previous.version
+            || previous.content_digest.is_empty()
+            || previous.wasm_digest.is_empty()
+            || pkg.content_digest != previous.content_digest
+            || pkg.wasm_digest != previous.wasm_digest
+        {
+            return Err(ManagerError::Compile(format!(
+                "rollback archive digest changed on disk for `{id}`"
+            )));
+        }
         Self::check_host(self.host, &pkg)?;
         let approved = &previous.approved_permissions;
         self.install_loaded(pkg, &bytes, locale, false, None, None, Some(&expected), Some(approved))
@@ -1732,6 +1796,17 @@ impl PluginManager {
             return Err(err);
         }
 
+        if matches!(source, PluginSource::Installed { .. })
+            && let Some(reason) = self.revoked_reason(&pkg.manifest, pkg.publisher_key.as_deref(), locale)
+        {
+            let err = ManagerError::Revoked { reason };
+            let _ = self.events.send(PluginEvent::ReloadFailed {
+                id: id.to_string(),
+                reason: err.to_string(),
+            });
+            return Err(err);
+        }
+
         let backend = match ComponentBackend::load_with_engine(
             self.engine.clone(),
             &pkg.wasm_bytes,
@@ -1785,6 +1860,9 @@ impl PluginManager {
                 .plugins
                 .get(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if let Some(reason) = self.revoked(entry, locale) {
+                return Err(ManagerError::Revoked { reason });
+            }
             if let Some(expected) = expected_permissions
                 && !permission_sets_equal(&entry.manifest.permissions, expected)
             {
@@ -1915,6 +1993,10 @@ impl PluginManager {
                             version: p.manifest.version.clone(),
                             file: file.clone(),
                             approved_permissions: p.effective_permissions(),
+                            signer: p.signer.clone(),
+                            publisher_key: p.publisher_key.clone(),
+                            content_digest: p.content_digest.clone(),
+                            wasm_digest: p.wasm_digest.clone(),
                         })
                     }
                 }
@@ -1967,8 +2049,13 @@ impl PluginManager {
             let approved_permissions = if approve_permissions {
                 pkg.manifest.permissions.clone()
             } else if let Some(approved) = rollback {
-                let declared = &pkg.manifest.permissions;
-                approved.iter().filter(|p| declared.contains(p)).cloned().collect()
+                let approved_set: BTreeSet<&str> = approved.iter().map(String::as_str).collect();
+                pkg.manifest
+                    .permissions
+                    .iter()
+                    .filter(|p| approved_set.contains(p.as_str()))
+                    .cloned()
+                    .collect()
             } else {
                 filter_retained_permissions(
                     prev_approved,
@@ -2178,7 +2265,7 @@ impl PluginManager {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let new_digest = pkg.wasm_digest.clone();
 
-        let (records, approved_permissions) = {
+        let (records, approved_permissions, next_previous, stale_previous_file) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(prev) = st.plugins.get(id) else {
                 let evict = !st.plugins.values().any(|p| p.wasm_digest == new_digest);
@@ -2196,7 +2283,28 @@ impl PluginManager {
                 }
                 return Err(ManagerError::Superseded(id.to_string()));
             }
+            if matches!(source, PluginSource::Installed { .. })
+                && let Some(reason) = self.revoked_reason(&pkg.manifest, pkg.publisher_key.as_deref(), locale)
+            {
+                let evict = !st.plugins.values().any(|p| p.wasm_digest == new_digest);
+                drop(st);
+                if evict {
+                    remove_cached_component(&new_digest, &self.cache_dir());
+                }
+                return Err(ManagerError::Revoked { reason });
+            }
             Self::check_publisher_replacement(&st, &pkg, matches!(source, PluginSource::DevDir { .. }))?;
+            let keep_previous = replaces(pkg.signer.as_deref(), prev.signer.as_deref())
+                && same_publisher_key(pkg.publisher_key.as_deref(), prev.publisher_key.as_deref());
+            let (next_previous, stale_previous_file) = if keep_previous {
+                (prev.previous.clone(), None)
+            } else {
+                let stale = prev.previous.as_ref().and_then(|old| match &source {
+                    PluginSource::Installed { file } if *file == old.file => None,
+                    _ => Some(old.file.clone()),
+                });
+                (None, stale)
+            };
 
             // Never silently escalate permissions, `execAllow`, or `httpAllow` during a reload.
             let approved_permissions = filter_retained_permissions(
@@ -2210,10 +2318,11 @@ impl PluginManager {
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
                 // New code: what the old one did is not its fault.
-                rec.enabled |= rec.tripped.take().is_some();
+                rec.enabled |= rec.tripped.take().is_some() || std::mem::take(&mut rec.withdrawn);
                 rec.approved_permissions = approved_permissions.clone();
                 rec.signer = pkg.signer.clone();
                 rec.publisher_key = pkg.publisher_key.clone();
+                rec.previous = next_previous.clone();
                 rec.cached_meta = match &source {
                     PluginSource::Installed { .. } => file_fp.map(|(len, mtime)| CachedPluginMeta {
                         schema_version: CACHED_META_SCHEMA_VERSION,
@@ -2233,7 +2342,7 @@ impl PluginManager {
                     PluginSource::DevDir { .. } => None,
                 };
             }
-            (records, approved_permissions)
+            (records, approved_permissions, next_previous, stale_previous_file)
         };
 
         self.write_registry_records(records)?;
@@ -2286,12 +2395,12 @@ impl PluginManager {
                 has_probes,
                 has_hooks,
                 methods,
-                enabled: prev.enabled || prev.tripped.is_some(),
+                enabled: prev.enabled || prev.tripped.is_some() || prev.withdrawn,
                 enable_epoch: 1,
                 breaker: Breaker::default(),
                 tripped: None,
-                withdrawn: prev.withdrawn,
-                previous: prev.previous,
+                withdrawn: false,
+                previous: next_previous,
                 rolled_back_from: prev.rolled_back_from,
                 approved_permissions,
                 generation: prev.generation + 1,
@@ -2313,6 +2422,9 @@ impl PluginManager {
         let _ = old_cancel.send(true);
         if let Some(old_be) = old_backend {
             old_be.trim_idle(std::time::Duration::ZERO);
+        }
+        if let Some(stale) = stale_previous_file {
+            let _ = std::fs::remove_file(stale);
         }
         if !snapshot.enabled || !snapshot.approved_permissions.iter().any(|p| p == "metrics") {
             self.metrics.remove_plugin(&snapshot.id);
@@ -3459,7 +3571,15 @@ mod archive_safety_tests {
             let mut st = mgr.state.lock().unwrap();
             let p = st.plugins.get_mut("example.hooked").unwrap();
             p.source = PluginSource::Installed { file: dir.path().join("packages/now.fsba") };
-            p.previous = Some(PreviousPackage { version: "0.9.0".into(), file: kept.clone(), approved_permissions: vec![] });
+            p.previous = Some(PreviousPackage {
+                version: "0.9.0".into(),
+                file: kept.clone(),
+                approved_permissions: vec![],
+                signer: None,
+                publisher_key: None,
+                content_digest: "deadbeef".into(),
+                wasm_digest: "cafebabe".into(),
+            });
         }
         *mgr.revocations.lock().unwrap() =
             Revocations::unsigned(1, serde_json::json!([{ "id": "example.hooked", "reason": "Leaks keys" }]));
@@ -3472,6 +3592,61 @@ mod archive_safety_tests {
         let p = &st.plugins["example.hooked"];
         assert!(!p.enabled && p.withdrawn && p.previous.is_none());
         assert!(!kept.exists());
+    }
+
+    #[test]
+    fn tripped_then_revoked_plugin_becomes_withdrawn_and_blocks_approval_and_previous_drop_notifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = hooked_manager(dir.path());
+        let kept = dir.path().join("packages/old.fsba");
+        std::fs::write(&kept, b"old").unwrap();
+        let mut rx = mgr.subscribe();
+        {
+            let mut st = mgr.state.lock().unwrap();
+            let p = st.plugins.get_mut("example.hooked").unwrap();
+            p.source = PluginSource::Installed { file: dir.path().join("packages/now.fsba") };
+            p.previous = Some(PreviousPackage {
+                version: "0.9.0".into(),
+                file: kept.clone(),
+                approved_permissions: vec![],
+                signer: None,
+                publisher_key: None,
+                content_digest: "deadbeef".into(),
+                wasm_digest: "cafebabe".into(),
+            });
+        }
+        // Revoking only the previous archive drops it and emits a refresh event.
+        mgr.set_revocations(Revocations::unsigned(
+            1,
+            serde_json::json!([{ "id": "example.hooked", "versions": ["0.9.0"], "reason": "Bad old" }]),
+        ))
+        .unwrap();
+        assert!(!kept.exists());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(PluginEvent::Toggled { id, enabled: true }) if id == "example.hooked"
+        ));
+
+        // Trip the current version, then revoke it: tripped must convert to withdrawn,
+        // and permission approval must be refused.
+        let why = Tripped { entry: ExportKind::Hook, fault: crate::breaker::FaultKind::Trap };
+        let id = mgr.state.lock().unwrap().plugins["example.hooked"].call_identity();
+        mgr.switch("example.hooked", false, Off::Tripped(why), Some(id), "en").unwrap();
+        let _ = rx.try_recv();
+        mgr.set_revocations(Revocations::unsigned(
+            2,
+            serde_json::json!([{ "id": "example.hooked", "versions": ["1.0.0"], "reason": "Leaks" }]),
+        ))
+        .unwrap();
+        {
+            let st = mgr.state.lock().unwrap();
+            let p = &st.plugins["example.hooked"];
+            assert!(!p.enabled && p.tripped.is_none() && p.withdrawn);
+        }
+        assert!(matches!(
+            mgr.approve_permissions("example.hooked", "en"),
+            Err(ManagerError::Revoked { .. })
+        ));
     }
 
     #[test]

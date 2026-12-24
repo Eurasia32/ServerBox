@@ -363,6 +363,15 @@ void main() {
       hasWebUi: false,
     );
     expect(PluginCatalog.canAutoUpdatePreview(installed, samePreview), isTrue);
+    final rolledBack = _info(
+      id: 'serverbox.gpu',
+      version: '0.2.0',
+      permissions: const ['status', 'exec-argv'],
+      approvedPermissions: const ['status', 'exec-argv'],
+      execAllow: const ['nvidia-smi'],
+      rolledBackFrom: '0.3.0',
+    );
+    expect(PluginCatalog.canAutoUpdatePreview(rolledBack, samePreview), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedPerm), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedExec), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedHttp), isFalse);

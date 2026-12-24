@@ -491,7 +491,7 @@ fn valid_segment(s: &str, min_len: usize, max_len: usize) -> bool {
     bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
-pub(crate) fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
+pub fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
     if let Some(s) = v.as_str() {
         return (!s.is_empty()).then(|| s.to_string());
     }

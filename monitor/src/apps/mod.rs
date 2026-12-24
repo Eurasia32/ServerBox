@@ -265,12 +265,20 @@ impl Apps {
             background_in_flight: Mutex::default(),
             hooks: Mutex::default(),
             breakers: Mutex::default(),
-            revocations: Mutex::new(
-                std::fs::read_to_string(dir.join("revoked.json"))
-                    .ok()
-                    .and_then(|raw| Revocations::read(&raw).ok())
-                    .unwrap_or_default(),
-            ),
+            revocations: Mutex::new(match std::fs::read_to_string(dir.join("revoked.json")) {
+                Ok(raw) => match Revocations::read(&raw) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        tracing::warn!("ignoring invalid revoked.json: {e}");
+                        Revocations::default()
+                    }
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Revocations::default(),
+                Err(e) => {
+                    tracing::warn!("failed to read revoked.json: {e}");
+                    Revocations::default()
+                }
+            }),
             revoked: Mutex::default(),
             revoking: tokio::sync::Mutex::new(()),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
@@ -396,11 +404,28 @@ impl Apps {
             return Ok(());
         }
         let kept = list.raw().map_or(Ok(()), |raw| {
+            use std::io::Write as _;
             let dir = self.cache.parent().unwrap_or(&self.cache);
             std::fs::create_dir_all(dir)?;
             let part = dir.join(".revoked.json.part");
-            std::fs::write(&part, raw)?;
-            std::fs::rename(part, dir.join("revoked.json"))
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
+            }
+            let write_res = opts
+                .open(&part)
+                .and_then(|mut file| {
+                    file.write_all(raw.as_bytes())?;
+                    file.sync_all()
+                })
+                .and_then(|()| std::fs::rename(&part, dir.join("revoked.json")));
+            if write_res.is_err() {
+                let _ = std::fs::remove_file(&part);
+            }
+            write_res
         });
         // In force now, also where it could not be kept.
         *current = list;
@@ -408,8 +433,8 @@ impl Apps {
     }
 
     /// Holds the installed apps ([id, version, publisher key]) to the list in
-    /// force: those withdrawn and why. The background runs and jobs of one newly
-    /// so are ended.
+    /// force: those withdrawn and why. Newly withdrawn apps have their epoch
+    /// bumped and background runs and jobs atomically cancelled.
     pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> HashMap<String, Value> {
         let now: HashMap<String, Value> = installed
             .iter()
@@ -417,10 +442,23 @@ impl Apps {
             .collect();
         let before = std::mem::replace(&mut *self.revoked.locked(), now.clone());
         for id in now.keys().filter(|id| !before.contains_key(*id)) {
-            if let Some((_, tx)) = self.background_cancels.locked().remove(id) {
+            self.breakers.locked().remove(id);
+            let (old_cancel, old_job) = {
+                let mut cancels = self.background_cancels.locked();
+                let mut epochs = self.probe_app_epochs.locked();
+                epochs.bump_app(id);
+                let cancel = cancels.remove(id).map(|(_, tx)| tx);
+                let job = self.jobs.locked().remove(id).and_then(|s| s.last);
+                (cancel, job)
+            };
+            if let Some(tx) = old_cancel {
                 let _ = tx.send(true);
             }
-            self.end_jobs(id);
+            if let Some(last) = old_job
+                && last.job.running()
+            {
+                last.job.cancel();
+            }
         }
         now
     }
@@ -744,5 +782,32 @@ mod tests {
         let new_rx = apps.background_cancel_rx(app);
         assert!(*old_rx.borrow());
         assert!(!*new_rx.borrow());
+    }
+
+    #[test]
+    fn check_revoked_bumps_epoch_cancels_background_and_jobs_and_blocks_stale_begin() {
+        let apps = Apps::new(None);
+        let app = "acme.test";
+        let old_epoch = apps.probe_app_epoch(app);
+        let rx = apps.background_cancel_rx(app);
+        let job = apps.begin_if_epoch(app, "run", old_epoch).unwrap();
+
+        apps.set_revocations(Revocations::unsigned(
+            1,
+            serde_json::json!([{ "id": app, "versions": ["1.0.0"], "reason": "Bad" }]),
+        ))
+        .unwrap();
+        let revoked = apps.check_revoked(&[(app.to_string(), "1.0.0".to_string(), None)]);
+        assert!(revoked.contains_key(app));
+        assert!(apps.revoked(app).is_some());
+        assert!(apps.halted(app));
+        assert!(*rx.borrow());
+        assert!(job.job.cancel_token().is_cancelled());
+        assert!(apps.job(app).is_none());
+        assert_ne!(apps.probe_app_epoch(app), old_epoch);
+        assert_eq!(
+            apps.begin_if_epoch(app, "run", old_epoch).err(),
+            Some(BeginError::StaleEpoch)
+        );
     }
 }

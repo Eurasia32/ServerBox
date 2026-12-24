@@ -602,6 +602,17 @@ pub async fn resume(state: &Arc<AppState>) {
         crate::api::apps::keep_first_party(&st).await;
         st.stacks.catalog.refresh(true).await;
         crate::api::apps::keep_first_party(&st).await;
+        // Periodically refresh official catalog and revocations so headless
+        // agents receive kill-switch updates even without UI visits.
+        const CATALOG_POLL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+        let mut tick = tokio::time::interval(CATALOG_POLL);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if st.stacks.catalog.refresh(false).await {
+                crate::api::apps::keep_first_party(&st).await;
+            }
+        }
     });
     tokio::spawn(health::watch(state.clone()));
     let apps = state.apps.clone();

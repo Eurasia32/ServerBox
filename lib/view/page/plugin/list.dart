@@ -2116,7 +2116,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     ],
                   ),
                 ),
-              if (!_selectMode && hasPending)
+              if (!_selectMode && hasPending && plugin.revoked == null)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
