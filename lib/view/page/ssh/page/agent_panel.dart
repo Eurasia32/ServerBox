@@ -97,6 +97,9 @@ extension _SshAgentPanel on SSHPageState {
       return;
     }
 
+    // A panel standing at the side of the terminal, which stays in sight: no
+    // sheet of fl_lib's comes from there.
+    // ignore: fl_lib_lints/avoid_raw_dialog
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,

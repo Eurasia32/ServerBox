@@ -147,38 +147,41 @@ final class _TmuxWindowBarView extends StatelessWidget {
                 color: scheme.outlineVariant,
               ),
               Expanded(
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 7,
-                  ),
-                  children: [
-                    if (state.windows.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            l10n.tmuxNoWindowsFound,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
+                child: EdgeFadeScroll(
+                  builder: (_, controller) => ListView(
+                    controller: controller,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 7,
+                    ),
+                    children: [
+                      if (state.windows.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              l10n.tmuxNoWindowsFound,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
-                        ),
-                      )
-                    else
-                      for (final window in state.windows)
-                        _TmuxBarChip(
-                          label: '${window.index}:${window.name}',
-                          selected: window.id == state.activeWindowId,
-                          status: windowStatus(window.id),
-                          onTap: onSelectWindow == null
-                              ? null
-                              : () => onSelectWindow!(window),
-                        ),
-                  ],
+                        )
+                      else
+                        for (final window in state.windows)
+                          _TmuxBarChip(
+                            label: '${window.index}:${window.name}',
+                            selected: window.id == state.activeWindowId,
+                            status: windowStatus(window.id),
+                            onTap: onSelectWindow == null
+                                ? null
+                                : () => onSelectWindow!(window),
+                          ),
+                    ],
+                  ),
                 ),
               ),
               if (panes.length > 1 && activePane != null) ...[

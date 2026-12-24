@@ -1657,6 +1657,46 @@ void main() {
       ]);
     });
 
+    test('a disconnect while the last is told is not lost', () async {
+      final (:dispatcher, :fake, :container) = await warmDispatcher();
+      Future<void> up() => dispatcher.onServerRefreshed(
+        container: container,
+        serverId: 'srv-1',
+        justConnected: true,
+        transport: 'ssh',
+      );
+      Future<void> fail() => dispatcher.onServerFailed(
+        container: container,
+        serverId: 'srv-1',
+        error: SSHErr(type: SSHErrType.connect),
+      );
+      const disconnected = ffi.PluginHookEvent.serverDisconnected(
+        serverId: 'srv-1',
+        reason: ffi.PluginDisconnectReason.failed,
+      );
+
+      await up();
+      final gate = fake.hookGate = Completer<void>();
+      final first = fail();
+      // Only gate the first disconnect; clear hookGate so recovery can run
+      // while `first` is still in flight.
+      fake.hookGate = null;
+      await up();
+      await fail();
+      expect(
+        fake.dispatchedHooks.where((e) => e == disconnected).length,
+        1,
+      );
+      gate.complete();
+      await first;
+      // Next failed refresh retries the deferred disconnect.
+      await fail();
+      expect(
+        fake.dispatchedHooks.where((e) => e == disconnected).length,
+        2,
+      );
+    });
+
     test('closing tells only of a server that was answering', () async {
       final (:dispatcher, :fake, :container) = await warmDispatcher();
       Future<void> close(ffi.PluginDisconnectReason reason) =>

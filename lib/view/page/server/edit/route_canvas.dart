@@ -2004,88 +2004,91 @@ class _RouteCanvasPageState extends ConsumerState<RouteCanvasPage> {
                   ),
                 ),
                 height: 54,
-                child: ReorderableListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  buildDefaultDragHandles: false,
-                  itemCount: _draft.routes.length,
-                  onReorderItem: (oldIndex, newIndex) {
-                    final next = List<ServerRoute>.from(_draft.routes);
-                    final moved = next.removeAt(oldIndex);
-                    next.insert(newIndex, moved);
-                    if (_selectedRouteIndex case final sel?) {
-                      if (sel == oldIndex) {
-                        _selectedRouteIndex = newIndex;
-                      } else if (oldIndex < sel && newIndex >= sel) {
-                        _selectedRouteIndex = sel - 1;
-                      } else if (oldIndex > sel && newIndex <= sel) {
-                        _selectedRouteIndex = sel + 1;
+                child: EdgeFadeScroll(
+                  builder: (_, controller) => ReorderableListView.builder(
+                    scrollController: controller,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    buildDefaultDragHandles: false,
+                    itemCount: _draft.routes.length,
+                    onReorderItem: (oldIndex, newIndex) {
+                      final next = List<ServerRoute>.from(_draft.routes);
+                      final moved = next.removeAt(oldIndex);
+                      next.insert(newIndex, moved);
+                      if (_selectedRouteIndex case final sel?) {
+                        if (sel == oldIndex) {
+                          _selectedRouteIndex = newIndex;
+                        } else if (oldIndex < sel && newIndex >= sel) {
+                          _selectedRouteIndex = sel - 1;
+                        } else if (oldIndex > sel && newIndex <= sel) {
+                          _selectedRouteIndex = sel + 1;
+                        }
                       }
-                    }
-                    _updateDraft(_draft.copyWith(routes: next));
-                  },
-                  itemBuilder: (ctx, i) {
-                    final r = _draft.routes[i];
-                    final n = merged.nodesById[r.nodeId];
-                    final baseLabel = n == null
-                        ? r.nodeId
-                        : RouteDraftState.describeNode(
-                            n,
-                            allCreds: merged.credsById,
-                            tsAccounts: tsAccounts,
-                            serversById: serversById,
-                          );
-                    final hopSummary = n == null
-                        ? null
-                        : RouteDraftState.hopChainSummary(
-                            n,
-                            allNodes: merged.nodesById,
-                            allCreds: merged.credsById,
-                            tsAccounts: tsAccounts,
-                            serversById: serversById,
-                          );
-                    final label = hopSummary == null
-                        ? baseLabel
-                        : '$baseLabel · $hopSummary';
-                    final isSelected = _selectedRouteIndex == i;
-                    return Padding(
-                      key: ValueKey('canvas-strip-$i-${r.nodeId}'),
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ReorderableDragStartListener(
-                        index: i,
-                        child: InputChip(
-                          avatar: Text('#${i + 1}', style: UIs.text11Bold),
-                          label: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: r.enabled ? null : UIs.textGrey,
+                      _updateDraft(_draft.copyWith(routes: next));
+                    },
+                    itemBuilder: (ctx, i) {
+                      final r = _draft.routes[i];
+                      final n = merged.nodesById[r.nodeId];
+                      final baseLabel = n == null
+                          ? r.nodeId
+                          : RouteDraftState.describeNode(
+                              n,
+                              allCreds: merged.credsById,
+                              tsAccounts: tsAccounts,
+                              serversById: serversById,
+                            );
+                      final hopSummary = n == null
+                          ? null
+                          : RouteDraftState.hopChainSummary(
+                              n,
+                              allNodes: merged.nodesById,
+                              allCreds: merged.credsById,
+                              tsAccounts: tsAccounts,
+                              serversById: serversById,
+                            );
+                      final label = hopSummary == null
+                          ? baseLabel
+                          : '$baseLabel · $hopSummary';
+                      final isSelected = _selectedRouteIndex == i;
+                      return Padding(
+                        key: ValueKey('canvas-strip-$i-${r.nodeId}'),
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ReorderableDragStartListener(
+                          index: i,
+                          child: InputChip(
+                            avatar: Text('#${i + 1}', style: UIs.text11Bold),
+                            label: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: r.enabled ? null : UIs.textGrey,
+                            ),
+                            selected: isSelected,
+                            onPressed: () {
+                              if (isSelected) {
+                                final next = List<ServerRoute>.from(
+                                  _draft.routes,
+                                );
+                                next[i] = ServerRoute(
+                                  nodeId: r.nodeId,
+                                  enabled: !r.enabled,
+                                );
+                                _updateDraft(_draft.copyWith(routes: next));
+                              } else {
+                                setState(() {
+                                  _selectedVertexId = r.nodeId;
+                                  _selectedRouteIndex = i;
+                                });
+                              }
+                            },
                           ),
-                          selected: isSelected,
-                          onPressed: () {
-                            if (isSelected) {
-                              final next = List<ServerRoute>.from(
-                                _draft.routes,
-                              );
-                              next[i] = ServerRoute(
-                                nodeId: r.nodeId,
-                                enabled: !r.enabled,
-                              );
-                              _updateDraft(_draft.copyWith(routes: next));
-                            } else {
-                              setState(() {
-                                _selectedVertexId = r.nodeId;
-                                _selectedRouteIndex = i;
-                              });
-                            }
-                          },
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

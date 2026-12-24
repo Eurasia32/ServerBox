@@ -617,8 +617,7 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
     required bool showUngrouped,
     required String activeTag,
   }) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return EdgeFadeRow(
       child: Row(
         spacing: 6,
         children: [
@@ -1086,8 +1085,7 @@ final class _SnippetBatchDock extends StatelessWidget {
             Expanded(
               child: snippets.isEmpty
                   ? Text(libL10n.empty, style: UIs.text12Grey)
-                  : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                  : EdgeFadeRow(
                       child: Row(
                         spacing: 6,
                         children: [

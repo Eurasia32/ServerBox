@@ -310,9 +310,9 @@ extension _Sheets on _WorkspaceTabState {
       final servers = ref.read(serversProvider).servers;
       action = await context.showSheet<_SyncWakeChoice>(
         title: l10n.workspaceSyncWakeTitle,
-        child: ValueListenableBuilder<WsSyncSnapshot>(
-          valueListenable: _mirror.status,
-          builder: (ctx, snap, _) => ConstrainedBox(
+        child: ValBuilder<WsSyncSnapshot>(
+          listenable: _mirror.status,
+          builder: (snap) => ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 360),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -344,18 +344,18 @@ extension _Sheets on _WorkspaceTabState {
         ),
         actions: [
           Btn.cancel(),
-          ValueListenableBuilder<WsSyncSnapshot>(
-            valueListenable: _mirror.status,
-            builder: (_, snap, _) => snap.connected > 0
+          ValBuilder<WsSyncSnapshot>(
+            listenable: _mirror.status,
+            builder: (snap) => snap.connected > 0
                 ? Btn.text(
                     text: l10n.workspaceSyncReadyOnly(snap.connected),
                     onTap: () => context.popSheet(_SyncWakeChoice.readyOnly),
                   )
                 : const SizedBox.shrink(),
           ),
-          ValueListenableBuilder<WsSyncSnapshot>(
-            valueListenable: _mirror.status,
-            builder: (_, snap, _) => FilledButton(
+          ValBuilder<WsSyncSnapshot>(
+            listenable: _mirror.status,
+            builder: (snap) => FilledButton(
               onPressed: () => context.popSheet(_SyncWakeChoice.wakeAll),
               child: Text(l10n.workspaceSyncWakeAll(snap.total)),
             ),
@@ -387,9 +387,9 @@ extension _Sheets on _WorkspaceTabState {
       final servers = ref.read(serversProvider).servers;
       await context.showSheet<void>(
         title: l10n.workspaceSyncStatusTitle,
-        child: ValueListenableBuilder<WsSyncSnapshot>(
-          valueListenable: _mirror.status,
-          builder: (ctx, snap, _) => ConstrainedBox(
+        child: ValBuilder<WsSyncSnapshot>(
+          listenable: _mirror.status,
+          builder: (snap) => ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 380),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -432,9 +432,9 @@ extension _Sheets on _WorkspaceTabState {
               Toast.show(l10n.workspaceSyncOffToast);
             },
           ),
-          ValueListenableBuilder<WsSyncSnapshot>(
-            valueListenable: _mirror.status,
-            builder: (_, snap, _) => snap.wakeOrJoinCount > 0
+          ValBuilder<WsSyncSnapshot>(
+            listenable: _mirror.status,
+            builder: (snap) => snap.wakeOrJoinCount > 0
                 ? FilledButton(
                     onPressed: () {
                       if (!mounted) return;

@@ -906,8 +906,7 @@ class _GridFocusBar extends StatelessWidget {
         return Row(
           children: [
             Flexible(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
+              child: EdgeFadeRow(
                 child: Container(
                   padding: const EdgeInsets.all(2),
                   decoration: BoxDecoration(

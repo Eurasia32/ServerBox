@@ -286,3 +286,27 @@ async fn temps_and_disk_boundaries_store_cleanly() -> Result<()> {
 
     Ok(())
 }
+
+/// The detail goes in with the sample or not at all, and one that cannot be
+/// written does not take the sample with it.
+#[tokio::test]
+async fn a_sample_is_kept_without_the_detail_that_fails() -> Result<()> {
+    let pool = setup_test_db().await?;
+    let mut metrics = sample_metrics();
+    metrics.disk_details = vec![server_box_monitor::monitoring::DiskDetail {
+        path: "/dev/sda1".into(),
+        mount: "/".into(),
+        fs_type: Some("ext4".into()),
+        used: 50,
+        total: 100,
+        usage_percent: 50.0,
+    }];
+    metrics.temps = vec![server_box_monitor::monitoring::TempReading { device: "cpu".into(), value: 45.0 }];
+    sqlx::query("DROP TABLE metrics_temp").execute(&pool).await?;
+
+    assert!(server_box_monitor::monitoring::store_metrics(&pool, &metrics, None).await.is_err());
+    let samples: i64 = sqlx::query_scalar("SELECT count(*) FROM system_metrics").fetch_one(&pool).await?;
+    let disks: i64 = sqlx::query_scalar("SELECT count(*) FROM metrics_disk_usage").fetch_one(&pool).await?;
+    assert_eq!((samples, disks), (1, 0));
+    Ok(())
+}

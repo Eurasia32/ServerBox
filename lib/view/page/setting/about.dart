@@ -588,9 +588,9 @@ final class _AppAboutPageState extends State<AppAboutPage>
         borderRadius: BorderRadius.zero,
       );
       if (link.url == Urls.myX && getIt.isRegistered<HistoryStore>()) {
-        return ValueListenableBuilder<bool>(
-          valueListenable: Stores.history.aboutXClicked.listenable(),
-          builder: (_, clicked, _) => button(!clicked),
+        return ValBuilder<bool>(
+          listenable: Stores.history.aboutXClicked.listenable(),
+          builder: (clicked) => button(!clicked),
         );
       }
       return button(link.url == Urls.myX && !_xClicked);

@@ -224,8 +224,7 @@ class _Chips extends StatelessWidget {
       children: [
         SizedBox(width: 56, child: Text(label, style: UIs.text12Grey)),
         Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          child: EdgeFadeRow(
             child: Row(
               children: [
                 for (final (value, text) in options) ...[

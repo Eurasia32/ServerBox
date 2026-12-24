@@ -99,9 +99,9 @@ extension _SettingsLayout on _SettingsPageState {
       return override;
     }
 
-    final scaffold = ValueListenableBuilder<SettingsHeaderOverride?>(
-      valueListenable: _headerOverride,
-      builder: (context, override, _) {
+    final scaffold = ValBuilder<SettingsHeaderOverride?>(
+      listenable: _headerOverride,
+      builder: (override) {
         final activeOverride = resolveActiveOverride(override);
         final headerActions = activeOverride?.actions ?? defaultActions;
         final headerHighlighted = activeOverride?.highlighted ?? false;

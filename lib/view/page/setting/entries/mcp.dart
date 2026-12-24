@@ -22,9 +22,9 @@ extension McpSettingEntries on AppSettingsHost {
       SettingsGroup(l10n.connection, [
         SettingsRow(
           l10n.enable,
-          () => ValueListenableBuilder(
-            valueListenable: appMcpListener,
-            builder: (context, server, _) {
+          () => ValBuilder(
+            listenable: appMcpListener,
+            builder: (server) {
               Future<void> set(bool enabled) async {
                 if (enabled && !await AppAuth.confirm()) return;
                 if (!context.mounted) return;

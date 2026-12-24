@@ -503,9 +503,9 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
           // Keep the same wrapper tree across split/narrow transitions so
           // SessionTabsView (and its PageView keep-alive shells) is never
           // unmounted when resizing across the breakpoint.
-          body: ValueListenableBuilder<bool>(
-            valueListenable: _platformKeyboardOpen,
-            builder: (_, platformOpen, child) => TerminalSessionDockScope(
+          body: ValBuilder<bool>.child(
+            listenable: _platformKeyboardOpen,
+            builder: (platformOpen, child) => TerminalSessionDockScope(
               dockBuilder: showDock ? _buildSessionDock : null,
               visible: !(mediaKeyboardOpen || platformOpen),
               child: child!,
@@ -988,9 +988,8 @@ final class _BottomSessionDockState extends State<_BottomSessionDock> {
                       if (viewportChanged || scaleChanged) {
                         _scheduleReveal(animate: false);
                       }
-                      return SingleChildScrollView(
+                      return EdgeFadeRow(
                         controller: _scrollCtrl,
-                        scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.symmetric(
                           horizontal: _listPadH,
                           vertical: _listPadV,
@@ -1009,11 +1008,11 @@ final class _BottomSessionDockState extends State<_BottomSessionDock> {
                                 final labelRow = Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    ValueListenableBuilder<
+                                    ValBuilder<
                                       TermSessionLifecycle
                                     >(
-                                      valueListenable: tab.data.lifecycle,
-                                      builder: (_, lifecycle, _) {
+                                      listenable: tab.data.lifecycle,
+                                      builder: (lifecycle) {
                                         final live =
                                             lifecycle.status !=
                                             TermSessionStatus.disconnected;
