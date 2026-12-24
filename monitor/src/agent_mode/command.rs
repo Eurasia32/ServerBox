@@ -782,6 +782,8 @@ mod stdin_tests {
         session.start_writer("hunter2-pw", Duration::from_secs(5));
 
         // Simulate sudo's `closefrom(3)` and sanitized `env_reset` environment.
+        // Closed by the exec itself: `Command` tells of one that failed on a pipe
+        // of its own.
         let script_retry = script.clone();
         let out = tokio::task::spawn_blocking(move || {
             let mut cmd = std::process::Command::new(&script);
@@ -790,12 +792,19 @@ mod stdin_tests {
                 use std::os::unix::process::CommandExt;
                 cmd.pre_exec(|| {
                     for fd in 3..64 {
-                        libc::close(fd);
+                        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                     }
                     Ok(())
                 });
             }
-            cmd.output()
+            loop {
+                match cmd.output() {
+                    // Another test forked while the script was being written, and
+                    // its child has it open until it execs.
+                    Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(5)),
+                    out => return out,
+                }
+            }
         })
         .await
         .unwrap()
