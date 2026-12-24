@@ -1693,6 +1693,19 @@ impl VncRefresh {
     }
 }
 
+/// The key a character is typed with (RFB 7.5.4, X11's keysyms): itself in
+/// Latin-1, offset past it, and a key of its own for what a text field sends as
+/// a control character.
+fn vnc_keysym(character: char) -> u32 {
+    match character {
+        '\u{8}' => 0xff08,
+        '\t' => 0xff09,
+        '\r' | '\n' => 0xff0d,
+        c if u32::from(c) > 0xff => 0x0100_0000 | u32::from(c),
+        c => u32::from(c),
+    }
+}
+
 async fn handle_vnc_command(
     command: SessionCommand,
     client: &vnc::VncClient,
@@ -1710,7 +1723,7 @@ async fn handle_vnc_command(
         }
         SessionCommand::UnicodeText(text) => {
             for character in text.chars() {
-                let keycode = character as u32;
+                let keycode = vnc_keysym(character);
                 let _ = client.input(X11Event::KeyEvent(ClientKeyEvent { keycode, down: true })).await;
                 let _ = client.input(X11Event::KeyEvent(ClientKeyEvent { keycode, down: false })).await;
             }
@@ -2019,6 +2032,11 @@ mod tests {
     use ironrdp::pdu::nego::SecurityProtocol;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn typed_text_is_sent_as_keysyms() {
+        assert_eq!(['a', 'é', 'я', '你', '😀', '\n'].map(vnc_keysym), [0x61, 0xe9, 0x0100_044f, 0x0100_4f60, 0x0101_f600, 0xff0d]);
+    }
 
     fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
         Rect { x, y, width, height }

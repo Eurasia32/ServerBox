@@ -29,7 +29,9 @@ pub fn sample(state: &mut State) -> Vec<TopProcess> {
     state.system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        // Threads are counted unless told not to: each one's `stat` read, and
+        // an entry kept for it.
+        ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks(),
     );
     if !std::mem::replace(&mut state.primed, true) {
         return Vec::new();
@@ -39,7 +41,7 @@ pub fn sample(state: &mut State) -> Vec<TopProcess> {
         .system
         .processes()
         .values()
-        // Threads are listed as processes of their own on Linux.
+        // Kernel threads: processes of their own on Linux.
         .filter(|p| p.thread_kind().is_none())
         .map(|p| TopProcess {
             pid: p.pid().as_u32(),
@@ -56,4 +58,23 @@ pub fn sample(state: &mut State) -> Vec<TopProcess> {
     procs.sort_by(|a, b| b.cpu_percent.total_cmp(&a.cpu_percent));
     procs.truncate(TOP);
     procs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sysinfo::ThreadKind;
+
+    #[test]
+    fn the_threads_of_a_process_are_not_read() {
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || wait.recv());
+        let mut state = State::new().unwrap();
+        assert!(sample(&mut state).is_empty(), "nothing to take a difference from");
+        // Other tests start processes of their own: told apart by their kind.
+        let threads = state.system.processes().values().filter(|p| p.thread_kind() == Some(ThreadKind::Userland));
+        assert_eq!(threads.count(), 0);
+        drop(stop);
+        let _ = thread.join();
+    }
 }

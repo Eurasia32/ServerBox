@@ -1809,10 +1809,13 @@ pub fn format_podman_ports(raw: &serde_json::Value) -> Option<String> {
             continue;
         }
         let host_port = entry.get("host_port").map(as_i64).unwrap_or(0);
+        // How many ports the entry is for, from these on.
+        let count = entry.get("range").map(as_i64).unwrap_or(1);
+        let ports = |first: i64| if count > 1 { format!("{first}-{}", first + count - 1) } else { first.to_string() };
         let rendered = if host_port == 0 {
-            container_port.to_string()
+            ports(container_port)
         } else {
-            format!("{host_port}→{container_port}")
+            format!("{}→{}", ports(host_port), ports(container_port))
         };
         if !condensed.contains(&rendered) {
             condensed.push(rendered);
@@ -3698,8 +3701,10 @@ mod tests {
         let ports = json!([
             {"container_port": 80, "host_port": 8080, "protocol": "tcp"},
             {"container_port": 5432, "host_port": 0, "protocol": "tcp"},
+            {"container_port": 8000, "host_port": 9000, "range": 11, "protocol": "tcp"},
+            {"container_port": 443, "host_port": 8443, "range": 1, "protocol": "tcp"},
         ]);
-        assert_eq!(format_podman_ports(&ports).as_deref(), Some("8080→80, 5432"));
+        assert_eq!(format_podman_ports(&ports).as_deref(), Some("8080→80, 5432, 9000-9010→8000-8010, 8443→443"));
     }
 
     #[test]

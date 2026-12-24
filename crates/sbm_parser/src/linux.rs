@@ -424,6 +424,12 @@ fn parse_df(raw: &str) -> Vec<Disk> {
     let mut lines = raw.trim().split('\n');
     let header: Vec<&str> = lines.next().unwrap_or_default().split_whitespace().collect();
     let header_typed = (header.first() == Some(&"Filesystem")).then(|| header.get(1) == Some(&"Type"));
+    // Where the mount point starts, the type column left out: after five on
+    // Linux, and after eight on macOS, whose `df -k` counts inodes too.
+    let mount_at = header
+        .iter()
+        .position(|h| *h == "Mounted")
+        .map_or(5, |at| at.saturating_sub(usize::from(header_typed == Some(true))));
 
     for line in lines {
         let mut fields: Vec<&str> = line.split_whitespace().collect();
@@ -453,9 +459,8 @@ fn parse_df(raw: &str) -> Vec<Disk> {
         }
         let parsed = (|| -> Option<Disk> {
             let fs = fields.first()?.to_string();
-            // Mount point is the LAST column: Linux df has 6 columns, macOS
-            // df -k has 9 (iused/ifree/%iused between Capacity and Mounted on)
-            let mount = (fields.len() >= 6).then(|| fields.last())??.to_string();
+            // The rest of the line: a name may hold spaces.
+            let mount = fields.get(mount_at..).filter(|m| !m.is_empty())?.join(" ");
             let disk = Disk {
                 used_percent: fields.get(4)?.trim_end_matches('%').parse().ok()?,
                 used: df_size_kib(fields.get(2)?)?,

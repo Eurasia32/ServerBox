@@ -500,8 +500,10 @@ pub fn write_script(server: Server, sites: &[Site], tls_resolver: bool) -> Resul
     let tag = "SrvBoxProxy";
     Ok(match server {
         Server::Nginx => format!("{}\n{}", replace_file_script(NGINX_FILE, &content, "nginx -t", tag, EXIT_REFUSED), reload(server)),
+        // The file before the import of it: Caddy starts with no Caddyfile that
+        // imports a missing one, and a refusal puts back what was there.
         Server::Caddy => format!(
-            "c={cf}; [ -f \"$c\" ] || printf '' > \"$c\"; grep -qxF 'import {CADDY_FILE}' \"$c\" || printf '\\n# ServerBox sites\\nimport {CADDY_FILE}\\n' >> \"$c\"\n{}\n{}",
+            "c={cf}; [ -f \"$c\" ] || printf '' > \"$c\"; [ -f {CADDY_FILE} ] || printf '' > {CADDY_FILE}; grep -qxF 'import {CADDY_FILE}' \"$c\" || printf '\\n# ServerBox sites\\nimport {CADDY_FILE}\\n' >> \"$c\"\n{}\n{}",
             replace_file_script(CADDY_FILE, &content, "caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null", tag, EXIT_REFUSED),
             reload(server),
             cf = q(CADDYFILE),
@@ -698,5 +700,33 @@ mod tests {
         assert!(s.contains("sha256sum -c") && s.contains("certificatesResolvers") && s.contains(TRAEFIK_DIR));
         assert_eq!(install_script(Server::Traefik, Some("x'; rm -rf /")), Err("invalidEmail"));
         assert!(install_script(Server::Nginx, None).unwrap().contains("apt-get install -y nginx"));
+    }
+
+    /// The Caddyfile is the person's: a first site Caddy refuses must leave one
+    /// that still loads, which it does not with an import of a missing file.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_first_caddy_site_leaves_a_caddyfile_that_loads() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let etc = tmp.path().join("caddy");
+        std::fs::create_dir(&etc).unwrap();
+        std::fs::write(etc.join("Caddyfile"), "mine.example.com {\n}\n").unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("caddy"), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(bin.join("caddy"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let script = write_script(Server::Caddy, &[site("a", false)], false).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script.replace("/etc/caddy", etc.to_str().unwrap()))
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(EXIT_REFUSED), "{}", String::from_utf8_lossy(&out.stderr));
+        let caddyfile = std::fs::read_to_string(etc.join("Caddyfile")).unwrap();
+        assert!(caddyfile.starts_with("mine.example.com") && caddyfile.contains("import "), "{caddyfile}");
+        assert_eq!(std::fs::read_to_string(etc.join("serverbox.caddy")).unwrap(), "");
     }
 }
