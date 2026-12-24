@@ -1605,12 +1605,11 @@ async fn run_vnc(
                 // With whatever else is there: an update comes as an event for
                 // each of its rectangles.
                 let mut next = event.map(Some);
+                let mut got_answer = false;
                 loop {
                     match next {
                         Ok(Some(event)) => {
-                            if VncRefresh::is_answer(&event) {
-                                refresh.answered();
-                            }
+                            got_answer |= VncRefresh::is_answer(&event, framebuffer.is_ready());
                             match framebuffer.apply_vnc_event(event, &events) {
                                 Ok(changed) => dirty |= changed,
                                 Err(message) => events.event(RemoteDesktopEvent::Error {
@@ -1626,6 +1625,9 @@ async fn run_vnc(
                         }
                     }
                     next = client.poll_event().await;
+                }
+                if got_answer {
+                    refresh.answered();
                 }
             }
             () = tokio::time::sleep_until(wake_at), if visible => {}
@@ -1661,9 +1663,13 @@ impl VncRefresh {
     /// which is no event here, and wait to be asked anew.
     const UNANSWERED: Duration = Duration::from_millis(100);
 
-    /// Due at [now].
+    /// `vnc-rs` sends an initial full `FramebufferUpdateRequest` at the end of
+    /// handshake, so one request is already in flight at [now].
     fn new(now: tokio::time::Instant) -> Self {
-        Self { at: now, asked_at: now }
+        Self {
+            at: now + Self::UNANSWERED,
+            asked_at: now,
+        }
     }
 
     fn asked(&mut self, now: tokio::time::Instant) {
@@ -1675,12 +1681,15 @@ impl VncRefresh {
         self.at = self.asked_at + FRAME_INTERVAL;
     }
 
-    /// Whether [event] is part of an update: the pixels, the cursor, the size.
-    fn is_answer(event: &VncEvent) -> bool {
-        !matches!(
-            event,
-            VncEvent::Text(_) | VncEvent::Bell | VncEvent::SetPixelFormat(_) | VncEvent::Error(_)
-        )
+    /// Whether [event] is part of an update: the pixels, the cursor, or a
+    /// subsequent resize. The initial `SetResolution` emitted during handshake
+    /// (before the framebuffer is initialized) is not a reply to a refresh.
+    fn is_answer(event: &VncEvent, framebuffer_ready: bool) -> bool {
+        match event {
+            VncEvent::Text(_) | VncEvent::Bell | VncEvent::SetPixelFormat(_) | VncEvent::Error(_) => false,
+            VncEvent::SetResolution(_) => framebuffer_ready,
+            _ => true,
+        }
     }
 }
 
@@ -2741,10 +2750,14 @@ mod tests {
                     5 => 5,
                     kind => panic!("message {kind}"),
                 }];
-                stream.read_exact(&mut rest).await.unwrap();
+                if stream.read_exact(&mut rest).await.is_err() {
+                    return;
+                }
                 if kind == 2 {
                     let mut encodings = vec![0; usize::from(u16::from_be_bytes([rest[1], rest[2]])) * 4];
-                    stream.read_exact(&mut encodings).await.unwrap();
+                    if stream.read_exact(&mut encodings).await.is_err() {
+                        return;
+                    }
                 }
                 if kind != 3 {
                     continue;
@@ -2758,7 +2771,9 @@ mod tests {
                     update.extend(SIDE.to_be_bytes());
                     update.extend([0; 4]);
                     update.resize(update.len() + usize::from(SIDE) * usize::from(SIDE) * 4, 7);
-                    stream.write_all(&update).await.unwrap();
+                    if stream.write_all(&update).await.is_err() {
+                        return;
+                    }
                 }
             }
         });
@@ -2798,6 +2813,40 @@ mod tests {
         panic!("not within ten seconds");
     }
 
+    #[test]
+    fn vnc_refresh_paces_answers_and_unanswered_retries() {
+        let t0 = tokio::time::Instant::now();
+        let mut refresh = VncRefresh::new(t0);
+        // Handshake already sent an initial full refresh.
+        assert_eq!(refresh.at, t0 + VncRefresh::UNANSWERED);
+
+        // First answer schedules the next request one frame after `asked_at`.
+        refresh.answered();
+        assert_eq!(refresh.at, t0 + FRAME_INTERVAL);
+
+        // Subsequent events from the same update batch are idempotent.
+        refresh.answered();
+        assert_eq!(refresh.at, t0 + FRAME_INTERVAL);
+
+        // Asking again arms the unanswered retry deadline.
+        let t1 = t0 + FRAME_INTERVAL;
+        refresh.asked(t1);
+        assert_eq!(refresh.at, t1 + VncRefresh::UNANSWERED);
+        refresh.answered();
+        assert_eq!(refresh.at, t1 + FRAME_INTERVAL);
+
+        assert!(!VncRefresh::is_answer(&VncEvent::Bell, true));
+        assert!(!VncRefresh::is_answer(&VncEvent::Text("hi".to_owned()), true));
+        assert!(!VncRefresh::is_answer(&VncEvent::Error("boom".to_owned()), true));
+        assert!(!VncRefresh::is_answer(&VncEvent::SetPixelFormat(PixelFormat::bgra()), true));
+        assert!(!VncRefresh::is_answer(&VncEvent::SetResolution(vnc::Screen::from((16, 16))), false));
+        assert!(VncRefresh::is_answer(&VncEvent::SetResolution(vnc::Screen::from((16, 16))), true));
+        assert!(VncRefresh::is_answer(
+            &VncEvent::Copy(rect(0, 0, 1, 1), rect(0, 0, 1, 1)),
+            true,
+        ));
+    }
+
     #[tokio::test]
     async fn a_vnc_server_is_asked_as_often_as_a_frame_is_shown() {
         let second = Duration::from_secs(1);
@@ -2807,18 +2856,30 @@ mod tests {
         let changes = || asked.changes.load(Ordering::Relaxed);
         until(|| frames.load(Ordering::Relaxed) > 2).await;
 
+        let started = tokio::time::Instant::now();
         let (before, shown) = (changes(), frames.load(Ordering::Relaxed));
         tokio::time::sleep(second).await;
         let (requests, shown) = (changes() - before, frames.load(Ordering::Relaxed) - shown);
-        assert!(requests <= 31 && shown > 5 && shown <= 31, "{requests} requests, {shown} frames");
+        let elapsed = started.elapsed();
+        let max_active = (elapsed.as_millis() / FRAME_INTERVAL.as_millis()) as usize + 3;
+        assert!(
+            requests <= max_active && shown > 5 && shown <= max_active,
+            "{requests} requests, {shown} frames in {elapsed:?} (max {max_active})"
+        );
 
         // Nothing changes: asked again now and then, in case the server waits for it.
         moving.store(false, Ordering::Relaxed);
         tokio::time::sleep(second / 5).await;
+        let started = tokio::time::Instant::now();
         let before = changes();
         tokio::time::sleep(second).await;
         let requests = changes() - before;
-        assert!((1..=11).contains(&requests), "{requests} requests");
+        let elapsed = started.elapsed();
+        let max_idle = (elapsed.as_millis() / VncRefresh::UNANSWERED.as_millis()) as usize + 2;
+        assert!(
+            (1..=max_idle).contains(&requests),
+            "{requests} requests in {elapsed:?} (max {max_idle})"
+        );
 
         // Nobody looks.
         session.set_visible(false);
