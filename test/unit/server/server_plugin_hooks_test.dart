@@ -78,7 +78,11 @@ void main() {
     await container
         .read(serversProvider.notifier)
         .updateServer(old, old.copyWith(id: 'b'));
-    await pumpEventQueue();
+    // The second is told once what plugins kept of the server is under its new
+    // id, which are files.
+    for (var i = 0; hooks.events.length < 2 && i < 500; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(hooks.events, const [
       PluginHookEvent.serverRemoved(serverId: 'a'),
       PluginHookEvent.serverAdded(serverId: 'b'),
