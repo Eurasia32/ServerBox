@@ -6992,6 +6992,25 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pluginDiagHostCalls => 'ホスト';
 
   @override
+  String get pluginUsage => 'リソース使用量';
+
+  @override
+  String get pluginUsageCpu => 'CPU 時間';
+
+  @override
+  String get pluginUsageMemory => '最大メモリ';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return '最長 $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return '$background ごと、サーバーページ表示中は $focused ごと';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return '終了コード $code';
   }

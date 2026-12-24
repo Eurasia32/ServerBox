@@ -62,6 +62,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
                     .service(web::resource("/apps/{id}/rollback").route(web::post().to(apps::rollback)))
+                    .service(web::resource("/apps/{id}/usage").route(web::get().to(apps::usage)))
                     .service(web::resource("/apps/{id}/agent").route(web::put().to(apps::allow_agent)))
                     .service(web::resource("/apps/{id}/commands/{command}").route(web::post().to(app_backend::command)))
                     .service(
@@ -429,6 +430,23 @@ async fn a_backend_answers_typed_calls_in_json() {
     // The app's own error, by gRPC's code.
     let r = call_fn(&srv, "refuse", json!(null)).await;
     assert_eq!((r.status, r.json.clone()), (409, json!({ "error": "failedPrecondition", "message": "notScanned" })));
+}
+
+#[ntex::test]
+async fn what_an_apps_calls_used_is_told() {
+    let srv = server().await;
+    let usage = async || call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/usage", None).await;
+    assert_eq!(usage().await.status, 404);
+    installed_backend(&srv, &[]).await;
+    call_fn(&srv, "refuse", json!(null)).await;
+    let shown = usage().await.json;
+    let total = &shown["usage"]["total"];
+    assert_eq!((&total["unanswered"], &shown["probes"]), (&json!(0), &json!([])));
+    // With the hook that told it of its approval, which may be on its way.
+    for more in [&total["calls"], &total["cpu_us"], &shown["usage"]["peak_memory"]] {
+        assert!(more.as_u64().unwrap() > 0, "{shown}");
+    }
+    assert_eq!(call(&srv, false, Method::GET, "/api/v1/apps/acme.notes/usage", None).await.status, 401);
 }
 
 #[ntex::test]

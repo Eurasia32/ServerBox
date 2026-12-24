@@ -28,6 +28,7 @@ use crate::package::{
 use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
 };
+use crate::profile::Usage;
 use crate::revocation::Revocations;
 use crate::settings::SettingDef;
 use crate::sign::{replaces, same_publisher_key};
@@ -2451,6 +2452,14 @@ impl PluginManager {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
         Ok(entry.manifest.settings.clone())
+    }
+
+    /// What [id]'s calls used since it was loaded, none before its first, and the
+    /// probes it is known to run.
+    pub fn usage(&self, id: &str) -> Result<(Option<Usage>, Vec<ProbeDef>), ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok((entry.backend.get_loaded().map(|b| b.usage()), entry.probe_defs.clone().unwrap_or_default()))
     }
 
     /// The commands [id]'s installed version declares.

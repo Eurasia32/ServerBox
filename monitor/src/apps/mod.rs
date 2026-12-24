@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sbm_app_runtime::breaker::{Breaker, Tripped};
+use sbm_app_runtime::profile::Usage;
 use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::runtime::{ExportKind, InvokeError};
 use serde::Serialize;
@@ -326,6 +327,12 @@ impl Apps {
             backend.trim_idle(std::time::Duration::ZERO);
         }
         sbm_app_runtime::engine::remove_cached_component(sha256, &self.cache);
+    }
+
+    /// What the calls of the component [sha256] used since it was loaded; none
+    /// before its first.
+    pub fn usage(&self, sha256: &str) -> Option<Usage> {
+        self.backends.locked().get(sha256)?.get().map(|b| b.usage())
     }
 
     /// Evicts idle resident Wasmtime Stores older than [max_age] across all

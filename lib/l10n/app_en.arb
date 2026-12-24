@@ -8609,6 +8609,28 @@
   "pluginDiagAvg": "Avg",
   "pluginDiagErrors": "Errors",
   "pluginDiagHostCalls": "Host",
+  "pluginUsage": "Resources used",
+  "pluginUsageCpu": "CPU time",
+  "pluginUsageMemory": "Peak memory",
+  "pluginUsageLongest": "longest {time}",
+  "@pluginUsageLongest": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginUsageEvery": "every {background}, {focused} on the server's page",
+  "@pluginUsageEvery": {
+    "placeholders": {
+      "background": {
+        "type": "String"
+      },
+      "focused": {
+        "type": "String"
+      }
+    }
+  },
   "pluginDiagExitCode": "exit {code}",
   "@pluginDiagExitCode": {
     "placeholders": {

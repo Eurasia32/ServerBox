@@ -5,6 +5,7 @@ import type {
   LkcSignIn,
   LkcState,
   AppSetting,
+  AppUsage,
   InstalledApp,
   OfferedApp,
   ContainerBackup,
@@ -1236,6 +1237,8 @@ export const api = {
       `/apps/${encodeURIComponent(id)}/agent`,
       { method: 'PUT', body: JSON.stringify({ commands, current_password: currentPassword }) },
     ),
+  /// What the app's backend used since the agent loaded it.
+  appUsage: (id: string) => request<AppUsage>(`/apps/${encodeURIComponent(id)}/usage`, {}),
   appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),
   /// All of [values] or none: `422` names what is wrong with each. Null is a
   /// setting's default, and leaves a secret as it is.

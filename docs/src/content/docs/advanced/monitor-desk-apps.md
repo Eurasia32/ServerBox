@@ -70,7 +70,8 @@ frame. Install apps only from publishers you trust.
 
 Each app has a page under **Settings → Apps → All apps**: whether it is in the
 dock, whether it keeps running while hidden (when it has the `background`
-permission), and the permissions it was approved with.
+permission), the permissions it was approved with, and the CPU time, memory and
+calls its backend used since the Monitor loaded it.
 
 **Remove** under **Installed** removes the app, together with what was stored
 in it.

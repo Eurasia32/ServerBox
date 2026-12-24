@@ -6887,6 +6887,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginDiagHostCalls => '宿主';
 
   @override
+  String get pluginUsage => '资源占用';
+
+  @override
+  String get pluginUsageCpu => 'CPU 时间';
+
+  @override
+  String get pluginUsageMemory => '内存峰值';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return '最长 $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return '每 $background，打开服务器页面时每 $focused';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return '退出码 $code';
   }
@@ -14218,6 +14237,25 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginDiagHostCalls => '宿主';
+
+  @override
+  String get pluginUsage => '資源佔用';
+
+  @override
+  String get pluginUsageCpu => 'CPU 時間';
+
+  @override
+  String get pluginUsageMemory => '記憶體峰值';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return '最長 $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return '每 $background，開啟伺服器頁面時每 $focused';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

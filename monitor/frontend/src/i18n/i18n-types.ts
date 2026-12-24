@@ -4922,6 +4922,38 @@ type RootTranslation = {
 	 */
 	settingsAppPermissions: string
 	/**
+	 * R​e​s​o​u​r​c​e​s​ ​u​s​e​d
+	 */
+	settingsAppUsage: string
+	/**
+	 * C​P​U​ ​t​i​m​e
+	 */
+	settingsAppUsageCpu: string
+	/**
+	 * T​h​e​ ​l​o​n​g​e​s​t​ ​c​a​l​l​ ​t​o​o​k​ ​{​t​i​m​e​}
+	 * @param {string} time
+	 */
+	settingsAppUsageLongest: RequiredParams<'time'>
+	/**
+	 * P​e​a​k​ ​m​e​m​o​r​y
+	 */
+	settingsAppUsageMemory: string
+	/**
+	 * C​a​l​l​s
+	 */
+	settingsAppUsageCalls: string
+	/**
+	 * {​c​o​u​n​t​}​ ​e​n​d​e​d​ ​w​i​t​h​o​u​t​ ​a​n​ ​a​n​s​w​e​r
+	 * @param {number} count
+	 */
+	settingsAppUsageUnanswered: RequiredParams<'count'>
+	/**
+	 * R​u​n​s​ ​e​v​e​r​y​ ​{​b​a​c​k​g​r​o​u​n​d​}​,​ ​e​v​e​r​y​ ​{​f​o​c​u​s​e​d​}​ ​w​h​i​l​e​ ​t​h​e​ ​d​e​s​k​ ​i​s​ ​o​p​e​n
+	 * @param {string} background
+	 * @param {string} focused
+	 */
+	settingsAppUsageEvery: RequiredParams<'background' | 'focused'>
+	/**
 	 * P​r​e​f​e​r​e​n​c​e​s
 	 */
 	settingsAppOwnSettings: string
@@ -13339,6 +13371,34 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Permissions
 	 */
 	settingsAppPermissions: () => LocalizedString
+	/**
+	 * Resources used
+	 */
+	settingsAppUsage: () => LocalizedString
+	/**
+	 * CPU time
+	 */
+	settingsAppUsageCpu: () => LocalizedString
+	/**
+	 * The longest call took {time}
+	 */
+	settingsAppUsageLongest: (arg: { time: string }) => LocalizedString
+	/**
+	 * Peak memory
+	 */
+	settingsAppUsageMemory: () => LocalizedString
+	/**
+	 * Calls
+	 */
+	settingsAppUsageCalls: () => LocalizedString
+	/**
+	 * {count} ended without an answer
+	 */
+	settingsAppUsageUnanswered: (arg: { count: number }) => LocalizedString
+	/**
+	 * Runs every {background}, every {focused} while the desk is open
+	 */
+	settingsAppUsageEvery: (arg: { background: string, focused: string }) => LocalizedString
 	/**
 	 * Preferences
 	 */

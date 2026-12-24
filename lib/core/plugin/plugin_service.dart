@@ -288,6 +288,9 @@ abstract interface class PluginFfiAdapter {
 
   /// What is wrong with [values], a JSON object, as [id]'s settings.
   Future<List<ffi.PluginSettingProblem>> checkSettings(String id, String values);
+
+  /// What plugin [id]'s calls used since it was loaded; none before its first.
+  Future<ffi.PluginUsage?> usage(String id);
   Future<int> trimIdleInstances(Duration maxAge);
   Future<bool> hasProbePlugins();
   Future<ffi.PluginProbeBatch?> planSshProbes({
@@ -551,6 +554,9 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     String id,
     String values,
   ) => ffi.pluginCheckSettings(id: id, values: values);
+
+  @override
+  Future<ffi.PluginUsage?> usage(String id) => ffi.pluginUsage(id: id);
 
   @override
   Future<int> trimIdleInstances(Duration maxAge) async {
@@ -1576,6 +1582,9 @@ final class PluginService {
       _syncMetricRevision(container, targetId);
     }
   }
+
+  /// What plugin [id]'s calls used since it was loaded; none before its first.
+  Future<ffi.PluginUsage?> usageOf(String id) => _ffi.usage(id);
 
   /// Asks the plugins allowed on [serverId] that guard [action] whether it may be
   /// done there; those that object.

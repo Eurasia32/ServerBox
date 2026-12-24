@@ -6995,6 +6995,25 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pluginDiagHostCalls => '호스트';
 
   @override
+  String get pluginUsage => '리소스 사용량';
+
+  @override
+  String get pluginUsageCpu => 'CPU 시간';
+
+  @override
+  String get pluginUsageMemory => '최대 메모리';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return '최장 $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return '$background마다, 서버 페이지에서는 $focused마다';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return '종료 코드 $code';
   }

@@ -2110,6 +2110,71 @@ pub async fn plugin_guard(
     Ok(objections.into_iter().map(Into::into).collect())
 }
 
+/// What one kind of a plugin's entry points used, in microseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginEntryUsage {
+    pub kind: PluginExportKind,
+    pub calls: i64,
+    /// Those that ended without an answer: a crash, no time left, cancelled.
+    pub unanswered: i64,
+    /// Time the plugin itself ran.
+    pub cpu_us: i64,
+    pub max_cpu_us: i64,
+    /// Time its calls took, what they waited for included.
+    pub wall_us: i64,
+    pub max_wall_us: i64,
+}
+
+/// A probe the app runs for a plugin on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginProbeCadence {
+    pub id: String,
+    /// While the server's page is open, and otherwise.
+    pub focused_secs: u32,
+    pub background_secs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginUsage {
+    pub loaded_secs: i64,
+    /// The most memory one instance held, in bytes.
+    pub peak_memory: i64,
+    pub entries: Vec<PluginEntryUsage>,
+    pub probes: Vec<PluginProbeCadence>,
+}
+
+/// What plugin [id]'s calls used since it was loaded; none before its first.
+pub async fn plugin_usage(id: String) -> Result<Option<PluginUsage>, PluginBridgeError> {
+    let (usage, probes) = get_manager().await?.usage(&id)?;
+    let Some(usage) = usage else { return Ok(None) };
+    let secs = |ms: u64| (ms / 1000) as u32;
+    let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    Ok(Some(PluginUsage {
+        loaded_secs: count(usage.loaded_secs),
+        peak_memory: count(usage.peak_memory),
+        entries: usage
+            .entries
+            .into_iter()
+            .map(|(kind, e)| PluginEntryUsage {
+                kind: kind.into(),
+                calls: count(e.calls),
+                unanswered: count(e.unanswered),
+                cpu_us: count(e.cpu_us),
+                max_cpu_us: count(e.max_cpu_us),
+                wall_us: count(e.wall_us),
+                max_wall_us: count(e.max_wall_us),
+            })
+            .collect(),
+        probes: probes
+            .into_iter()
+            .filter_map(|p| {
+                let (focused, background) = (p.tier.interval_ms(true)?, p.tier.interval_ms(false)?);
+                Some(PluginProbeCadence { id: p.id, focused_secs: secs(focused), background_secs: secs(background) })
+            })
+            .collect(),
+    }))
+}
+
 /// Evicts idle resident Wasmtime Stores older than [max_age_secs] (or all idle
 /// Stores when `0`), returning the number of Stores released.
 pub async fn plugin_trim_idle_instances(max_age_secs: u64) -> Result<u64, PluginBridgeError> {

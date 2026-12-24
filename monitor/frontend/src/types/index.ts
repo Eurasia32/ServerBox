@@ -1874,6 +1874,17 @@ export type AppSettingProblem =
   | 'notAnOption'
   | 'unknown'
 
+export interface AppUsage {
+  /// Null before its backend is first called.
+  usage: {
+    since_secs: number
+    peak_memory: number
+    total: { calls: number; unanswered: number; cpu_us: number; max_cpu_us: number; wall_us: number; max_wall_us: number }
+  } | null
+  /// The probes the agent runs for it, and how often.
+  probes: { id: string; focused_secs: number; background_secs: number }[]
+}
+
 export interface InstalledApp {
   id: string
   version: string

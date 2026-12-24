@@ -7292,6 +7292,25 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pluginDiagHostCalls => 'میزبان';
 
   @override
+  String get pluginUsage => 'منابع مصرف‌شده';
+
+  @override
+  String get pluginUsageCpu => 'زمان CPU';
+
+  @override
+  String get pluginUsageMemory => 'اوج حافظه';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'طولانی‌ترین $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'هر $background، در صفحهٔ سرور هر $focused';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'خروج $code';
   }

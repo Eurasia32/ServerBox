@@ -429,6 +429,15 @@ void main() {
         ),
       );
 
+      // What all of it took, by what called it.
+      final usage = (await svc.usageOf('example.native_demo'))!;
+      final byKind = {for (final e in usage.entries) e.kind: e};
+      // Not for the power action, which it does not guard.
+      expect(byKind[ffi.PluginExportKind.guard]!.calls, 3);
+      expect(byKind[ffi.PluginExportKind.command]!.calls, greaterThan(4));
+      expect(byKind[ffi.PluginExportKind.ui]!.cpuUs, greaterThan(0));
+      expect(usage.peakMemory, greaterThan(0));
+
       // Another plugin's own affair is not this one's, and neither is what
       // needs a permission it was not given.
       expect(

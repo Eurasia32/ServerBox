@@ -12341,6 +12341,36 @@ abstract class AppLocalizations {
   /// **'Host'**
   String get pluginDiagHostCalls;
 
+  /// No description provided for @pluginUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'Resources used'**
+  String get pluginUsage;
+
+  /// No description provided for @pluginUsageCpu.
+  ///
+  /// In en, this message translates to:
+  /// **'CPU time'**
+  String get pluginUsageCpu;
+
+  /// No description provided for @pluginUsageMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'Peak memory'**
+  String get pluginUsageMemory;
+
+  /// No description provided for @pluginUsageLongest.
+  ///
+  /// In en, this message translates to:
+  /// **'longest {time}'**
+  String pluginUsageLongest(String time);
+
+  /// No description provided for @pluginUsageEvery.
+  ///
+  /// In en, this message translates to:
+  /// **'every {background}, {focused} on the server\'s page'**
+  String pluginUsageEvery(String background, String focused);
+
   /// No description provided for @pluginDiagExitCode.
   ///
   /// In en, this message translates to:

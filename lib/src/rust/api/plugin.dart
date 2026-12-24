@@ -11,7 +11,7 @@ part 'plugin.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `field_of`, `get_manager`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `unattended_bridge`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -269,6 +269,10 @@ Future<List<PluginObjection>> pluginGuard({
   locale: locale,
   hostCall: hostCall,
 );
+
+/// What plugin [id]'s calls used since it was loaded; none before its first.
+Future<PluginUsage?> pluginUsage({required String id}) =>
+    RustLib.instance.api.crateApiPluginPluginUsage(id: id);
 
 /// Evicts idle resident Wasmtime Stores older than [max_age_secs] (or all idle
 /// Stores when `0`), returning the number of Stores released.
@@ -661,6 +665,56 @@ enum PluginDisconnectReason {
 
   /// It stopped answering.
   failed,
+}
+
+/// What one kind of a plugin's entry points used, in microseconds.
+class PluginEntryUsage {
+  final PluginExportKind kind;
+  final PlatformInt64 calls;
+
+  /// Those that ended without an answer: a crash, no time left, cancelled.
+  final PlatformInt64 unanswered;
+
+  /// Time the plugin itself ran.
+  final PlatformInt64 cpuUs;
+  final PlatformInt64 maxCpuUs;
+
+  /// Time its calls took, what they waited for included.
+  final PlatformInt64 wallUs;
+  final PlatformInt64 maxWallUs;
+
+  const PluginEntryUsage({
+    required this.kind,
+    required this.calls,
+    required this.unanswered,
+    required this.cpuUs,
+    required this.maxCpuUs,
+    required this.wallUs,
+    required this.maxWallUs,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      calls.hashCode ^
+      unanswered.hashCode ^
+      cpuUs.hashCode ^
+      maxCpuUs.hashCode ^
+      wallUs.hashCode ^
+      maxWallUs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginEntryUsage &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          calls == other.calls &&
+          unanswered == other.unanswered &&
+          cpuUs == other.cpuUs &&
+          maxCpuUs == other.maxCpuUs &&
+          wallUs == other.wallUs &&
+          maxWallUs == other.maxWallUs;
 }
 
 /// Expected live plugin state enforced atomically at commit time so
@@ -1330,6 +1384,34 @@ class PluginPreview {
           hasWebUi == other.hasWebUi;
 }
 
+/// A probe the app runs for a plugin on its own.
+class PluginProbeCadence {
+  final String id;
+
+  /// While the server's page is open, and otherwise.
+  final int focusedSecs;
+  final int backgroundSecs;
+
+  const PluginProbeCadence({
+    required this.id,
+    required this.focusedSecs,
+    required this.backgroundSecs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ focusedSecs.hashCode ^ backgroundSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginProbeCadence &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          focusedSecs == other.focusedSecs &&
+          backgroundSecs == other.backgroundSecs;
+}
+
 /// Summary returned after delivering probe payloads to subscribing plugins.
 class PluginProbeRunSummary {
   final List<String> parsedPlugins;
@@ -1645,6 +1727,39 @@ class PluginTripped {
           runtimeType == other.runtimeType &&
           entry == other.entry &&
           fault == other.fault;
+}
+
+class PluginUsage {
+  final PlatformInt64 loadedSecs;
+
+  /// The most memory one instance held, in bytes.
+  final PlatformInt64 peakMemory;
+  final List<PluginEntryUsage> entries;
+  final List<PluginProbeCadence> probes;
+
+  const PluginUsage({
+    required this.loadedSecs,
+    required this.peakMemory,
+    required this.entries,
+    required this.probes,
+  });
+
+  @override
+  int get hashCode =>
+      loadedSecs.hashCode ^
+      peakMemory.hashCode ^
+      entries.hashCode ^
+      probes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginUsage &&
+          runtimeType == other.runtimeType &&
+          loadedSecs == other.loadedSecs &&
+          peakMemory == other.peakMemory &&
+          entries == other.entries &&
+          probes == other.probes;
 }
 
 @freezed

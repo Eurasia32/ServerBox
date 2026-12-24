@@ -7250,6 +7250,25 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pluginDiagHostCalls => 'Ana makine';
 
   @override
+  String get pluginUsage => 'Kullanılan kaynaklar';
+
+  @override
+  String get pluginUsageCpu => 'CPU süresi';
+
+  @override
+  String get pluginUsageMemory => 'En yüksek bellek';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'en uzun $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'her $background, sunucu sayfasında $focused';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'çıkış $code';
   }

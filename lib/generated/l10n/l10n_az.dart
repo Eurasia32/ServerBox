@@ -7251,6 +7251,25 @@ class AppLocalizationsAz extends AppLocalizations {
   String get pluginDiagHostCalls => 'Host';
 
   @override
+  String get pluginUsage => 'İstifadə olunan resurslar';
+
+  @override
+  String get pluginUsageCpu => 'CPU vaxtı';
+
+  @override
+  String get pluginUsageMemory => 'Yaddaş piki';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'ən uzun $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'hər $background, server səhifəsində hər $focused';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'çıxış $code';
   }

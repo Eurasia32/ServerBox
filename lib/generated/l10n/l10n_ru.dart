@@ -7310,6 +7310,25 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pluginDiagHostCalls => 'Хост';
 
   @override
+  String get pluginUsage => 'Использование ресурсов';
+
+  @override
+  String get pluginUsageCpu => 'Время ЦП';
+
+  @override
+  String get pluginUsageMemory => 'Пик памяти';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'макс. $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'каждые $background, на странице сервера — $focused';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'код $code';
   }

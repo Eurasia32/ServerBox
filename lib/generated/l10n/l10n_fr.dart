@@ -7363,6 +7363,25 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pluginDiagHostCalls => 'Hôte';
 
   @override
+  String get pluginUsage => 'Ressources utilisées';
+
+  @override
+  String get pluginUsageCpu => 'Temps CPU';
+
+  @override
+  String get pluginUsageMemory => 'Pic de mémoire';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'max. $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'toutes les $background, $focused sur la page du serveur';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'code $code';
   }

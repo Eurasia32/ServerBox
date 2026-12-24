@@ -1496,6 +1496,37 @@ pub async fn approve(
     }
 }
 
+/// A probe the agent runs for an app on its own.
+#[derive(Serialize)]
+struct ProbeCadence {
+    id: String,
+    /// While someone watches the machine, and otherwise.
+    focused_secs: u64,
+    background_secs: u64,
+}
+
+/// What an app's backend used since it was loaded (`usage` null before its first
+/// call), and how often it is run for its probes.
+pub async fn usage(req: HttpRequest, id: web::types::Path<String>, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
+    require!(authz::jwt_caller(&req, &state).await);
+    match load(&state.db, &id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Ok(not_found()),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
+    let sha = backend_sha(&state.db, &id).await.unwrap_or_default();
+    let probes = state.apps.probe_specs.locked().get(&sha).cloned().unwrap_or_default();
+    let probes: Vec<_> = probes
+        .into_iter()
+        .filter_map(|p| {
+            let secs = |focused| p.tier.interval_ms(focused).map(|ms| ms / 1000);
+            Some(ProbeCadence { focused_secs: secs(true)?, background_secs: secs(false)?, id: p.id })
+        })
+        .collect();
+    let usage = state.apps.usage(&sha).map(|u| serde_json::json!({ "since_secs": u.loaded_secs, "peak_memory": u.peak_memory, "total": u.total() }));
+    Ok(HttpResponse::Ok().json(&serde_json::json!({ "usage": usage, "probes": probes })))
+}
+
 /// Puts back the version an app's last update replaced (`roll_back`).
 pub async fn rollback(
     req: HttpRequest,

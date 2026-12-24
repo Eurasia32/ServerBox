@@ -192,6 +192,9 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   }) async => const [];
 
   @override
+  Future<ffi.PluginUsage?> usage(String id) async => null;
+
+  @override
   Future<List<ffi.PluginObjection>> guard(
     ffi.PluginGuardedAction action,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)

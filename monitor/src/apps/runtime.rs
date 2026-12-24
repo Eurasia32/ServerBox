@@ -16,6 +16,7 @@ use sbm_app_runtime::guards::{GuardDef, OnFailure};
 use sbm_app_runtime::hooks::{HookEvent, HookKind, settle_subscription};
 use sbm_app_runtime::package::Manifest;
 use sbm_app_runtime::probes::{ProbeDef, ProbeResult};
+use sbm_app_runtime::profile::Usage;
 use sbm_app_runtime::runtime::wit::sbm::app::{host as wit_host, http as wit_http};
 use sbm_app_runtime::runtime::wit::sbm::monitor::agent as wit_agent;
 use sbm_app_runtime::runtime::{
@@ -360,6 +361,11 @@ impl Backend {
         });
         let outcome = self.inner.background_run_task(task_id, permissions, host, cancel, wall).await;
         settled(&state, &app_id, expected_epoch, ExportKind::Background, outcome).await
+    }
+
+    /// What its calls used since it was loaded.
+    pub fn usage(&self) -> Usage {
+        self.inner.usage()
     }
 
     /// Evicts idle resident Wasmtime Stores older than [max_age] (or all idle

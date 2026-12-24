@@ -269,6 +269,9 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   returns or `POST /api/v1/apps/{id}/jobs/cancel`;
   `GET /api/v1/apps/{id}/jobs?since=` reads it. Root work and every job are
   audited with the app.
+- **Usage**: `GET /api/v1/apps/{id}/usage` answers `{ usage, probes }`: the
+  calls, CPU time and peak memory since the Monitor loaded the component
+  (`usage` is null before its first call), and how often its probes run.
 
 The examples in the repository are `monitor/examples/desk-app-hello` (`web`),
 `monitor/examples/desk-app-uptime` (`wasm`, a Rust component with a web UI),

@@ -27,6 +27,7 @@ use crate::engine::{load_component_cached, shared_engine};
 use crate::hooks::{HookEvent, HookKind, decode_subscribed_hooks_val, encode_hook_event_val};
 use crate::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
 use crate::probes::{ProbeDef, ProbeResult, TypedProbeResult, decode_probe_defs_val, lower_probe_results};
+use crate::profile::{Profile, Usage};
 use crate::settings::{SettingDef, SettingValue};
 use crate::value;
 
@@ -114,6 +115,8 @@ pub struct StoreBudgetLimiter {
     table_limit: usize,
     last_table_delta: usize,
     instances_limit: usize,
+    /// Raised to the most memory held, for whoever counts it.
+    peak: Arc<AtomicUsize>,
 }
 
 impl StoreBudgetLimiter {
@@ -126,7 +129,13 @@ impl StoreBudgetLimiter {
             table_limit,
             last_table_delta: 0,
             instances_limit,
+            peak: Arc::default(),
         }
+    }
+
+    /// The default budget, its high-water mark kept in [peak].
+    pub fn counted(peak: Arc<AtomicUsize>) -> Self {
+        Self { peak, ..Self::default() }
     }
 
     pub fn total_memory(&self) -> usize {
@@ -164,6 +173,7 @@ impl ResourceLimiter for StoreBudgetLimiter {
         }
         self.total_memory = next;
         self.last_memory_delta = delta;
+        self.peak.fetch_max(next, Ordering::Relaxed);
         Ok(true)
     }
 
@@ -1426,6 +1436,7 @@ pub struct ComponentBackend {
     methods: BTreeMap<(ExportKind, String), MethodEntry>,
     required_permissions: BTreeSet<String>,
     pool: ResidentPool,
+    profile: Profile,
 }
 
 fn required_permission_for_import(name: &str) -> Option<&'static str> {
@@ -1588,6 +1599,7 @@ impl ComponentBackend {
             methods,
             required_permissions,
             pool: ResidentPool::new(pool_config),
+            profile: Profile::default(),
         })
     }
 
@@ -1610,6 +1622,11 @@ impl ComponentBackend {
     /// `max_age` is zero), returning the number of Stores dropped.
     pub fn trim_idle(&self, max_age: Duration) -> usize {
         self.pool.trim_idle(max_age)
+    }
+
+    /// What its calls used since it was loaded.
+    pub fn usage(&self) -> Usage {
+        self.profile.usage()
     }
 
     /// Returns hit/miss/eviction counters for this component's resident pool.
@@ -1772,7 +1789,7 @@ impl ComponentBackend {
             index: method.index,
             results: lower_probe_results(results),
         };
-        self.run_guest(call, false, permissions, host, cancel, Some(PROBE_WALL))
+        self.run_guest(call, ExportKind::Probe, permissions, host, cancel, Some(PROBE_WALL))
             .await
     }
 
@@ -1971,7 +1988,7 @@ impl ComponentBackend {
             index: method.index,
             params,
         };
-        self.run_guest(call, kind == ExportKind::Job, permissions, host, cancel, wall)
+        self.run_guest(call, kind, permissions, host, cancel, wall)
             .await
     }
 
@@ -1982,7 +1999,7 @@ impl ComponentBackend {
     async fn run_guest<C: GuestCall>(
         &self,
         call: C,
-        is_job: bool,
+        kind: ExportKind,
         permissions: Vec<String>,
         host: Arc<dyn AppHost>,
         mut cancel: Option<watch::Receiver<bool>>,
@@ -1992,7 +2009,9 @@ impl ComponentBackend {
             return Err(InvokeError::Cancelled);
         }
 
+        let is_job = kind == ExportKind::Job;
         let clock = Arc::new(Mutex::new(Clock::default()));
+        let mut counted = self.profile.call(kind, clock.clone());
         let cpu_timed_out = Arc::new(AtomicBool::new(false));
         let resident_key = if is_job || self.pool.config.max_slots == 0 {
             None
@@ -2031,7 +2050,7 @@ impl ComponentBackend {
                     used_root: false,
                     wasi: WasiCtx::builder().build(),
                     table,
-                    limits: StoreBudgetLimiter::default(),
+                    limits: StoreBudgetLimiter::counted(self.profile.peak_memory()),
                     clock: run_clock,
                     open_http_lines: 0,
                     cpu_timed_out,
@@ -2075,6 +2094,7 @@ impl ComponentBackend {
             (None, None) => timed.await?,
         };
 
+        counted.answered = matches!(outcome, Ok(_) | Err(InvokeError::App(_)));
         if let Some((slot, start_epoch)) = clean_slot {
             if outcome.is_ok() && !cancel.as_ref().is_some_and(|rx| *rx.borrow()) {
                 self.pool.checkin(slot, start_epoch);

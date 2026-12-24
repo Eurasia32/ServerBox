@@ -7250,6 +7250,25 @@ class AppLocalizationsId extends AppLocalizations {
   String get pluginDiagHostCalls => 'Host';
 
   @override
+  String get pluginUsage => 'Sumber daya terpakai';
+
+  @override
+  String get pluginUsageCpu => 'Waktu CPU';
+
+  @override
+  String get pluginUsageMemory => 'Memori puncak';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'terlama $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'tiap $background, $focused di halaman server';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'keluar $code';
   }
