@@ -89,24 +89,19 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
                 style: const TextStyle(fontFamily: 'monospace'),
               ),
               const SizedBox(height: 12),
-              if (keys.isNotEmpty) ...[
-                DropdownButtonFormField<String?>(
-                  initialValue: keyId,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: ctx.l10n.agentAuthMethod,
-                  ),
-                  items: [
-                    DropdownMenuItem(value: null, child: Text(libL10n.pwd)),
-                    for (final key in keys)
-                      DropdownMenuItem(value: key.id, child: Text(key.id)),
-                  ],
-                  onChanged: (value) => ref
-                      .read(_adHocSshKeyIdProvider(stateKey).notifier)
-                      .set(value),
+              if (keys.isNotEmpty)
+                InputDropdown<String?>(
+                  value: keyId,
+                  label: ctx.l10n.agentAuthMethod,
+                  items: [null, for (final key in keys) key.id],
+                  itemText: (id) => id ?? libL10n.pwd,
+                  onChanged: (value) {
+                    if (!context.mounted) return;
+                    ref
+                        .read(_adHocSshKeyIdProvider(stateKey).notifier)
+                        .set(value);
+                  },
                 ),
-                const SizedBox(height: 8),
-              ],
               if (keyId == null)
                 Input(
                   controller: controller,
@@ -114,7 +109,7 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
                   obscureText: true,
                   label: libL10n.pwd,
                   onSubmitted: (value) =>
-                      ctx.pop(AdHocSshCredential.password(value)),
+                      context.popSheet(AdHocSshCredential.password(value)),
                 ),
             ],
           );
@@ -211,6 +206,7 @@ Future<AdHocServerSaveResult?> promptSaveAdHocServer({
               ctx.l10n.agentMonitorOptional,
               style: TextStyle(color: ctx.theme.colorScheme.onSurfaceVariant),
             ),
+            const SizedBox(height: 4),
             Input(
               controller: addr,
               type: TextInputType.url,
