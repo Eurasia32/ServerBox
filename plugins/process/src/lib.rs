@@ -18,7 +18,10 @@ use sbm_plugin_sdk::{
 };
 use serde_json::{Value, json};
 
-const MAX_ITEMS_IN_UI: usize = 500;
+/// How much of the table a refresh carries: the host takes 2000 rows and 2 MiB,
+/// and it is sent every few seconds.
+const MAX_ITEMS_IN_UI: usize = 1000;
+const MAX_ROWS_BYTES: usize = 1024 * 1024;
 const MAX_CMD_BYTES: usize = 512;
 
 use sbm_plugin_sdk::text::truncate_utf8_ellipsis as truncate_str;
@@ -446,6 +449,27 @@ fn proc_row(p: &Proc, lang: Lang) -> Value {
     })
 }
 
+/// The rows of `table`, in its order, as many as a refresh carries. Kernel
+/// threads are left out first: idle they tie with an idle service, and a machine
+/// with many cores has more of them than fit.
+fn shown_rows(table: &ProcessTable, lang: Lang) -> Vec<Value> {
+    let (services, kernel): (Vec<_>, Vec<_>) =
+        table.procs.iter().enumerate().partition(|(_, p)| !p.is_kernel_thread);
+    let mut bytes = 0;
+    let mut rows: Vec<(usize, Value)> = services
+        .into_iter()
+        .chain(kernel)
+        .take(MAX_ITEMS_IN_UI)
+        .map(|(at, p)| (at, proc_row(p, lang)))
+        .take_while(|(_, row)| {
+            bytes += row.to_string().len();
+            bytes <= MAX_ROWS_BYTES
+        })
+        .collect();
+    rows.sort_by_key(|(at, _)| *at);
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 pub fn build_table_patch(table: &ProcessTable, lang: Lang) -> UiActionResult {
     let running = table
         .procs
@@ -465,18 +489,21 @@ pub fn build_table_patch(table: &ProcessTable, lang: Lang) -> UiActionResult {
         None => ("—".into(), String::new()),
     };
 
-    let rows: Vec<Value> = table
-        .procs
-        .iter()
-        .take(MAX_ITEMS_IN_UI)
-        .map(|p| proc_row(p, lang))
-        .collect();
+    let rows = shown_rows(table, lang);
+    let left_out = table.procs.len() - rows.len();
 
-    let running_delta = match lang {
+    let mut running_delta = match lang {
         Lang::Zh => format!("{running} 运行中 · {kernel} 内核"),
         Lang::ZhTw => format!("{running} 執行中 · {kernel} 核心"),
         _ => format!("{running} running · {kernel} kernel"),
     };
+    if left_out > 0 {
+        running_delta.push_str(&match lang {
+            Lang::Zh => format!(" · {left_out} 未列出"),
+            Lang::ZhTw => format!(" · {left_out} 未列出"),
+            _ => format!(" · {left_out} not listed"),
+        });
+    }
 
     patch_from(json!({
         "os": table.os,
@@ -833,6 +860,40 @@ mod tests {
             Some((0.42, 3, 412))
         );
         assert_eq!(parse_proc_loadavg("bad"), None);
+    }
+
+    /// 2000 idle kernel threads, whose pids are lower than the services'.
+    #[test]
+    fn services_are_listed_before_kernel_threads() {
+        let mut raw = String::from(
+            "SrvBoxProc.Os Linux\nSrvBoxProc.Now 100\nPID PPID USER %CPU %MEM VSZ RSS TTY STAT NI NLWP TIME ELAPSED START_ID READ_BYTES WRITE_BYTES COMMAND\n",
+        );
+        for pid in 3..2003 {
+            raw.push_str(&format!("{pid} 2 root 0.0 0.0 0 0 ? S 0 1 0 1 {pid} - - [kworker/{pid}]\n"));
+        }
+        raw.push_str("9000 1 root 0.0 0.0 1 1 ? S 0 1 0 1 9000 - - /usr/sbin/sshd -D\n");
+        raw.push_str("9001 1 root 5.0 0.0 1 1 ? S 0 1 0 1 9001 - - /usr/bin/busy\n");
+        let table = model::parse_probe(&raw, None);
+        let rows = shown_rows(&table, Lang::En);
+        assert_eq!(rows.len(), MAX_ITEMS_IN_UI);
+        let pids: Vec<_> = rows.iter().map(|r| r["pid"].as_i64().unwrap()).collect();
+        // In the table's order still: by CPU, then by pid.
+        assert_eq!((pids[0], pids[1], pids.last()), (9001, 3, Some(&9000)));
+
+        let patch = build_table_patch(&table, Lang::En).patch;
+        assert!(patch["runningDeltaText"].as_str().unwrap().ends_with("1002 not listed"));
+        assert_eq!(patch["totalCountText"], "2002");
+    }
+
+    #[test]
+    fn long_commands_do_not_make_a_refresh_too_long() {
+        let mut raw = String::from("PID PPID %CPU COMMAND\n");
+        for pid in 1..1500 {
+            raw.push_str(&format!("{pid} 1 0.0 /bin/x {}\n", "a".repeat(4000)));
+        }
+        let patch = build_table_patch(&model::parse_probe(&raw, None), Lang::En);
+        let bytes = patch.to_json().unwrap().len();
+        assert!((MAX_ROWS_BYTES / 2..2 * MAX_ROWS_BYTES).contains(&bytes), "{bytes}");
     }
 
     #[test]

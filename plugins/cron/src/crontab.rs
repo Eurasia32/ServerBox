@@ -8,6 +8,7 @@
 //! external crontab modifications can never silently mutate or execute the wrong entry.
 
 use sbm_plugin_sdk::i18n::{Lang, pick_zh_tw};
+use sbm_plugin_sdk::shell::quote_unix;
 use serde::{Deserialize, Serialize};
 
 const CRON_MACROS: &[&str] = &[
@@ -231,6 +232,31 @@ impl CrontabDoc {
             return Err("crontab changed concurrently; refresh and retry".into());
         };
         Ok(build_cron_task(idx, schedule, command, comment, *enabled, None, lang))
+    }
+
+    /// What cron runs for `task`: its command, with the variables set above it,
+    /// by the `SHELL` and from the `HOME` among them.
+    pub fn script_of(&self, task: &CronTask) -> String {
+        let mut env: Vec<(String, String)> = Vec::new();
+        for line in self.lines.iter().take(task.line_index) {
+            if let CrontabLine::Raw(raw) = line
+                && let Some((name, value)) = parse_variable(raw)
+            {
+                env.retain(|(n, _)| *n != name);
+                env.push((name, value));
+            }
+        }
+        let of = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+        let command = render_crontab_command(&task.command, of("SHELL"));
+        let mut script: String = env
+            .iter()
+            .map(|(name, value)| format!("export {name}={}\n", quote_unix(value)))
+            .collect();
+        if of("HOME").is_some() {
+            script.push_str("cd \"$HOME\" || exit\n");
+        }
+        script.push_str(&command);
+        script
     }
 
     fn resolve_index(&self, id: &str) -> Result<usize, String> {
@@ -570,6 +596,30 @@ fn parse_task_line(line: &str) -> Option<CrontabLine> {
     Some(CrontabLine::Task { schedule, command, comment, enabled })
 }
 
+/// A `NAME = value` line of `crontab(5)`, for a name a shell can have. The value
+/// is taken as it is: cron replaces nothing in it.
+fn parse_variable(line: &str) -> Option<(String, String)> {
+    fn quoted(s: &str) -> Option<(&str, &str)> {
+        let mark = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        s[1..].split_once(mark)
+    }
+    let line = line.trim();
+    let (name, rest) = match quoted(line) {
+        Some(split) => split,
+        None => line.split_at(line.find(|c: char| c == '=' || c.is_whitespace())?),
+    };
+    let value = rest.trim_start().strip_prefix('=')?.trim_start();
+    let value = match quoted(value) {
+        Some((value, rest)) if rest.trim().is_empty() => value,
+        Some(_) => return None,
+        None => value,
+    };
+    let mut bytes = name.bytes();
+    let starts = bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
+    (starts && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then(|| (name.to_string(), value.to_string()))
+}
+
 fn split_five_fields(s: &str) -> Option<([&str; 5], &str)> {
     let mut fields = [""; 5];
     let mut rest = s.trim_start();
@@ -623,7 +673,8 @@ fn split_trailing_comment(s: &str) -> (String, String) {
 /// Applies `crontab(5)` `%` semantics when running a cron command manually:
 /// `\%` becomes literal `%`; consecutive backslashes are tracked via the
 /// shared scanner so `\\%` keeps both backslashes and still splits stdin.
-pub fn render_crontab_command_for_sh(raw: &str) -> String {
+/// Run by `shell`, or by the one that reads it for none.
+fn render_crontab_command(raw: &str, shell: Option<&str>) -> String {
     let mut cmd = String::with_capacity(raw.len());
     let mut stdin: Option<String> = None;
     scan_crontab_percent(raw, |ev| match ev {
@@ -649,6 +700,11 @@ pub fn render_crontab_command_for_sh(raw: &str) -> String {
             }
         }
     });
+    let cmd = match shell {
+        Some(shell) => format!("{} -c {}", quote_unix(shell), quote_unix(&cmd)),
+        None if stdin.is_some() => format!("({cmd})"),
+        None => cmd,
+    };
     let Some(input) = stdin else {
         return cmd;
     };
@@ -657,7 +713,7 @@ pub fn render_crontab_command_for_sh(raw: &str) -> String {
     while input.contains(&delim) {
         delim.push('_');
     }
-    format!("({cmd}) <<'{delim}'\n{input}\n{delim}")
+    format!("{cmd} <<'{delim}'\n{input}\n{delim}")
 }
 
 /// Returns true only when `crontab -l` stderr specifically indicates that the
@@ -908,9 +964,9 @@ pub fn compute_next_run(schedule: &str, now: WallClock) -> Option<WallClock> {
     let dom_mask = parse_field_mask(parts[2], 1, 31, None, false)?;
     let mon_mask = parse_field_mask(parts[3], 1, 12, Some(MONTHS), false)?;
     let dow_mask = parse_field_mask(parts[4], 0, 7, Some(DAYS), true)?;
-    // Match Vixie cron DOM_STAR / DOW_STAR semantics: `*` and `*/n` both count as wildcard.
-    let dom_wild = parts[2].starts_with('*');
-    let dow_wild = parts[4].starts_with('*');
+    // Either day field is enough, unless one of them starts with `*`, `*/3` too:
+    // then both have to match (Vixie cron's DOM_STAR and DOW_STAR).
+    let either_day = !parts[2].starts_with('*') && !parts[4].starts_with('*');
 
     let mut cur = WallClock::from_epoch_minutes(now.to_epoch_minutes() + 1);
     let max_year = now.year + 8;
@@ -930,12 +986,7 @@ pub fn compute_next_run(schedule: &str, now: WallClock) -> Option<WallClock> {
         }
         let dom_ok = (dom_mask & (1u64 << cur.day)) != 0;
         let dow_ok = (dow_mask & (1u64 << cur.weekday)) != 0;
-        let day_match = match (dom_wild, dow_wild) {
-            (true, true) => true,
-            (true, false) => dow_ok,
-            (false, true) => dom_ok,
-            (false, false) => dom_ok || dow_ok,
-        };
+        let day_match = if either_day { dom_ok || dow_ok } else { dom_ok && dow_ok };
         if !day_match {
             let dim = days_in_month(cur.year, cur.month);
             if cur.day < dim {
@@ -1102,8 +1153,8 @@ MAILTO=ops@example.com
         assert!(validate_single_line("command", "echo ok\nrm -rf /", true).is_err());
 
         // `%` in command preserves literal `\%` and converts unescaped `%` to heredoc stdin.
-        assert_eq!(render_crontab_command_for_sh("date +\\%Y-\\%m"), "date +%Y-%m");
-        let with_stdin = render_crontab_command_for_sh("cat%line1%line2");
+        assert_eq!(render_crontab_command("date +\\%Y-\\%m", None), "date +%Y-%m");
+        let with_stdin = render_crontab_command("cat%line1%line2", None);
         assert!(with_stdin.contains("(cat) <<'SBM_CRON_EOF'\nline1\nline2\nSBM_CRON_EOF"));
 
         // `#` after `%` is stdin, not stripped as comment.
@@ -1119,11 +1170,11 @@ MAILTO=ops@example.com
         assert!(has_unescaped_percent("echo foo\\\\%bar"));
         assert!(!has_unescaped_percent("echo foo\\\\\\%bar"));
         assert_eq!(
-            render_crontab_command_for_sh("echo foo\\\\%bar"),
+            render_crontab_command("echo foo\\\\%bar", None),
             "(echo foo\\\\) <<'SBM_CRON_EOF'\nbar\nSBM_CRON_EOF"
         );
         assert_eq!(
-            render_crontab_command_for_sh("echo foo\\\\\\%bar"),
+            render_crontab_command("echo foo\\\\\\%bar", None),
             "echo foo\\\\%bar"
         );
 
@@ -1132,6 +1183,64 @@ MAILTO=ops@example.com
         assert!(is_missing_crontab_error("crontab: can't open 'alice': No such file or directory\n"));
         assert!(!is_missing_crontab_error("crontab: can't open 'alice': Permission denied\n"));
         assert!(!is_missing_crontab_error("crontab: I/O error\n"));
+    }
+
+    #[test]
+    fn reads_variables_as_cron_does() {
+        let of = |line: &str| parse_variable(line);
+        let set = |name: &str, value: &str| Some((name.to_string(), value.to_string()));
+        assert_eq!(of("PATH=/usr/bin:/bin"), set("PATH", "/usr/bin:/bin"));
+        assert_eq!(of("  NAME =  a b  "), set("NAME", "a b"));
+        assert_eq!(of("NAME = ' a b '"), set("NAME", " a b "));
+        assert_eq!(of("\"NAME\"=\"$HOME/x\""), set("NAME", "$HOME/x"));
+        assert_eq!(of("EMPTY="), set("EMPTY", ""));
+        for line in ["# A=1", "", "NAME", "A-B=1", "1A=1", "A='b' c", "X;rm -rf /=1"] {
+            assert_eq!(of(line), None, "{line}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_task_run_now_has_the_variables_above_it() {
+        let doc = CrontabDoc::parse(
+            "DIR='/srv/it is'\n\
+             0 1 * * * echo \"[$DIR][$LATER]\"\n\
+             DIR=$HOME/new\n\
+             LATER=x\n\
+             0 2 * * * echo \"[$DIR][$LATER]\"\n\
+             HOME=/\n\
+             SHELL=/bin/sh\n\
+             0 3 * * * pwd; echo \"$0\"; cat%in%put\n",
+        );
+        let run = |i: usize| {
+            let script = doc.script_of(&doc.tasks()[i]);
+            let out = std::process::Command::new("sh").args(["-c", &script]).env_remove("LATER").output().unwrap();
+            assert!(out.status.success(), "{script}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run(0), "[/srv/it is][]\n");
+        assert_eq!(run(1), "[$HOME/new][x]\n");
+        assert_eq!(run(2), "/\n/bin/sh\nin\nput\n");
+        // Without any, the command alone.
+        let plain = CrontabDoc::parse("MAILTO\n@daily /bin/echo hi\n");
+        assert_eq!(plain.script_of(&plain.tasks()[0]), "/bin/echo hi");
+    }
+
+    #[test]
+    fn a_step_in_a_day_field_limits_the_days() {
+        let now = WallClock::parse("2026 12 13 16 20 0").unwrap();
+        let day = |schedule: &str| {
+            let next = compute_next_run(schedule, now).unwrap();
+            (next.month, next.day)
+        };
+        // The 1st, 4th, 7th, 10th, 13th, 16th.
+        assert_eq!(day("0 3 */3 * *"), (12, 16));
+        // Sunday, Tuesday, Thursday, Saturday.
+        assert_eq!(day("0 3 * * */2"), (12, 15));
+        // Both: a 16th that is a Monday or a Wednesday.
+        assert_eq!(day("0 3 */15 * 1,3"), (12, 16));
+        // Either.
+        assert_eq!(day("0 3 20 * 1"), (12, 14));
     }
 
     #[test]

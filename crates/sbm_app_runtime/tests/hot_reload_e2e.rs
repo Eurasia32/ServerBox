@@ -630,7 +630,7 @@ async fn cron_pilot_plugin_reactive_ui_crud_and_streaming_job() {
 
     // 6. Execute streaming jobs.runTask
     let exit_code = mgr
-        .invoke("serverbox.cron", ExportKind::Job, "runTask", &json!({"command": "/bin/echo hi"}), host.clone())
+        .invoke("serverbox.cron", ExportKind::Job, "runTask", &json!({"id": toggled_id}), host.clone())
         .await
         .unwrap();
     assert_eq!(exit_code, json!(0));
@@ -1192,7 +1192,8 @@ async fn bundled_lk_firewall_plugin_runs_end_to_end_in_wasmtime() {
     .unwrap();
     assert!(host.root_scripts.lock().unwrap().is_empty());
 
-    // 6. Matching fingerprint with keep-open prepends TCP:22 allow BEFORE delete
+    // 6. Matching fingerprint with keep-open allows TCP:22 however far the delete gets,
+    // and after it: `ufw` adds nothing while a rule for the same is there
     mgr.invoke(
         "serverbox.firewall",
         ExportKind::Ui,
@@ -1205,9 +1206,11 @@ async fn bundled_lk_firewall_plugin_runs_end_to_end_in_wasmtime() {
     {
         let scripts = host.root_scripts.lock().unwrap();
         assert_eq!(scripts.len(), 1);
-        let allow_pos = scripts[0].find("ufw prepend allow in proto tcp from any to any port 22").expect("keep-open allow");
-        let del_pos = scripts[0].find("ufw --force delete").expect("delete");
-        assert!(allow_pos < del_pos, "keep-open rule must precede delete");
+        let (keep_open, delete) = scripts[0]
+            .split_once("trap 'rc=$?; keep_open; exit $rc' EXIT\n")
+            .expect("keep-open runs at the end");
+        assert!(keep_open.contains("ufw prepend allow in proto tcp from any to any port 22"));
+        assert!(delete.contains("ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22"));
     }
 
     // 7. Safe add rule executes immediately and reloads inline without confirmation sheet
