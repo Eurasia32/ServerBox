@@ -44,6 +44,7 @@ use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::watch::validate_watch;
 use sha2::{Digest, Sha256};
 
+use crate::apps::Apps;
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
 use crate::apps::hooks;
 use crate::apps::settings;
@@ -582,10 +583,62 @@ enum Install {
 /// The installed version a package takes the place of.
 #[derive(sqlx::FromRow)]
 struct Replaced {
+    version: String,
     sha256: String,
     approved_permissions: Option<String>,
     signed_by: Option<String>,
     publisher_key: Option<String>,
+}
+
+/// Which version of an app a package is, and who signed it: what decides where
+/// it may stand.
+#[derive(Clone, Copy)]
+struct Origin<'a> {
+    version: &'a str,
+    signed_by: Option<&'a str>,
+    publisher_key: Option<&'a str>,
+}
+
+impl Package {
+    fn origin(&self) -> Origin<'_> {
+        Origin { version: &self.manifest.version, signed_by: self.signed_by, publisher_key: self.publisher_key.as_deref() }
+    }
+}
+
+/// Whether [package] may be the installed version of [id] now: not withdrawn, and
+/// signed as the version it replaces and as its publisher's other apps are.
+async fn admit(db: &mut sqlx::SqliteConnection, apps: &Apps, id: &str, package: Origin<'_>) -> Result<(), PutError> {
+    if apps.withdrawn(id, package.version, package.publisher_key).is_some() {
+        return Err(PutError::Revoked);
+    }
+    let installed: Option<Option<String>> =
+        sqlx::query_scalar("SELECT signed_by FROM desk_app_package WHERE app_id = ?").bind(id).fetch_optional(&mut *db).await?;
+    if !replaces(installed.flatten().as_deref(), package.signed_by) {
+        return Err(PutError::PublisherChanged);
+    }
+    // Trusted on first use, and for as long as one of its apps is installed.
+    let publisher = id.split('.').next().unwrap_or_default();
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT publisher_key FROM desk_app_package WHERE publisher_key IS NOT NULL AND substr(app_id, 1, instr(app_id, '.') - 1) = ?",
+    )
+    .bind(publisher)
+    .fetch_all(&mut *db)
+    .await?;
+    if !keys.iter().all(|key| same_publisher_key(Some(key), package.publisher_key)) {
+        return Err(PutError::PublisherKeyChanged);
+    }
+    Ok(())
+}
+
+/// Whether whoever signed [older] signed [newer] too, as far as either is signed.
+fn same_publisher(newer: Origin<'_>, older: Origin<'_>) -> bool {
+    replaces(newer.signed_by, older.signed_by) && same_publisher_key(newer.publisher_key, older.publisher_key)
+}
+
+/// Whether version [older] of [id] is worth keeping to go back to from [newer]:
+/// one that may take its place again, so neither withdrawn nor signed by less.
+fn goes_back(apps: &Apps, id: &str, newer: Origin<'_>, older: Origin<'_>) -> bool {
+    same_publisher(newer, older) && apps.withdrawn(id, older.version, older.publisher_key).is_none()
 }
 
 /// Stores [package] as [how] says, replacing an installed version: none when
@@ -593,7 +646,13 @@ struct Replaced {
 /// a decline back. Its files go to [blobs] first, the rows naming them after;
 /// the decline is read in the transaction that writes, so an uninstall
 /// beside it either comes first and wins or comes after.
-async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how: Install) -> anyhow::Result<Option<Installed>> {
+async fn store(
+    db: &sqlx::SqlitePool,
+    apps: &Apps,
+    blobs: &Arc<Blobs>,
+    package: &Package,
+    how: Install,
+) -> Result<Option<Installed>, PutError> {
     let m = &package.manifest;
     let id = m.id();
     let writing = blobs.writing().await;
@@ -605,8 +664,16 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     // transaction upgrading to write beside another writer fails busy at once
     // (an agent starting, installing its own apps while it writes elsewhere).
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    // Asked again where nothing can change under the answer: compiling took its
+    // time, and another package of the publisher or a withdrawal may have come.
+    if let Err(refusal) = admit(&mut tx, apps, &id, package.origin()).await {
+        drop(tx);
+        drop(writing);
+        blobs.collect_soon(db);
+        return Err(refusal);
+    }
     let previous: Option<Replaced> =
-        sqlx::query_as("SELECT sha256, approved_permissions, signed_by, publisher_key FROM desk_app_package WHERE app_id = ?")
+        sqlx::query_as("SELECT version, sha256, approved_permissions, signed_by, publisher_key FROM desk_app_package WHERE app_id = ?")
             .bind(&id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -621,17 +688,22 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     if how != Install::Agent {
         sqlx::query("DELETE FROM desk_app_declined WHERE app_id = ?").bind(&id).execute(&mut *tx).await?;
     }
-    // What ran until now is kept to go back to, unless this package's publisher
-    // is another. One that never was approved replaces nothing worth keeping.
+    // What ran until now is kept to go back to. One that never was approved is
+    // not worth keeping: the version before it stays, where this package can go
+    // back to that.
     if let Some(old) = &previous {
-        let same_publisher = replaces(package.signed_by, old.signed_by.as_deref())
-            && same_publisher_key(package.publisher_key.as_deref(), old.publisher_key.as_deref());
-        if !same_publisher {
+        let origin = Origin { version: &old.version, signed_by: old.signed_by.as_deref(), publisher_key: old.publisher_key.as_deref() };
+        if !same_publisher(package.origin(), origin) {
             // What was set, a secret among it, was given to the other one.
             settings::forget(&mut tx, &id).await?;
             sqlx::query("UPDATE desk_app_package SET agent_commands = NULL WHERE app_id = ?").bind(&id).execute(&mut *tx).await?;
-        } else if old.approved_permissions.is_some() && old.sha256 != package.sha256 {
+        }
+        if old.sha256 == package.sha256 {
+            // The same package again: what it replaced stays what it was.
+        } else if old.approved_permissions.is_some() && goes_back(apps, &id, package.origin(), origin) {
             keep_previous(&mut tx, &id).await?;
+        } else {
+            drop_previous_unless_back(&mut tx, apps, &id, package.origin()).await?;
         }
     }
     let kept = match how {
@@ -679,8 +751,20 @@ async fn store(db: &sqlx::SqlitePool, blobs: &Arc<Blobs>, package: &Package, how
     Ok(Some(
         load(db, &id)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("stored app {id} could not be reloaded"))?,
+            .ok_or_else(|| PutError::Internal(format!("stored app {id} could not be reloaded")))?,
     ))
+}
+
+/// Drops the version kept to go back to when [newer] cannot go back to it.
+async fn drop_previous_unless_back(tx: &mut sqlx::SqliteConnection, apps: &Apps, id: &str, newer: Origin<'_>) -> sqlx::Result<()> {
+    let kept: Option<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT version, signed_by, publisher_key FROM desk_app_previous WHERE app_id = ?").bind(id).fetch_optional(&mut *tx).await?;
+    if let Some((version, signed_by, key)) = kept
+        && !goes_back(apps, id, newer, Origin { version: &version, signed_by: signed_by.as_deref(), publisher_key: key.as_deref() })
+    {
+        sqlx::query("DELETE FROM desk_app_previous WHERE app_id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    Ok(())
 }
 
 /// Copies [id]'s package as it is into `desk_app_previous`, in place of the one
@@ -700,9 +784,9 @@ async fn keep_previous(tx: &mut sqlx::SqliteConnection, id: &str) -> sqlx::Resul
 }
 
 /// Puts [id]'s previous package back with what was approved for it, and keeps
-/// the one it replaces in its place, when that was approved; none when there is
-/// no previous package.
-async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Installed>> {
+/// the one it replaces in its place, when that can be gone back to; none when
+/// there is no previous package. Held to all an install of it now would be.
+async fn roll_back(db: &sqlx::SqlitePool, apps: &Apps, id: &str) -> Result<Option<Installed>, PutError> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     type Previous = (String, String, String, String, String, Option<String>, Option<String>, Option<String>);
     let previous: Option<Previous> = sqlx::query_as(
@@ -714,16 +798,23 @@ async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Insta
     let Some((version, manifest, sha256, approved, installed_at, approved_at, signed_by, publisher_key)) = previous else {
         return Ok(None);
     };
+    let target = Origin { version: &version, signed_by: signed_by.as_deref(), publisher_key: publisher_key.as_deref() };
+    admit(&mut tx, apps, id, target).await?;
+    let asked: Manifest = serde_json::from_str(&manifest)?;
+    // The agent may have been updated since: a manifest says which it is for.
+    check_manifest(&asked, signed_by.is_some()).map_err(PutError::Manifest)?;
     let files: Vec<(String, String, i64)> = sqlx::query_as("SELECT path, sha256, size FROM desk_app_previous_file WHERE app_id = ?")
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-    let (current, was_approved): (String, bool) =
-        sqlx::query_as("SELECT version, approved_permissions IS NOT NULL FROM desk_app_package WHERE app_id = ?")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if was_approved {
+    let (current, was_approved, current_signer, current_key): (String, bool, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT version, approved_permissions IS NOT NULL, signed_by, publisher_key FROM desk_app_package WHERE app_id = ?",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let replaced = Origin { version: &current, signed_by: current_signer.as_deref(), publisher_key: current_key.as_deref() };
+    if was_approved && goes_back(apps, id, target, replaced) {
         keep_previous(&mut tx, id).await?;
     } else {
         sqlx::query("DELETE FROM desk_app_previous WHERE app_id = ?").bind(id).execute(&mut *tx).await?;
@@ -733,15 +824,15 @@ async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Insta
         "UPDATE desk_app_package SET version = ?, manifest = ?, sha256 = ?, approved_permissions = ?, installed_at = ?, \
          approved_at = ?, signed_by = ?, publisher_key = ?, rolled_back_from = ? WHERE app_id = ?",
     )
-    .bind(version)
+    .bind(&version)
     .bind(manifest)
     .bind(sha256)
     .bind(approved)
     .bind(installed_at)
     .bind(approved_at)
-    .bind(signed_by)
-    .bind(publisher_key)
-    .bind(current)
+    .bind(&signed_by)
+    .bind(&publisher_key)
+    .bind(&current)
     .bind(id)
     .execute(&mut *tx)
     .await?;
@@ -755,7 +846,7 @@ async fn roll_back(db: &sqlx::SqlitePool, id: &str) -> sqlx::Result<Option<Insta
             .await?;
     }
     tx.commit().await?;
-    load(db, id).await
+    Ok(load(db, id).await?)
 }
 
 // -----------------------------------------------------------------------------
@@ -823,15 +914,44 @@ enum PutError {
     PublisherKeyChanged,
     /// ServerBox withdrew this version.
     Revoked,
+    /// Its manifest is not for this agent (one kept from before an update of
+    /// the agent, put back).
+    Manifest(Refusal),
     InvalidBackend(String),
     Internal(String),
+}
+
+macro_rules! internal {
+    ($($error:ty),+) => {
+        $(impl From<$error> for PutError {
+            fn from(e: $error) -> Self {
+                Self::Internal(format!("{e:#}"))
+            }
+        })+
+    };
+}
+internal!(sqlx::Error, std::io::Error, serde_json::Error);
+
+/// The answer to a package that was not stored.
+fn put_refused(e: PutError) -> HttpResponse {
+    match e {
+        PutError::PublisherChanged => HttpResponse::Conflict().json(&refused("publisherChanged")),
+        PutError::PublisherKeyChanged => HttpResponse::Conflict().json(&refused("publisherKeyChanged")),
+        PutError::Revoked => HttpResponse::Forbidden().json(&refused("appRevoked")),
+        PutError::Manifest(refusal) => HttpResponse::Conflict().json(&refusal),
+        PutError::InvalidBackend(e) => {
+            tracing::info!("app backend refused: {e}");
+            HttpResponse::BadRequest().json(&serde_json::json!({ "error": "invalidBackend", "detail": e.chars().take(300).collect::<String>() }))
+        }
+        PutError::Internal(e) => super::respond::internal(&e),
+    }
 }
 
 /// Takes in the official catalog's list of withdrawn packages, as last read, and
 /// holds the installed apps to it.
 pub async fn apply_revocations(state: &AppState) {
-    let raw = state.stacks.catalog.desk.revocations.locked().take();
-    if let Some(raw) = raw {
+    let read = std::mem::take(&mut *state.stacks.catalog.desk.revocations.locked());
+    for raw in read {
         match Revocations::read(&raw) {
             Ok(list) => {
                 if let Err(e) = state.apps.set_revocations(list) {
@@ -844,18 +964,46 @@ pub async fn apply_revocations(state: &AppState) {
     check_revoked(state).await;
 }
 
-/// Ends what ServerBox withdrew of the installed apps, and tells the owner of
-/// each once.
-async fn check_revoked(state: &AppState) {
-    let installed = sqlx::query_as("SELECT app_id, version, publisher_key FROM desk_app_package").fetch_all(&state.db).await;
-    let installed: Vec<(String, String, Option<String>)> = match installed {
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::warn!("app revocations: {e}");
-            return;
+/// Ends what ServerBox withdrew of the installed apps, drops what it withdrew of
+/// the versions kept to go back to, and tells the owner of each app once.
+///
+/// Run after every change of the installed apps, and one at a time: the last
+/// one reads what every change before it wrote.
+pub async fn check_revoked(state: &AppState) {
+    let _one = state.apps.revoking.lock().await;
+    if let Err(e) = hold_to_revocations(state).await {
+        tracing::warn!("app revocations: {e}");
+    }
+}
+
+async fn hold_to_revocations(state: &AppState) -> sqlx::Result<()> {
+    let kept: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT app_id, version, publisher_key FROM desk_app_previous").fetch_all(&state.db).await?;
+    for (app, version, key) in kept {
+        if state.apps.withdrawn(&app, &version, key.as_deref()).is_none() {
+            continue;
         }
-    };
-    for (app, reason) in state.apps.check_revoked(&installed) {
+        sqlx::query("DELETE FROM desk_app_previous WHERE app_id = ? AND version = ?").bind(&app).bind(&version).execute(&state.db).await?;
+        state.blobs.collect_soon(&state.db);
+        state.desk.send(DeskEvent::Apps);
+    }
+
+    type Row = (String, String, Option<String>, String, Option<String>);
+    let rows: Vec<Row> =
+        sqlx::query_as("SELECT app_id, version, publisher_key, sha256, revoked_told FROM desk_app_package").fetch_all(&state.db).await?;
+    let installed: Vec<_> = rows.iter().map(|(id, version, key, ..)| (id.clone(), version.clone(), key.clone())).collect();
+    let revoked = state.apps.check_revoked(&installed);
+    for (app, _, _, sha256, told) in rows {
+        let Some(reason) = revoked.get(&app) else {
+            if told.is_some() {
+                sqlx::query("UPDATE desk_app_package SET revoked_told = NULL WHERE app_id = ?").bind(&app).execute(&state.db).await?;
+                state.desk.send(DeskEvent::Apps);
+            }
+            continue;
+        };
+        if told.as_ref() == Some(&sha256) {
+            continue;
+        }
         tracing::warn!(%app, "app withdrawn by ServerBox, stopped");
         let text = reason.as_str().or_else(|| reason.get("en")?.as_str()).unwrap_or_default().to_string();
         let params = serde_json::json!({ "app": app, "reason": reason });
@@ -864,8 +1012,14 @@ async fn check_revoked(state: &AppState) {
         if let Err(e) = state.desk.notify(&state.db, Level::Critical, source, &subject, &text, Some(("app.revoked", &params))).await {
             tracing::warn!(%app, "app revoked notice: {e}");
         }
+        sqlx::query("UPDATE desk_app_package SET revoked_told = sha256 WHERE app_id = ? AND sha256 = ?")
+            .bind(&app)
+            .bind(&sha256)
+            .execute(&state.db)
+            .await?;
         state.desk.send(DeskEvent::Apps);
     }
+    Ok(())
 }
 
 /// [app]'s code or grant is another than before: what the old one published
@@ -913,29 +1067,10 @@ fn tell_running(state: &Arc<AppState>, app: &Installed) {
 /// Stores [package] as [how] says (`store`); none when the agent's own
 /// install finds the app declined.
 async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option<Installed>, PutError> {
-    let m = &package.manifest;
-    if state.apps.withdrawn(&m.id(), &m.version, package.publisher_key.as_deref()).is_some() {
-        return Err(PutError::Revoked);
-    }
-    let signed: Option<Option<String>> = sqlx::query_scalar("SELECT signed_by FROM desk_app_package WHERE app_id = ?")
-        .bind(package.manifest.id())
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| PutError::Internal(e.to_string()))?;
-    let installed_signer = signed.flatten();
-    if !crate::apps::catalog::replaces(installed_signer.as_deref(), package.signed_by) {
-        return Err(PutError::PublisherChanged);
-    }
-    // Trusted on first use, and for as long as one of its apps is installed.
-    let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT publisher_key FROM desk_app_package WHERE publisher_key IS NOT NULL AND substr(app_id, 1, instr(app_id, '.') - 1) = ?",
-    )
-    .bind(&package.manifest.publisher)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| PutError::Internal(e.to_string()))?;
-    if !keys.iter().all(|key| same_publisher_key(Some(key), package.publisher_key.as_deref())) {
-        return Err(PutError::PublisherKeyChanged);
+    // Before compiling it, which is most of the work; `store` asks again.
+    {
+        let mut db = state.db.acquire().await?;
+        admit(&mut db, &state.apps, &package.manifest.id(), package.origin()).await?;
     }
     let before = backend_sha(&state.db, &package.manifest.id()).await;
     // Compiled now (and kept once stored): a backend that is not a component of the
@@ -965,7 +1100,7 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
             }
         }
     }
-    match store(&state.db, &state.blobs, package, how).await {
+    match store(&state.db, &state.apps, &state.blobs, package, how).await {
         Ok(Some(app)) => {
             if before.is_none() {
                 // Clear any leftover store dir from a prior crashed uninstall so a
@@ -986,7 +1121,7 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
             if let Some(sha) = backend_sha_of(package).filter(|sha| before.as_deref() != Some(sha)) {
                 forget_if_unused(state, &sha).await;
             }
-            Err(PutError::Internal(format!("{e:#}")))
+            Err(e)
         }
     }
 }
@@ -1005,14 +1140,7 @@ async fn install_package(req: &HttpRequest, state: &Arc<AppState>, package: Pack
             Ok(HttpResponse::Ok().json(&app))
         }
         Ok(None) => Ok(super::respond::internal(&"an admin install was refused as declined")),
-        Err(PutError::PublisherChanged) => Ok(HttpResponse::Conflict().json(&refused("publisherChanged"))),
-        Err(PutError::PublisherKeyChanged) => Ok(HttpResponse::Conflict().json(&refused("publisherKeyChanged"))),
-        Err(PutError::Revoked) => Ok(HttpResponse::Forbidden().json(&refused("appRevoked"))),
-        Err(PutError::InvalidBackend(e)) => {
-            tracing::info!("app backend refused: {e}");
-            Ok(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "invalidBackend", "detail": e.chars().take(300).collect::<String>() })))
-        }
-        Err(PutError::Internal(e)) => Ok(super::respond::internal(&e)),
+        Err(e) => Ok(put_refused(e)),
     }
 }
 
@@ -1149,7 +1277,7 @@ pub async fn keep_first_party(state: &Arc<AppState>) {
                     .await;
             }
             // Uninstalled by the admin.
-            Ok(None) | Err(PutError::PublisherChanged | PutError::PublisherKeyChanged | PutError::Revoked) => {}
+            Ok(None) | Err(PutError::PublisherChanged | PutError::PublisherKeyChanged | PutError::Revoked | PutError::Manifest(_)) => {}
             Err(PutError::InvalidBackend(e) | PutError::Internal(e)) => tracing::error!("desk app {id}: {e}"),
         }
     }
@@ -1174,6 +1302,8 @@ struct OfferedView<'a> {
     size: usize,
     manifest: &'a Manifest,
     signed_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publisher_key: Option<&'a str>,
     source: crate::apps::catalog::Source,
     repo: Option<&'a str>,
 }
@@ -1406,6 +1536,10 @@ pub async fn catalog(req: HttpRequest, state: Arc<AppState>) -> Result<HttpRespo
     let apps: Vec<OfferedView> = offered
         .iter()
         .filter(|o| o.package.manifest.for_os(os))
+        .filter(|o| {
+            let m = &o.package.manifest;
+            state.apps.withdrawn(&m.id(), &m.version, o.package.publisher_key.as_deref()).is_none()
+        })
         .map(|o| OfferedView {
             id: o.package.manifest.id(),
             version: &o.package.manifest.version,
@@ -1413,6 +1547,7 @@ pub async fn catalog(req: HttpRequest, state: Arc<AppState>) -> Result<HttpRespo
             size: o.bytes.len(),
             manifest: &o.package.manifest,
             signed_by: o.package.signed_by,
+            publisher_key: o.package.publisher_key.as_deref(),
             source: o.source,
             repo: o.repo.as_deref(),
         })
@@ -1482,6 +1617,9 @@ pub async fn approve(
     if body.sha256 != app.sha256 || asked != given || body.permissions.len() != given.len() {
         return Ok(HttpResponse::Conflict().json(&serde_json::json!({ "error": "permissionsChanged", "app": app })));
     }
+    if state.apps.withdrawn(&app.id, &app.version, app.publisher_key.as_deref()).is_some() {
+        return Ok(put_refused(PutError::Revoked));
+    }
     match grant(&state.db, &app).await {
         Ok(true) => {
             state.apps.remove_plugin_probes(&app.id);
@@ -1540,19 +1678,11 @@ pub async fn rollback(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     require!(reauth(&req, &state, body.current_password.as_deref()).await);
-    let previous: Option<(String, Option<String>)> =
-        match sqlx::query_as("SELECT version, publisher_key FROM desk_app_previous WHERE app_id = ?").bind(id.as_str()).fetch_optional(&state.db).await {
-            Ok(v) => v,
-            Err(e) => return Ok(super::respond::internal(&e)),
-        };
-    if previous.is_some_and(|(version, key)| state.apps.withdrawn(&id, &version, key.as_deref()).is_some()) {
-        return Ok(HttpResponse::Forbidden().json(&refused("appRevoked")));
-    }
     let before = backend_sha(&state.db, &id).await;
-    let app = match roll_back(&state.db, &id).await {
+    let app = match roll_back(&state.db, &state.apps, &id).await {
         Ok(Some(app)) => app,
         Ok(None) => return Ok(not_found()),
-        Err(e) => return Ok(super::respond::internal(&e)),
+        Err(e) => return Ok(put_refused(e)),
     };
     let now = backend_sha(&state.db, &id).await;
     replaced(&state, &app, before.filter(|sha| now.as_ref() != Some(sha))).await;
@@ -1715,6 +1845,7 @@ pub async fn remove(
             // Bump lifecycle epoch and cancel background runs immediately so
             // in-flight `/call`, `/ui`, and job invocations stop recreating dirs.
             state.apps.remove_plugin_probes(&id);
+            check_revoked(&state).await;
             state.blobs.collect_soon(&state.db);
             if let Some(sha) = backend {
                 forget_if_unused(&state, &sha).await;

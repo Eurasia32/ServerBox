@@ -71,7 +71,7 @@ final class PluginHookDispatcher {
     if (_hasHookSubscriber(plugins, ffi.PluginHookKind.serverStatus)) {
       final now = DateTime.now();
       final last = _lastStatusAt[serverId];
-      final key = '${ffi.PluginHookKind.serverStatus.name}::$serverId';
+      final key = _key(ffi.PluginHookKind.serverStatus, serverId);
       if (!_inFlight.contains(key) &&
           (last == null || now.difference(last) >= _statusMinInterval)) {
         _pruneStatusTimestamps(now);
@@ -132,8 +132,11 @@ final class PluginHookDispatcher {
     final plugins = _pluginsOf(container);
     if (plugins.isEmpty) return;
     final kind = serverErrorKindOf(error);
+    // Not while the last one is still being told: it would be dropped, and
+    // taken for told. The next failed refresh asks again.
     final tellError =
         _failing[serverId] != kind &&
+        !_inFlight.contains(_key(ffi.PluginHookKind.serverError, serverId)) &&
         _hasHookSubscriber(plugins, ffi.PluginHookKind.serverError);
     if (tellError) _failing[serverId] = kind;
     await Future.wait([
@@ -361,12 +364,15 @@ final class PluginHookDispatcher {
     return false;
   }
 
+  static String _key(ffi.PluginHookKind kind, String serverId) =>
+      '${kind.name}::$serverId';
+
   Future<void> _dispatchOnce({
     required ProviderContainer container,
     required String serverId,
     required ffi.PluginHookEvent event,
   }) async {
-    final key = '${event.kind.name}::$serverId';
+    final key = _key(event.kind, serverId);
     if (!_inFlight.add(key)) return;
     try {
       await _dispatch(container: container, event: event);

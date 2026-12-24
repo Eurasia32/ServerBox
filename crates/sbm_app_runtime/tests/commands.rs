@@ -77,7 +77,7 @@ async fn a_command_runs_on_what_it_was_asked_for() {
     assert_eq!(refused(run("other", CommandTarget::Server, json!({})).await), CommandError::Unknown);
     assert!(matches!(refused(run("clean", CommandTarget::Server, json!({ "days": 0.5 })).await), CommandError::Arguments(_)));
 
-    mgr.set_enabled("example.probe", false).unwrap();
+    mgr.set_enabled("example.probe", false, "en").unwrap();
     assert!(matches!(
         run("silent", CommandTarget::Global, json!({})).await,
         Err(CommandFailure::Invoke(InvokeFailure::Manager(ManagerError::Disabled(_))))

@@ -70,6 +70,26 @@ void main() {
     ]);
   });
 
+  test('a server under a new id is the old one gone and another here', () async {
+    final old = seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
+    await start();
+    hooks.service.setAllowedServers('example.hooked', [old.id]);
+
+    await container
+        .read(serversProvider.notifier)
+        .updateServer(old, old.copyWith(id: 'b'));
+    await pumpEventQueue();
+    expect(hooks.events, const [
+      PluginHookEvent.serverRemoved(serverId: 'a'),
+      PluginHookEvent.serverAdded(serverId: 'b'),
+    ]);
+    expect(
+      hooks.excluded,
+      [isEmpty, isEmpty],
+      reason: 'the plugin allowed the old id hears of both',
+    );
+  });
+
   test('a removed server is told to the plugins that had it', () async {
     final mine = seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
     final other = seedSshServer(id: 'b', name: 'b', host: '10.0.0.2');

@@ -1063,11 +1063,7 @@ pub fn unpack_fsba_files(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Pack
 pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
     let mut files = unpack_fsba_files(bytes)?;
 
-    let (signer_id, publisher_key) = match sign::verify(&files).map_err(|_| PackageError::BadSignature)? {
-        sign::Signer::Unknown => (None, None),
-        sign::Signer::FirstParty(id) => (Some(id), None),
-        sign::Signer::Publisher(key) => (None, Some(key)),
-    };
+    let (signer_id, publisher_key) = signed_by(&files)?;
     let manifest_raw = files.get("manifest.json").ok_or(PackageError::MissingFile("manifest.json"))?.clone();
     if manifest_raw.len() > MAX_MANIFEST_BYTES {
         return Err(PackageError::InvalidManifest("manifest too large".into()));
@@ -1235,17 +1231,28 @@ pub fn load_dev_dir(dir: &Path) -> Result<LoadedPackage, PackageError> {
     })
 }
 
+/// The first-party key, or the fingerprint of its publisher's own, that signed a
+/// package of [files].
+fn signed_by(files: &BTreeMap<String, Vec<u8>>) -> Result<(Option<&'static str>, Option<String>), PackageError> {
+    Ok(match sign::verify(files).map_err(|_| PackageError::BadSignature)? {
+        sign::Signer::Unknown => (None, None),
+        sign::Signer::FirstParty(id) => (Some(id), None),
+        sign::Signer::Publisher(key) => (None, Some(key)),
+    })
+}
+
 /// Reads and validates a packaged image asset from a `.fsba` archive.
 pub fn read_fsba_image_asset(
     archive_bytes: &[u8],
     rel_path: &str,
     expected_signer: Option<&str>,
+    expected_publisher_key: Option<&str>,
     max_bytes: usize,
 ) -> Result<(Vec<u8>, String), PackageError> {
     let norm = validate_asset_rel_path(rel_path).map_err(PackageError::UnsafePath)?;
     let files = unpack_fsba_files(archive_bytes)?;
-    let signer_id = sign::signer(&files).map_err(|_| PackageError::BadSignature)?;
-    if signer_id != expected_signer {
+    let (signer_id, publisher_key) = signed_by(&files)?;
+    if signer_id != expected_signer || publisher_key.as_deref() != expected_publisher_key {
         return Err(PackageError::BadSignature);
     }
     let data = files
@@ -1578,7 +1585,7 @@ mod tests {
         assert_eq!(loaded.icon_mime.as_deref(), Some("image/png"));
 
         let (asset_bytes, asset_mime) =
-            read_fsba_image_asset(&pkg, "assets/banner.svg", None, MAX_PLUGIN_ASSET_BYTES).unwrap();
+            read_fsba_image_asset(&pkg, "assets/banner.svg", None, None, MAX_PLUGIN_ASSET_BYTES).unwrap();
         assert_eq!(asset_mime, "image/svg+xml");
         assert!(asset_bytes.starts_with(b"<svg"));
 

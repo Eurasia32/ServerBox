@@ -346,9 +346,9 @@ pub struct DeskCatalog {
     /// Set whenever a cache write fails so the next refresh performs a full
     /// reconciliation even if no in-memory IDs changed.
     cache_dirty: std::sync::atomic::AtomicBool,
-    /// The official index's `revocations`, as last read and not yet checked
-    /// (`api::apps::apply_revocations`).
-    pub revocations: std::sync::Mutex<Option<String>>,
+    /// The `revocations` of the official index's copies, as read and not yet
+    /// checked (`api::apps::apply_revocations`).
+    pub revocations: std::sync::Mutex<Vec<String>>,
 }
 
 impl DeskCatalog {

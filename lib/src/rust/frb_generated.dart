@@ -1512,6 +1512,7 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiPluginPluginSetEnabled({
     required String id,
     required bool enabled,
+    required String locale,
   });
 
   Future<List<String>> crateApiPluginPluginSetRevocations({
@@ -13229,6 +13230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<void> crateApiPluginPluginSetEnabled({
     required String id,
     required bool enabled,
+    required String locale,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -13236,6 +13238,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(id, serializer);
           sse_encode_bool(enabled, serializer);
+          sse_encode_String(locale, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -13248,7 +13251,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginSetEnabledConstMeta,
-        argValues: [id, enabled],
+        argValues: [id, enabled, locale],
         apiImpl: this,
       ),
     );
@@ -13257,7 +13260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginSetEnabledConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_set_enabled",
-        argNames: ["id", "enabled"],
+        argNames: ["id", "enabled", "locale"],
       );
 
   @override
