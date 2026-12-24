@@ -233,7 +233,7 @@ void main() {
     final bomb = Uint8List.fromList(gzip.encode(Uint8List(64 * 1024)));
 
     expect(
-      () => data.gunzipCapped(bomb, 640, 'ip4_city_v1.bin.gz'),
+      () => GeoData.gunzipCapped(bomb, 640, 'ip4_city_v1.bin.gz'),
       throwsA(
         isA<GeoDownloadFailure>().having(
           (e) => e.message,
@@ -246,7 +246,7 @@ void main() {
 
   test('and an archive of the declared size decodes', () {
     final honest = Uint8List.fromList(gzip.encode(Uint8List(640)));
-    expect(data.gunzipCapped(honest, 640, 'x').length, 640);
+    expect(GeoData.gunzipCapped(honest, 640, 'x').length, 640);
   });
 
   test('a truncated one is refused too, from the other side', () {
@@ -254,7 +254,7 @@ void main() {
     // stops — so the length is still compared once it is done.
     final short = Uint8List.fromList(gzip.encode(Uint8List(320)));
     expect(
-      () => data.gunzipCapped(short, 640, 'x'),
+      () => GeoData.gunzipCapped(short, 640, 'x'),
       throwsA(isA<GeoDownloadFailure>()),
     );
   });

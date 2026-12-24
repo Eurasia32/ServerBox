@@ -1010,26 +1010,10 @@ final class WatchSync {
         return;
       }
 
-      // Endpoint moved on this same nodeId: backstop-revoke the old endpoint.
+      // One given at another address, the node having moved, is left to expire.
       final upgradingLegacy = slot.needsLegacyUpgrade;
       final legacyEndpointToRevoke = slot.legacyEndpointToRevoke;
-      final previousEndpoint = slot.activeToken?.endpoint;
-      if (!upgradingLegacy) {
-        slot.clearActive();
-        if (previousEndpoint != null && previousEndpoint != ep.endpoint) {
-          try {
-            await _revokeEndpoint(
-              spi,
-              ep,
-              clientId: watchClientId(spi.id, ep.nodeId),
-              endpointOverride: previousEndpoint,
-            );
-          } catch (e, s) {
-            Loggers.app.info('Backstop revoke at $previousEndpoint', e, s);
-          }
-          continue;
-        }
-      }
+      if (!upgradingLegacy) slot.clearActive();
 
       slot.phase = _SlotPhase.minting;
       final genBeforeMint = slot.revokeGen;
@@ -1687,6 +1671,13 @@ final class WatchSync {
     required String clientId,
     String? endpointOverride,
   }) async {
+    // [ep]'s password is for [ep]'s agent alone: another address may be
+    // somebody else's by now. A token given there expires by itself.
+    if (endpointOverride?.trim() case final url?
+        when url.isNotEmpty && !ep.withLegacyPeer.any((e) => e.endpoint == url)) {
+      Loggers.app.info('Watch token of ${spi.id} left to expire at $url');
+      return;
+    }
     if (_revokeEndpointToken case final revoke?) {
       await revoke(spi, ep, clientId, endpointOverride);
       return;

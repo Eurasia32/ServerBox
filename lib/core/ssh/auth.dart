@@ -8,6 +8,7 @@ import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 
 /// Returns [client]'s trimmed authenticated username, or null when blank or
@@ -267,10 +268,8 @@ abstract final class KeyboardInteractiveAuth {
     required ValueChanged<VoidCallback> onDismissReady,
     required VoidCallback onCancel,
   }) async {
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
-      return null;
-    }
+    // On a desktop also with the window hidden: it is found there afterwards.
+    if (!isDesktop && !isAppForeground()) return null;
 
     final context = preferredContext?.mounted == true
         ? preferredContext

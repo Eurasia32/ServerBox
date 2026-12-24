@@ -172,6 +172,38 @@ void main() {
     expect(await resultFuture, ['secret', '123456', 'trusted device']);
   });
 
+  testWidgets('asks while the window has not the focus', (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [LibLocalizations.delegate],
+        supportedLocales: LibLocalizations.supportedLocales,
+        home: Builder(
+          builder: (ctx) {
+            context = ctx;
+            ctx.setLibL10n();
+            return const Scaffold(body: SizedBox());
+          },
+        ),
+      ),
+    );
+    // In the authenticator app, for the code this asks for.
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final result = KeyboardInteractiveAuth.handle(
+      _spi,
+      SSHUserInfoRequest('Login', '', [SSHUserInfoPrompt('Verification code:', false)]),
+      context: context,
+    ) as Future<List<String>?>;
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pumpAndSettle();
+    expect(await result, ['123456']);
+  });
+
   testWidgets('hides a stored password prompt and asks only for OTP', (
     tester,
   ) async {

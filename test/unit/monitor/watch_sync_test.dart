@@ -516,8 +516,7 @@ void main() {
       });
     }
 
-    test('an exclusion during a backstop DELETE prevents a replacement mint',
-        () async {
+    test('a moved monitor\'s old address is not sent its password', () async {
       const movedAddr = 'https://10.0.0.2:3770';
       final original = monitorSpi(id: 'a', name: 'Alpha');
       final movedBundle = monitorBundle(
@@ -525,9 +524,8 @@ void main() {
         name: 'Alpha',
         addr: movedAddr,
       );
-      final releaseBackstop = Completer<void>();
-      final attempts = <String>[];
-      var issueCalls = 0;
+      final revokes = <String>[];
+      final issued = <String>[];
       final sync = WatchSync.forTest(
         now: () => now,
         readContext: () async => payload(
@@ -537,26 +535,28 @@ void main() {
         ),
         writeContext: (_) async {},
         issueEndpointToken: (_, ep, _) async {
-          issueCalls++;
-          return tok('unexpected', endpoint: ep.endpoint);
+          issued.add(ep.endpoint);
+          return tok('moved', endpoint: ep.endpoint);
         },
         revokeEndpointToken: (_, ep, _, endpointOverride) async {
-          attempts.add(endpointOverride ?? ep.url);
-          if (attempts.length == 1) await releaseBackstop.future;
+          revokes.add(endpointOverride ?? ep.url);
         },
       );
       addTearDown(sync.dispose);
 
       expect(payloadServers(await sync.buildPayload()).single['token'], 'original');
+      // By sync, or an edit whose revoke did not run: nothing says the old one.
       movedBundle.save();
-      expect(payloadServers(await sync.buildPayload()), isEmpty);
-      expect(attempts, [addr]);
-      sync.updateExclusions(['a']);
-      releaseBackstop.complete();
+      await sync.buildPayload();
       await Future<void>.delayed(Duration.zero);
+      expect(payloadServers(await sync.buildPayload()).single['token'], 'moved');
+      expect(issued, [movedAddr]);
+      expect(revokes, isEmpty);
 
-      expect(attempts, [addr, movedAddr]);
-      expect(issueCalls, 0);
+      // Excluded, the one given at the new address goes.
+      sync.updateExclusions(['a']);
+      await Future<void>.delayed(Duration.zero);
+      expect(revokes, [movedAddr]);
     });
 
     test('a discarded mint revokes its endpoint alongside a different edit '
