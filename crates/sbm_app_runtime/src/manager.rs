@@ -3042,7 +3042,7 @@ impl PluginManager {
                     let policy = p.policy();
                     policy.has_permission(GUARD_PERMISSION).then(|| {
                         let title = p.manifest.title_for(locale);
-                        (id.clone(), title, def.clone(), policy, p.backend.clone(), p.scope_cancel.subscribe(), p.reg_id)
+                        (id.clone(), title, def.clone(), policy, p.backend.clone(), p.scope_cancel.subscribe(), p.call_identity())
                     })
                 })
                 .collect()
@@ -3050,7 +3050,7 @@ impl PluginManager {
         let params = action.params(server_id);
         let calls = asked
             .into_iter()
-            .map(|(id, title, def, policy, backend, scope_rx, reg_id)| {
+            .map(|(id, title, def, policy, backend, scope_rx, identity)| {
                 let host = host_for(&id, &policy, scope_rx.clone());
                 let (params, wall) = (params.clone(), def.timeout());
                 let call = async move {
@@ -3059,17 +3059,17 @@ impl PluginManager {
                         .map_err(|e| InvokeError::Trap(e.to_string()))?;
                     backend.invoke_with_wall(ExportKind::Guard, "check", &params, policy.permissions, host, Some(scope_rx), wall).await
                 };
-                ((id, title, def, reg_id), call)
+                ((id, title, def, identity), call)
             })
             .collect();
         ask_all(calls)
             .await
             .into_iter()
-            .filter_map(|((id, title, def, reg_id), answer)| {
+            .filter_map(|((id, title, def, identity), answer)| {
                 // One that refuses when it fails is not turned off for failing:
                 // that would let through what it is there to stop.
                 if def.on_failure == OnFailure::Allow {
-                    self.note_outcome(&id, reg_id, ExportKind::Guard, answer.as_ref().map(|_| ()));
+                    self.note_outcome(&id, identity, ExportKind::Guard, answer.as_ref().map(|_| ()));
                 }
                 def.objection(&id, &title, answer)
             })
