@@ -180,33 +180,38 @@ async fn stage(path: &Path) -> std::io::Result<(tokio::fs::File, Staged)> {
     Ok((file, Staged::new(staging)))
 }
 
-/// Gives [staging] the owner and the permissions of the file at [path] it is
-/// about to replace; nothing where there is none.
+/// Gives the staged [file] the owner and the permissions of the one at [path]
+/// it is about to replace; nothing where there is none. The file that is open,
+/// not what its name leads to by now: whoever may write the folder may have put
+/// a link there, and would be given what it leads to.
 ///
 /// The owner as far as the account may: root's alone to give away, so an agent
 /// that is not root replaces another's file with one of its own, as any editor
 /// does. A mode that cannot be carried over fails the write rather than
 /// replacing a restricted file with an open one.
-async fn carry_over(path: &Path, staging: &Path) -> std::io::Result<()> {
-    let Ok(existing) = tokio::fs::metadata(path).await else { return Ok(()) };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, chown};
-        let (uid, gid, staging) = (existing.uid(), existing.gid(), staging.to_path_buf());
-        let given = tokio::task::spawn_blocking(move || {
-            let made = std::fs::metadata(&staging)?;
-            if (made.uid(), made.gid()) == (uid, gid) {
-                return Ok(());
+async fn carry_over(path: &Path, file: tokio::fs::File) -> std::io::Result<()> {
+    let (path, file) = (path.to_path_buf(), file.into_std().await);
+    tokio::task::spawn_blocking(move || {
+        // [path] is resolved: a link there was put there since.
+        let existing = match std::fs::symlink_metadata(&path) {
+            Ok(existing) if !existing.is_symlink() => existing,
+            _ => return Ok(()),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            let (uid, gid, made) = (existing.uid(), existing.gid(), file.metadata()?);
+            if (made.uid(), made.gid()) != (uid, gid)
+                // The group alone, which one of its members may give.
+                && let Err(e) = fchown(&file, Some(uid), Some(gid)).or_else(|_| fchown(&file, None, Some(gid)))
+            {
+                tracing::debug!("{path:?} keeps its permissions, not its owner: {e}");
             }
-            // The group alone, which one of its members may give.
-            chown(&staging, Some(uid), Some(gid)).or_else(|_| chown(&staging, None, Some(gid)))
-        });
-        if let Ok(Err(e)) = given.await {
-            tracing::debug!("{path:?} keeps its permissions, not its owner: {e}");
         }
-    }
-    // After the owner: changing it clears the set-id bits.
-    tokio::fs::set_permissions(staging, existing.permissions()).await
+        // After the owner: changing it clears the set-id bits.
+        file.set_permissions(existing.permissions())
+    })
+    .await?
 }
 
 /// Turns a refusal into a response.
@@ -414,7 +419,6 @@ pub async fn write(
     {
         failure = Some(failed(e));
     }
-    drop(file);
 
     if let Some(res) = failure {
         return Ok(res);
@@ -449,13 +453,14 @@ pub async fn write(
         // Refused by the filesystem in the same step as the rename, so a name
         // another process takes at any moment is neither replaced nor reported
         // as this write's. A new name has no mode to carry over.
+        drop(file);
         if let Err(res) = rename_no_replace(&staged.path, &path).await {
             return Ok(res);
         }
     } else {
         // The rename carries the staged file's owner and mode onto the
         // destination. Whatever was there keeps its own.
-        if let Err(e) = carry_over(&path, &staged.path).await {
+        if let Err(e) = carry_over(&path, file).await {
             tracing::warn!("Could not carry {path:?}'s permissions over: {e}");
             return Ok(failed(e));
         }
@@ -981,7 +986,6 @@ pub(crate) mod mcp_ops {
         let (mut file, mut staged) = stage(&path).await.map_err(|e| e.to_string())?;
         file.write_all(bytes).await.map_err(|e| e.to_string())?;
         file.flush().await.map_err(|e| e.to_string())?;
-        drop(file);
 
         let _replacing = REPLACE.lock().await;
         if let Some(expected) = if_version
@@ -989,7 +993,7 @@ pub(crate) mod mcp_ops {
         {
             return Err("modified: file changed since if_version".into());
         }
-        carry_over(&path, &staged.path).await.map_err(|e| e.to_string())?;
+        carry_over(&path, file).await.map_err(|e| e.to_string())?;
         tokio::fs::rename(&staged.path, &path)
             .await
             .map_err(|e| e.to_string())?;
@@ -1137,11 +1141,11 @@ mod tests {
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
 
         // New: nobody's yet, and as the umask has it.
-        let (_, staged) = stage(&path).await.unwrap();
+        let (file, staged) = stage(&path).await.unwrap();
         let plain = dir.path().join("plain");
         std::fs::write(&plain, "").unwrap();
         assert_eq!(mode(&staged.path), mode(&plain));
-        carry_over(&path, &staged.path).await.unwrap();
+        carry_over(&path, file).await.unwrap();
         assert_eq!(mode(&staged.path), mode(&plain));
 
         std::fs::write(&path, "SECRET=1").unwrap();
@@ -1153,11 +1157,17 @@ mod tests {
             chown(&path, None, Some(gid)).unwrap();
         }
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o2640)).unwrap();
-        let (_, staged) = stage(&path).await.unwrap();
+        let (file, staged) = stage(&path).await.unwrap();
         assert_eq!(mode(&staged.path), 0o600);
-        carry_over(&path, &staged.path).await.unwrap();
-        assert_eq!(mode(&staged.path), 0o2640);
-        assert_eq!(std::fs::metadata(&staged.path).unwrap().gid(), other.unwrap_or(own));
+        // Its name put on something else meanwhile.
+        let (moved, victim) = (dir.path().join("moved"), dir.path().join("victim"));
+        std::fs::write(&victim, "").unwrap();
+        std::fs::rename(&staged.path, &moved).unwrap();
+        std::os::unix::fs::symlink(&victim, &staged.path).unwrap();
+        carry_over(&path, file).await.unwrap();
+        assert_eq!(mode(&victim), mode(&plain));
+        assert_eq!(mode(&moved), 0o2640);
+        assert_eq!(std::fs::metadata(&moved).unwrap().gid(), other.unwrap_or(own));
     }
 
     #[test]

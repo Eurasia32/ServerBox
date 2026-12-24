@@ -313,9 +313,16 @@ pub(crate) struct Flow {
 }
 
 impl Flow {
-    /// Whether [reply] will be answered by the run there is.
-    fn queue_reply(&self, reply: Reply) -> bool {
-        self.replies.locked().as_mut().map(|queued| queued.push_back(reply)).is_some()
+    /// Leaves [reply] to be answered by the run there is, or gives it back when
+    /// that takes no more.
+    fn queue_reply(&self, reply: Reply) -> Result<(), Reply> {
+        match self.replies.locked().as_mut() {
+            Some(queued) => {
+                queued.push_back(reply);
+                Ok(())
+            }
+            None => Err(reply),
+        }
     }
 
     /// The turn to answer next. Without one the run is over: none said later is
@@ -1150,6 +1157,8 @@ impl AgentMode {
         }
         self.check_choice(&choice).await?;
         self.closed(id).await;
+        // What the run that was ending no longer took.
+        let mut refused = None;
         if let Some(flow) = self.active(user, id) {
             *flow.secure.locked() = secure;
             self.apply_choice(&flow, &choice).await;
@@ -1168,10 +1177,12 @@ impl AgentMode {
                     self.answer_flow(&flow, Answer { id: pid, action: "text".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
                 }
                 Some(_) => return Err(FlowError::Busy),
-                None if flow.queue_reply((text, images)) => {}
-                None => return Err(FlowError::Busy),
+                None => refused = flow.queue_reply((text, images)).err(),
             }
-            return Ok(flow.view());
+            if refused.is_none() {
+                return Ok(flow.view());
+            }
+            self.closed(id).await;
         }
         let Some(view) = self.row(user, id).await? else { return Err(FlowError::NotFound) };
         if config::load(&self.db).await?.model.is_none() {
@@ -1180,8 +1191,13 @@ impl AgentMode {
         if self.flows.locked().contains_key(id) {
             return Err(FlowError::Busy);
         }
-        let attached = self.attach(user, id, &file_ids).await?;
-        let (text, images) = files::compose(&text, &attached, true).await;
+        let (text, images) = match refused {
+            Some(reply) => reply,
+            None => {
+                let attached = self.attach(user, id, &file_ids).await?;
+                files::compose(&text, &attached, true).await
+            }
+        };
         let flow = Arc::new(Flow {
             id: id.to_string(),
             user_id: user,
@@ -1999,12 +2015,8 @@ mod tests {
         assert_ne!(uuid_v4(), id);
     }
 
-    #[tokio::test]
-    async fn sudo_retry_bumps_output_attempt_and_resets_offsets() {
-        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let agent = AgentMode::new(db, Arc::new(crate::db::sealed::Sealer::temporary()), None);
-        let mut rx = agent.subscribe();
-        let flow = Flow {
+    fn running_flow() -> Flow {
+        Flow {
             id: "f1".into(),
             user_id: 1,
             secure: Mutex::new(true),
@@ -2032,7 +2044,24 @@ mod tests {
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
-        };
+        }
+    }
+
+    #[test]
+    fn a_reply_a_run_no_longer_takes_is_given_back() {
+        let flow = running_flow();
+        assert!(flow.queue_reply(("one".into(), None)).is_ok());
+        assert_eq!(flow.next_reply(), Some(("one".into(), None)));
+        assert_eq!(flow.next_reply(), None);
+        assert_eq!(flow.queue_reply(("two".into(), None)), Err(("two".into(), None)), "for the next run");
+    }
+
+    #[tokio::test]
+    async fn sudo_retry_bumps_output_attempt_and_resets_offsets() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let agent = AgentMode::new(db, Arc::new(crate::db::sealed::Sealer::temporary()), None);
+        let mut rx = agent.subscribe();
+        let flow = running_flow();
 
         // Attempt 1 (e.g. sudo rejected)
         agent.output_started(&flow, "tc1");
