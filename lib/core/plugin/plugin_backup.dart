@@ -11,6 +11,7 @@ import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 final _log = Logger('PluginBackup');
 
@@ -342,12 +343,17 @@ abstract final class PluginBackup {
               applyMeta &&
               local.enabled != enabled &&
               !local.isDev) {
-            await activeService.setEnabled(
-              id,
-              enabled: enabled,
-              touchBackup: false,
-            );
-            appliedEnabled.add(id);
+            try {
+              await activeService.setEnabled(
+                id,
+                enabled: enabled,
+                touchBackup: false,
+              );
+              appliedEnabled.add(id);
+            } on ffi.PluginBridgeError_Revoked {
+              // Withdrawn since: it stays off, and the others are still applied.
+              _log.info('$id is withdrawn, so not turned on');
+            }
           }
         }
       } catch (e, s) {

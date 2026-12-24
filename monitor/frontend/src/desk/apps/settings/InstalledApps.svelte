@@ -12,6 +12,7 @@
   import { permissionText as describePermission } from '../../../lib/appPermissions'
   import { api, ApiError } from '../../../lib/api'
   import { appFaultText } from '../../../lib/appFault'
+  import { publisherKeyText } from '../../../lib/publisherKey'
   import type { InstalledApp } from '../../../types'
   import type { IconTone } from '../../lk/AppIcon.svelte'
   import { capabilitiesStore } from '../../../lib/capabilities.svelte'
@@ -86,9 +87,6 @@
     }
     return app.stopped && appFaultText(app.stopped.fault, $LL)
   }
-
-  /// Enough of a fingerprint to compare with the one its publisher shows.
-  const keyText = (key: string) => $LL.settingsAppPublisherKey({ key: key.replace('mldsa87:', '').slice(0, 16) })
 
   function titleOf(app: InstalledApp): string {
     const t = app.manifest.title
@@ -200,7 +198,7 @@
     }
     const asks = app.manifest.permissions.map((p) => permissionText(app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
-    const signed = app.publisher_key ? ` (${keyText(app.publisher_key)})` : ''
+    const signed = app.publisher_key ? ` (${publisherKeyText(app.publisher_key, $LL)})` : ''
     return `${what}${signed} ${$LL.settingsAppApproveRisk()}`
   })
 </script>
@@ -208,7 +206,7 @@
 <Group title={$LL.settingsInstalledApps()}>
   {#each apps as app (app.id)}
     {@const title = titleOf(app)}
-    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}${app.publisher_key ? ` · ${keyText(app.publisher_key)}` : ''}`}
+    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}${app.publisher_key ? ` · ${publisherKeyText(app.publisher_key, $LL)}` : ''}`}
     <Row label={title} sub={offText(app) ?? about}>
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
       {#if app.revoked}

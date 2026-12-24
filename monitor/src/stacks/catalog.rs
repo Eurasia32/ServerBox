@@ -601,7 +601,7 @@ async fn fetch_plugin_index_files(
     primary_repo: &str,
     fetch: Arc<dyn Fetch>,
     desk: Arc<crate::apps::catalog::DeskCatalog>,
-    revocations: Option<&std::sync::Mutex<Option<String>>>,
+    revocations: Option<&std::sync::Mutex<Vec<String>>>,
 ) -> Result<Vec<(String, Vec<u8>)>, ()> {
     fetch_plugin_index_files_with_budget(
         urls,
@@ -622,24 +622,28 @@ async fn fetch_plugin_index_files_with_budget(
     desk: Arc<crate::apps::catalog::DeskCatalog>,
     total_budget: usize,
     max_package_bytes: usize,
-    revocations: Option<&std::sync::Mutex<Option<String>>>,
+    revocations: Option<&std::sync::Mutex<Vec<String>>>,
 ) -> Result<Vec<(String, Vec<u8>)>, ()> {
     let mut parsed_entries = None;
     for url in urls {
         let Ok(base) = url::Url::parse(url) else { continue };
         match fetch.get(url, crate::apps::catalog::MAX_PLUGIN_INDEX_BYTES).await {
-            Ok(bytes) => match crate::apps::catalog::parse_plugin_index(&bytes, &base) {
-                Ok(entries) => {
-                    if let Some(revocations) = revocations
-                        && let Some(raw) = crate::apps::catalog::revocations_in(&bytes)
-                    {
-                        *revocations.locked() = Some(raw);
-                    }
-                    parsed_entries = Some(entries);
-                    break;
+            Ok(bytes) => {
+                // Whether or not its entries can be read: a later format of those
+                // must not keep a withdrawal from this agent.
+                if let Some(revocations) = revocations
+                    && let Some(raw) = crate::apps::catalog::revocations_in(&bytes)
+                {
+                    revocations.locked().push(raw);
                 }
-                Err(e) => tracing::debug!("plugin catalog {url}: {e}"),
-            },
+                match crate::apps::catalog::parse_plugin_index(&bytes, &base) {
+                    Ok(entries) => {
+                        parsed_entries = Some(entries);
+                        break;
+                    }
+                    Err(e) => tracing::debug!("plugin catalog {url}: {e}"),
+                }
+            }
             Err(e) => tracing::debug!("plugin catalog {url}: {e}"),
         }
     }
@@ -1158,6 +1162,29 @@ mod tests {
         assert!(catalog.refresh(true).await);
         assert!(catalog.desk.get("serverbox.kernel").is_none_or(|o| o.source == crate::apps::catalog::Source::Bundled));
         assert!(catalog.last_extra_plugin_catalog_urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_withdrawal_is_read_from_an_index_whose_entries_are_not() {
+        let (broken, mirror) = ("https://a.example/index.json", "https://b.example/index.json");
+        let with = |plugins: serde_json::Value, list: &str| {
+            serde_json::json!({ "plugins": plugins, "revocations": { "list": list, "key": "k", "signature": "s" } }).to_string().into_bytes()
+        };
+        // Entries of a later format, which this agent cannot read.
+        let responses = HashMap::from([
+            (broken.to_string(), with(serde_json::json!([{ "v2": true }]), "newer")),
+            (mirror.to_string(), with(serde_json::json!([]), "older")),
+        ]);
+        let fetch = Arc::new(MapFetch { responses: Mutex::new(responses), pkg_hits: AtomicUsize::new(0) });
+        let read = Mutex::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let desk = Arc::new(crate::apps::catalog::DeskCatalog::new(tmp.path().join("desk")));
+        let urls = [broken.to_string(), mirror.to_string()];
+        assert_eq!(fetch_plugin_index_files(&urls, broken, fetch, desk, Some(&read)).await, Ok(vec![]));
+        let read = read.into_inner().unwrap();
+        // Both kept: which is newer is told once their signatures are checked.
+        assert_eq!(read.len(), 2);
+        assert!(read[0].contains("newer") && read[1].contains("older"), "{read:?}");
     }
 
     #[tokio::test]

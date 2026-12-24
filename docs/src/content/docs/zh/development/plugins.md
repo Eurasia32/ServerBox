@@ -173,17 +173,17 @@ python3 scripts/plugin-dev.py keygen -o publisher.key       # 只需执行一次
 python3 scripts/plugin-dev.py pack --build ./my-plugin -o my-plugin.fsba --publisher-key publisher.key
 ```
 
-请在用户能够核对的位置公布指纹。用户安装过使用该密钥签名的插件后，App 与 Monitor 会拒绝同一发布者未签名或使用其他密钥签名的插件和更新，直到该发布者的插件在该设备上全部移除。请妥善保管密钥，丢失后无法恢复。需要 OpenSSL 3.5 或更高版本。不支持发布者密钥的旧版宿主会将此类软件包显示为未签名。
+请在用户能够核对的位置公布指纹（`mldsa87:` 加 64 位十六进制数字，App 与 Monitor 显示前 16 位）。用户安装过使用该密钥签名的插件后，App 与 Monitor 会拒绝同一发布者未签名或使用其他密钥签名的插件和更新，直到该发布者的插件在该设备上全部移除。请妥善保管密钥，丢失后无法恢复。需要 OpenSSL 3.5 或更高版本。不支持发布者密钥的旧版宿主会将此类软件包显示为未签名。
 
 ### 撤回软件包
 
-官方目录可以附带一份已签名的禁用列表。`sign-revocations` 使用第一方密钥对 `[{ "id", "versions", "publisherKey", "reason" }]` 签名（`id` 与 `publisherKey` 至少填写一项；`versions` 为空表示全部版本），`build-store` 会将 `plugins/revocations.json` 写入索引：
+官方目录可以附带一份已签名的禁用列表。`sign-revocations` 使用第一方密钥对 `[{ "id", "versions", "publisherKey", "reason" }]` 签名（`id` 与 `publisherKey` 至少填写一项；`publisherKey` 为 `keygen` 输出的完整指纹，包含 `mldsa87:` 前缀；`versions` 为空表示全部版本），`build-store` 会将 `plugins/revocations.json` 写入索引：
 
 ```sh
 python3 scripts/plugin-dev.py sign-revocations entries.json -o plugins/revocations.json
 ```
 
-App 与 Monitor 会校验签名并只保留最新的列表，停用其中列出的软件包，并拒绝安装。未通过校验的列表以及来自自定义目录的列表会被忽略。
+App 与 Monitor 会校验签名并只保留最新的列表，停用其中列出的软件包，并拒绝安装、批准或回退到这些版本。未通过校验的列表以及来自自定义目录的列表会被忽略。
 
 第一方签名通过 `--emit-listings` 与宿主机 `sign-listings` 离线完成，私钥不会进入构建容器或 CI。
 

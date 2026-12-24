@@ -127,7 +127,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   }) => throw UnimplementedError();
 
   @override
-  Future<void> setEnabled(String id, bool enabled) async {}
+  Future<void> setEnabled(String id, bool enabled, String locale) async {}
 
   @override
   Future<void> remove(String id) async {}
@@ -3456,6 +3456,26 @@ void main() {
       );
       expect(keyFinder, findsOneWidget);
       expect(tester.widget<Text>(keyFinder).style?.color, warnColor);
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
+      // One of another length is shown as far as it goes.
+      unawaited(
+        showPluginPermissionSheet(
+          ctx,
+          title: 'ThirdParty',
+          id: 'thirdparty.tool',
+          version: '1.0.0',
+          permissions: const ['process'],
+          publisherKey: 'mldsa87:ab',
+          readOnly: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppLocalizationsEn().pluginPublisherKey('ab')),
+        findsOneWidget,
+      );
       await tester.tap(find.text(libL10n.ok));
       await tester.pumpAndSettle();
 
