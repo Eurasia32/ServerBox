@@ -393,13 +393,9 @@ abstract final class PrivateKeyUnlock {
         ),
       ),
       actionsBuilder: (dialogContext) => [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: Text(libL10n.cancel),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-          child: Text(libL10n.ok),
+        Btn.cancel(onTap: () => Navigator.of(dialogContext).pop()),
+        Btn.ok(
+          onTap: () => Navigator.of(dialogContext).pop(controller.text),
         ),
       ],
     );

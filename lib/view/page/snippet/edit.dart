@@ -627,8 +627,7 @@ ${libL10n.example}:
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            child: EdgeFadeRow(
               child: Row(
                 spacing: 6,
                 children: [

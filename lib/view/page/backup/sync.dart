@@ -334,9 +334,9 @@ extension _SyncWidgets on _BackupPageState {
   /// How the last sync went, and when; the one thing to do about it where
   /// there is one (the password).
   Widget _buildSyncStatus(SyncDestination dest) {
-    return ValueListenableBuilder<SyncStatus>(
-      valueListenable: _syncStatus,
-      builder: (context, status, _) {
+    return ValBuilder<SyncStatus>(
+      listenable: _syncStatus,
+      builder: (status) {
         return FutureBuilder<bool>(
           future: dest == SyncDestination.icloud ? _icloudConflict : null,
           builder: (context, icloudStatus) {

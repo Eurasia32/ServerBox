@@ -469,8 +469,7 @@ extension on _ServerDetailPageState {
             const SizedBox(width: 8),
             Flexible(
               flex: 4,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
+              child: EdgeFadeRow(
                 reverse: true,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -688,8 +687,7 @@ extension on _ServerDetailPageState {
                               flex: 3,
                               child: Align(
                                 alignment: Alignment.centerRight,
-                                child: SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
+                                child: EdgeFadeRow(
                                   reverse: true,
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,

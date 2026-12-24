@@ -30,7 +30,6 @@ import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/port_forward.dart';
 import 'package:server_box/view/page/server/widget/server_power.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
-import 'package:server_box/view/widget/edge_fade_scroll.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_picker_sheet.dart';
 
@@ -498,55 +497,51 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
               !detachPluginTrigger && filteredPlugins.isNotEmpty;
           final showPluginDivider =
               !widget.topStrip && hasLiveSlots && inlinePlugins;
-          return EdgeFadeScroll(
-            builder: (context, controller) => SingleChildScrollView(
-              controller: controller,
-              scrollDirection: Axis.horizontal,
-              // Each slot carries the gap after it, so the gap closes with the
-              // slot rather than being left behind as a hole. That is one gap
-              // too many at the end, taken back off the trailing inset.
-              padding: widget.topStrip
-                  ? const EdgeInsets.symmetric(vertical: 7)
-                  : const EdgeInsetsDirectional.fromSTEB(
-                      _kPad,
-                      _kVPad,
-                      _kPad - _kGap,
-                      _kVPad,
-                    ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final slot in _slots)
-                    SizeTransition(
-                      key: ValueKey(slot.btn),
-                      axis: Axis.horizontal,
-                      // From its leading edge: a place opening from its middle
-                      // pushes the row both ways at once.
-                      alignment: AlignmentDirectional.centerStart,
-                      sizeFactor: slot.curve,
-                      child: FadeTransition(
-                        opacity: slot.curve,
-                        child: Padding(
-                          padding: EdgeInsetsDirectional.only(end: gap),
-                          child: widget._buildItem(
-                            context,
-                            slot.entry,
-                            ref,
-                          ),
+          return EdgeFadeRow(
+            // Each slot carries the gap after it, so the gap closes with the
+            // slot rather than being left behind as a hole. That is one gap
+            // too many at the end, taken back off the trailing inset.
+            padding: widget.topStrip
+                ? const EdgeInsets.symmetric(vertical: 7)
+                : const EdgeInsetsDirectional.fromSTEB(
+                    _kPad,
+                    _kVPad,
+                    _kPad - _kGap,
+                    _kVPad,
+                  ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final slot in _slots)
+                  SizeTransition(
+                    key: ValueKey(slot.btn),
+                    axis: Axis.horizontal,
+                    // From its leading edge: a place opening from its middle
+                    // pushes the row both ways at once.
+                    alignment: AlignmentDirectional.centerStart,
+                    sizeFactor: slot.curve,
+                    child: FadeTransition(
+                      opacity: slot.curve,
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(end: gap),
+                        child: widget._buildItem(
+                          context,
+                          slot.entry,
+                          ref,
                         ),
                       ),
                     ),
-                  _AnimatedInlinePluginTrail(
-                    visible: inlinePlugins,
-                    showDivider: showPluginDivider,
-                    grouped: groupedPlugins,
-                    gap: gap,
-                    plugins: filteredPlugins,
-                    buildPluginItem: widget._buildPluginItem,
-                    buildPluginGroupItem: widget._buildPluginGroupItem,
                   ),
-                ],
-              ),
+                _AnimatedInlinePluginTrail(
+                  visible: inlinePlugins,
+                  showDivider: showPluginDivider,
+                  grouped: groupedPlugins,
+                  gap: gap,
+                  plugins: filteredPlugins,
+                  buildPluginItem: widget._buildPluginItem,
+                  buildPluginGroupItem: widget._buildPluginGroupItem,
+                ),
+              ],
             ),
           );
         }

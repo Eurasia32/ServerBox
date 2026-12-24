@@ -113,9 +113,9 @@ Future<bool> installRootfs(
       // below returns. See [DisposeWith].
       child: DisposeWith(
         notifiers: [progress],
-        child: ValueListenableBuilder(
-          valueListenable: progress,
-          builder: (_, value, _) => Column(
+        child: ValBuilder(
+          listenable: progress,
+          builder: (value) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               LinearProgressIndicator(value: value),
