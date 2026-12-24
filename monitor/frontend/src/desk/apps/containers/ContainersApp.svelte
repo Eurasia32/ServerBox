@@ -147,7 +147,11 @@
   const { stale } = useScope()
 
   async function load(part: Tab = tab, serverId = servers.currentId) {
-    if (part === 'backups') return
+    if (part === 'backups') {
+      // What the tab left was waiting for is dropped.
+      loading = false
+      return
+    }
     loading = true
     error = ''
     try {

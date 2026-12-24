@@ -12,7 +12,7 @@ describe('Markdown', () => {
     })
     expect(container.querySelector('strong')?.textContent).toBe('bold')
     expect(container.querySelector('code')?.textContent).toBe('code')
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://a.example')
+    expect(container.querySelector('a')?.href).toBe('https://a.example/')
   })
 
   it('does not let markup in the input reach the DOM', () => {
@@ -57,6 +57,11 @@ describe('Markdown', () => {
       expect(a.rel).toBe('noopener noreferrer')
     }
     expect(container.textContent).toContain('run data here JS')
+  })
+
+  it('takes no path of this page for a page of the web', () => {
+    const { container } = render(Markdown, { props: { text: '[x](https:/api/v1/x)' } })
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://api/v1/x')
   })
 
   it('leaves brackets that are no link as they are', () => {

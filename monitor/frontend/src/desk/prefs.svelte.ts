@@ -216,11 +216,13 @@ export class DeskPrefs {
 
   close() {
     this.#closed = true
-    if (this.#timer) {
-      clearTimeout(this.#timer)
-      this.#timer = null
-      if (this.#read) void this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences).catch(() => {})
-    }
+    if (this.#timer) clearTimeout(this.#timer)
+    this.#timer = null
+    // Behind a save still on its way, whose changes are then stored.
+    void this.#saving.then(async () => {
+      if (!this.#read || this.#unsaved.length === 0) return
+      await this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences).catch(() => {})
+    })
     this.#setWallpaperUrl(null)
   }
 

@@ -20,6 +20,7 @@ class Agent extends BrowserStorage {
   down = false
   /// Held open, each until called.
   loads: (() => void)[] | null = null
+  slow: (() => void)[] | null = null
 
   constructor() {
     super('prefs-test')
@@ -34,6 +35,7 @@ class Agent extends BrowserStorage {
 
   override async savePreferences(p: DeskPreferences) {
     if (this.down) throw new Error('unreachable')
+    if (this.slow) await new Promise<void>((resolve) => this.slow!.push(resolve))
     this.saves.push(p)
     this.stored = structuredClone(p)
   }
@@ -104,6 +106,23 @@ describe('desk preferences', () => {
     agent.loads = null
     await before
     expect(prefs.value.accent).toBe('#16a34a')
+  })
+
+  it('stores what was changed behind a slow save when the desk closes', async () => {
+    await prefs.load()
+    agent.slow = []
+    prefs.update({ accent: '#16a34a' })
+    await vi.advanceTimersByTimeAsync(600)
+    prefs.unpin('serverbox.files')
+    await vi.advanceTimersByTimeAsync(600)
+    expect(agent.slow).toHaveLength(1)
+    prefs.close()
+
+    agent.slow.shift()!()
+    agent.slow = null
+    await vi.advanceTimersByTimeAsync(0)
+    expect(agent.stored).toEqual({ ...STORED, accent: '#16a34a', dock: ['acme.notes'] })
+    expect(agent.saves).toHaveLength(2)
   })
 
   it('makes a change on what another browser stored', async () => {

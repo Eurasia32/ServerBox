@@ -118,22 +118,29 @@
   /// the window is going.
   let listing = 0
   let opening = false
+  /// A refresh was asked for on the way to another folder.
+  let owed = false
 
   /// [step] is what the history does once the listing has arrived: `push` a
   /// new step, `stay` for a refresh (a write landed), or move to an index
   /// (back/forward). Only on success, so a listing that fails leaves the
-  /// history where the window still is.
-  async function load(path: string, serverId = servers.currentId, step: 'push' | 'stay' | number = 'push') {
+  /// history where the window still is. [kept] stays the error shown.
+  async function load(path: string, serverId = servers.currentId, step: 'push' | 'stay' | number = 'push', kept = '') {
     // On the way to another folder: that one is read as it is then.
-    if (step === 'stay' && opening) return
+    if (step === 'stay' && opening) {
+      owed = true
+      return
+    }
     const mine = ++listing
+    let shown = false
     opening = step !== 'stay'
     loading = true
-    error = ''
+    error = kept
     try {
       const listed = sortEntries(await api.fsList(path))
       if (stale(serverId) || mine !== listing) return
       entries = listed
+      shown = true
       // A menu open over the folder left is about an entry of that one.
       if (path !== cwd) menu = null
       cwd = path
@@ -153,7 +160,13 @@
     } finally {
       if (mine === listing) {
         opening = false
-        if (!stale(serverId)) loading = false
+        const again = owed && !shown
+        owed = false
+        if (!stale(serverId)) {
+          loading = false
+          // The window stays where it was after all.
+          if (again && cwd !== null) void load(cwd, serverId, 'stay', error)
+        }
       }
     }
   }

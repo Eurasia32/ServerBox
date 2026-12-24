@@ -151,6 +151,18 @@ describe('Containers page on the images tab', () => {
     expect(await screen.findByText('web')).toBeInTheDocument()
   })
 
+  it('can be refreshed on Backups, whatever the tab left was waiting for', async () => {
+    const answer = held()
+    capabilitiesStore.byServer['local'] = {
+      features: ['containers', 'container_backups'],
+      access: { ok: true },
+    } as unknown as Capabilities
+    render(Containers)
+    await fireEvent.click(await screen.findByRole('button', { name: new RegExp(ll.containerBackups()) }))
+    await answer('containers', view())
+    await waitFor(() => expect(screen.getByRole('button', { name: ll.refresh() })).toBeEnabled())
+  })
+
   it('is not replaced by a listing of the tab left', async () => {
     const answer = held()
     render(Containers)

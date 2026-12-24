@@ -162,6 +162,28 @@ describe('the Files page while a folder is slow to open', () => {
     await vi.waitFor(() => expect(mocks.fsRemove).toHaveBeenCalledWith('/srv/data', true))
   })
 
+  it('is read again after a write when the other folder does not open', async () => {
+    let refuse = () => {}
+    let listed = [dir('app'), dir('old')]
+    mocks.fsList.mockImplementation((path: string) =>
+      path === ROOT ? Promise.resolve(listed) : new Promise((_, reject) => (refuse = () => reject(new Error('no entry')))),
+    )
+    mocks.fsRemove.mockImplementation(async () => {
+      listed = [dir('app')]
+    })
+    render(Files)
+    await fireEvent.dblClick(await screen.findByText('app'))
+    await chooseAction('old', ll.filesDelete())
+    await fireEvent.click(screen.getByRole('button', { name: ll.filesDelete() }))
+    await vi.waitFor(() => expect(mocks.fsRemove).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    refuse()
+    await vi.waitFor(() => expect(screen.queryByText('old')).toBeNull())
+    expect(screen.getByText('app')).toBeInTheDocument()
+    expect(screen.getByText(/no entry/)).toBeInTheDocument()
+  })
+
   it('shows the folder asked for last, whichever answers first', async () => {
     const open = slowFolders()
     render(Files)

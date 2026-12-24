@@ -15,9 +15,12 @@
 
   const LINKS = new Set(['http:', 'https:', 'mailto:'])
 
+  /// [url] in full, as read here: written as `https:/path` it would be a path
+  /// of this page's own origin.
   function safeUrl(url: string | null): string | null {
     try {
-      return LINKS.has(new URL(url ?? '').protocol) ? url : null
+      const { protocol, href } = new URL(url ?? '')
+      return LINKS.has(protocol) ? href : null
     } catch {
       return null
     }
