@@ -43,7 +43,7 @@ final class VirtKeyIntroStep {
         title: context.libL10n.terminal,
         body: l10n.virtKeyIntroSelect,
       ),
-      _modifiers(l10n),
+      if (_tapIsForOneKey) _modifiers(l10n),
       VirtKeyIntroStep(
         title: l10n.virtKeyIntroNav,
         body: l10n.virtKeyIntroNavTip,
@@ -67,12 +67,19 @@ final class VirtKeyIntroStep {
     group: VirtualKeyGroup.modifiers,
   );
 
+  /// Off, a tap already stays on and a second is what ends it: none of what
+  /// [_modifiers] says, and nothing that a tap does not show.
+  static bool get _tapIsForOneKey =>
+      Stores.setting.sshVirtualKeyAutoOff.fetch();
+
   /// Whether [take] has anything for a bar showing [keys].
   static bool isDue(Iterable<VirtualKey> keys) {
     final setting = Stores.setting;
     if (keys.isEmpty) return false;
     return !setting.virtualKeyIntroShown.fetch() ||
-        !setting.modifierLockGuided.fetch() && keys.any((e) => e.toggleable);
+        _tapIsForOneKey &&
+            !setting.modifierLockGuided.fetch() &&
+            keys.any((e) => e.toggleable);
   }
 
   /// What is still to be told over a bar showing [keys], once ever: all of it,
@@ -88,7 +95,7 @@ final class VirtKeyIntroStep {
     final setting = Stores.setting;
     final first = !setting.virtualKeyIntroShown.fetch();
     setting.virtualKeyIntroShown.put(true);
-    setting.modifierLockGuided.put(true);
+    if (_tapIsForOneKey) setting.modifierLockGuided.put(true);
     return first ? of(context) : [_modifiers(context.l10n)];
   }
 }

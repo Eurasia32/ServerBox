@@ -47,6 +47,19 @@ void main() {
     expect(await take(tester, VirtualKey.values), isEmpty);
   });
 
+  testWidgets('where a tap already stays on, the lock is not told of', (
+    tester,
+  ) async {
+    Stores.setting.sshVirtualKeyAutoOff.put(false);
+    final told = await take(tester, VirtualKey.values);
+    expect(told, isNotEmpty);
+    expect(told, isNot(contains(lock)));
+    expect(await take(tester, VirtualKey.values), isEmpty);
+    // Until it does not.
+    Stores.setting.sshVirtualKeyAutoOff.put(true);
+    expect(await take(tester, VirtualKey.values), [lock]);
+  });
+
   testWidgets('a bar without modifiers leaves it for one that has them', (
     tester,
   ) async {

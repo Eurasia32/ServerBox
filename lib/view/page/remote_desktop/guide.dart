@@ -22,14 +22,21 @@ extension _GuideX on _RemoteDesktopViewerState {
     });
   }
 
-  Future<void> _showGuide() async {
-    // The overlay draws above every route, so it would cover a dialog rather
-    // than wait for it. Skipping leaves the guide for the next session.
-    if (!context.isOnScreen) return;
+  /// The overlay draws above every route, so it would cover a dialog, or
+  /// another tab, rather than wait for it.
+  bool get _canGuide {
+    if (!context.isOnScreen) return false;
     // Also honor currentHomeTabProvider when mounted outside HomePage's
-    // per-tab BackScope.
-    final tab = ref.read(currentHomeTabProvider);
-    if (tab != null && tab != AppTab.remoteDesktop) return;
+    // per-tab BackScope. A virtual machine's console is this viewer too.
+    return switch (ref.read(currentHomeTabProvider)) {
+      null || AppTab.remoteDesktop || AppTab.virt => true,
+      _ => false,
+    };
+  }
+
+  Future<void> _showGuide() async {
+    // Skipping leaves the guide for the next session.
+    if (!_canGuide) return;
 
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
@@ -85,7 +92,9 @@ extension _GuideX on _RemoteDesktopViewerState {
   }
 
   Future<void> _showModifierGuide() async {
-    if (_modifierGuideUp || !context.isOnScreen) return;
+    // A rebuild under the guide may have scheduled this again.
+    if (_modifierGuideUp || Stores.setting.modifierLockGuided.fetch()) return;
+    if (!_canGuide) return;
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
     final bar = rectInOverlay(_keybarKey.currentContext, overlay);
