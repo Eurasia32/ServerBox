@@ -160,6 +160,7 @@ final anySelected = find.textContaining(
     FileBackend backend, {
     String root = '/',
     FileRef Function(String path)? refOf,
+    Future<String?> Function(List<String> paths)? deletionRefusal,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -169,7 +170,12 @@ final anySelected = find.textContaining(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: FileBrowserPage(
-            args: FileBrowserArgs(backend: backend, root: root, refOf: refOf),
+            args: FileBrowserArgs(
+              backend: backend,
+              root: root,
+              refOf: refOf,
+              deletionRefusal: deletionRefusal,
+            ),
           ),
         ),
       ),
@@ -831,6 +837,45 @@ final anySelected = find.textContaining(
       // And the selection is gone, so the bar does not name files that are not
       // there any more.
       expect(anySelected, findsNothing);
+    });
+
+    testWidgets('removes none of them when any may not go, and says why', (
+      tester,
+    ) async {
+      final backend = threeFiles();
+      final asked = <List<String>>[];
+      String? refusal = 'kept by a plugin';
+
+      await pump(
+        tester,
+        backend,
+        deletionRefusal: (paths) async {
+          asked.add(paths);
+          return refusal;
+        },
+      );
+      Future<void> delete() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(libL10n.ok));
+        await tester.pumpAndSettle();
+      }
+
+      await pick(tester, ['a.txt', 'b.txt']);
+      await delete();
+      expect(find.text(refusal), findsOneWidget);
+      expect(backend.removed, isEmpty);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text(en.selected(2)), findsOneWidget);
+
+      refusal = null;
+      await delete();
+      expect(backend.removed, ['/a.txt', '/b.txt']);
+      expect(asked, [
+        ['/a.txt', '/b.txt'],
+        ['/a.txt', '/b.txt'],
+      ]);
     });
 
     testWidgets('dismissing it removes nothing, and keeps the selection', (

@@ -6801,6 +6801,25 @@ class AppLocalizationsId extends AppLocalizations {
       'Mengetahui saat terminal dibuka dan ditutup, perintahnya dan transfer file selesai, serta kontainer berubah, tanpa isinya';
 
   @override
+  String get pluginPermGuard =>
+      'Ditanya sebelum tindakan pada kontainer, berkas, dan daya server, dan menolaknya';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin menolak tindakan ini.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin menolak tindakan ini: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin harus mengizinkan ini dan tidak menjawab.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Wajib diisi';
 
   @override

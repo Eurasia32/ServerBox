@@ -482,6 +482,49 @@ interface commands {
   run: func(command: string, server-id: option<string>, target: command-target, args: string) -> result<option<string>, error>;
 }
 
+/// Asked before the host does one of the actions the manifest lists in `guards`,
+/// for a person or an MCP client (`export sbm:app/guards@0.1.0;`). What a command
+/// does, an agent's included, is not asked about. Needs `guard`.
+interface guards {
+  use types.{error};
+
+  record target-action {
+    /// The container, image or web app, as it was named to the host; empty for
+    /// what is about all of them (`prune_containers`).
+    target: string,
+    /// Of a container: `start`, `stop`, `restart`, `remove`, `run`, `pull_image`,
+    /// `remove_image`, `prune_containers`, `prune_images`, `prune_volumes`,
+    /// `prune_system`. Of a web app: `install`, `start`, `stop`, `restart`,
+    /// `update`, `reconfigure`, `remove`. Others may come.
+    action: string,
+  }
+
+  enum power-action {
+    shutdown,
+    reboot,
+    suspend,
+  }
+
+  variant guarded-action {
+    container(target-action),
+    power(power-action),
+    /// The paths deleted, a folder with what is in it.
+    file-delete(list<string>),
+    /// A web app's. Monitor only.
+    stack(target-action),
+  }
+
+  variant verdict {
+    allow,
+    /// Not done; whoever asked for it is told so, with this text.
+    deny(string),
+  }
+
+  /// Whether [action] may be done to [server-id]. An error, a trap and no answer
+  /// within `timeoutMs` count as the manifest's `onFailure` says.
+  check: func(server-id: string, action: guarded-action) -> result<verdict, error>;
+}
+
 /// Declarative telemetry probes scheduled and batched by the host
 /// (`export sbm:app/probes@0.1.0;`).
 interface probes {

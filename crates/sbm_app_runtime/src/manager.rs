@@ -17,6 +17,7 @@ use wasmtime::Engine;
 use crate::breaker::{Breaker, Tripped};
 use crate::commands::{CommandCall, CommandDef, CommandError, params_of};
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
+use crate::guards::{GUARD_PERMISSION, GuardedAction, Objection, OnFailure, ask_all};
 use crate::hooks::{HookEvent, HookKind, HookRate, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
@@ -129,7 +130,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 7;
+const CACHED_META_SCHEMA_VERSION: u32 = 8;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -608,6 +609,16 @@ impl LivePlugin {
             .filter(|p| declared.contains(p.as_str()))
             .cloned()
             .collect()
+    }
+
+    /// What a call of it made now may do.
+    fn policy(&self) -> InvocationPolicy {
+        InvocationPolicy {
+            permissions: self.effective_permissions(),
+            exec_allow: self.manifest.exec_allow.clone(),
+            http_allow: self.manifest.http_allow.clone(),
+            settings: self.manifest.settings.clone(),
+        }
     }
 
     fn snapshot(&self, locale: &str) -> PluginSnapshot {
@@ -1289,13 +1300,11 @@ impl PluginManager {
     }
 
     /// Whether [backend] is what [manifest] says: it asks for the permissions
-    /// it imports, and runs the commands it declares.
+    /// it imports, and answers for what it declares.
     fn check_backend(backend: &ComponentBackend, manifest: &Manifest) -> Result<(), ManagerError> {
-        if !manifest.commands.is_empty() && !backend.has_commands() {
-            return Err(ManagerError::Package(PackageError::InvalidManifest(
-                "commands are declared and `sbm:app/commands` is not exported".into(),
-            )));
-        }
+        manifest
+            .check_exports(backend)
+            .map_err(|why| ManagerError::Package(PackageError::InvalidManifest(why)))?;
         let missing = backend.missing_permissions(&manifest.permissions);
         if !missing.is_empty() {
             return Err(ManagerError::Package(PackageError::InvalidManifest(format!(
@@ -2556,12 +2565,7 @@ impl PluginManager {
             }
             (
                 entry.backend.clone(),
-                InvocationPolicy {
-                    permissions: entry.effective_permissions(),
-                    exec_allow: entry.manifest.exec_allow.clone(),
-                    http_allow: entry.manifest.http_allow.clone(),
-                    settings: entry.manifest.settings.clone(),
-                },
+                entry.policy(),
                 entry.scope_cancel.subscribe(),
                 entry.reg_id,
             )
@@ -2734,8 +2738,8 @@ impl PluginManager {
                     if only.is_some_and(|only| only != id) || excluded_ids.is_some_and(|ex| ex.contains(&id)) {
                         return None;
                     }
-                    let permissions = p.effective_permissions();
-                    if !kind.allowed(&permissions) {
+                    let policy = p.policy();
+                    if !kind.allowed(&policy.permissions) {
                         return None;
                     }
                     // Not counted for one whose kinds are not known yet.
@@ -2748,12 +2752,7 @@ impl PluginManager {
                         p.reg_id,
                         p.generation,
                         p.backend.clone(),
-                        InvocationPolicy {
-                            permissions,
-                            exec_allow: p.manifest.exec_allow.clone(),
-                            http_allow: p.manifest.http_allow.clone(),
-                            settings: p.manifest.settings.clone(),
-                        },
+                        policy,
                         p.subscribed_hooks.clone(),
                         p.scope_cancel.subscribe(),
                     ))
@@ -2812,6 +2811,63 @@ impl PluginManager {
         }
         indexed.sort_by_key(|(idx, _, _)| *idx);
         indexed.into_iter().map(|(_, id, res)| (id, res)).collect()
+    }
+
+    /// Asks every enabled plugin approved to guard [action] whether it may be done
+    /// to [server_id], all at once: those that object. Titles are in [locale].
+    pub async fn guard<F>(
+        &self,
+        server_id: &str,
+        action: &GuardedAction,
+        excluded_ids: Option<&BTreeSet<String>>,
+        locale: &str,
+        mut host_for: F,
+    ) -> Vec<Objection>
+    where
+        F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let asked: Vec<_> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.plugins
+                .iter()
+                .filter(|(id, p)| p.enabled && excluded_ids.is_none_or(|ex| !ex.contains(*id)))
+                .filter_map(|(id, p)| {
+                    let def = p.manifest.guards.as_ref().filter(|g| g.actions.contains(&action.kind()))?;
+                    let policy = p.policy();
+                    policy.has_permission(GUARD_PERMISSION).then(|| {
+                        let title = p.manifest.title_for(locale);
+                        (id.clone(), title, def.clone(), policy, p.backend.clone(), p.scope_cancel.subscribe(), p.reg_id)
+                    })
+                })
+                .collect()
+        };
+        let params = action.params(server_id);
+        let calls = asked
+            .into_iter()
+            .map(|(id, title, def, policy, backend, scope_rx, reg_id)| {
+                let host = host_for(&id, &policy, scope_rx.clone());
+                let (params, wall) = (params.clone(), def.timeout());
+                let call = async move {
+                    let backend = Self::resolve_backend(backend, scope_rx.clone())
+                        .await
+                        .map_err(|e| InvokeError::Trap(e.to_string()))?;
+                    backend.invoke_with_wall(ExportKind::Guard, "check", &params, policy.permissions, host, Some(scope_rx), wall).await
+                };
+                ((id, title, def, reg_id), call)
+            })
+            .collect();
+        ask_all(calls)
+            .await
+            .into_iter()
+            .filter_map(|((id, title, def, reg_id), answer)| {
+                // One that refuses when it fails is not turned off for failing:
+                // that would let through what it is there to stop.
+                if def.on_failure == OnFailure::Allow {
+                    self.note_outcome(&id, reg_id, ExportKind::Guard, answer.as_ref().map(|_| ()));
+                }
+                def.objection(&id, &title, answer)
+            })
+            .collect()
     }
 
     /// Returns whether at least one enabled plugin exports `sbm:app/probes`.
@@ -3407,7 +3463,7 @@ mod archive_safety_tests {
             &["loopback".to_string()],
         );
         assert_eq!(net_dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 7);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 8);
     }
 
     #[test]

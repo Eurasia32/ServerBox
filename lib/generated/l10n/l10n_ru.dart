@@ -6858,6 +6858,25 @@ class AppLocalizationsRu extends AppLocalizations {
       'Узнавать, когда открываются и закрываются терминалы, завершаются их команды и передачи файлов и меняются контейнеры, без содержимого';
 
   @override
+  String get pluginPermGuard =>
+      'Получать запрос перед действиями с контейнерами, файлами и питанием сервера и отклонять их';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin: действие отклонено.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin: действие отклонено: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin должен разрешить это и не ответил.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Обязательно';
 
   @override

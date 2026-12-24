@@ -11615,6 +11615,30 @@ abstract class AppLocalizations {
   /// **'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents'**
   String get pluginPermEvents;
 
+  /// No description provided for @pluginPermGuard.
+  ///
+  /// In en, this message translates to:
+  /// **'Be asked before containers, files and power on a server are acted on, and refuse'**
+  String get pluginPermGuard;
+
+  /// No description provided for @pluginGuardRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'{plugin} refused this.'**
+  String pluginGuardRefused(String plugin);
+
+  /// No description provided for @pluginGuardRefusedWhy.
+  ///
+  /// In en, this message translates to:
+  /// **'{plugin} refused this: {reason}'**
+  String pluginGuardRefusedWhy(String plugin, String reason);
+
+  /// No description provided for @pluginGuardSilent.
+  ///
+  /// In en, this message translates to:
+  /// **'{plugin} has to allow this and did not answer.'**
+  String pluginGuardSilent(String plugin);
+
   /// No description provided for @pluginSettingRequired.
   ///
   /// In en, this message translates to:

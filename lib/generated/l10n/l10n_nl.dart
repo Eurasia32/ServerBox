@@ -6856,6 +6856,25 @@ class AppLocalizationsNl extends AppLocalizations {
       'Horen wanneer terminals openen en sluiten, hun opdrachten en bestandsoverdrachten eindigen en containers veranderen, zonder de inhoud';
 
   @override
+  String get pluginPermGuard =>
+      'Gevraagd worden vóór acties op containers, bestanden en de voeding van een server, en ze weigeren';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin heeft dit geweigerd.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin heeft dit geweigerd: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin moet dit toestaan en heeft niet geantwoord.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Verplicht';
 
   @override

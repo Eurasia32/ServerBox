@@ -11,10 +11,11 @@ use ntex::service::map_state_factory;
 use ntex::web::test::{self as web_test, TestServer};
 use ntex::web::{self, App};
 use serde_json::json;
-use server_box_monitor::api::{app_backend, app_settings, apps};
+use sbm_app_runtime::guards::{GuardedAction, PowerAction, TargetAction};
+use server_box_monitor::api::{app_backend, app_settings, apps, fs};
 use server_box_monitor::api::auth::generate_token;
 use server_box_monitor::agent_mode::config;
-use server_box_monitor::apps::{agent, hooks};
+use server_box_monitor::apps::{agent, guards, hooks};
 use server_box_monitor::api::server::{Agent, AppState};
 use server_box_monitor::core::config::Config;
 use server_box_monitor::utils::http::install_crypto;
@@ -68,6 +69,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                             .route(web::get().to(app_settings::get))
                             .route(web::put().to(app_settings::put)),
                     )
+                    .route("/fs/remove", web::delete().to(fs::remove))
                     .service(web::resource("/apps/{id}/resume").route(web::post().to(apps::resume)))
                     .service(web::resource("/apps/{id}/launch").route(web::get().to(apps::launch)))
                     .service(web::resource("/apps/{id}/call").route(web::post().to(app_backend::call)))
@@ -856,6 +858,74 @@ async fn an_agent_runs_the_commands_the_owner_allows() {
 }
 
 #[ntex::test]
+async fn an_app_that_guards_an_action_is_asked_before_it_is_done() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let mut perms = PROBE_REQUIRED_PERMS.to_vec();
+    let guarding = |perms: &[&str], guards: serde_json::Value| {
+        let mut m = manifest(perms);
+        (m["kind"], m["api"], m["title"], m["guards"]) = (json!("wasm"), json!(2), json!("Keeper"), guards);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    let container = |target: &str| GuardedAction::Container(TargetAction { target: target.into(), action: "stop".into() });
+    let asked = async |action: GuardedAction| match guards::check(&state, &action).await {
+        Ok(()) => Vec::new(),
+        Err(objections) => objections.iter().map(|o| o.to_string()).collect::<Vec<_>>(),
+    };
+
+    let open = json!({ "actions": ["container", "file-delete"], "timeoutMs": 500 });
+    assert_eq!(install(&srv, guarding(&perms, open.clone())).await.json["error"], "invalidGuards");
+    perms.push("guard");
+    install(&srv, guarding(&perms, open)).await;
+    // Installed and not approved.
+    assert_eq!(asked(container("kept")).await, Vec::<String>::new());
+    approve(&srv, &perms, common::PASSWORD).await;
+    assert_eq!(asked(container("kept")).await, ["refused by Keeper: container stop kept on local"]);
+    assert_eq!(asked(container("web")).await, Vec::<String>::new());
+    // Not one of its actions.
+    assert_eq!(asked(GuardedAction::Power(PowerAction::Reboot)).await, Vec::<String>::new());
+
+    // A file is there until the app lets it go, and a refusal names who refused.
+    let dir = tempfile::tempdir().unwrap();
+    let remove = async |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "x").unwrap();
+        let body = json!({ "path": path, "recursive": false }).to_string().into_bytes();
+        let reply = call(&srv, true, Method::DELETE, "/api/v1/fs/remove", Some((body, "application/json"))).await;
+        (reply, path)
+    };
+    let (kept, path) = remove("a.keep").await;
+    let path_text = path.canonicalize().unwrap().display().to_string();
+    assert_eq!(kept.status, 409);
+    assert_eq!(
+        kept.json,
+        json!({ "error": "guarded", "objections": [{ "id": "acme.notes", "title": "Keeper", "reason": format!("delete {path_text} on local") }] })
+    );
+    assert!(path.exists());
+    let (gone, path) = remove("a.txt").await;
+    assert_eq!(gone.status, 200, "{}", gone.json);
+    assert!(!path.exists());
+    let denied: Vec<(String, String)> =
+        sqlx::query_as("SELECT subject, detail FROM access_log WHERE action = 'denied'").fetch_all(&state.db).await.unwrap();
+    assert_eq!(denied, [(format!("remove {path_text}"), "acme.notes".to_string())]);
+
+    // One that fails lets it be done, and is stopped once it keeps failing.
+    for target in ["error", "trap", "spin", "trap", "trap", "trap", "trap"] {
+        assert_eq!(asked(container(target)).await, Vec::<String>::new());
+    }
+    assert!(state.apps.halted("acme.notes"));
+    assert_eq!(asked(container("kept")).await, Vec::<String>::new());
+
+    // Set to refuse then, it does, and goes on being asked.
+    install(&srv, guarding(&perms, json!({ "actions": ["container"], "timeoutMs": 500, "onFailure": "deny" }))).await;
+    approve(&srv, &perms, common::PASSWORD).await;
+    for target in ["error", "trap", "spin", "trap", "trap", "trap", "trap"] {
+        assert_eq!(asked(container(target)).await, ["refused: Keeper did not answer"], "{target}");
+    }
+    assert!(!state.apps.halted("acme.notes"));
+    assert_eq!(asked(container("web")).await, Vec::<String>::new());
+}
+
+#[ntex::test]
 async fn an_app_is_told_of_its_own_changes_and_of_what_it_may_hear() {
     use sbm_app_runtime::hooks::{HookEvent, RATE_MAX};
     use server_box_monitor::monitoring::rules::Firing;
@@ -1298,7 +1368,7 @@ async fn native_ui_wasm_app_installs_without_web_ui_and_serves_validated_tree() 
     // Approve and verify `GET /api/v1/apps` advertises `native_ui: true`.
     let approve_body = json!({
         "sha256": sha,
-        "permissions": ["status"],
+        "permissions": ["status", "guard"],
         "current_password": common::PASSWORD,
     })
     .to_string()

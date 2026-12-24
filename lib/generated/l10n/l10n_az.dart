@@ -6800,6 +6800,25 @@ class AppLocalizationsAz extends AppLocalizations {
       'Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)';
 
   @override
+  String get pluginPermGuard =>
+      'Serverin konteynerləri, faylları və enerjisi üzərində əməliyyatlardan əvvəl soruşulmaq və imtina etmək';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin bundan imtina etdi.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin bundan imtina etdi: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin buna icazə verməlidir, lakin cavab vermədi.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Tələb olunur';
 
   @override

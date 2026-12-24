@@ -11,11 +11,12 @@ use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
 use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, tool_name};
+use sbm_app_runtime::guards::{GuardedAction, Objection, PowerAction, TargetAction};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
 };
 use sbm_app_runtime::manager::{
-    CommandFailure, ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
+    CommandFailure, ExpectedInstallState, InvocationPolicy, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
 };
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
@@ -184,6 +185,7 @@ pub enum PluginExportKind {
     Probe,
     Background,
     Command,
+    Guard,
 }
 
 impl From<ExportKind> for PluginExportKind {
@@ -196,6 +198,7 @@ impl From<ExportKind> for PluginExportKind {
             ExportKind::Probe => Self::Probe,
             ExportKind::Background => Self::Background,
             ExportKind::Command => Self::Command,
+            ExportKind::Guard => Self::Guard,
         }
     }
 }
@@ -210,6 +213,7 @@ impl From<PluginExportKind> for ExportKind {
             PluginExportKind::Probe => Self::Probe,
             PluginExportKind::Background => Self::Background,
             PluginExportKind::Command => Self::Command,
+            PluginExportKind::Guard => Self::Guard,
         }
     }
 }
@@ -1967,6 +1971,37 @@ pub async fn plugin_check_settings(
     Ok(setting_values(&values)?.into_iter().filter_map(problem).collect())
 }
 
+/// What a hook or a guard asks of Dart: which plugin, and the call.
+type HookHostCall = dyn Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync;
+
+/// The host of a call to [plugin_id] nobody opened a page for, its instances kept
+/// by [what] and the server it is about.
+#[allow(clippy::too_many_arguments)]
+fn unattended_bridge(
+    host_call: &Arc<HookHostCall>,
+    what: &str,
+    plugin_id: &str,
+    policy: &InvocationPolicy,
+    target_id: Option<&str>,
+    locale: Option<&str>,
+    cancel: watch::Receiver<bool>,
+    metrics: &Arc<MetricStore>,
+) -> Arc<dyn AppHost> {
+    let (host_call, id) = (host_call.clone(), plugin_id.to_string());
+    Arc::new(DartHostBridge {
+        callback: Arc::new(move |call| host_call(id.clone(), call)),
+        plugin_id: plugin_id.to_string(),
+        scope: target_id.map(|t| format!("{what}:{t}")),
+        target_id: target_id.map(str::to_string),
+        locale: locale.map(str::to_string),
+        exec_allow: policy.exec_allow.clone(),
+        http_allow: policy.http_allow.clone(),
+        settings: policy.settings.clone(),
+        cancel: Some(cancel),
+        metrics: metrics.clone(),
+    })
+}
+
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
 /// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
 /// the list of plugin IDs that succeeded.
@@ -1981,7 +2016,7 @@ pub async fn plugin_dispatch_hook(
     let mgr = get_manager().await?;
     let hook_event: HookEvent = event.into();
     let kind = hook_event.kind();
-    let shared_cb = Arc::new(host_call);
+    let shared_cb: Arc<HookHostCall> = Arc::new(host_call);
     let metrics = mgr.metrics();
     let excluded_set = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
     let results = mgr
@@ -1989,22 +2024,8 @@ pub async fn plugin_dispatch_hook(
             &hook_event,
             only.as_deref(),
             excluded_set.as_ref(),
-            |plugin_id, policy, scope_cancel| {
-                let pid = plugin_id.to_string();
-                let cb = shared_cb.clone();
-                let cb_pid = pid.clone();
-                Arc::new(DartHostBridge {
-                    callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
-                    plugin_id: pid,
-                    scope: target_id.as_ref().map(|t| format!("hook:{t}")),
-                    target_id: target_id.clone(),
-                    locale: locale.clone(),
-                    exec_allow: policy.exec_allow.clone(),
-                    http_allow: policy.http_allow.clone(),
-                    settings: policy.settings.clone(),
-                    cancel: Some(scope_cancel),
-                    metrics: metrics.clone(),
-                })
+            |plugin_id, policy, cancel| {
+                unattended_bridge(&shared_cb, "hook", plugin_id, policy, target_id.as_deref(), locale.as_deref(), cancel, &metrics)
             },
         )
         .await;
@@ -2018,6 +2039,75 @@ pub async fn plugin_dispatch_hook(
             }
         })
         .collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginPowerAction {
+    Shutdown,
+    Reboot,
+    Suspend,
+}
+
+/// What is about to be done to a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginGuardedAction {
+    /// [action] as `sbm_parser::container::ContainerAction` names it, on the
+    /// container or image [target]; empty for one about all of them.
+    Container { target: String, action: String },
+    Power { action: PluginPowerAction },
+    /// The paths deleted, a folder with what is in it.
+    FileDelete { paths: Vec<String> },
+}
+
+impl From<PluginGuardedAction> for GuardedAction {
+    fn from(action: PluginGuardedAction) -> Self {
+        match action {
+            PluginGuardedAction::Container { target, action } => Self::Container(TargetAction { target, action }),
+            PluginGuardedAction::Power { action } => Self::Power(match action {
+                PluginPowerAction::Shutdown => PowerAction::Shutdown,
+                PluginPowerAction::Reboot => PowerAction::Reboot,
+                PluginPowerAction::Suspend => PowerAction::Suspend,
+            }),
+            PluginGuardedAction::FileDelete { paths } => Self::FileDelete(paths),
+        }
+    }
+}
+
+/// A plugin that does not let an action be done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginObjection {
+    pub id: String,
+    pub title: String,
+    /// In the plugin's words, empty when it gave none; none when it did not
+    /// answer and is set to refuse then.
+    pub reason: Option<String>,
+}
+
+impl From<Objection> for PluginObjection {
+    fn from(Objection { id, title, reason }: Objection) -> Self {
+        Self { id, title, reason }
+    }
+}
+
+/// Asks the plugins that guard [action] whether it may be done to server
+/// [target_id]; those that object. The rest is as for [`plugin_dispatch_hook`].
+pub async fn plugin_guard(
+    action: PluginGuardedAction,
+    target_id: String,
+    excluded_plugins: Option<Vec<String>>,
+    locale: String,
+    host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<Vec<PluginObjection>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let excluded = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
+    let host_call: Arc<HookHostCall> = Arc::new(host_call);
+    let objections = mgr
+        .guard(&target_id, &action.into(), excluded.as_ref(), &locale, |plugin_id, policy, cancel| {
+            unattended_bridge(&host_call, "guard", plugin_id, policy, Some(&target_id), Some(&locale), cancel, &metrics)
+        })
+        .await;
+    Ok(objections.into_iter().map(Into::into).collect())
 }
 
 /// Evicts idle resident Wasmtime Stores older than [max_age_secs] (or all idle

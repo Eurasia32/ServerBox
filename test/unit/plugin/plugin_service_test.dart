@@ -183,6 +183,16 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }
 
   @override
+  Future<List<ffi.PluginObjection>> guard(
+    ffi.PluginGuardedAction action,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) async => const [];
+
+  @override
   Future<List<String>> dispatchHook(
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)

@@ -6555,6 +6555,24 @@ class AppLocalizationsJa extends AppLocalizations {
       'ターミナルの開閉、そのコマンドやファイル転送の終了、コンテナの変化を知る（内容は含まない）';
 
   @override
+  String get pluginPermGuard => 'サーバーのコンテナ、ファイル、電源を操作する前に確認を受け、拒否する';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin がこの操作を拒否しました。';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin がこの操作を拒否しました: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return 'この操作には $plugin の許可が必要ですが、応答がありませんでした。';
+  }
+
+  @override
   String get pluginSettingRequired => '必須';
 
   @override

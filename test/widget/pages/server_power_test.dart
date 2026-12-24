@@ -3,16 +3,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/plugin/plugin_objection.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/scripts/shell_func.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/server/widget/server_power.dart';
 
+import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 import '../../helpers/test_db.dart';
@@ -75,6 +79,7 @@ void main() {
     WidgetTester tester, {
     required _FakeServerNotifier notifier,
     required String serverId,
+    RecordingHooks? plugins,
   }) async {
     late BuildContext ctx;
     late WidgetRef ref;
@@ -82,6 +87,7 @@ void main() {
       ProviderScope(
         overrides: [
           serverProvider(serverId).overrideWith(() => notifier),
+          ...?plugins?.overrides,
         ],
         child: MaterialApp(
           locale: const Locale('en'),
@@ -127,6 +133,48 @@ void main() {
     expect(ServerPower.icon(ShellFunc.reboot), Icons.restart_alt);
     expect(ServerPower.icon(ShellFunc.shutdown), Icons.power_off);
     expect(ServerPower.icon(ShellFunc.status), Icons.power_settings_new);
+  });
+
+  testWidgets('a plugin that guards power is asked, and its refusal shown', (
+    tester,
+  ) async {
+    final spi = seedSshServer(id: 'p-g', name: 'Prod', host: '10.0.0.2');
+    final exec = _FakeExec();
+    String? refusal = 'backup is running';
+    final plugins = RecordingHooks(const [], onGuard: (_) => refusal);
+    final (ctx, ref) = await pumpHost(
+      tester,
+      notifier: _FakeServerNotifier(
+        ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
+        exec,
+      ),
+      serverId: spi.id,
+      plugins: plugins,
+    );
+    ref.read(pluginsProvider);
+
+    Future<void> reboot() async {
+      final done = ServerPower.confirmAndRun(ctx, ref, spi, ShellFunc.reboot);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+      if (refusal != null) {
+        expect(find.text(objectionText('Hooked', refusal)), findsOneWidget);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+      }
+      await done;
+    }
+
+    await reboot();
+    expect(exec.commands, isEmpty);
+    refusal = null;
+    await reboot();
+    expect(exec.commands, hasLength(1));
+    const asked = ffi_plugin.PluginGuardedAction.power(
+      action: ffi_plugin.PluginPowerAction.reboot,
+    );
+    expect(plugins.guarded, [(spi.id, asked), (spi.id, asked)]);
   });
 
   testWidgets('confirmAndRun executes command after confirmation and skips on cancel', (

@@ -6845,6 +6845,25 @@ class AppLocalizationsFa extends AppLocalizations {
       'آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها';
 
   @override
+  String get pluginPermGuard =>
+      'پیش از انجام کار روی کانتینرها، فایل‌ها و برق سرور پرسیده شود و بتواند رد کند';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin این کار را رد کرد.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin این کار را رد کرد: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin باید اجازهٔ این کار را بدهد و پاسخ نداد.';
+  }
+
+  @override
   String get pluginSettingRequired => 'الزامی';
 
   @override

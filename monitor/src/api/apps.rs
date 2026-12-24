@@ -180,6 +180,9 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     if sbm_app_runtime::commands::validate_commands(&m.commands).is_err() || (m.kind == "web" && !m.commands.is_empty()) {
         return Err(refused("invalidCommands"));
     }
+    if m.guards.as_ref().is_some_and(|g| m.kind == "web" || g.validate(&m.permissions).is_err()) {
+        return Err(refused("invalidGuards"));
+    }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
     }
@@ -939,8 +942,8 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
             Ok(backend) => {
                 let missing = backend.missing_permissions(&package.manifest.permissions);
                 let no_ui = !package.files.contains_key("ui/index.html") && !backend.has_native_ui();
-                let no_commands = !package.manifest.commands.is_empty() && !backend.has_commands();
-                if !missing.is_empty() || no_ui || no_commands {
+                let unanswered = backend.check_exports(&package.manifest);
+                if !missing.is_empty() || no_ui || unanswered.is_err() {
                     if before.as_deref() != Some(sha.as_str()) {
                         forget_if_unused(state, &sha).await;
                     }
@@ -950,9 +953,7 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
                             missing.join(", ")
                         )));
                     }
-                    if no_commands {
-                        return Err(PutError::InvalidBackend("commands declared and no exported sbm:app/commands".into()));
-                    }
+                    unanswered.map_err(PutError::InvalidBackend)?;
                     return Err(PutError::InvalidBackend(
                         "no ui/index.html and no exported sbm:app/ui".into(),
                     ));
@@ -1880,6 +1881,7 @@ mod tests {
             http_allow: Vec::new(),
             settings: Vec::new(),
             commands: Vec::new(),
+            guards: None,
         }
     }
 

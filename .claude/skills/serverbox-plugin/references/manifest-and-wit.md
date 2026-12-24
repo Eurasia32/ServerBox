@@ -47,6 +47,7 @@ Package limits (`package.rs`):
 | `notifications` | Structured Desk + push notices (`sbm:monitor/notify`) | `import sbm:monitor/notify` |
 | `background` | Monitor background watches & calendar schedules (`sbm:monitor/schedule`, `background`) | `import sbm:monitor/schedule`, `export sbm:monitor/background` |
 | `providers` | Access Monitor AI Agent providers & endpoints (`sbm:monitor/agent.providers/endpoint`) | — (checked at runtime) |
+| `guard` | Being asked before the actions `guards` lists (`container`, `power`, `file-delete`, `stack`), and refusing (`sbm:app/guards`) | — (declared `guards` need it) |
 | `events` | Hooks about what people do: `session-*`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-*` | — (those kinds are not sent without it) |
 
 Security guarantees:
@@ -72,6 +73,7 @@ Security guarantees:
   - `sbm:app/probes@0.1.0`: `spec() -> list<probe-def>`, `parse(results)` (tiers: `fast`, `medium`, `slow`, `on-demand`; sources: `read-files` zero-fork allowlist or `exec-cmd`).
   - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`, `app-foreground`, `app-background`, `plugin-enabled`, `plugin-updated`, `plugin-disabling`, `settings-changed`, and with the `events` permission `session-opened`, `session-closed`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-firing`, `alert-resolved`; 10 s per event, no sudo password, not retried). Which host sends which, and where commands work, is in the table there. Monitor's are of its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
   - `sbm:app/commands@0.1.0`: `run(command, server-id, command-target, args-json) -> result<option<string>, error>`, for the `commands` the manifest declares.
+  - `sbm:app/guards@0.1.0`: `check(server-id, guarded-action) -> result<verdict, error>` (`allow`, `deny(reason)`), asked before the actions of the manifest's `guards: { actions, timeoutMs, onFailure }`. Commands (a terminal, `run_command`, a plugin's own) are not asked about: never present it as a security boundary.
   - Plugin-named `api` and `jobs` interfaces for custom RPCs and streaming jobs.
 
 ### Monitor-only (`sbm:monitor@0.1.0`)

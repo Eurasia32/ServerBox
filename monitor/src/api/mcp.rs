@@ -21,6 +21,7 @@ use ntex::http::header::{ACCEPT, ALLOW, CONTENT_TYPE, HeaderValue};
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde_json::{Value, json};
 
+use sbm_parser::guard::explain;
 use sbm_mcp::{Answer, CallToolResult, Host, Tool, catalog, structured, tool_error};
 
 use super::fs;
@@ -295,6 +296,7 @@ impl TokenHost {
         };
         match crate::stacks::act(&self.state, &args.id, args.action).await {
             Ok(job) => structured(serde_json::to_value(job.view(0)).unwrap_or(Value::Null)),
+            Err(r) if !r.objections.is_empty() => tool_error(explain(&r.objections)),
             Err(r) => tool_error(match r.field {
                 Some(field) => format!("{} ({field})", r.error),
                 None => r.error.to_string(),
@@ -327,6 +329,7 @@ impl TokenHost {
                 tool_error("the power script could not be written")
             }
             Err(super::power::PowerRefused::Failed(e)) => tool_error(e),
+            Err(super::power::PowerRefused::Guarded(objections)) => tool_error(explain(&objections)),
         }
     }
 }

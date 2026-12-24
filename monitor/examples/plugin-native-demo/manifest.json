@@ -15,8 +15,10 @@
   "glyph": "dashboard",
   "tone": "berry",
   "permissions": [
-    "status"
+    "status",
+    "guard"
   ],
+  "guards": { "actions": ["container", "file-delete"] },
   "commands": [
     {
       "id": "note",

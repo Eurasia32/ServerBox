@@ -6557,6 +6557,24 @@ class AppLocalizationsKo extends AppLocalizations {
       '터미널이 열리고 닫힐 때, 명령과 파일 전송이 끝날 때, 컨테이너가 변경될 때 알림 받기(내용 제외)';
 
   @override
+  String get pluginPermGuard => '서버의 컨테이너, 파일, 전원에 대한 작업 전에 확인을 받고 거부하기';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin이(가) 이 작업을 거부했습니다.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin이(가) 이 작업을 거부했습니다: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '이 작업은 $plugin의 허용이 필요하지만 응답이 없습니다.';
+  }
+
+  @override
   String get pluginSettingRequired => '필수';
 
   @override

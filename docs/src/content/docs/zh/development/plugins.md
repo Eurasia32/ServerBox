@@ -47,7 +47,7 @@ my-plugin/
 | `api`、`kind` | 固定为 `2` 与 `"wasm"`。 |
 | `title`、`description` | 字符串或按语言索引的映射表（`{"en": "...", "zh": "..."}`；Monitor 端要求必须包含 `"en"` 键）。 |
 | `glyph`、`tone` | Material 图标名与 Monitor 白名单色调（`berry`、`soft`、`ink`、`sky`、`teal`、`violet`、`amber`、`leaf`、`pale`、`bright`、`mist`）。 |
-| `permissions` | 权限白名单：`status`、`metrics`、`process`、`exec-argv`、`root`、`network`、`notifications`、`background`、`providers`、`events`。 |
+| `permissions` | 权限白名单：`status`、`metrics`、`process`、`exec-argv`、`root`、`network`、`notifications`、`background`、`providers`、`events`、`guard`。 |
 | `execAllow` | 拥有 `exec-argv` 权限时 `sbm:app/argv` 可以运行的程序：最多 64 项，为程序名（`smartctl`）或绝对路径。shell、解释器以及用于运行其他程序的命令（`env`、`sudo`、`xargs` 等）会被拒绝。 |
 | `httpAllow` | 可选，限定 `network` 可访问的范围：`public`、`loopback`、`private`、主机名或 IP，或 `*.example.com`，均可附加 `:port`。更新扩大了该字段或 `execAllow` 的范围时，需要重新批准。 |
 | `os` | 可选目标系统过滤（`linux`、`macos`、`darwin`、`windows`、`freebsd`、`bsd`、`other`）；留空表示全平台。 |
@@ -55,6 +55,7 @@ my-plugin/
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的宿主版本会忽略它。 |
 | `settings` | 可选，声明供用户填写的设置项，见[设置项](#设置项)。 |
 | `commands` | 可选，声明供用户在相应位置运行的命令，见[命令](#命令)。 |
+| `guards` | 可选，声明执行前需要询问插件的操作，见[操作检查](#操作检查)。 |
 | `cardSlot` | 可选详情页默认槽位：`"compute"`、`"storage"`、`"network"`、`"hardware"`、`"system"` 或 `"card"`（独立卡片）。 |
 
 ## WIT 契约（`sbm:app@0.1.0` 与 `sbm:monitor@0.1.0`）
@@ -64,7 +65,7 @@ my-plugin/
 - **跨端能力（`sbm:app@0.1.0`）** — App（含纯 SSH 服务器）与 Monitor 均完整实现：
   - 共享类型（`use sbm:app/types@0.1.0.{...}`）：`error`、`os`、`output`。
   - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`root`（`exec`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）、`settings`（`get`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
-  - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`）、`sbm:app/commands@0.1.0`（`run`），以及可选的自定义 `api` / `jobs`。
+  - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`）、`sbm:app/commands@0.1.0`（`run`）、`sbm:app/guards@0.1.0`（`check`），以及可选的自定义 `api` / `jobs`。
   - 生命周期 hooks（`sbm:app/hooks`）：见[生命周期 hooks](#生命周期-hooks)。
 - **Monitor 专属能力（`sbm:monitor@0.1.0`）**：`agent`、流式下载 `http`、持久化 `series`、`notify`、`schedule` 及 `background` 导出。
 
@@ -188,6 +189,42 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - 对 App 与 Monitor 的 MCP 客户端，要求其 token 具有 `exec` scope。
 
 工具名为 `app_<publisher>__<name>__<command>`，`title`、`description` 和 `args` 构成其描述与输入 schema，Monitor 中使用英文。Agent 以插件的权限运行命令，不提供 sudo 密码。插件更新后保留已允许的命令，新增的命令需要重新允许。带有 `secret` 参数的命令不能开放给 Agent。
+
+## 操作检查
+
+拥有 `guard` 权限的插件会在 ServerBox 执行其列出的操作之前收到询问，并可以拒绝：
+
+```json
+"permissions": ["guard"],
+"guards": { "actions": ["container", "power"], "timeoutMs": 3000, "onFailure": "deny" }
+```
+
+| `actions` | 询问时机 | `check` 收到的内容 | App | Monitor |
+|---|---|---|---|---|
+| `container` | 启动、停止、重启、删除或创建容器，拉取或删除镜像，以及清理容器或镜像之前 | `target`、`action` | 是 | 是 |
+| `power` | 关机、重启或挂起服务器之前 | `shutdown`、`reboot`、`suspend` | 是 | 是 |
+| `file-delete` | 在文件管理器中删除文件或文件夹之前 | 路径列表；App 对所有选中项只询问一次 | 是 | 是 |
+| `stack` | 安装、启动、停止、重启、更新、重新配置或移除 Web 应用之前 | `target`、`action` | — | 是 |
+
+```rust
+impl exports::sbm::app::guards::Guest for MyPlugin {
+    fn check(server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        match action {
+            GuardedAction::Power(_) if backup_runs(&server_id)? => Ok(Verdict::Deny("a backup is running".into())),
+            _ => Ok(Verdict::Allow),
+        }
+    }
+}
+```
+
+- 用户在界面上的操作和 MCP 客户端的工具调用都会询问；MCP 客户端会在工具结果中收到拒绝原因。`deny` 的文本为一行，最多 300 个字符，与插件标题一起显示。拒绝后无法强制继续，停用插件即可解除检查。
+- 检查同一操作的所有插件会同时收到询问，全部允许后才执行。每个插件最多等待 `timeoutMs` 毫秒（100 至 10000，默认 3000）。
+- `onFailure` 指定出错、崩溃或超时的处理方式：`allow`（默认）或 `deny`。设为 `deny` 的插件不会因 `check` 连续失败而被停用；因其他原因或由用户停用后，不再进行检查。
+- `check` 的运行条件与 hook 相同：使用已批准的权限，不提供 sudo 密码。在 App 中，其命令要求服务器处于连接状态。
+- 操作检查不是安全边界。命令产生的效果不在检查范围内，包括终端、代码片段、App 的 Agent、Monitor 的 Agent 模式、MCP 客户端的 `run_command` 以及其他插件执行的命令。App 只询问自身的插件，Monitor 只询问自身的应用；App 通过命令在 Monitor 所在服务器上执行的操作，不会询问该 Monitor 的应用。
+- 声明了 `guards` 但缺少 `guard` 权限或未导出 `sbm:app/guards` 的软件包会被拒绝。早于该权限的宿主版本同样会拒绝，请设置 `minHostVersion`。
+
+`monitor/examples/plugin-native-demo` 会拒绝删除其备注中记录的文件或容器。
 
 ## 兼容性
 

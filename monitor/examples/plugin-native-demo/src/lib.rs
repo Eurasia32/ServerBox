@@ -15,6 +15,7 @@ wit_bindgen::generate!({
 
 use exports::example::native_demo::api::Guest as ApiGuest;
 use exports::sbm::app::commands::{CommandTarget, Guest as CommandsGuest};
+use exports::sbm::app::guards::{Guest as GuardsGuest, GuardedAction, Verdict};
 use exports::sbm::app::hooks::{DisconnectReason, ServerErrorKind};
 use exports::sbm::app::ui::Guest as UiGuest;
 use sbm::app::metrics;
@@ -350,6 +351,20 @@ impl CommandsGuest for NativeDemo {
         };
         kv::set_json(KEY_NOTE, &note)?;
         Ok(Some(format!("Noted: {note}")))
+    }
+}
+
+impl GuardsGuest for NativeDemo {
+    /// What the note names stays: a container by its name, a file by its path.
+    fn check(_server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        let note = read_string(KEY_NOTE, "");
+        let noted = !note.is_empty()
+            && match action {
+                GuardedAction::Container(c) => c.action == "remove" && c.target == note,
+                GuardedAction::FileDelete(paths) => paths.contains(&note),
+                GuardedAction::Power(_) | GuardedAction::Stack(_) => false,
+            };
+        Ok(if noted { Verdict::Deny("it is in the note".into()) } else { Verdict::Allow })
     }
 }
 

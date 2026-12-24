@@ -13,6 +13,7 @@ import 'package:server_box/core/extension/context/locale.dart' show l10n;
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/exec.dart';
+import 'package:server_box/core/plugin/plugin_guards.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -352,6 +353,14 @@ Future<void> _handle(
       run: (run) => _run(container, servers, run),
       settings: (name, arguments) => _settings(container, name, arguments),
       command: (run) => _command(container, servers, run),
+      guard: (asked) => pluginObjections(
+        container,
+        asked.host,
+        ffi_plugin.PluginGuardedAction.container(
+          target: asked.target,
+          action: asked.action,
+        ),
+      ),
     );
     if (response.call case final call?) {
       // Opaque digest prefix only: arguments and output can hold credentials.

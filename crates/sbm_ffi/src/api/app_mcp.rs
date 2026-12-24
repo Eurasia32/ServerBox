@@ -27,8 +27,11 @@ use sbm_mcp::access::{CommandPolicy, Scope};
 use sbm_mcp::machine::{Audit, Machine, Ran, Run, Stage};
 use sbm_mcp::{Answer, CallToolResult, Host, Tool, catalog, structured, tool_error};
 use sbm_parser::SystemType;
+use sbm_parser::container::ContainerAction;
+use sbm_parser::guard::Objection;
 use sbm_parser::sudo::SudoEntry;
 
+use super::plugin::PluginObjection;
 use super::script::ShellFuncKind;
 
 /// The longest body read, and the longest `run_command`.
@@ -308,6 +311,14 @@ pub struct AppMcpCommandRun {
     pub arguments: String,
 }
 
+/// A change a call is about to make to a container of [host].
+pub struct AppMcpContainerAction {
+    /// As the app names it.
+    pub host: String,
+    pub target: String,
+    pub action: String,
+}
+
 pub struct AppMcpCommandRan {
     pub ok: bool,
     /// What it answered, or why it did not run.
@@ -398,6 +409,7 @@ pub async fn app_mcp_serve(
     run: impl Fn(AppMcpRun) -> DartFnFuture<AppMcpRan> + Send + Sync + 'static,
     settings: impl Fn(String, String) -> DartFnFuture<Option<String>> + Send + Sync + 'static,
     command: impl Fn(AppMcpCommandRun) -> DartFnFuture<AppMcpCommandRan> + Send + Sync + 'static,
+    guard: impl Fn(AppMcpContainerAction) -> DartFnFuture<Vec<PluginObjection>> + Send + Sync + 'static,
 ) -> AppMcpResponse {
     let refuse = |status: u16, error: &str| AppMcpResponse {
         status,
@@ -439,6 +451,7 @@ pub async fn app_mcp_serve(
         settings: &settings,
         commands: &request.commands,
         command: &command,
+        guard: &guard,
         changed: Mutex::new(None),
     };
     // Logged, so only what this server itself names: a tool of its catalog
@@ -470,6 +483,7 @@ fn host_key(id: &str) -> String {
 
 type RunFn = dyn Fn(AppMcpRun) -> DartFnFuture<AppMcpRan> + Send + Sync;
 type CommandFn = dyn Fn(AppMcpCommandRun) -> DartFnFuture<AppMcpCommandRan> + Send + Sync;
+type GuardFn = dyn Fn(AppMcpContainerAction) -> DartFnFuture<Vec<PluginObjection>> + Send + Sync;
 type SettingsFn = dyn Fn(String, String) -> DartFnFuture<Option<String>> + Send + Sync;
 
 #[flutter_rust_bridge::frb(ignore)]
@@ -483,6 +497,7 @@ struct AppHost<'a> {
     settings: &'a SettingsFn,
     commands: &'a [AppMcpPluginCommand],
     command: &'a CommandFn,
+    guard: &'a GuardFn,
     /// The container a call changed.
     changed: Mutex<Option<AppMcpContainerChange>>,
 }
@@ -553,6 +568,7 @@ impl AppHost<'_> {
             host,
             system: SystemType::Linux,
             run: self.run,
+            guard: self.guard,
             changed: &self.changed,
             failure: Mutex::new(None),
             started: AtomicBool::new(false),
@@ -644,6 +660,7 @@ struct AppMachine<'a> {
     host: &'a AppMcpHost,
     system: SystemType,
     run: &'a RunFn,
+    guard: &'a GuardFn,
     changed: &'a Mutex<Option<AppMcpContainerChange>>,
     /// The first time `run` did not reach the server.
     failure: Mutex<Option<AppMcpFailure>>,
@@ -740,6 +757,19 @@ impl Machine for AppMachine<'_> {
         }
     }
 
+    async fn container_allowed(&self, action: &ContainerAction) -> Result<(), Vec<Objection>> {
+        let asked = AppMcpContainerAction {
+            host: self.host.id.clone(),
+            target: action.target().to_owned(),
+            action: action.name().to_owned(),
+        };
+        let objections = (self.guard)(asked).await;
+        if objections.is_empty() {
+            return Ok(());
+        }
+        Err(objections.into_iter().map(|PluginObjection { id, title, reason }| Objection { id, title, reason }).collect())
+    }
+
     async fn container_changed(&self, target: &str, action: &str, ok: bool) {
         // A command that never reached the server changed nothing on it.
         if !self.acted.load(Ordering::Relaxed) {
@@ -794,13 +824,17 @@ mod tests {
         Box::pin(async { panic!("no command is offered") })
     }
 
+    fn no_guard(_: AppMcpContainerAction) -> DartFnFuture<Vec<PluginObjection>> {
+        Box::pin(async { Vec::new() })
+    }
+
     fn no_settings(_: String, _: String) -> DartFnFuture<Option<String>> {
         Box::pin(async { None })
     }
 
     async fn call(registry: &str, token: &str, body: Value, run: fn(AppMcpRun) -> AppMcpRan) -> Value {
         let response =
-            app_mcp_serve(request(registry, token, body), move |r| Box::pin(async move { run(r) }), no_settings, no_command).await;
+            app_mcp_serve(request(registry, token, body), move |r| Box::pin(async move { run(r) }), no_settings, no_command, no_guard).await;
         assert_eq!(response.status, 200);
         serde_json::from_str(&response.body.unwrap()).unwrap()
     }
@@ -879,6 +913,7 @@ mod tests {
                     move |_| Box::pin(async move { AppMcpRan { failure: Some(failure), ..ran("") } }),
                     no_settings,
                     no_command,
+                    no_guard,
                 )
                 .await;
                 let body: Value = serde_json::from_str(&response.body.unwrap()).unwrap();
@@ -893,7 +928,7 @@ mod tests {
     async fn the_transport_is_refused_in_its_own_words() {
         let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
         let status = |req: AppMcpRequest| async {
-            app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, no_command).await.status
+            app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, no_command, no_guard).await.status
         };
         assert_eq!(status(request(&minted.registry, "sbt_wrong", json!({}))).await, 401);
         let mut req = request(&minted.registry, &minted.token, json!({}));
@@ -941,6 +976,7 @@ mod tests {
             },
             no_settings,
             no_command,
+            no_guard,
         )
         .await;
         let changed = response.container.expect("the container it stopped");
@@ -951,11 +987,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_change_a_plugin_objects_to_is_not_made() {
+        let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
+        let mut req = request(&minted.registry, &minted.token, json!({}));
+        req.hosts[0].system = Some(SystemType::Linux);
+        let params = json!({ "name": "container_action", "arguments": { "host": host_key("spi-1"), "action": "remove_image", "id": "web" } });
+        req.body = rpc("tools/call", params).to_string().into_bytes();
+        let response = app_mcp_serve(
+            req,
+            |r| {
+                let AppMcpRun::Command { script, .. } = r else { panic!("no script is run") };
+                assert!(!script.contains("web"), "{script}");
+                Box::pin(async { ran("{}") })
+            },
+            no_settings,
+            no_command,
+            |asked| {
+                let reason = Some(format!("{} {} on {}", asked.action, asked.target, asked.host));
+                Box::pin(async { vec![PluginObjection { id: "acme.keep".into(), title: "Keep".into(), reason }] })
+            },
+        )
+        .await;
+        assert!(response.container.is_none());
+        let body: Value = serde_json::from_str(&response.body.unwrap()).unwrap();
+        assert_eq!(body["result"]["isError"], true, "{body}");
+        assert_eq!(body["result"]["content"][0]["text"], "refused by Keep: remove_image web on spi-1");
+    }
+
+    #[tokio::test]
     async fn a_call_is_logged_by_what_this_server_names() {
         let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
         let params = json!({ "name": "nope\nforged", "arguments": { "host": "x\ny" } });
         let response =
-            app_mcp_serve(request(&minted.registry, &minted.token, rpc("tools/call", params)), |_| Box::pin(async { ran("") }), no_settings, no_command)
+            app_mcp_serve(request(&minted.registry, &minted.token, rpc("tools/call", params)), |_| Box::pin(async { ran("") }), no_settings, no_command, no_guard)
                 .await;
         let call = response.call.unwrap();
         assert_eq!(call.tool, "rejected");
@@ -989,6 +1053,7 @@ mod tests {
             host: &req.hosts[0],
             system: SystemType::Linux,
             run: run_fn,
+            guard: &no_guard,
             changed: &changed,
             failure: Mutex::new(None),
             started: AtomicBool::new(false),
@@ -1022,7 +1087,7 @@ mod tests {
                     AppMcpCommandRan { ok: r.host.is_some(), text: format!("{} {:?} {}", r.name, r.host, r.arguments) }
                 })
             };
-            let response = app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, run).await;
+            let response = app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, run, no_guard).await;
             serde_json::from_str::<Value>(&response.body.unwrap()).unwrap()["result"].clone()
         };
         let listed = ask(rpc("tools/list", json!({}))).await;

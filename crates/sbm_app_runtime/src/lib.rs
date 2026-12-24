@@ -8,6 +8,7 @@ pub mod breaker;
 pub mod clock;
 pub mod commands;
 pub mod engine;
+pub mod guards;
 pub mod hooks;
 pub mod image;
 pub mod manager;

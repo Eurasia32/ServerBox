@@ -6808,6 +6808,25 @@ class AppLocalizationsEn extends AppLocalizations {
       'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents';
 
   @override
+  String get pluginPermGuard =>
+      'Be asked before containers, files and power on a server are acted on, and refuse';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin refused this.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin refused this: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin has to allow this and did not answer.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Required';
 
   @override

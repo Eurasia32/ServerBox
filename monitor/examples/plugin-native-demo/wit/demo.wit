@@ -13,4 +13,5 @@ world native-demo {
   export sbm:app/ui@0.1.0;
   export sbm:app/hooks@0.1.0;
   export sbm:app/commands@0.1.0;
+  export sbm:app/guards@0.1.0;
 }

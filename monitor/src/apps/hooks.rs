@@ -46,7 +46,7 @@ pub const LAST_CALL: Duration = Duration::from_secs(3);
 const QUEUE_MAX: usize = 32;
 
 /// The one server an agent has, and how it is reached.
-const LOCAL: &str = "local";
+pub(super) const LOCAL: &str = "local";
 
 /// How the machine's samples go, as the apps are told of it.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

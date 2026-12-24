@@ -11,10 +11,12 @@ use tar::Archive;
 use thiserror::Error;
 
 use crate::commands::{CommandDef, validate_commands};
+use crate::guards::GuardDef;
 use crate::image::{
     MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
     validate_packaged_image,
 };
+use crate::runtime::ComponentBackend;
 use crate::settings::{SettingDef, validate_settings};
 use crate::sign;
 
@@ -37,6 +39,7 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "network",
     "metrics",
     "events",
+    "guard",
 ];
 
 const MAX_EXEC_ALLOW_ENTRIES: usize = 64;
@@ -350,6 +353,9 @@ pub struct Manifest {
     /// What the host offers to run where it applies (`sbm:app/commands`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandDef>,
+    /// What it is asked about before the host does it (`sbm:app/guards`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guards: Option<GuardDef>,
 }
 
 impl Manifest {
@@ -376,6 +382,19 @@ impl Manifest {
                     || (o == "darwin" && systems.iter().any(|s| s == "macos"))
                     || (o == "macos" && systems.iter().any(|s| s == "darwin"))
             })
+    }
+
+    /// Whether [backend] answers for what the manifest declares of it.
+    pub fn check_exports(&self, backend: &ComponentBackend) -> Result<(), String> {
+        for (declared, exported, what) in [
+            (!self.commands.is_empty(), backend.has_commands(), "commands"),
+            (self.guards.is_some(), backend.has_guards(), "guards"),
+        ] {
+            if declared && !exported {
+                return Err(format!("{what} are declared and `sbm:app/{what}` is not exported"));
+            }
+        }
+        Ok(())
     }
 
     pub fn title_for(&self, locale: &str) -> String {
@@ -457,6 +476,9 @@ impl Manifest {
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
         validate_settings(&self.settings).map_err(PackageError::InvalidManifest)?;
         validate_commands(&self.commands).map_err(PackageError::InvalidManifest)?;
+        if let Some(guards) = &self.guards {
+            guards.validate(&self.permissions).map_err(PackageError::InvalidManifest)?;
+        }
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }

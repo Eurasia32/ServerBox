@@ -6800,6 +6800,25 @@ class AppLocalizationsTr extends AppLocalizations {
       'Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)';
 
   @override
+  String get pluginPermGuard =>
+      'Bir sunucudaki kapsayıcılar, dosyalar ve güç üzerindeki işlemlerden önce sorulmak ve reddetmek';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin bu işlemi reddetti.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin bu işlemi reddetti: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return 'Buna $plugin izin vermeli, ancak yanıt vermedi.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Zorunlu';
 
   @override

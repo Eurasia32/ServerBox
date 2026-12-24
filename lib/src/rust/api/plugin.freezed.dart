@@ -2857,6 +2857,384 @@ as String,
 }
 
 /// @nodoc
+mixin _$PluginGuardedAction {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginGuardedAction);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginGuardedAction()';
+}
+
+
+}
+
+/// @nodoc
+class $PluginGuardedActionCopyWith<$Res>  {
+$PluginGuardedActionCopyWith(PluginGuardedAction _, $Res Function(PluginGuardedAction) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginGuardedAction].
+extension PluginGuardedActionPatterns on PluginGuardedAction {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginGuardedAction_Container value)?  container,TResult Function( PluginGuardedAction_Power value)?  power,TResult Function( PluginGuardedAction_FileDelete value)?  fileDelete,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginGuardedAction_Container() when container != null:
+return container(_that);case PluginGuardedAction_Power() when power != null:
+return power(_that);case PluginGuardedAction_FileDelete() when fileDelete != null:
+return fileDelete(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginGuardedAction_Container value)  container,required TResult Function( PluginGuardedAction_Power value)  power,required TResult Function( PluginGuardedAction_FileDelete value)  fileDelete,}){
+final _that = this;
+switch (_that) {
+case PluginGuardedAction_Container():
+return container(_that);case PluginGuardedAction_Power():
+return power(_that);case PluginGuardedAction_FileDelete():
+return fileDelete(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginGuardedAction_Container value)?  container,TResult? Function( PluginGuardedAction_Power value)?  power,TResult? Function( PluginGuardedAction_FileDelete value)?  fileDelete,}){
+final _that = this;
+switch (_that) {
+case PluginGuardedAction_Container() when container != null:
+return container(_that);case PluginGuardedAction_Power() when power != null:
+return power(_that);case PluginGuardedAction_FileDelete() when fileDelete != null:
+return fileDelete(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String target,  String action)?  container,TResult Function( PluginPowerAction action)?  power,TResult Function( List<String> paths)?  fileDelete,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginGuardedAction_Container() when container != null:
+return container(_that.target,_that.action);case PluginGuardedAction_Power() when power != null:
+return power(_that.action);case PluginGuardedAction_FileDelete() when fileDelete != null:
+return fileDelete(_that.paths);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String target,  String action)  container,required TResult Function( PluginPowerAction action)  power,required TResult Function( List<String> paths)  fileDelete,}) {final _that = this;
+switch (_that) {
+case PluginGuardedAction_Container():
+return container(_that.target,_that.action);case PluginGuardedAction_Power():
+return power(_that.action);case PluginGuardedAction_FileDelete():
+return fileDelete(_that.paths);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String target,  String action)?  container,TResult? Function( PluginPowerAction action)?  power,TResult? Function( List<String> paths)?  fileDelete,}) {final _that = this;
+switch (_that) {
+case PluginGuardedAction_Container() when container != null:
+return container(_that.target,_that.action);case PluginGuardedAction_Power() when power != null:
+return power(_that.action);case PluginGuardedAction_FileDelete() when fileDelete != null:
+return fileDelete(_that.paths);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginGuardedAction_Container extends PluginGuardedAction {
+  const PluginGuardedAction_Container({required this.target, required this.action}): super._();
+  
+
+ final  String target;
+ final  String action;
+
+/// Create a copy of PluginGuardedAction
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginGuardedAction_ContainerCopyWith<PluginGuardedAction_Container> get copyWith => _$PluginGuardedAction_ContainerCopyWithImpl<PluginGuardedAction_Container>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginGuardedAction_Container&&(identical(other.target, target) || other.target == target)&&(identical(other.action, action) || other.action == action));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,target,action);
+}
+
+@override
+String toString() {
+    return 'PluginGuardedAction.container(target: $target, action: $action)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginGuardedAction_ContainerCopyWith<$Res> implements $PluginGuardedActionCopyWith<$Res> {
+  factory $PluginGuardedAction_ContainerCopyWith(PluginGuardedAction_Container value, $Res Function(PluginGuardedAction_Container) _then) = _$PluginGuardedAction_ContainerCopyWithImpl;
+@useResult
+$Res call({
+ String target, String action
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginGuardedAction_ContainerCopyWithImpl<$Res>
+    implements $PluginGuardedAction_ContainerCopyWith<$Res> {
+  _$PluginGuardedAction_ContainerCopyWithImpl(this._self, this._then);
+
+  final PluginGuardedAction_Container _self;
+  final $Res Function(PluginGuardedAction_Container) _then;
+
+/// Create a copy of PluginGuardedAction
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? target = null,Object? action = null,}) {
+  return _then(PluginGuardedAction_Container(
+target: null == target ? _self.target : target // ignore: cast_nullable_to_non_nullable
+as String,action: null == action ? _self.action : action // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginGuardedAction_Power extends PluginGuardedAction {
+  const PluginGuardedAction_Power({required this.action}): super._();
+  
+
+ final  PluginPowerAction action;
+
+/// Create a copy of PluginGuardedAction
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginGuardedAction_PowerCopyWith<PluginGuardedAction_Power> get copyWith => _$PluginGuardedAction_PowerCopyWithImpl<PluginGuardedAction_Power>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginGuardedAction_Power&&(identical(other.action, action) || other.action == action));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,action);
+}
+
+@override
+String toString() {
+    return 'PluginGuardedAction.power(action: $action)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginGuardedAction_PowerCopyWith<$Res> implements $PluginGuardedActionCopyWith<$Res> {
+  factory $PluginGuardedAction_PowerCopyWith(PluginGuardedAction_Power value, $Res Function(PluginGuardedAction_Power) _then) = _$PluginGuardedAction_PowerCopyWithImpl;
+@useResult
+$Res call({
+ PluginPowerAction action
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginGuardedAction_PowerCopyWithImpl<$Res>
+    implements $PluginGuardedAction_PowerCopyWith<$Res> {
+  _$PluginGuardedAction_PowerCopyWithImpl(this._self, this._then);
+
+  final PluginGuardedAction_Power _self;
+  final $Res Function(PluginGuardedAction_Power) _then;
+
+/// Create a copy of PluginGuardedAction
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? action = null,}) {
+  return _then(PluginGuardedAction_Power(
+action: null == action ? _self.action : action // ignore: cast_nullable_to_non_nullable
+as PluginPowerAction,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginGuardedAction_FileDelete extends PluginGuardedAction {
+  const PluginGuardedAction_FileDelete({required  List<String> paths}): _paths = paths,super._();
+  
+
+ final  List<String> _paths;
+ List<String> get paths {
+  if (_paths is EqualUnmodifiableListView) return _paths;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_paths);
+}
+
+
+/// Create a copy of PluginGuardedAction
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginGuardedAction_FileDeleteCopyWith<PluginGuardedAction_FileDelete> get copyWith => _$PluginGuardedAction_FileDeleteCopyWithImpl<PluginGuardedAction_FileDelete>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginGuardedAction_FileDelete&&const DeepCollectionEquality().equals(other.paths, _paths));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_paths));
+}
+
+@override
+String toString() {
+    return 'PluginGuardedAction.fileDelete(paths: $paths)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginGuardedAction_FileDeleteCopyWith<$Res> implements $PluginGuardedActionCopyWith<$Res> {
+  factory $PluginGuardedAction_FileDeleteCopyWith(PluginGuardedAction_FileDelete value, $Res Function(PluginGuardedAction_FileDelete) _then) = _$PluginGuardedAction_FileDeleteCopyWithImpl;
+@useResult
+$Res call({
+ List<String> paths
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginGuardedAction_FileDeleteCopyWithImpl<$Res>
+    implements $PluginGuardedAction_FileDeleteCopyWith<$Res> {
+  _$PluginGuardedAction_FileDeleteCopyWithImpl(this._self, this._then);
+
+  final PluginGuardedAction_FileDelete _self;
+  final $Res Function(PluginGuardedAction_FileDelete) _then;
+
+/// Create a copy of PluginGuardedAction
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? paths = null,}) {
+  return _then(PluginGuardedAction_FileDelete(
+paths: null == paths ? _self._paths : paths // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$PluginHookEvent {
 
 

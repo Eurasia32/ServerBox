@@ -357,6 +357,29 @@ void main() {
           ffi.PluginCommandAnswer.done(text: 'Noted: $noted'),
         );
       }
+      // Asked before what the note names is deleted.
+      await run('note_this', const ffi.PluginCommandTarget.file(path: '/a b', directory: true));
+      Future<List<ffi.PluginObjection>> guard(ffi.PluginGuardedAction action) =>
+          svc.guard(container: container, serverId: 'local-e2e', action: action);
+      expect(
+        await guard(const ffi.PluginGuardedAction.fileDelete(paths: ['/c', '/a b'])),
+        const [
+          ffi.PluginObjection(
+            id: 'example.native_demo',
+            title: 'Native UI Demo',
+            reason: 'it is in the note',
+          ),
+        ],
+      );
+      for (final action in const [
+        ffi.PluginGuardedAction.fileDelete(paths: ['/c']),
+        ffi.PluginGuardedAction.container(target: '/a b', action: 'stop'),
+        // Not one of the actions it guards.
+        ffi.PluginGuardedAction.power(action: ffi.PluginPowerAction.reboot),
+      ]) {
+        expect(await guard(action), isEmpty);
+      }
+
       expect(
         await run('clear', const ffi.PluginCommandTarget.global()),
         const ffi.PluginCommandAnswer.done(),

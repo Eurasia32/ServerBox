@@ -6862,6 +6862,25 @@ class AppLocalizationsPt extends AppLocalizations {
       'Saber quando terminais abrem e fecham, quando seus comandos e transferências de arquivos terminam e quando contêineres mudam, sem o conteúdo';
 
   @override
+  String get pluginPermGuard =>
+      'Ser consultado antes de ações em contêineres, arquivos e energia de um servidor, e recusá-las';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin recusou esta ação.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin recusou esta ação: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin precisa permitir isto e não respondeu.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Obrigatório';
 
   @override

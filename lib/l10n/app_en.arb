@@ -8177,6 +8177,34 @@
   "pluginPermNotifications": "Send notifications",
   "pluginPermBackground": "Run background tasks and schedules",
   "pluginPermEvents": "Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents",
+  "pluginPermGuard": "Be asked before containers, files and power on a server are acted on, and refuse",
+  "pluginGuardRefused": "{plugin} refused this.",
+  "@pluginGuardRefused": {
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginGuardRefusedWhy": "{plugin} refused this: {reason}",
+  "@pluginGuardRefusedWhy": {
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginGuardSilent": "{plugin} has to allow this and did not answer.",
+  "@pluginGuardSilent": {
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
   "pluginSettingRequired": "Required",
   "pluginAgentCommands": "Commands for agents",
   "pluginSettingNumber": "Enter a number",

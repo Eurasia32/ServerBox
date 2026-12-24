@@ -47,7 +47,7 @@ my-plugin/
 | `api`, `kind` | Must be `2` and `"wasm"`. |
 | `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`; Monitor requires the `"en"` key). |
 | `glyph`, `tone` | Material icon key and Monitor-allowlisted tone (`berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright`, `mist`). |
-| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `exec-argv`, `root`, `network`, `notifications`, `background`, `providers`, `events`. |
+| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `exec-argv`, `root`, `network`, `notifications`, `background`, `providers`, `events`, `guard`. |
 | `execAllow` | The programs `sbm:app/argv` may run with the `exec-argv` permission: up to 64 names (`smartctl`) or absolute paths. Shells, interpreters and programs that run others (`env`, `sudo`, `xargs`, ...) are refused. |
 | `httpAllow` | Optional: the only places `network` reaches. `public`, `loopback`, `private`, a host or IP, or `*.example.com`, each with an optional `:port`. An update that widens this or `execAllow` waits for approval again. |
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
@@ -55,6 +55,7 @@ my-plugin/
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Hosts released before the fields existed ignore them. |
 | `settings` | Optional: what the user may set, see [Settings](#settings). |
 | `commands` | Optional: what the user may run where it applies, see [Commands](#commands). |
+| `guards` | Optional: the actions the plugin is asked about before they are done, see [Guards](#guards). |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
@@ -64,7 +65,7 @@ The canonical contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates
 - **Cross-client (`sbm:app@0.1.0`)** — supported in both App (including SSH-only servers) and Monitor:
   - Shared types (`use sbm:app/types@0.1.0.{...}`): `error`, `os`, `output`.
   - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), `settings` (`get`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
-  - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), `sbm:app/commands@0.1.0` (`run`), plus optional plugin-named `api` / `jobs`.
+  - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), `sbm:app/commands@0.1.0` (`run`), `sbm:app/guards@0.1.0` (`check`), plus optional plugin-named `api` / `jobs`.
   - Lifecycle hooks (`sbm:app/hooks`): see [Lifecycle hooks](#lifecycle-hooks).
 - **Monitor-only (`sbm:monitor@0.1.0`)**: `agent`, streaming/download `http`, persistent `series`, `notify`, `schedule`, and `background` export.
 
@@ -188,6 +189,42 @@ A plugin declares commands in `manifest.json` and runs them in `sbm:app/commands
 - To MCP clients of the App and of Monitor whose token has the `exec` scope.
 
 The tool is named `app_<publisher>__<name>__<command>`. `title`, `description` and `args` are its description and input schema, in English in Monitor. An agent runs it with the plugin's permissions and no sudo password. An update keeps what was allowed and asks again for commands it adds. A command with a `secret` argument cannot be an agent's.
+
+## Guards
+
+A plugin with the `guard` permission is asked before ServerBox does one of the actions it lists, and may refuse:
+
+```json
+"permissions": ["guard"],
+"guards": { "actions": ["container", "power"], "timeoutMs": 3000, "onFailure": "deny" }
+```
+
+| `actions` | Asked before | `check` gets | App | Monitor |
+|---|---|---|---|---|
+| `container` | A container is started, stopped, restarted, removed or created, an image is pulled or removed, or either is pruned | `target`, `action` | yes | yes |
+| `power` | The server is shut down, rebooted or suspended | `shutdown`, `reboot`, `suspend` | yes | yes |
+| `file-delete` | Files or folders are deleted in the file manager | The paths; the App asks once for all that are selected | yes | yes |
+| `stack` | A web app is installed, started, stopped, restarted, updated, set up again or removed | `target`, `action` | — | yes |
+
+```rust
+impl exports::sbm::app::guards::Guest for MyPlugin {
+    fn check(server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        match action {
+            GuardedAction::Power(_) if backup_runs(&server_id)? => Ok(Verdict::Deny("a backup is running".into())),
+            _ => Ok(Verdict::Allow),
+        }
+    }
+}
+```
+
+- It is asked for a person's action and for an MCP client's, which gets the refusal as the tool's answer. The text of `deny`, one line of at most 300 characters, is shown with the plugin's title. Nobody can go on past a refusal; turning the plugin off ends it.
+- All plugins that guard an action are asked at once, and it is done when none refuses. It waits for each up to `timeoutMs` (100 to 10000, 3000 by default).
+- `onFailure` says what an error, a crash or no answer in time means: `allow` (the default) or `deny`. A plugin with `deny` is not turned off for a `check` that keeps failing. Turned off for another reason, or by the user, it guards nothing.
+- `check` runs like a hook: with the approved permissions and no sudo password. In the App its commands need the server connected.
+- A guard is not a security boundary. What a command does is not asked about: in a terminal, a snippet, the App's Agent, Monitor's Agent mode, an MCP client's `run_command`, or another plugin. The App asks its own plugins and Monitor its own apps; what the App does on a Monitor's server through commands is not asked of that Monitor's apps.
+- A package that declares `guards` without the `guard` permission or without exporting `sbm:app/guards` is refused. Hosts released before the permission existed refuse it too: set `minHostVersion`.
+
+`monitor/examples/plugin-native-demo` refuses to delete the file or container named in its note.
 
 ## Compatibility
 

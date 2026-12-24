@@ -6454,6 +6454,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginPermEvents => '得知终端的打开与关闭、其中命令和文件传输的结束，以及容器的变更（不含内容）';
 
   @override
+  String get pluginPermGuard => '在对服务器的容器、文件和电源进行操作前接受询问，并可拒绝';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin 拒绝了此操作。';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin 拒绝了此操作：$reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '此操作需要 $plugin 允许，但它没有响应。';
+  }
+
+  @override
   String get pluginSettingRequired => '必填';
 
   @override
@@ -13767,6 +13785,24 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginPermEvents => '得知終端機的開啟與關閉、其中指令與檔案傳輸的結束，以及容器的變更（不含內容）';
+
+  @override
+  String get pluginPermGuard => '在對伺服器的容器、檔案和電源進行操作前接受詢問，並可拒絕';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin 拒絕了此操作。';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin 拒絕了此操作：$reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '此操作需要 $plugin 允許，但它沒有回應。';
+  }
 
   @override
   String get pluginSettingRequired => '必填';

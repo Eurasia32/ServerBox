@@ -6899,6 +6899,25 @@ class AppLocalizationsFr extends AppLocalizations {
       'Savoir quand des terminaux s’ouvrent et se ferment, quand leurs commandes et les transferts de fichiers se terminent et quand des conteneurs changent, sans leur contenu';
 
   @override
+  String get pluginPermGuard =>
+      'Être consulté avant toute action sur les conteneurs, les fichiers et l’alimentation d’un serveur, et la refuser';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin a refusé cette action.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin a refusé cette action : $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin doit l’autoriser et n’a pas répondu.';
+  }
+
+  @override
   String get pluginSettingRequired => 'Obligatoire';
 
   @override

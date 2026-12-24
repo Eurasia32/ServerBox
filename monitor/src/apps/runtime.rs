@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sbm_app_runtime::background::{BackgroundSpec, Notice, NoticeSeverity, TaskCadence, TaskSchedule};
+use sbm_app_runtime::guards::{GuardDef, OnFailure};
 use sbm_app_runtime::hooks::{HookEvent, HookKind, settle_subscription};
+use sbm_app_runtime::package::Manifest;
 use sbm_app_runtime::probes::{ProbeDef, ProbeResult};
 use sbm_app_runtime::runtime::wit::sbm::app::{host as wit_host, http as wit_http};
 use sbm_app_runtime::runtime::wit::sbm::monitor::agent as wit_agent;
@@ -159,9 +161,12 @@ async fn settled<T>(
     entry: ExportKind,
     outcome: Result<T, InvokeError>,
 ) -> Result<T, Failure> {
-    let Some(tripped) = state.apps.note_outcome(app, expected_epoch, entry, outcome.as_ref().map(|_| ())) else {
-        return outcome.map_err(Failure::from);
-    };
+    note(state, app, expected_epoch, entry, outcome.as_ref().map(|_| ())).await;
+    outcome.map_err(Failure::from)
+}
+
+async fn note(state: &Arc<AppState>, app: &str, expected_epoch: u64, entry: ExportKind, outcome: Result<(), &InvokeError>) {
+    let Some(tripped) = state.apps.note_outcome(app, expected_epoch, entry, outcome) else { return };
     tracing::warn!(%app, "app stopped, it kept failing: {tripped:?}");
     let params = serde_json::json!({ "app": app, "fault": tripped.fault });
     let told = state
@@ -179,7 +184,6 @@ async fn settled<T>(
         tracing::warn!(%app, "app stopped notice: {e}");
     }
     state.desk.send(DeskEvent::Apps);
-    outcome.map_err(Failure::from)
 }
 
 impl Backend {
@@ -250,9 +254,26 @@ impl Backend {
         settled(&state, &app_id, expected_epoch, ExportKind::Probe, outcome).await
     }
 
-    /// Whether the component runs commands (`sbm:app/commands`).
-    pub fn has_commands(&self) -> bool {
-        self.inner.has_commands()
+    /// Whether the component answers for what [manifest] declares of it.
+    pub fn check_exports(&self, manifest: &Manifest) -> Result<(), String> {
+        manifest.check_exports(&self.inner)
+    }
+
+    /// Asks `guards.check` with [params] ([`GuardedAction::params`]) as [ctx]
+    /// allows, for as long as [def] says.
+    pub async fn guard(&self, params: &Value, def: &GuardDef, ctx: Ctx, cancel: watch::Receiver<bool>) -> Result<Value, InvokeError> {
+        let permissions = ctx.grant.permissions.clone();
+        let (state, app, epoch) = (ctx.grant.state.clone(), ctx.grant.app.clone(), ctx.expected_epoch);
+        let outcome = self
+            .inner
+            .invoke_with_wall(ExportKind::Guard, "check", params, permissions, Arc::new(ctx), Some(cancel), def.timeout())
+            .await;
+        // One that refuses when it fails is not stopped for failing: that would
+        // let through what it is there to stop.
+        if def.on_failure == OnFailure::Allow {
+            note(&state, &app, epoch, ExportKind::Guard, outcome.as_ref().map(|_| ())).await;
+        }
+        outcome
     }
 
     /// Whether the component exports typed lifecycle hooks (`sbm:app/hooks`).
@@ -1106,7 +1127,7 @@ impl Ctx {
         }
     }
 
-    /// For a lifecycle hook: as a call with no sudo password, its scripts
+    /// For a lifecycle hook or a guard: as a call with no sudo password, its scripts
     /// bounded by the hook's own time.
     pub fn for_hook(grant: Grant, expected_epoch: u64) -> Self {
         Self { hook: true, attended: false, ..Self::new(grant, None, None, expected_epoch) }

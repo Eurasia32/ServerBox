@@ -2,6 +2,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/plugin/plugin_guards.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/scripts/shell_func.dart';
@@ -9,6 +10,7 @@ import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 
 /// Suspending, shutting down or rebooting a server.
 ///
@@ -92,12 +94,28 @@ abstract final class ServerPower {
     Spi spi,
     ShellFunc func,
   ) async {
+    final action = switch (func) {
+      ShellFunc.suspend => ffi_plugin.PluginPowerAction.suspend,
+      ShellFunc.reboot => ffi_plugin.PluginPowerAction.reboot,
+      ShellFunc.shutdown => ffi_plugin.PluginPowerAction.shutdown,
+      _ => throw ArgumentError.value(func, 'func', 'not a power action'),
+    };
     try {
       final notifier = ref.read(serverProvider(spi.id).notifier);
       // It is the *script* these run, so the script has to be there: a monitor
       // server's status never writes one, and a shell that cannot find it
       // exits 127 quietly, which reads as a machine that ignored the request.
       final exec = await notifier.ensureScriptExec();
+      final refusal = await guardRefusal(
+        ref.container,
+        spi.id,
+        ffi_plugin.PluginGuardedAction.power(action: action),
+      );
+      if (!context.mounted) return;
+      if (refusal != null) {
+        await context.showSheet(title: libL10n.error, child: Text(refusal));
+        return;
+      }
       final cmd = func.exec(
         spi.id,
         systemType: ref.read(serverProvider(spi.id)).status.system,

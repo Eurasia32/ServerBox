@@ -9,12 +9,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
 import 'parser.dart';
+import 'plugin.dart';
 import 'script.dart';
 part 'app_mcp.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_tool`, `check`, `deserialize_opt_scopes`, `detect`, `failure`, `host_key`, `message`, `on_host`, `parse_scopes`, `parse`, `plugin_command`, `scope_names`, `scopes`, `text`, `token`, `tools_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppHost`, `AppMachine`, `Policy`, `Registry`, `TokenEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`, `clone`, `container_changed`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`, `clone`, `container_allowed`, `container_changed`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 /// Every scope the app serves, in the order a list shows them.
@@ -57,11 +58,14 @@ Future<AppMcpResponse> appMcpServe({
   required FutureOr<AppMcpRan> Function(AppMcpRun) run,
   required FutureOr<String?> Function(String, String) settings,
   required FutureOr<AppMcpCommandRan> Function(AppMcpCommandRun) command,
+  required FutureOr<List<PluginObjection>> Function(AppMcpContainerAction)
+  guard,
 }) => RustLib.instance.api.crateApiAppMcpAppMcpServe(
   request: request,
   run: run,
   settings: settings,
   command: command,
+  guard: guard,
 );
 
 /// What [`app_mcp_authorized`] found.
@@ -143,6 +147,32 @@ class AppMcpCommandRun {
           name == other.name &&
           host == other.host &&
           arguments == other.arguments;
+}
+
+/// A change a call is about to make to a container of [host].
+class AppMcpContainerAction {
+  /// As the app names it.
+  final String host;
+  final String target;
+  final String action;
+
+  const AppMcpContainerAction({
+    required this.host,
+    required this.target,
+    required this.action,
+  });
+
+  @override
+  int get hashCode => host.hashCode ^ target.hashCode ^ action.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppMcpContainerAction &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          target == other.target &&
+          action == other.action;
 }
 
 /// What a call did to a container of [host].

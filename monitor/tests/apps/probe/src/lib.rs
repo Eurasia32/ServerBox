@@ -1,6 +1,7 @@
 wit_bindgen::generate!({ path: ["../../../wit", "../../../wit-monitor", "wit"], world: "test:probe/probe", generate_all });
 
 use exports::sbm::app::commands::{self, CommandTarget};
+use exports::sbm::app::guards::{self, GuardedAction, PowerAction, Verdict};
 use exports::sbm::app::hooks::{self, DisconnectReason, HookEvent, HookKind, ServerErrorKind};
 use exports::test::probe::api::{self, Echoed, Shade, Shape};
 use exports::test::probe::jobs;
@@ -191,6 +192,23 @@ impl commands::Guest for Probe {
             CommandTarget::Process(p) => format!("process {} {}", p.pid, p.name),
         };
         Ok(Some(format!("{command} {} {on} {args}", server_id.as_deref().unwrap_or("-"))))
+    }
+}
+
+impl guards::Guest for Probe {
+    fn check(server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        let refused = match action {
+            GuardedAction::Container(c) => match c.target.as_str() {
+                "error" => return Err(Error::Internal("error".into())),
+                "trap" => panic!("trap"),
+                "spin" => return <Probe as api::Guest>::spin().map(|()| Verdict::Allow),
+                target => (target == "kept").then(|| format!("container {} {target}", c.action)),
+            },
+            GuardedAction::Stack(s) => (s.target == "kept").then(|| format!("stack {} {}", s.action, s.target)),
+            GuardedAction::Power(action) => (action == PowerAction::Reboot).then(|| "reboot".to_string()),
+            GuardedAction::FileDelete(paths) => paths.into_iter().find(|p| p.ends_with(".keep")).map(|p| format!("delete {p}")),
+        };
+        Ok(refused.map_or(Verdict::Allow, |what| Verdict::Deny(format!("{what} on {server_id}"))))
     }
 }
 

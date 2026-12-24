@@ -247,6 +247,17 @@ abstract interface class PluginFfiAdapter {
     List<String>? excludedPlugins,
     String? locale,
   });
+
+  /// Asks the plugins that guard [action]; the rest is as for [dispatchHook].
+  Future<List<ffi.PluginObjection>> guard(
+    ffi.PluginGuardedAction action,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  });
+
   /// Runs [command] of plugin [id]; the rest is as for [invokeCancellable].
   Future<ffi.PluginCommandAnswer> runCommand(
     String id,
@@ -460,6 +471,22 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   }) => ffi.pluginDispatchHook(
     event: event,
     only: only,
+    targetId: targetId,
+    excludedPlugins: excludedPlugins,
+    locale: locale,
+    hostCall: hostCall,
+  );
+
+  @override
+  Future<List<ffi.PluginObjection>> guard(
+    ffi.PluginGuardedAction action,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) => ffi.pluginGuard(
+    action: action,
     targetId: targetId,
     excludedPlugins: excludedPlugins,
     locale: locale,
@@ -1547,6 +1574,39 @@ final class PluginService {
       );
     } finally {
       _syncMetricRevision(container, targetId);
+    }
+  }
+
+  /// Asks the plugins allowed on [serverId] that guard [action] whether it may be
+  /// done there; those that object.
+  Future<List<ffi.PluginObjection>> guard({
+    required ProviderContainer container,
+    required String serverId,
+    required ffi.PluginGuardedAction action,
+  }) async {
+    final denied = _deniedPluginsFor(serverId);
+    try {
+      return await _ffi.guard(
+        action,
+        (pluginId, call) async {
+          if (_runsCommand(call) && !_isConnected(container, serverId)) {
+            return const ffi.PluginHostReply.unavailable(
+              detail: 'serverNotConnected',
+            );
+          }
+          return handleHostCall(
+            container: container,
+            pluginId: pluginId,
+            serverId: serverId,
+            call: call,
+          );
+        },
+        targetId: serverId,
+        excludedPlugins: denied.isEmpty ? null : denied,
+        locale: _resolveHostLocale(null),
+      );
+    } finally {
+      _syncMetricRevision(container, serverId);
     }
   }
 

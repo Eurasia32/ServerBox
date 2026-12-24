@@ -18,11 +18,13 @@ use std::sync::Arc;
 use futures::StreamExt;
 use ntex::util::Bytes;
 use ntex::web::{self, HttpRequest, HttpResponse};
+use sbm_app_runtime::guards::{GuardedAction, Objection};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use crate::apps::guards;
 use crate::core::fs_roots::FsDenied;
 
 /// How much of a file is read per chunk. The same 32 KiB the SFTP path uses,
@@ -115,6 +117,23 @@ async fn record_fs(state: &AppState, remote_ip: Option<String>, action: &str, su
         .subject(format!("{action} {subject}"))
         .record(&state.db)
         .await;
+}
+
+/// Whether the installed apps let [path], as the machine names it, be deleted; a
+/// refusal is recorded.
+async fn deletable(state: &Arc<AppState>, remote_ip: Option<String>, path: &Path) -> Result<(), Vec<Objection>> {
+    let path = path.to_string_lossy().into_owned();
+    let subject = format!("remove {path}");
+    let answer = guards::check(state, &GuardedAction::FileDelete(vec![path])).await;
+    if let Err(objections) = &answer {
+        Event::new(Kind::Fs, Action::Denied, Outcome::Denied)
+            .remote_ip(remote_ip)
+            .subject(subject)
+            .detail(guards::ids(objections))
+            .record(&state.db)
+            .await;
+    }
+    answer
 }
 
 /// Authorises the request and reports why not.
@@ -465,6 +484,10 @@ pub async fn remove(
         return Ok(denied(FsDenied::OutsideRoots));
     }
 
+    if let Err(objections) = deletable(&state, peer_ip(&req), &path).await {
+        return Ok(guards::refused(&objections));
+    }
+
     // Under the writers' lock, so a guarded write never checks a file this is
     // halfway through removing.
     let _replacing = REPLACE.lock().await;
@@ -774,6 +797,7 @@ fn staging_path(path: &Path) -> PathBuf {
 pub(crate) mod mcp_ops {
     use super::*;
     use base64::Engine;
+    use sbm_parser::guard::explain;
     use serde_json::{Value, json};
 
     const DEFAULT_READ_MAX: usize = 256 * 1024;
@@ -1018,7 +1042,7 @@ pub(crate) mod mcp_ops {
         recursive: bool,
         remote_ip: Option<String>,
     ) -> std::result::Result<Value, String> {
-        record_fs(state, remote_ip, "remove", raw_path).await;
+        record_fs(state, remote_ip.clone(), "remove", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
         let path = blocking(move || {
@@ -1031,6 +1055,7 @@ pub(crate) mod mcp_ops {
             Ok(path)
         })
         .await?;
+        deletable(state, remote_ip, &path).await.map_err(|objections| explain(&objections))?;
         let _replacing = REPLACE.lock().await;
         let meta = tokio::fs::symlink_metadata(&path)
             .await
