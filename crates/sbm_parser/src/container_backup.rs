@@ -203,7 +203,7 @@ pub fn size_command(runtime: ContainerType, mount: &Mount) -> String {
 /// the `run` that started it does not end it.
 const HELPER_NAME: &str = "serverbox-container-backup";
 
-/// Ends the helper of [archive_command] or [restore_command], if one is left.
+/// Ends the helper of a command below, if one is left.
 pub fn end_helper_command(runtime: ContainerType) -> String {
     format!("{} rm -f {HELPER_NAME} >/dev/null 2>&1 || true", runtime.name())
 }
@@ -228,13 +228,26 @@ pub fn archive_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &
     )
 }
 
-/// Replaces what [mount] holds with [dir]/[file]'s contents.
-///
-/// Verifies the archive is readable and intact with `tar tzf` before clearing
-/// `/sbm-dst` so a missing or corrupted archive never wipes existing data.
+/// Reads each of [files] in [dir] to its end, so that a missing or corrupted
+/// archive fails before [restore_command] clears anything. `None` for none.
+pub fn verify_command(runtime: ContainerType, dir: &str, files: &[&str]) -> Option<String> {
+    let reads: Vec<String> =
+        files.iter().map(|file| format!("tar tzf {} >/dev/null", shell_quote_unix(&format!("/sbm-backup/{file}")))).collect();
+    (!reads.is_empty()).then(|| {
+        format!(
+            "{} -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
+            run_helper(runtime),
+            shell_quote_unix(dir),
+            shell_quote_unix(&reads.join(" && ")),
+        )
+    })
+}
+
+/// Replaces what [mount] holds with [dir]/[file]'s contents, which
+/// [verify_command] has read.
 pub fn restore_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &str) -> String {
     let archive = shell_quote_unix(&format!("/sbm-backup/{file}"));
-    let script = format!("tar tzf {archive} >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf {archive} -C /sbm-dst");
+    let script = format!("find /sbm-dst -mindepth 1 -delete && tar xzf {archive} -C /sbm-dst");
     format!(
         "{} -v {}:/sbm-dst -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
         run_helper(runtime),
@@ -319,8 +332,13 @@ mod tests {
         );
         assert_eq!(
             restore_command(ContainerType::Podman, &Mount::Volume { name: "pg".into(), destination: "/d".into() }, "/b/1", "m1.tar.gz"),
-            "podman rm -f serverbox-container-backup >/dev/null 2>&1 || true; podman run --rm --name serverbox-container-backup -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
+            "podman rm -f serverbox-container-backup >/dev/null 2>&1 || true; podman run --rm --name serverbox-container-backup -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
         );
+        assert_eq!(
+            verify_command(ContainerType::Docker, "/b/1", &["m1.tar.gz", "m2.tar.gz"]).unwrap(),
+            "docker rm -f serverbox-container-backup >/dev/null 2>&1 || true; docker run --rm --name serverbox-container-backup -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && tar tzf '\\''/sbm-backup/m2.tar.gz'\\'' >/dev/null'"
+        );
+        assert_eq!(verify_command(ContainerType::Docker, "/b/1", &[]), None);
         assert_eq!(lifecycle_command(ContainerType::Docker, &["a".into(), "b".into()], false), "docker stop 'a' 'b'");
         assert_eq!(
             project_command(ContainerType::Docker, "sbm-x"),
