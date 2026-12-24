@@ -124,6 +124,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   bool _calling = false;
   bool _openingWebUi = false;
   bool _openingPermissionSheet = false;
+  bool _rollingBack = false;
   String? _usageRecordedPluginId;
 
   @override
@@ -491,7 +492,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     if (_openingPermissionSheet) return;
     _openingPermissionSheet = true;
     try {
-      final hasPending = plugin.pendingPermissions.isNotEmpty;
+      final hasPending =
+          plugin.pendingPermissions.isNotEmpty && plugin.revoked == null;
       final isBuiltIn =
           plugin.signer == null &&
           await ref.read(pluginServiceProvider).isVerifiedBundled(plugin);
@@ -774,6 +776,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   }
 
   Future<void> _rollback(String id) async {
+    if (_rollingBack) return;
+    setState(() => _rollingBack = true);
     try {
       final info = await ref.read(pluginsProvider.notifier).rollback(id);
       if (mounted) Toast.success('v${info.version}');
@@ -781,6 +785,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       Toast.error(formatPluginBridgeError(e));
     } catch (e) {
       Toast.error(e.toString());
+    } finally {
+      if (mounted) setState(() => _rollingBack = false);
     }
   }
 
@@ -1322,7 +1328,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final currentSpec = hasCurrentUi ? _uiSpec : null;
     final hPad = wide ? 20.0 : 13.0;
     final pagePadding = EdgeInsets.fromLTRB(hPad, 12, hPad, 24);
-    final pendingPermsCard = plugin.pendingPermissions.isEmpty
+    final pendingPermsCard =
+        plugin.pendingPermissions.isEmpty || plugin.revoked != null
         ? null
         : CardX(
             radius: kSurfaceCardRadius,
@@ -1482,7 +1489,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                     when plugin.tripped != null || plugin.revoked != null)
                   Btn.text(
                     text: l10n.pluginRollback(version),
-                    onTap: () => _rollback(plugin.id),
+                    onTap: _rollingBack ? null : () => _rollback(plugin.id),
                   ),
               ],
             ),

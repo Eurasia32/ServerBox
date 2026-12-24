@@ -14040,7 +14040,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String pluginPublisherKey(String key) {
-    return '發布者金鑰 $key';
+    return '發佈者金鑰 $key';
   }
 
   @override

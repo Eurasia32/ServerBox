@@ -10,8 +10,8 @@
   import { LL, locale } from '../../../i18n/i18n-svelte'
   import { pick } from '../../../components/stack/text'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
-  import { api, ApiError } from '../../../lib/api'
-  import { appFaultText } from '../../../lib/appFault'
+  import { api } from '../../../lib/api'
+  import { appFaultText, appRefusalText } from '../../../lib/appFault'
   import { publisherKeyText } from '../../../lib/publisherKey'
   import type { InstalledApp } from '../../../types'
   import type { IconTone } from '../../lk/AppIcon.svelte'
@@ -99,7 +99,7 @@
 
   /// Why nothing of [app] runs, when it does not.
   function offText(app: InstalledApp): string | undefined {
-    if (app.revoked) {
+    if (app.revoked !== undefined) {
       const reason = typeof app.revoked === 'string' ? app.revoked : pick(app.revoked, $locale)
       return $LL.settingsAppRevokedReason({ reason })
     }
@@ -119,13 +119,7 @@
   }
 
   function refusal(e: unknown): string {
-    if (e instanceof ApiError) {
-      const body = e.body as { error?: string; path?: string } | undefined
-      if (body?.error === 'publisherKeyChanged') return $LL.settingsAppKeyChanged()
-      const reason = [body?.error ?? e.message, body?.path].filter(Boolean).join(' ')
-      return $LL.settingsAppRefused({ reason })
-    }
-    return errorText(e)
+    return appRefusalText(e, $LL)
   }
 
   async function install(event: Event) {
@@ -201,9 +195,14 @@
       return
     }
     const { kind, app } = current
-    if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
-    else if (kind === 'rollback') await api.rollbackApp(app.id, password)
-    else await api.removeApp(app.id, password)
+    try {
+      if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
+      else if (kind === 'rollback') await api.rollbackApp(app.id, password)
+      else await api.removeApp(app.id, password)
+    } catch (e) {
+      if (accessProblem(e) !== null) throw e
+      throw new Error(refusal(e), { cause: e })
+    }
     if (servers.currentId !== serverId) return
     await loadApps()
     await onchange()
@@ -239,7 +238,7 @@
     {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}${app.publisher_key ? ` · ${publisherKeyText(app.publisher_key, $LL)}` : ''}`}
     <Row label={title} sub={offText(app) ?? about}>
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
-      {#if app.revoked}
+      {#if app.revoked !== undefined}
         <Badge tone="danger" dot>{$LL.settingsAppRevoked()}</Badge>
       {:else if !app.approved_permissions}
         <Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>
