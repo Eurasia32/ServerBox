@@ -2074,6 +2074,46 @@ fn cached_metadata_restores_lazily_and_prunes_orphan_cwasm_cache() {
     assert_eq!(compiled(), 1, "the active plugin's own .cwasm stays");
 }
 
+/// iOS moves an app's data with every update.
+#[test]
+fn installed_plugins_are_found_where_the_folder_was_moved_to() {
+    const MINIMAL_COMPONENT_WASM: &[u8] = b"\x00asm\x0d\x00\x01\x00";
+    let dir = tempfile::tempdir().unwrap();
+    let before = dir.path().join("before/plugins");
+    {
+        let mgr = PluginManager::new(before.clone()).unwrap();
+        for version in ["0.1.0", "0.2.0"] {
+            let manifest = serde_json::to_vec(&json!({
+                "publisher": "lk",
+                "name": "moved",
+                "version": version,
+                "api": 2,
+                "kind": "wasm",
+                "title": "Moved",
+                "glyph": "clock",
+                "tone": "teal",
+                "permissions": []
+            }))
+            .unwrap();
+            mgr.install_fsba(&make_fsba(&manifest, MINIMAL_COMPONENT_WASM), "en", true).unwrap();
+        }
+    }
+    let after = dir.path().join("after/plugins");
+    std::fs::create_dir_all(after.parent().unwrap()).unwrap();
+    std::fs::rename(&before, &after).unwrap();
+
+    let mgr = PluginManager::new(after.clone()).unwrap();
+    let listed = mgr.list("en");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].version, "0.2.0");
+    assert!(listed[0].enabled);
+    // The version kept to go back to moved as well.
+    assert_eq!(listed[0].previous_version.as_deref(), Some("0.1.0"));
+    assert_eq!(mgr.rollback("lk.moved", "en").unwrap().version, "0.1.0");
+    drop(mgr);
+    assert_eq!(PluginManager::new(after).unwrap().list("en")[0].version, "0.1.0");
+}
+
 #[test]
 fn install_fsba_with_grants_honors_only_fresh_installs() {
     const MINIMAL_COMPONENT_WASM: &[u8] = b"\x00asm\x0d\x00\x01\x00";
