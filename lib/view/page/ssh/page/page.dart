@@ -1121,6 +1121,10 @@ class SSHPageState extends ConsumerState<SSHPage>
           ),
           hideScrollBar: false,
           focusNode: widget.args.focusNode,
+          // No keyboard under the walkthrough, whoever focuses the terminal
+          // meanwhile: it would come up over the keys being described.
+          // [_endVirtKeyIntro] raises it.
+          readOnly: _introStep != null,
           onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
             focusNode: focusNode,
             event: event,
@@ -1181,16 +1185,19 @@ class SSHPageState extends ConsumerState<SSHPage>
       ],
     );
 
-    Widget terminalContent = terminalWithProgress;
     final step = _introStep;
     final steps = _introSteps;
-    if (step != null && steps != null && step < steps.length) {
-      // Over the terminal and no further: the keys the walkthrough is pointing
-      // at are the `Scaffold`'s bottom bar, outside this body, and so stay lit
-      // while everything it says is below the tmux window bar.
-      terminalContent = Stack(
-        children: [
-          terminalWithProgress,
+    // The same tree with the walkthrough and without: wrapped only while it
+    // ran, the terminal changed parents as its keyboard was coming up, and the
+    // page was left laid out as if there were none.
+    final terminalContent = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        terminalWithProgress,
+        // Over the terminal and no further: the keys the walkthrough is
+        // pointing at are the `Scaffold`'s bottom bar, outside this body, and
+        // so stay lit while everything it says is below the tmux window bar.
+        if (step != null && steps != null && step < steps.length)
           Positioned.fill(
             child: GuideView(
               steps: [for (final step in steps) step.guide],
@@ -1199,9 +1206,8 @@ class SSHPageState extends ConsumerState<SSHPage>
               onDone: _endVirtKeyIntro,
             ),
           ),
-        ],
-      );
-    }
+      ],
+    );
 
     final dockScope = widget.args.notFromTab
         ? null
