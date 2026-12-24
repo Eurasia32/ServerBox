@@ -133,6 +133,32 @@ void main() {
     expect(find.byIcon(Icons.add), findsOneWidget);
   });
 
+  testWidgets('a draft outlives a window too narrow for the editor', (tester) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    final script = find.widgetWithText(TextField, 'echo hi');
+    await tester.enterText(script, 'echo hi --all');
+    await frames();
+
+    tester.view.physicalSize = const Size(500, 900);
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi --all'), findsNothing);
+    tester.view.physicalSize = const Size(1200, 900);
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi --all'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('selecting a snippet opens workbench and inserts token chips', (
     tester,
   ) async {

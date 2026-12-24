@@ -338,6 +338,59 @@ void main() {
     await finishTest(tester);
   });
 
+  testWidgets('opens at its end, and follows what is added until scrolled up', (tester) async {
+    Map<String, Object?> detail(int count) => {
+      'flow': {'id': 'f1', 'title': 'Long', 'status': 'running', 'line': '', 'mode': 'auto'},
+      'entries': [
+        for (var i = 0; i < count; i++)
+          {
+            'id': 'e$i',
+            'seq': i,
+            'type': 'message',
+            'message': {
+              'role': i.isEven ? 'user' : 'assistant',
+              'content': [
+                {'type': 'text', 'text': 'message $i.'},
+              ],
+            },
+          },
+      ],
+    };
+    final sse = StreamController<String>.broadcast();
+    agent
+      ..sseController = sse
+      ..flowDetail = detail(40);
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    expect(find.textContaining('message 39.'), findsOneWidget);
+
+    Future<void> grow(int count) async {
+      agent.flowDetail = detail(count);
+      final reads = agent.flowReads;
+      sse.add(jsonEncode({'type': 'resync'}));
+      await pumpUntil(tester, () => agent.flowReads > reads);
+      await tester.pump();
+    }
+
+    await grow(42);
+    expect(find.textContaining('message 41.'), findsOneWidget);
+
+    // Reading further up: an answer goes on being written without moving it.
+    final list = find.byType(ListView);
+    await tester.drag(list, const Offset(0, 900));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('message 41.'), findsNothing);
+    final at = tester.widget<ListView>(list).controller!.offset;
+    sse.add(jsonEncode({'type': 'output', 'flow': 'f1', 'line': 'more'}));
+    await pumpUntil(tester, () => false);
+    expect(tester.widget<ListView>(list).controller!.offset, at);
+
+    // A message of the person's brings it back.
+    await grow(43);
+    expect(find.textContaining('message 42.'), findsOneWidget);
+    await finishTest(tester);
+  });
+
   testWidgets('confirm pending card sends run answer', (tester) async {
     agent.flowDetail = {
       'flow': {

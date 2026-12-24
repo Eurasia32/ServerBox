@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,6 +77,9 @@ class _FakeSettingsHost extends VirtHostNotifier {
 
   final hwChanges = <VirtHwChange>[];
   final ciEdits = <VirtCloudInitEdit>[];
+
+  /// Until the host has taken a change.
+  Future<void>? ciSaving;
   final cloneRequests = <VirtCloneRequest>[];
   var madeTemplate = false;
 
@@ -122,6 +127,7 @@ class _FakeSettingsHost extends VirtHostNotifier {
     VirtCloudInitState base,
     VirtCloudInitEdit edit,
   ) async {
+    await ciSaving;
     ciEdits.add(edit);
   }
 
@@ -184,6 +190,7 @@ void main() {
           locale: const Locale('en'),
           localizationsDelegates: app_locale.appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => ToastHost(child: child ?? const SizedBox()),
           home: Builder(
             builder: (context) {
               app_locale.l10n = AppLocalizations.of(context)!;
@@ -262,6 +269,32 @@ void main() {
 
     expect(host.ciEdits.length, 1);
     expect(host.ciEdits.single.values.user, 'admin');
+  });
+
+  testWidgets('cloud-init saved after its page was left is not said to have failed', (tester) async {
+    final saving = Completer<void>();
+    final host = _FakeSettingsHost()..ciSaving = saving.future;
+    await pumpSettings(tester, host: host);
+    await tester.enterText(find.byKey(const ValueKey('ci:user')), 'admin');
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('ci:save')));
+    await tester.tap(find.byKey(const ValueKey('ci:save')));
+    await tester.pump();
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.pushReplacement(AppPageRoute<void>(builder: (_) => const Scaffold())),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(VirtSettingsView, skipOffstage: false), findsNothing);
+    saving.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text(app_locale.l10n.virtCiSaved), findsOneWidget);
+    expect(find.text(libL10n.fail), findsNothing);
+    Toast.dismissAll();
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('template conversion confirms via sheet and calls makeTemplate', (

@@ -117,7 +117,14 @@ extension _Init on SSHPageState {
     }
 
     if (mounted && widget.args.notFromTab) {
-      context.pop();
+      final route = ModalRoute.of(context);
+      // Its own page, which may be under another opened from it (its files, the
+      // Agent): that one is on top, and stays.
+      if (route != null && route.isActive && !route.isCurrent) {
+        Navigator.of(context).removeRoute(route);
+      } else {
+        context.pop();
+      }
     }
     widget.args.onSessionEnd?.call();
     TermSessionManager.remove(_sessionId);

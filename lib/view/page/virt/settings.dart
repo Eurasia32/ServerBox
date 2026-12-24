@@ -821,13 +821,14 @@ class _VirtSettingsViewState extends ConsumerState<VirtSettingsView>
     _uiNotifier.setCiSaving(true);
     try {
       await editNotifier.setCloudInit(editGuest.id, base, edit);
+      Toast.success(l10n.virtCiSaved);
+      if (!mounted) return;
       // The draft is what was saved: refilled from the read that follows.
       final after = await ref.read(_ciProvider.future);
       if (mounted) {
         _ciSyncControllers(after);
         _uiNotifier.resetCi();
       }
-      Toast.success(l10n.virtCiSaved);
     } on VirtErr catch (e) {
       if (e.type == VirtErrType.conflict) {
         Toast.warn(e.title, body: l10n.virtErrConflictTip);

@@ -66,6 +66,22 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
   bool _multiMode = false;
   final _selectedIds = <String>[];
 
+  /// The editor and what it holds, moved between the pane and, where there is
+  /// no room for one, out of sight: a draft outlives the window's width.
+  Object? _editorTarget;
+  GlobalKey _editorKey = GlobalKey();
+
+  Widget _editor(Object target, Snippet? editing) {
+    if (_editorTarget != target) {
+      _editorTarget = target;
+      _editorKey = GlobalKey();
+    }
+    return SnippetEditPage(
+      key: _editorKey,
+      args: SnippetEditPageArgs(snippet: editing),
+    );
+  }
+
   void _toggleMultiMode({String? initialId}) {
     setState(() {
       if (_multiMode) {
@@ -194,9 +210,7 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
                 excluding: _multiMode,
                 child: !hasDetail
                     ? _SnippetEmptyCanvas(onCreate: () => _edit(null, true))
-                    : SnippetEditPage(
-                        args: SnippetEditPageArgs(snippet: editing),
-                      ),
+                    : _editor(editingKey!, editing),
               ),
               ExcludeFocus(
                 excluding: !_multiMode,
@@ -212,14 +226,31 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
               ),
             ],
           ),
-          listBuilder: (_, split) => _buildScaffold(
-            snippets,
-            tagRegistry,
-            tag,
-            split,
-            editingKey,
-            selectedSnippets,
-          ),
+          listBuilder: (_, split) {
+            final list = _buildScaffold(
+              snippets,
+              tagRegistry,
+              tag,
+              split,
+              editingKey,
+              selectedSnippets,
+            );
+            if (split || !hasDetail) return list;
+            return Stack(
+              children: [
+                list,
+                Offstage(
+                  child: ExcludeFocus(
+                    child: SizedBox(
+                      width: 600,
+                      height: 600,
+                      child: _editor(editingKey!, editing),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       });
     });

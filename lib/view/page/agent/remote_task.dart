@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart'
-    show LlmEntry, StreamingReply, StreamingView, ThreadBlock, ThreadBlockView, ReplyBlock, SummaryBlock, UserBlock, threadBlocks;
+    show LlmEntry, LlmUi, StreamingReply, StreamingView, ThreadBlock, ThreadBlockView, ReplyBlock, SummaryBlock, UserBlock, threadBlocks;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -562,8 +562,9 @@ class RemoteTaskView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final st = ref.watch(_remoteTaskProvider(task));
-    final flow = st.flow;
+    // The title alone: the rest watches what it draws, and the thread changes
+    // with every token.
+    final named = ref.watch(_remoteTaskProvider(task).select((st) => st.flow?.title));
     final actions = [
       BarAction(
         icon: Icons.add,
@@ -571,7 +572,7 @@ class RemoteTaskView extends ConsumerWidget {
         onTap: () => AgentChats.startNew(null),
       ),
     ];
-    final title = switch (flow?.title) {
+    final title = switch (named) {
       final t? when t.isNotEmpty => t,
       _ => context.l10n.askAiUntitledConversation,
     };
@@ -579,8 +580,17 @@ class RemoteTaskView extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ?header?.call(title, actions),
-        Expanded(child: _buildBody(context, ref, st)),
-        _buildReply(context, ref, st),
+        Expanded(
+          child: Consumer(
+            builder: (context, ref, _) => _buildBody(context, ref, ref.watch(_remoteTaskProvider(task))),
+          ),
+        ),
+        Consumer(
+          builder: (context, ref, _) {
+            ref.watch(_remoteTaskProvider(task).select((st) => (st.flow, st.pending, st.agentEndpoints)));
+            return _buildReply(context, ref, ref.read(_remoteTaskProvider(task)));
+          },
+        ),
       ],
     );
   }
@@ -649,10 +659,12 @@ class RemoteTaskView extends ConsumerWidget {
       return Text(flow!.line, style: TextStyle(color: Theme.of(context).colorScheme.error));
     }
 
-    return LayoutBuilder(
-      builder: (context, cons) {
+    return _FollowedThread(
+      state: st,
+      builder: (context, cons, scroll) {
         final side = (cons.maxWidth * 0.04).clamp(13.0, 26.0);
         return ListView.separated(
+          controller: scroll,
           padding: EdgeInsets.fromLTRB(side, 17, side, 26),
           itemCount: totalCount,
           separatorBuilder: (_, _) => const SizedBox(height: 20),
@@ -750,6 +762,72 @@ class RemoteTaskView extends ConsumerWidget {
     });
     return sent;
   }
+}
+
+/// Keeps the thread at its end as a chat of this device's is kept
+/// (`Conversation`): opened there, and moved along by what is added while it is
+/// there, or by a message of the person's from anywhere.
+class _FollowedThread extends StatefulWidget {
+  const _FollowedThread({required this.state, required this.builder});
+
+  final _RemoteTaskState state;
+  final Widget Function(BuildContext context, BoxConstraints constraints, ScrollController scroll) builder;
+
+  @override
+  State<_FollowedThread> createState() => _FollowedThreadState();
+}
+
+class _FollowedThreadState extends State<_FollowedThread> {
+  final _scroll = ScrollController();
+  var _follows = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      final p = _scroll.position;
+      _follows = p.pixels >= p.maxScrollExtent - 8;
+    });
+    if (LlmUi.scrollAfterSwitch() || widget.state.pending != null) _jumpToEnd(force: true);
+  }
+
+  @override
+  void didUpdateWidget(_FollowedThread old) {
+    super.didUpdateWidget(old);
+    if (identical(old.state, widget.state)) return;
+    final last = widget.state.entries.lastOrNull;
+    if (last != null && last.id != old.state.entries.lastOrNull?.id && last.message?.role == 'user') {
+      _jumpToEnd(force: true);
+    } else if (_follows && LlmUi.scrollBottom()) {
+      _jumpToEnd();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Unless [force], not while the list moves: a jump would end a drag.
+  void _jumpToEnd({bool force = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final p = _scroll.position;
+      if (!force && (!_follows || p.isScrollingNotifier.value)) return;
+      p.jumpTo(p.maxScrollExtent);
+      // Rows not built yet are guessed at: the end may be further once they are.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients || _scroll.position.isScrollingNotifier.value) return;
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      LayoutBuilder(builder: (context, cons) => widget.builder(context, cons, _scroll));
 }
 
 /// Where the task runs and how it stands.
