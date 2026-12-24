@@ -52,7 +52,7 @@ my-plugin/
 | `httpAllow` | Optional: the only places `network` reaches. `public`, `loopback`, `private`, a host or IP, or `*.example.com`, each with an optional `:port`. An update that widens this or `execAllow` waits for approval again. |
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
-| `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Hosts released before the fields existed ignore them. |
+| `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Older App releases and Monitor 0.6.x ignore them; Monitor < 0.6.0 rejects unknown manifest fields. |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
@@ -130,7 +130,7 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 
 ## Compatibility
 
-Packages containing `hosts` or `cardSlot` require **Monitor >= 0.6.0** (older releases reject unknown manifest fields). The App's database schema is upgraded to **v56** (non-downgradeable), legacy native pages (processes, services, users, firewall, storage/S.M.A.R.T., sensors, GPU, battery, file shares, cron tasks, `iperf`, benchmarks) are served by `serverbox.*` plugins, and the Crisp status layout style has been removed.
+Packages containing `hosts`, `cardSlot`, `minHostVersion`, or `maxHostVersion` require **Monitor >= 0.6.0** (older releases reject unknown manifest fields). The App's database schema is upgraded to **v56** (non-downgradeable), legacy native pages (processes, services, users, firewall, storage/S.M.A.R.T., sensors, GPU, battery, file shares, cron tasks, `iperf`, benchmarks) are served by `serverbox.*` plugins, and the Crisp status layout style has been removed.
 
 ## Declarative native UI (`sbm_plugin_sdk`)
 

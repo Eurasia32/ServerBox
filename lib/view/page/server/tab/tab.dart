@@ -843,9 +843,9 @@ class _ServerPageState extends ConsumerState<ServerPage>
     ref.watch(_serverTabUiProvider(_stateKey));
     ref.listen(tagRegistryProvider(TagScope.server), _onTagRegistryChanged);
     return OrientationBuilder(
-      builder: (_, orientation) => ValueListenableBuilder(
-        valueListenable: _fullScreen.manual,
-        builder: (_, manual, _) {
+      builder: (_, orientation) => ValBuilder(
+        listenable: _fullScreen.manual,
+        builder: (manual) {
           // A phone turned to landscape, with the setting on.
           final turned =
               isMobile &&

@@ -18,12 +18,12 @@ extension _HomePageTabs on _HomePageState {
       //
       // Only the tab on screen may hold focus. A hidden one kept in the
       // scopes' history is otherwise where focus falls back to.
-      itemBuilder: (_, index) => ValueListenableBuilder(
+      itemBuilder: (_, index) => ValBuilder.child(
         key: ValueKey(_tabs[index]),
-        valueListenable: _selectIndex,
+        listenable: _selectIndex,
         // Nor take a back: its page is current in its own navigator,
         // and a back meant for the tab on screen popped it as well.
-        builder: (_, selected, child) => BackScope(
+        builder: (selected, child) => BackScope(
           enabled: selected == index,
           child: ExcludeFocus(excluding: selected != index, child: child!),
         ),

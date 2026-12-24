@@ -17,6 +17,8 @@ Widget reorderProxyDecorator(Widget child, int _, Animation<double> animation) {
           : lerpDouble(1, 1.02, animValue)!;
       return Transform.scale(
         scale: scale,
+        // Lifted off the list while it is dragged; `CardX` always lies flat.
+        // ignore: fl_lib_lints/avoid_raw_widget
         child: Card(elevation: elevation, child: child),
       );
     },

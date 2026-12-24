@@ -7,7 +7,6 @@ import 'package:server_box/core/service/self_addr.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/view/widget/built_from.dart';
-import 'package:server_box/view/widget/edge_fade_scroll.dart';
 
 /// One line of an info card: what it is, what it is at, and whether it stays
 /// off screen until asked for — see [SecretText].
@@ -351,6 +350,7 @@ class _SecretTextState extends ConsumerState<SecretText> {
   @override
   Widget build(BuildContext context) {
     final shown = ref.watch(_secretShownProvider(_stateKey));
+    final behavior = ScrollConfiguration.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -362,30 +362,23 @@ class _SecretTextState extends ConsumerState<SecretText> {
           child: shown
               ? Directionality(
                   textDirection: TextDirection.ltr,
-                  child: EdgeFadeScroll(
-                    fade: 16,
-                    builder: (context, controller) {
-                      final behavior = ScrollConfiguration.of(context);
-                      return ScrollConfiguration(
-                        behavior: behavior.copyWith(
-                          scrollbars: false,
-                          dragDevices: {
-                            ...behavior.dragDevices,
-                            PointerDeviceKind.mouse,
-                          },
-                        ),
-                        child: SingleChildScrollView(
-                          controller: controller,
-                          scrollDirection: Axis.horizontal,
-                          child: Text(
-                            widget.value,
-                            style: UIs.text13Grey,
-                            maxLines: 1,
-                            softWrap: false,
-                          ),
-                        ),
-                      );
-                    },
+                  child: ScrollConfiguration(
+                    behavior: behavior.copyWith(
+                      scrollbars: false,
+                      dragDevices: {
+                        ...behavior.dragDevices,
+                        PointerDeviceKind.mouse,
+                      },
+                    ),
+                    child: EdgeFadeRow(
+                      fade: 16,
+                      child: Text(
+                        widget.value,
+                        style: UIs.text13Grey,
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
+                    ),
                   ),
                 )
               : Text(

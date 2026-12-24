@@ -30,9 +30,9 @@ class AgentFloatingShell extends ConsumerWidget {
         ref.watch(currentHomeTabProvider) == AppTab.agent;
     final shell = ref.read(agentShellProvider.notifier);
 
-    return ValueListenableBuilder(
-      valueListenable: AgentChats.engaged,
-      builder: (context, engaged, _) => _build(
+    return ValBuilder(
+      listenable: AgentChats.engaged,
+      builder: (engaged) => _build(
         visible: mode != FloatShellMode.hidden && !onTab && engaged,
         mode: mode,
         shell: shell,

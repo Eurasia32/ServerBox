@@ -8,6 +8,7 @@
   import { api } from '../../../lib/api'
   import { capabilitiesStore } from '../../../lib/capabilities.svelte'
   import { health } from '../../../lib/health.svelte'
+  import { historyEvery } from '../../../lib/historyPace'
   import { displayName, servers } from '../../../lib/servers.svelte'
   import { DATE_TIME, fmtBytes, fmtBytesPerSec, fmtDate, fmtPercent } from '../../../lib/format'
   import { LL } from '../../../i18n/i18n-svelte'
@@ -150,7 +151,7 @@
   let requestedHistoryMinutes = 60
   const historyPoller = new Poller(
     (signal) => api.getHistory(requestedHistoryMinutes, signal),
-    60_000,
+    historyEvery(60),
   )
   const history = $derived(historyPoller.data ?? ([] as HistoryPoint[]))
   const historyError = $derived(historyPoller.error)
@@ -177,6 +178,7 @@
   $effect(() => {
     void servers.currentId
     requestedHistoryMinutes = rangeMinutes
+    historyPoller.interval = historyEvery(rangeMinutes)
     historyPoller.reset()
   })
   $effect(() => {

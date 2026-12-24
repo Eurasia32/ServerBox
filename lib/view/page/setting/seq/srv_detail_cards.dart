@@ -110,20 +110,13 @@ class ServerDetailCardsPage extends ConsumerWidget {
     }
 
     return CardX(
-      child: PopupMenuButton<PluginCardPlacement>(
-        initialValue: current,
-        onSelected: select,
-        itemBuilder: (_) => [
+      child: ContextMenuButton(
+        actions: () => [
           for (final opt in options)
-            PopupMenuItem<PluginCardPlacement>(
-              value: opt,
-              child: Row(
-                children: [
-                  Expanded(child: Text(_placementLabel(opt))),
-                  if (opt == current)
-                    Icon(Icons.check_rounded, size: 17, color: scheme.primary),
-                ],
-              ),
+            ContextMenuAction(
+              text: _placementLabel(opt),
+              checked: opt == current,
+              onTap: () => select(opt),
             ),
         ],
         child: ListTile(
