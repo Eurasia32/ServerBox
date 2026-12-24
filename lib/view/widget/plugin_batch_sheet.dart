@@ -6,6 +6,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_batch.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
+import 'package:server_box/view/widget/surface_widgets.dart';
 
 /// Runs [batch] and shows how each server does, until it is closed. [batch] is
 /// disposed of then.
@@ -85,9 +86,7 @@ class _EntryTile extends StatelessWidget {
             size: 22,
             color: scheme.outline,
           ),
-          PluginBatchStatus.running => const CircularProgressIndicator(
-            strokeWidth: 2.5,
-          ),
+          PluginBatchStatus.running => const LoadingRing(size: 22, padding: 0),
           PluginBatchStatus.done => Icon(
             Icons.check_circle,
             size: 22,
