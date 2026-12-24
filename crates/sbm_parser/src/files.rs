@@ -30,9 +30,10 @@ pub const OUT_MARK: &str = "__sb_out__";
 pub const OK_MARK: &str = "__sb_ok__";
 
 /// `command` with its output between [`OUT_MARK`] and, when it succeeds,
-/// [`OK_MARK`].
+/// [`OK_MARK`]. Without braces around it: `&&` already asks for the exit code
+/// of its last command, and fish before 4.1 has no `{ …; }`.
 pub fn framed_command(command: &str) -> String {
-    format!("printf \"%s\" {OUT_MARK}; {{ {command}; }} && printf \"%s\" {OK_MARK}")
+    format!("printf \"%s\" {OUT_MARK}; {command} && printf \"%s\" {OK_MARK}")
 }
 
 /// What [`framed_command`]'s command printed, or `None` when it did not
@@ -1088,7 +1089,7 @@ mod tests {
 
     #[test]
     fn a_framed_command_is_read_past_a_banner_and_only_when_it_finished() {
-        assert_eq!(framed_command("ls"), "printf \"%s\" __sb_out__; { ls; } && printf \"%s\" __sb_ok__");
+        assert_eq!(framed_command("ls"), "printf \"%s\" __sb_out__; ls && printf \"%s\" __sb_ok__");
         assert_eq!(unframe("motd\n__sb_out__a\nb\n__sb_ok__"), Some("a\nb\n"));
         assert_eq!(unframe("__sb_out__half"), None);
         assert_eq!(unframe("no marks__sb_ok__"), None);
