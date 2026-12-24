@@ -166,6 +166,13 @@ impl Hooks {
         })
     }
 
+    /// [`Self::forget`] for every app.
+    pub fn forget_all(&mut self) {
+        self.apps.clear();
+        self.rate = HookRate::default();
+        self.queues.retain(|_, q| Arc::strong_count(q) > 1);
+    }
+
     fn begin_visit(&mut self, app_id: &str, now: Instant) -> bool {
         let turns = self.turns;
         self.apps.get(app_id).is_none_or(|a| a.worth_a_visit(turns, now))
@@ -270,7 +277,7 @@ impl Visit {
             return kinds;
         }
         let kinds = if backend.has_hooks() {
-            backend.hooks_subscribed(cancel.clone()).await
+            backend.hooks_subscribed(&self.state, &self.app_id, self.epoch, cancel.clone()).await
         } else {
             Some(Vec::new())
         };

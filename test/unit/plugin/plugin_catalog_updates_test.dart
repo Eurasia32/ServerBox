@@ -30,6 +30,10 @@ ffi.PluginInfo _info({
   List<String> execAllow = const [],
   List<String> httpAllow = const [],
   String? rolledBackFrom,
+  ffi.PluginTripped? tripped,
+  String? revoked,
+  String? previousVersion,
+  String? publisherKey,
 }) => ffi.PluginInfo(
   id: id,
   version: version,
@@ -45,6 +49,10 @@ ffi.PluginInfo _info({
   methods: const [],
   generation: BigInt.one,
   enabled: true,
+  tripped: tripped,
+  revoked: revoked,
+  previousVersion: previousVersion,
+  publisherKey: publisherKey,
   isDev: isDev,
   rolledBackFrom: rolledBackFrom,
   hasNativeUi: false,
@@ -872,6 +880,112 @@ void main() {
     ]);
     expect(PluginCatalog.revocationsIn(utf8.encode('[]')), isNull);
     expect(PluginCatalog.revocationsIn(utf8.encode('not json')), isNull);
+  });
+
+  test('the catalog offers only what this app can run', () {
+    final index = utf8.encode(
+      jsonEncode([
+        for (final (id, range) in const [
+          ('acme.any', <String, Object?>{}),
+          ('acme.fits', {
+            'minHostVersion': {'app': '1.0.100'},
+            'maxHostVersion': {'app': '1.0.300'},
+          }),
+          ('acme.elsewhere', {
+            'minHostVersion': {'monitor': '99.0.0'},
+          }),
+          ('acme.newer', {
+            'minHostVersion': {'app': '1.0.201'},
+          }),
+          ('acme.older', {
+            'maxHostVersion': {'app': '1.0.199'},
+          }),
+          // As Rust refuses them (`validate_host_versions`).
+          ('acme.short', {
+            'minHostVersion': {'app': '1.0'},
+          }),
+          ('acme.beta', {
+            'maxHostVersion': {'app': '1.0.300-beta.1'},
+          }),
+          ('acme.unknown', {
+            'minHostVersion': {'desk': '1.0.0'},
+          }),
+          ('acme.empty', {
+            'minHostVersion': {'app': '1.0.300'},
+            'maxHostVersion': {'app': '1.0.100'},
+          }),
+          ('acme.text', {'minHostVersion': '1.0.100'}),
+        ])
+          {'id': id, 'version': '2.0.0', ...range},
+      ]),
+    );
+    final entries = PluginCatalog.parseBytes(
+      index,
+      Uri.parse('https://example.com/index.json'),
+      appVersion: '1.0.200',
+    );
+    expect([for (final e in entries) e.id], [
+      'acme.any',
+      'acme.fits',
+      'acme.elsewhere',
+    ]);
+  });
+
+  test('a version this app cannot run is not updated to on its own', () {
+    PluginCatalogEntry entry(PluginHostVersion? min) => PluginCatalogEntry(
+      id: 'serverbox.gpu',
+      version: '0.3.0',
+      title: 'GPU',
+      downloadUrl: 'https://official.example/gpu.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-plugin-mldsa87-2026',
+      minAppVersion: min,
+      isOfficial: true,
+    );
+    final installed = _info(id: 'serverbox.gpu', version: '0.2.0');
+    expect(PluginCatalog.canAutoUpdate(installed, entry(null)), isTrue);
+    expect(
+      PluginCatalog.canAutoUpdate(
+        installed,
+        entry(const PluginHostVersion(999, 0, 0)),
+      ),
+      isFalse,
+    );
+  });
+
+  test('what is shown of a plugin is another state once it changes', () {
+    const why = ffi.PluginTripped(
+      entry: ffi.PluginExportKind.ui,
+      fault: ffi.PluginFaultKind.trap,
+    );
+    RunnableUiPlugins bar({
+      ffi.PluginTripped? tripped,
+      String? revoked,
+      String? previousVersion,
+      String? rolledBackFrom,
+      String? publisherKey,
+    }) => RunnableUiPlugins([
+      _info(
+        id: 'acme.notes',
+        version: '1.0.0',
+        tripped: tripped,
+        revoked: revoked,
+        previousVersion: previousVersion,
+        rolledBackFrom: rolledBackFrom,
+        publisherKey: publisherKey,
+      ),
+    ]);
+    expect(bar(), bar());
+    for (final other in [
+      bar(tripped: why),
+      bar(revoked: 'Leaks keys'),
+      bar(previousVersion: '0.9.0'),
+      bar(rolledBackFrom: '1.1.0'),
+      bar(publisherKey: 'mldsa87:aa'),
+    ]) {
+      expect(other, isNot(bar()));
+      expect(other.hashCode, isNot(bar().hashCode));
+    }
   });
 
   test('this app names the version pubspec.yaml does', () {

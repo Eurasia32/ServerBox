@@ -129,6 +129,10 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.icon != y.icon ||
         x.generation != y.generation ||
         x.enabled != y.enabled ||
+        x.tripped != y.tripped ||
+        x.revoked != y.revoked ||
+        x.previousVersion != y.previousVersion ||
+        x.rolledBackFrom != y.rolledBackFrom ||
         x.isDev != y.isDev ||
         x.hasNativeUi != y.hasNativeUi ||
         x.hasServerCard != y.hasServerCard ||
@@ -138,6 +142,7 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.hasSettings != y.hasSettings ||
         x.cardSlot != y.cardSlot ||
         x.signer != y.signer ||
+        x.publisherKey != y.publisherKey ||
         x.wasmDigest != y.wasmDigest ||
         x.sourcePath != y.sourcePath ||
         !listEquals(x.os, y.os) ||
@@ -179,6 +184,10 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.icon,
       p.generation,
       p.enabled,
+      p.tripped,
+      p.revoked,
+      p.previousVersion,
+      p.rolledBackFrom,
       p.isDev,
       p.hasNativeUi,
       p.hasServerCard,
@@ -188,6 +197,7 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.hasSettings,
       p.cardSlot,
       p.signer,
+      p.publisherKey,
       p.wasmDigest,
       p.sourcePath,
       Object.hashAll(p.os),
@@ -780,7 +790,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   Future<void> setEnabled(String id, {required bool enabled}) async {
     final svc = ref.read(pluginServiceProvider);
     if (!enabled) await _lastCall(id);
-    await svc.setEnabled(id, enabled: enabled);
+    await svc.setEnabled(id, enabled: enabled, locale: _locale);
     if (_disposed) return;
     if (!enabled) {
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();

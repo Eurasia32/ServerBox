@@ -5,11 +5,64 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
+import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 import '../../helpers/test_db.dart';
+
+/// Two plugins that are off, the first of them withdrawn since the backup.
+final class _OneWithdrawn implements PluginFfiAdapter {
+  final turnedOn = <String>[];
+
+  @override
+  Future<void> init(String rootDir) async {}
+
+  @override
+  Future<List<ffi.PluginInfo>> list(String locale) async => [
+    for (final id in ['acme.withdrawn', 'acme.notes'])
+      ffi.PluginInfo(
+        id: id,
+        version: '1.0.0',
+        title: id,
+        glyph: 'extension',
+        tone: 'sky',
+        os: const [],
+        permissions: const [],
+        approvedPermissions: const [],
+        pendingPermissions: const [],
+        execAllow: const [],
+        httpAllow: const [],
+        methods: const [],
+        generation: BigInt.one,
+        enabled: false,
+        isDev: false,
+        hasNativeUi: false,
+        hasServerCard: false,
+        hasProbes: false,
+        hasHooks: false,
+        subscribedHooks: const [],
+        hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
+        wasmDigest: '0' * 64,
+        sourcePath: '',
+      ),
+  ];
+
+  @override
+  Future<void> setEnabled(String id, bool enabled, String locale) async {
+    if (id == 'acme.withdrawn') {
+      throw const ffi.PluginBridgeError.revoked(reason: 'Leaks keys');
+    }
+    turnedOn.add(id);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   test('PluginStore export/import filters sensitive keys', () async {
@@ -202,6 +255,30 @@ void main() {
     setting.pluginStateUpdatedAtMs.put(1000);
     expect(PluginBackup.lacksLocal({'updatedAtMs': 500}), isTrue);
     expect(PluginBackup.lacksLocal({'updatedAtMs': 1500}), isFalse);
+  });
+
+  test('a plugin withdrawn since the backup keeps no other one off', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+    final dir = await Directory.systemTemp.createTemp('plugin_backup_revoked_');
+    addTearDown(() => dir.delete(recursive: true));
+    final adapter = _OneWithdrawn();
+    final service = PluginService(ffiAdapter: adapter);
+    addTearDown(service.dispose);
+    await service.init(rootDir: dir);
+
+    final report = await PluginBackup.restoreSnapshot(
+      {
+        'installed': [
+          {'id': 'acme.withdrawn', 'enabled': true},
+          {'id': 'acme.notes', 'enabled': true},
+        ],
+      },
+      force: true,
+      service: service,
+    );
+    expect(report.appliedEnabled, ['acme.notes']);
+    expect(adapter.turnedOn, ['acme.notes']);
   });
 
   test('PluginStore importSnapshot tolerates corrupt shapes and accepts entries within quota', () async {
