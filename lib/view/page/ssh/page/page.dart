@@ -27,6 +27,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/app/keybindings.dart';
@@ -1546,41 +1547,27 @@ class SSHPageState extends ConsumerState<SSHPage>
     VirtualKeyboard virtKeyNotifier, {
     required bool isDark,
   }) {
-    final isModifier =
-        item.key == TerminalKey.control ||
-        item.key == TerminalKey.alt ||
-        item.key == TerminalKey.shift;
-
-    if (isModifier) {
-      return Consumer(
-        builder: (_, innerRef, _) {
-          final selected = innerRef.watch(
-            virtualKeyboardProvider.select(
-              (s) => switch (item.key) {
-                TerminalKey.control => s.ctrl,
-                TerminalKey.alt => s.alt,
-                TerminalKey.shift => s.shift,
-                _ => false,
-              },
-            ),
-          );
-          return _buildVirtKeyTile(
-            item,
-            virtKeyWidth,
-            virtKeyNotifier,
-            selected: selected,
-            isDark: isDark,
-          );
-        },
+    if (!item.toggleable) {
+      return _buildVirtKeyTile(
+        item,
+        virtKeyWidth,
+        virtKeyNotifier,
+        latch: ModifierLatch.off,
+        isDark: isDark,
       );
     }
-
-    return _buildVirtKeyTile(
-      item,
-      virtKeyWidth,
-      virtKeyNotifier,
-      selected: false,
-      isDark: isDark,
+    return Consumer(
+      builder: (_, innerRef, _) => _buildVirtKeyTile(
+        item,
+        virtKeyWidth,
+        virtKeyNotifier,
+        latch:
+            innerRef.watch(
+              virtualKeyboardProvider.select((s) => s.of(item.key)),
+            ) ??
+            ModifierLatch.off,
+        isDark: isDark,
+      ),
     );
   }
 
@@ -1588,14 +1575,14 @@ class SSHPageState extends ConsumerState<SSHPage>
     VirtualKey item,
     double virtKeyWidth,
     VirtualKeyboard virtKeyNotifier, {
-    required bool selected,
+    required ModifierLatch latch,
     required bool isDark,
   }) {
     // While the walkthrough is on a step, only the keys it is about stay lit.
     // The row itself is never dimmed — it is the thing being pointed at.
     final group = _introGroup;
     final available = !_virtKeysUnavailable.contains(item);
-    final baseColor = selected
+    final baseColor = latch.isOn
         ? UIs.primaryColor
         : (isDark ? Colors.white : Colors.black);
     final fgColor = group == null && !available
@@ -1610,7 +1597,16 @@ class SSHPageState extends ConsumerState<SSHPage>
                 ? (isDark ? Colors.white : Colors.black).withValues(alpha: 0.38)
                 : (isDark ? Colors.white : Colors.black),
           )
-        : Text(item.text, style: TextStyle(color: fgColor, fontSize: 15));
+        : Text(
+            item.text,
+            style: TextStyle(
+              color: fgColor,
+              fontSize: 15,
+              decoration: latch.decoration,
+              decorationColor: fgColor,
+              decorationThickness: 2,
+            ),
+          );
 
     Widget content = SizedBox(
       width: virtKeyWidth,
@@ -1633,7 +1629,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
     return VirtualKeySemantics(
       item: item,
-      armed: selected,
+      latch: latch,
       enabled: available,
       child: InkWell(
         onTap: available ? () => _doVirtualKey(item, virtKeyNotifier) : null,

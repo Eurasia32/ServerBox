@@ -634,7 +634,9 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     String text,
   ) {
     final notifier = ref.read(remoteDesktopSessionsProvider.notifier);
-    final activeMods = ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey));
+    final activeMods = ref
+        .read(remoteDesktopKeybarModsProvider(keybarScopeKey))
+        .keys;
     if (activeMods.isNotEmpty && text.length == 1) {
       final key = remoteDesktopKeyForChar(text, session.profile.protocol);
       if (key != null) {
@@ -645,12 +647,12 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
           onSendKey: (code, down, {extended = false}) =>
               notifier.sendKey(session.id, code, down, extended: extended),
         );
-        ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).clear();
+        ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).release();
         return;
       }
     }
     if (activeMods.isNotEmpty) {
-      ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).clear();
+      ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).release();
     }
     notifier.sendUnicodeText(session.id, text);
   }

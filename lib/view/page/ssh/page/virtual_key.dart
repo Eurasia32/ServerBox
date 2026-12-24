@@ -95,20 +95,7 @@ extension _VirtualKey on SSHPageState {
   }
 
   void _doVirtualKeyInput(TerminalKey key, VirtualKeyboard virtKeyNotifier) {
-    switch (key) {
-      case TerminalKey.control:
-        virtKeyNotifier.setCtrl(!virtKeyNotifier.ctrl);
-        break;
-      case TerminalKey.alt:
-        virtKeyNotifier.setAlt(!virtKeyNotifier.alt);
-        break;
-      case TerminalKey.shift:
-        virtKeyNotifier.setShift(!virtKeyNotifier.shift);
-        break;
-      default:
-        _terminal.keyInput(key);
-        break;
-    }
+    if (!virtKeyNotifier.tap(key)) _terminal.keyInput(key);
   }
 
   Future<void> _doVirtualKeyFunc(VirtualKeyFunc type) async {
