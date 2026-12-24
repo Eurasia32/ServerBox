@@ -5,6 +5,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart' show Err;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
+import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
@@ -27,6 +28,7 @@ final class PluginHookDispatcher {
   /// on failing the same way say nothing.
   final Map<String, ffi.PluginServerErrorKind> _failing = {};
   final Set<String> _inFlight = {};
+  final Map<String, Future<void>> _inventoryQueue = {};
   bool _disposed = false;
 
   /// Dispatches typed `serverConnected` (on state transition into `finished`)
@@ -177,31 +179,97 @@ final class PluginHookDispatcher {
     Iterable<String> removed = const [],
   }) async {
     if (_disposed) return;
+    final plugins = _pluginsOf(container);
+    final hasRemoved = _hasHookSubscriber(
+      plugins,
+      ffi.PluginHookKind.serverRemoved,
+    );
+    final hasAdded = _hasHookSubscriber(
+      plugins,
+      ffi.PluginHookKind.serverAdded,
+    );
+    PluginService? svc;
+    if (hasRemoved || hasAdded) {
+      try {
+        svc = container.read(pluginServiceProvider);
+      } on StateError {
+        return;
+      }
+    }
     final tasks = <Future<void>>[];
     for (final id in removed) {
       _connected.remove(id);
       _failing.remove(id);
       _lastStatusAt.remove(id);
+      if (!hasRemoved || svc == null) continue;
+      // Snapshot per-server exclusions now while the removed server is still in
+      // scope, then queue delivery serially per server so rapid add/remove
+      // transitions are never coalesced away.
+      final excluded = svc.excludedPluginsForServer(id);
       tasks.add(
-        _dispatchIfSubscribed(
+        _enqueueInventory(
           container: container,
+          svc: svc,
           serverId: id,
           kind: ffi.PluginHookKind.serverRemoved,
           event: ffi.PluginHookEvent.serverRemoved(serverId: id),
+          excludedPlugins: excluded,
         ),
       );
     }
     for (final id in added) {
+      if (!hasAdded || svc == null) continue;
+      final excluded = svc.excludedPluginsForServer(id);
       tasks.add(
-        _dispatchIfSubscribed(
+        _enqueueInventory(
           container: container,
+          svc: svc,
           serverId: id,
           kind: ffi.PluginHookKind.serverAdded,
           event: ffi.PluginHookEvent.serverAdded(serverId: id),
+          excludedPlugins: excluded,
         ),
       );
     }
-    await Future.wait(tasks);
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
+    }
+  }
+
+  Future<void> _enqueueInventory({
+    required ProviderContainer container,
+    required PluginService svc,
+    required String serverId,
+    required ffi.PluginHookKind kind,
+    required ffi.PluginHookEvent event,
+    required List<String> excludedPlugins,
+  }) {
+    final prev = _inventoryQueue[serverId];
+    Future<void> run() async {
+      if (_disposed) return;
+      try {
+        await svc.dispatchHook(
+          container: container,
+          event: event,
+          serverId: serverId,
+          excludedPlugins: excludedPlugins,
+        );
+      } on StateError {
+        // Container was disposed while the hook was running.
+      } catch (e, s) {
+        _log.warning('hook ${kind.name} for $serverId failed: $e', e, s);
+      }
+    }
+
+    late final Future<void> next;
+    final body = prev == null ? run() : prev.then((_) => run());
+    next = body.whenComplete(() {
+      if (identical(_inventoryQueue[serverId], next)) {
+        _inventoryQueue.remove(serverId);
+      }
+    });
+    _inventoryQueue[serverId] = next;
+    return next;
   }
 
   /// The loaded plugins, without bootstrapping the Wasmtime runtime when
@@ -287,6 +355,7 @@ final class PluginHookDispatcher {
     _connected.clear();
     _failing.clear();
     _inFlight.clear();
+    _inventoryQueue.clear();
   }
 }
 
