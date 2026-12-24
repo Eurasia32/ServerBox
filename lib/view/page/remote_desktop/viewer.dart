@@ -155,6 +155,9 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
   late final RemoteDesktopFrameDecoder _frame;
   late final FocusNode _keyboardFocus;
   late final FocusNode _imeFocus;
+
+  /// Whether the soft keyboard is an ordinary one, as in the terminal.
+  late final _composes = Stores.setting.letterCache.fetch();
   RemoteDesktopInputController? _input;
   int _buttons = 0;
   int _touches = 0;
@@ -584,7 +587,7 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
           RemoteDesktopImeField(
             focusNode: _imeFocus,
             viewOnly: session.viewOnly,
-            enableSuggestions: Stores.setting.letterCache.fetch(),
+            enableSuggestions: _composes,
             onText: (text) => _sendImeText(session, keybarScopeKey, text),
             onBackspace: () => _sendImeKey(
               session,
