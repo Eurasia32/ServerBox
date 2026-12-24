@@ -105,6 +105,9 @@ pub async fn set_schedule_for_os(
     target_os: &str,
 ) -> Result<Vec<TaskSchedule>, AppError> {
     validate_schedule_input(task_id, cadence)?;
+    if state.apps.stopped(app_id).is_some() {
+        return Err(AppError::Unavailable("appStopped".into()));
+    }
 
     let (_, spec, epoch) = load_approved_background(state, app_id)
         .await

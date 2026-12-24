@@ -398,7 +398,7 @@ impl ProbeParseHost {
 #[async_trait]
 impl AppHost for ProbeParseHost {
     fn resident_key(&self) -> Option<String> {
-        Some("probe:local".to_string())
+        Some(format!("probe\0{}", self.app_id))
     }
 
     fn plugin_id(&self) -> Option<&str> {
@@ -1509,8 +1509,8 @@ fn canonicalize_or_existing_ancestor(path: &Path) -> Option<PathBuf> {
 impl AppHost for Ctx {
     fn resident_key(&self) -> Option<String> {
         if self.hook {
-            // Apart from the account's calls, as `probes.parse` is.
-            Some("hook:local".to_string())
+            // Isolated per app so apps sharing a wasm digest cannot share guest memory.
+            Some(format!("hook\0{}", self.grant.app))
         } else if self.app_job.is_some() || self.password.is_some() || self.grant.reach.is_err() {
             None
         } else {
