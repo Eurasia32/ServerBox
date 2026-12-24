@@ -47,7 +47,9 @@ my-plugin/
 | `api`, `kind` | Must be `2` and `"wasm"`. |
 | `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`; Monitor requires the `"en"` key). |
 | `glyph`, `tone` | Material icon key and Monitor-allowlisted tone (`berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright`, `mist`). |
-| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `root`, `network`, `notifications`, `background`, `providers`, `events`. |
+| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `exec-argv`, `root`, `network`, `notifications`, `background`, `providers`, `events`. |
+| `execAllow` | The programs `sbm:app/argv` may run with the `exec-argv` permission: up to 64 names (`smartctl`) or absolute paths. Shells, interpreters and programs that run others (`env`, `sudo`, `xargs`, ...) are refused. |
+| `httpAllow` | Optional: the only places `network` reaches. `public`, `loopback`, `private`, a host or IP, or `*.example.com`, each with an optional `:port`. An update that widens this or `execAllow` waits for approval again. |
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Hosts released before the fields existed ignore them. |
@@ -111,7 +113,20 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 - Hosts released before the `events` permission existed refuse a package that asks for it: set `minHostVersion`.
 - A host skips kinds it does not know. Hosts released before `server-disconnected` existed drop the whole subscription instead, so subscribe to `server-connected` and `server-status` alone when a plugin has to work there.
 
-`monitor/examples/plugin-native-demo` keeps the last event it was told of.
+In Rust, `sbm_plugin_sdk::define_hooks!` takes one handler per event and subscribes to exactly those:
+
+```rust
+sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
+    ServerConnected(ev) => kv::set_json("last", &ev.server_id),
+    ContainerChanged(ev) => {
+        if ev.ok { note(&ev.target, &ev.action)?; }
+        Ok(())
+    },
+    AppBackground => flush(),
+});
+```
+
+`monitor/examples/plugin-native-demo` uses it to keep the last event it was told of.
 
 ## Compatibility
 

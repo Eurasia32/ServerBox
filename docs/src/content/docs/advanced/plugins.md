@@ -50,6 +50,7 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 | `status` | Reading host `core.*` telemetry metrics |
 | `metrics` | Publishing custom `plugin.<id>.*` metrics |
 | `process` | Running shell commands as the target server account |
+| `exec-argv` | Running the programs the plugin lists, directly and without a shell, as the target server account |
 | `root` | Running commands as `root` with host-confirmed sudo prompts |
 | `network` | Making outbound HTTP/HTTPS requests |
 | `notifications` | Sending structured notifications (Monitor) |

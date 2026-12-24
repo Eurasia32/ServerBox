@@ -47,7 +47,9 @@ my-plugin/
 | `api`、`kind` | 固定为 `2` 与 `"wasm"`。 |
 | `title`、`description` | 字符串或按语言索引的映射表（`{"en": "...", "zh": "..."}`；Monitor 端要求必须包含 `"en"` 键）。 |
 | `glyph`、`tone` | Material 图标名与 Monitor 白名单色调（`berry`、`soft`、`ink`、`sky`、`teal`、`violet`、`amber`、`leaf`、`pale`、`bright`、`mist`）。 |
-| `permissions` | 权限白名单：`status`、`metrics`、`process`、`root`、`network`、`notifications`、`background`、`providers`、`events`。 |
+| `permissions` | 权限白名单：`status`、`metrics`、`process`、`exec-argv`、`root`、`network`、`notifications`、`background`、`providers`、`events`。 |
+| `execAllow` | 拥有 `exec-argv` 权限时 `sbm:app/argv` 可以运行的程序：最多 64 项，为程序名（`smartctl`）或绝对路径。shell、解释器以及用于运行其他程序的命令（`env`、`sudo`、`xargs` 等）会被拒绝。 |
+| `httpAllow` | 可选，限定 `network` 可访问的范围：`public`、`loopback`、`private`、主机名或 IP，或 `*.example.com`，均可附加 `:port`。更新扩大了该字段或 `execAllow` 的范围时，需要重新批准。 |
 | `os` | 可选目标系统过滤（`linux`、`macos`、`darwin`、`windows`、`freebsd`、`bsd`、`other`）；留空表示全平台。 |
 | `hosts` | 可选目标宿主运行时数组（`"app"`、`"monitor"`）。留空或省略时保持向后兼容（`"web"` 推断支持 `"monitor"`，`"wasm"` 推断支持两者）。包含 `hosts` 或 `cardSlot` 的包需要 Monitor >= 0.6.0。 |
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的宿主版本会忽略它。 |
@@ -111,7 +113,20 @@ world sensors {
 - 早于 `events` 权限的宿主版本会拒绝申请该权限的软件包，请设置 `minHostVersion`。
 - 宿主会跳过无法识别的事件类型。早于 `server-disconnected` 的宿主版本会丢弃整个订阅；插件需要兼容这些版本时，请只订阅 `server-connected` 与 `server-status`。
 
-`monitor/examples/plugin-native-demo` 会保存最近一次收到的事件。
+使用 Rust 时，`sbm_plugin_sdk::define_hooks!` 为每种事件编写一个处理函数，并只订阅这些事件：
+
+```rust
+sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
+    ServerConnected(ev) => kv::set_json("last", &ev.server_id),
+    ContainerChanged(ev) => {
+        if ev.ok { note(&ev.target, &ev.action)?; }
+        Ok(())
+    },
+    AppBackground => flush(),
+});
+```
+
+`monitor/examples/plugin-native-demo` 用它保存最近一次收到的事件。
 
 ## 兼容性
 

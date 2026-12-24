@@ -149,6 +149,7 @@ Monitor's own state.
 | `status` | The backend's read of `core.*` status metrics via `metrics.query-latest` / `metrics.query-series` | — |
 | `metrics` | Publishing custom time-series metrics via `metrics.publish` | — |
 | `process` | The backend's `shell.exec` and a job's `job.run`: a script as the Monitor's account | yes |
+| `exec-argv` | The backend's `argv.exec`: a program of the manifest's `execAllow`, with no shell | yes |
 | `root` | The backend's `root.exec` and a job's `job.run-root`: a script as root, with the sudo password the desk asked for that call or job | yes |
 | `providers` | The backend's `agent.providers` and `agent.endpoint`: Agent mode's providers with an address on this machine, each one's key included | yes |
 | `network` | The backend's `http`: requests from the Monitor (loopback directly, the rest through its proxy settings; no redirect followed) and downloads checked by their SHA-256 into the app's folder (with `process` or `root`) | yes |

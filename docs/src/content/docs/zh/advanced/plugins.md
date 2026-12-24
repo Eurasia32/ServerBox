@@ -50,6 +50,7 @@ ServerBox 首次启动默认安装 12 款官方内置插件：
 | `status` | 读取宿主 `core.*` 核心状态指标 |
 | `metrics` | 发布自定义 `plugin.<id>.*` 指标数据 |
 | `process` | 以目标服务器账号执行 shell 命令 |
+| `exec-argv` | 以目标服务器账户直接运行插件所列出的程序，不经过 shell |
 | `root` | 通过宿主确认的 sudo 对话框以 `root` 身份执行命令 |
 | `network` | 发起对外 HTTP/HTTPS 请求 |
 | `notifications` | 发送结构化通知（Monitor） |

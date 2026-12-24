@@ -14,9 +14,7 @@ wit_bindgen::generate!({
 });
 
 use exports::example::native_demo::api::Guest as ApiGuest;
-use exports::sbm::app::hooks::{
-    DisconnectReason, Guest as HooksGuest, HookEvent, HookKind, ServerErrorKind,
-};
+use exports::sbm::app::hooks::{DisconnectReason, ServerErrorKind};
 use exports::sbm::app::ui::Guest as UiGuest;
 use sbm::app::metrics;
 use sbm::app::types::Error;
@@ -318,61 +316,44 @@ impl UiGuest for NativeDemo {
     }
 }
 
-impl HooksGuest for NativeDemo {
-    fn subscribed() -> Result<Vec<HookKind>, Error> {
-        Ok(vec![
-            HookKind::ServerConnected,
-            HookKind::ServerDisconnected,
-            HookKind::ServerError,
-            HookKind::ServerAdded,
-            HookKind::ServerRemoved,
-            HookKind::AppForeground,
-            HookKind::AppBackground,
-            HookKind::PluginEnabled,
-            HookKind::PluginUpdated,
-            HookKind::PluginDisabling,
-        ])
+/// Keeps what it was told, for the UI to show.
+fn told(server_id: Option<&str>, what: String) -> Result<(), Error> {
+    if let Some(server_id) = server_id {
+        kv::set_json(KEY_LAST_SERVER, &server_id)?;
     }
-
-    fn on_event(event: HookEvent) -> Result<(), Error> {
-        let (server_id, told) = match event {
-            HookEvent::ServerConnected(ev) => (Some(ev.server_id), format!("connected over {}", ev.transport)),
-            HookEvent::ServerDisconnected(ev) => {
-                let why = match ev.reason {
-                    DisconnectReason::Closed => "closed",
-                    DisconnectReason::Edited => "edited",
-                    DisconnectReason::Failed => "failed",
-                };
-                (Some(ev.server_id), format!("disconnected: {why}"))
-            }
-            HookEvent::ServerError(ev) => {
-                let what = match ev.kind {
-                    ServerErrorKind::Unreachable => "unreachable",
-                    ServerErrorKind::Authentication => "authentication",
-                    ServerErrorKind::Verification => "verification",
-                    ServerErrorKind::Interaction => "interaction",
-                    ServerErrorKind::Configuration => "configuration",
-                    ServerErrorKind::Status => "status",
-                };
-                (Some(ev.server_id), format!("error: {what}"))
-            }
-            HookEvent::ServerAdded(ev) => (Some(ev.server_id), "added".into()),
-            HookEvent::ServerRemoved(ev) => (Some(ev.server_id), "removed".into()),
-            HookEvent::AppForeground => (None, "app in front".into()),
-            HookEvent::AppBackground => (None, "app left".into()),
-            HookEvent::PluginEnabled(ev) => (None, format!("enabled {}", ev.version)),
-            HookEvent::PluginUpdated(ev) => {
-                (None, format!("updated from {} to {}", ev.previous.unwrap_or_default(), ev.version))
-            }
-            HookEvent::PluginDisabling(ev) => (None, format!("disabling {}", ev.version)),
-            // Not subscribed to.
-            _ => return Ok(()),
-        };
-        if let Some(server_id) = server_id {
-            kv::set_json(KEY_LAST_SERVER, &server_id)?;
-        }
-        kv::set_json(KEY_LAST_EVENT, &told)
-    }
+    kv::set_json(KEY_LAST_EVENT, &what)
 }
+
+sbm_plugin_sdk::define_hooks!(NativeDemo, exports::sbm::app::hooks, {
+    ServerConnected(ev) => told(Some(&ev.server_id), format!("connected over {}", ev.transport)),
+    ServerDisconnected(ev) => {
+        let why = match ev.reason {
+            DisconnectReason::Closed => "closed",
+            DisconnectReason::Edited => "edited",
+            DisconnectReason::Failed => "failed",
+        };
+        told(Some(&ev.server_id), format!("disconnected: {why}"))
+    },
+    ServerError(ev) => {
+        let what = match ev.kind {
+            ServerErrorKind::Unreachable => "unreachable",
+            ServerErrorKind::Authentication => "authentication",
+            ServerErrorKind::Verification => "verification",
+            ServerErrorKind::Interaction => "interaction",
+            ServerErrorKind::Configuration => "configuration",
+            ServerErrorKind::Status => "status",
+        };
+        told(Some(&ev.server_id), format!("error: {what}"))
+    },
+    ServerAdded(ev) => told(Some(&ev.server_id), "added".into()),
+    ServerRemoved(ev) => told(Some(&ev.server_id), "removed".into()),
+    AppForeground => told(None, "app in front".into()),
+    AppBackground => told(None, "app left".into()),
+    PluginEnabled(ev) => told(None, format!("enabled {}", ev.version)),
+    PluginUpdated(ev) => {
+        told(None, format!("updated from {} to {}", ev.previous.unwrap_or_default(), ev.version))
+    },
+    PluginDisabling(ev) => told(None, format!("disabling {}", ev.version)),
+});
 
 export!(NativeDemo);

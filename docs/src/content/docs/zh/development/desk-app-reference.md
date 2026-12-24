@@ -99,6 +99,7 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 | `status` | 后端通过 `metrics.query-latest` / `metrics.query-series` 读取 `core.*` 状态指标 | — |
 | `metrics` | 后端通过 `metrics.publish` 发布自定义时序指标 | — |
 | `process` | 后端的 `shell.exec` 和 job 的 `job.run`：以 Monitor 的系统账户运行脚本 | 是 |
+| `exec-argv` | 后端的 `argv.exec`：运行 manifest 的 `execAllow` 中列出的程序，不经过 shell | 是 |
 | `root` | 后端的 `root.exec` 和 job 的 `job.run-root`：以 root 运行脚本，使用 Desk 为该次调用或 job 请求的 sudo 密码 | 是 |
 | `providers` | 后端的 `agent.providers` 和 `agent.endpoint`：Agent 模式的 provider，以及每个 provider 的 key | 是 |
 | `network` | 后端的 `http`：从 Monitor 发出请求（loopback 直接访问，其余请求使用 Monitor 的 proxy 配置；不跟随 redirect），以及下载文件并通过 SHA-256 校验后写入应用目录（需同时具备 `process` 或 `root`） | 是 |
