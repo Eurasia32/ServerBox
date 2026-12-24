@@ -7120,7 +7120,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return 'با کلید دیگر افزونه‌های $publisher امضا نشده است. اگر $publisher واقعاً کلیدش را عوض کرده، ابتدا آن افزونه‌ها را حذف کنید.';
+    return 'با کلید افزونه‌های نصب‌شدهٔ $publisher امضا نشده است. اگر $publisher واقعاً کلیدش را عوض کرده، ابتدا آن افزونه‌های نصب‌شده را حذف کنید.';
   }
 
   @override

@@ -92,6 +92,11 @@ impl Revocations {
         other.raw.is_some() && (self.raw.is_none() || self.list.issued < other.list.issued)
     }
 
+    /// Whether [other] carries the exact same signed list as this one.
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        self.raw.is_some() && self.raw == other.raw && self.list.issued == other.list.issued
+    }
+
     /// What it was read from, to keep.
     pub fn raw(&self) -> Option<&str> {
         self.raw.as_deref()

@@ -105,10 +105,17 @@ Future<List<String>> pluginSetRevocations({required String raw}) =>
     RustLib.instance.api.crateApiPluginPluginSetRevocations(raw: raw);
 
 /// Puts back the version the last update replaced, with what was approved for it.
+/// When [expected_version] is given, refuses with `Superseded` if the retained
+/// version changed in the meantime.
 Future<PluginInfo> pluginRollback({
   required String id,
   required String locale,
-}) => RustLib.instance.api.crateApiPluginPluginRollback(id: id, locale: locale);
+  String? expectedVersion,
+}) => RustLib.instance.api.crateApiPluginPluginRollback(
+  id: id,
+  locale: locale,
+  expectedVersion: expectedVersion,
+);
 
 /// Explicitly approves permissions for [id], rejecting if the manifest changed
 /// since [expected_permissions] was reviewed by the user.

@@ -1174,7 +1174,7 @@ const es = {
 	settingsAppRollback: 'Volver a {version}',
 	settingsAppRollbackMessage: '¿Reemplazar {name} {current} por {version}, con los permisos aprobados entonces?',
 	settingsAppPublisherKey: 'clave del editor {key}',
-	settingsAppKeyChanged: 'No está firmada con la clave de las demás aplicaciones de este editor. Si realmente cambió de clave, elimina primero esas aplicaciones.',
+	settingsAppKeyChanged: 'No está firmada con la clave de las aplicaciones instaladas de este editor. Si realmente cambió de clave, elimina primero todas las aplicaciones instaladas de este editor.',
 	appFaultTrap: 'Falló varias veces seguidas.',
 	appFaultCpu: 'Usó demasiada CPU varias veces seguidas.',
 	appFaultTimeout: 'Agotó el tiempo de espera varias veces seguidas.',

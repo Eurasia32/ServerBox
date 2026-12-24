@@ -775,11 +775,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     );
   }
 
-  Future<void> _rollback(String id) async {
+  Future<void> _rollback(String id, {String? expectedVersion}) async {
     if (_rollingBack) return;
     setState(() => _rollingBack = true);
     try {
-      final info = await ref.read(pluginsProvider.notifier).rollback(id);
+      final info = await ref
+          .read(pluginsProvider.notifier)
+          .rollback(id, expectedVersion: expectedVersion);
       if (mounted) Toast.success('v${info.version}');
     } on ffi.PluginBridgeError catch (e) {
       Toast.error(formatPluginBridgeError(e));
@@ -959,7 +961,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           Toast.error(e.toString());
         }
       case 'rollback':
-        await _rollback(plugin.id);
+        await _rollback(plugin.id, expectedVersion: plugin.previousVersion);
       case 'api':
         await _showApiConsoleSheet(plugin);
       case 'jobs':
@@ -1489,7 +1491,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                     when plugin.tripped != null || plugin.revoked != null)
                   Btn.text(
                     text: l10n.pluginRollback(version),
-                    onTap: _rollingBack ? null : () => _rollback(plugin.id),
+                    onTap: _rollingBack
+                        ? null
+                        : () => _rollback(plugin.id, expectedVersion: version),
                   ),
               ],
             ),

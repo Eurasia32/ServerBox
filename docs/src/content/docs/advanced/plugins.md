@@ -62,7 +62,7 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 - Root actions always prompt through the host sudo dialog; the plugin never sees the password.
 - Persistent plugin data lives in an isolated bucketed KV store (`sbm:app/store`) with a hard byte quota (SQLite on Monitor, per-plugin/server files on the Flutter App).
 - A plugin whose calls crash, run out of memory or CPU time, or time out 5 times in a row is turned off, and its card says why. Turn it on again there, or install an update.
-- An update keeps the version it replaced. **Go back to v…** in the plugin's menu puts it back with the permissions it had; automatic updates then skip the version you left until a newer one is out.
+- An update keeps the version it replaced when it is still eligible and not withdrawn. **Go back to v…** in the plugin's menu puts it back with the permissions it had; automatic updates then skip the version you left until a newer one is out.
 - A publisher may sign its plugins with its own key; the approval sheet shows the first characters of the key's fingerprint. After the first such plugin, updates and other plugins of that publisher have to be signed with the same key.
 - ServerBox can withdraw a malicious or dangerously broken version through its signed catalog: the plugin is turned off and its card says why. Installing a version that is not withdrawn turns it on again.
 

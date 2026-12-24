@@ -7138,7 +7138,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return 'Подписано не тем ключом, что другие плагины $publisher. Если $publisher действительно сменил ключ, сначала удалите эти плагины.';
+    return 'Подписано не тем ключом, что установленные плагины $publisher. Если $publisher действительно сменил ключ, сначала удалите эти установленные плагины.';
   }
 
   @override

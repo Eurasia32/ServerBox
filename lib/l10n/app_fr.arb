@@ -1991,7 +1991,7 @@
   "pluginErrBadSignature": "Signature du paquet invalide",
   "pluginErrReservedPublisher": "Éditeur réservé nécessitant une signature officielle",
   "pluginErrPublisherChanged": "Un greffon signé ne peut pas être remplacé par un autre éditeur",
-  "pluginErrPublisherKeyChanged": "Ce plugin n’est pas signé avec la clé des autres plugins de {publisher}. Si {publisher} a vraiment changé de clé, supprimez d’abord ces plugins.",
+  "pluginErrPublisherKeyChanged": "Ce plugin n’est pas signé avec la clé des plugins installés de {publisher}. Si {publisher} a vraiment changé de clé, supprimez d’abord ces plugins installés.",
   "pluginPublisherKey": "Clé de l’éditeur {key}",
   "pluginErrIdMismatch": "L’ID du manifeste `{actual}` ne correspond pas à `{expected}`",
   "pluginErrCompileFailed": "Échec de compilation : {detail}",

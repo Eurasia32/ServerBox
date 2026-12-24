@@ -1212,10 +1212,16 @@ export const api = {
       `/apps/${encodeURIComponent(id)}/approval`,
       { method: 'PUT', body: JSON.stringify({ sha256, permissions, current_password: currentPassword }) },
     ),
-  rollbackApp: (id: string, currentPassword: string) =>
+  rollbackApp: (id: string, currentPassword: string, expectedVersion?: string) =>
     request<InstalledApp>(
       `/apps/${encodeURIComponent(id)}/rollback`,
-      { method: 'POST', body: JSON.stringify({ current_password: currentPassword }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          ...(expectedVersion ? { expected_version: expectedVersion } : {}),
+        }),
+      },
     ),
   appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),
   /// All of [values] or none: `422` names what is wrong with each. Null is a

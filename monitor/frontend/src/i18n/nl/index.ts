@@ -1174,7 +1174,7 @@ const nl = {
 	settingsAppRollback: 'Terug naar {version}',
 	settingsAppRollbackMessage: '{name} {current} vervangen door {version}, met de toen goedgekeurde rechten?',
 	settingsAppPublisherKey: 'uitgeverssleutel {key}',
-	settingsAppKeyChanged: 'Niet ondertekend met de sleutel van de andere apps van deze uitgever. Als die echt een andere sleutel gebruikt, verwijder dan eerst die apps.',
+	settingsAppKeyChanged: 'Niet ondertekend met de sleutel van de geïnstalleerde apps van deze uitgever. Als die echt een andere sleutel gebruikt, verwijder dan eerst alle geïnstalleerde apps van deze uitgever.',
 	appFaultTrap: 'De app is meerdere keren achter elkaar gecrasht.',
 	appFaultCpu: 'De app gebruikte meerdere keren achter elkaar te veel CPU.',
 	appFaultTimeout: 'De app overschreed meerdere keren achter elkaar de tijdslimiet.',

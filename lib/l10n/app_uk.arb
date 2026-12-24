@@ -1991,7 +1991,7 @@
   "pluginErrBadSignature": "Недійсний підпис пакунка",
   "pluginErrReservedPublisher": "Зарезервований видавець потребує офіційного підпису",
   "pluginErrPublisherChanged": "Підписаний плагін не можна замінити пакунком іншого видавця",
-  "pluginErrPublisherKeyChanged": "Підписано не тим ключем, що інші плагіни {publisher}. Якщо {publisher} справді змінив ключ, спершу видаліть ці плагіни.",
+  "pluginErrPublisherKeyChanged": "Підписано не тим ключем, що встановлені плагіни {publisher}. Якщо {publisher} справді змінив ключ, спершу видаліть ці встановлені плагіни.",
   "pluginPublisherKey": "Ключ видавця {key}",
   "pluginErrIdMismatch": "ID маніфесту `{actual}` не збігається з `{expected}`",
   "pluginErrCompileFailed": "Помилка компіляції: {detail}",

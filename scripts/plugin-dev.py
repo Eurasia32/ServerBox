@@ -474,16 +474,6 @@ def _load_signing_key_der() -> bytes:
     return key_der
 
 
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    written = 0
-    while written < len(data):
-        n = os.write(fd, view[written:])
-        if n <= 0:
-            raise RuntimeError("short write to pipe")
-        written += n
-
-
 def _first_party_public_key_der(key_id: str) -> bytes | None:
     sign_rs = (
         Path(__file__).resolve().parent.parent
@@ -628,21 +618,12 @@ def _canonical_listing_digest(files: dict[str, bytes]) -> bytes:
 
 def _publisher_public_key_der(key_der: bytes) -> bytes:
     """The SPKI public key of a publisher's own private key."""
-    r_fd, w_fd = os.pipe()
-    try:
-        _write_all(w_fd, key_der)
-        os.close(w_fd)
-        w_fd = -1
-        res = subprocess.run(
-            ["openssl", "pkey", "-inform", "DER", "-in", f"/dev/fd/{r_fd}", "-pubout", "-outform", "DER"],
-            pass_fds=(r_fd,),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    finally:
-        if w_fd != -1:
-            os.close(w_fd)
-        os.close(r_fd)
+    res = subprocess.run(
+        ["openssl", "pkey", "-inform", "DER", "-in", "/dev/stdin", "-pubout", "-outform", "DER"],
+        input=key_der,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     if res.returncode != 0:
         raise RuntimeError(f"openssl could not read the signing key: {res.stderr.decode('utf-8', errors='replace').strip()}")
     if not res.stdout.startswith(MLDSA87_SPKI_PREFIX) or len(res.stdout) != len(MLDSA87_SPKI_PREFIX) + MLDSA87_RAW_PUBKEY_LEN:
@@ -729,7 +710,12 @@ def cmd_sign_revocations(args: argparse.Namespace) -> int:
         raise RuntimeError(f"revocations list exceeds {MAX_REVOCATION_LIST_BYTES} bytes")
     digest = hashlib.sha256(b"serverbox-revocations\n" + text.encode("utf-8")).digest()
     signed = json.loads(_sign_digest(digest, _load_signing_key_der(), key_id=args.key_id))
-    args.output.write_text(json.dumps({"list": text, **signed}, ensure_ascii=False) + "\n", encoding="utf-8")
+    envelope = {"list": text, **signed}
+    _validate_revocations_envelope(envelope)
+    serialized = json.dumps(envelope, ensure_ascii=False) + "\n"
+    if len(serialized.encode("utf-8")) > 2 * MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations envelope exceeds {2 * MAX_REVOCATION_LIST_BYTES} bytes")
+    args.output.write_text(serialized, encoding="utf-8")
     print(f"wrote {args.output} ({len(entries)} entries)")
     return 0
 
@@ -794,43 +780,34 @@ def _sign_digest(
         raise RuntimeError(
             "OpenSSL >= 3.5 with FIPS 204 ML-DSA-87 support is required for signing"
         )
-    r_fd, w_fd = os.pipe()
-    try:
-        _write_all(w_fd, key_der)
-        os.close(w_fd)
-        w_fd = -1
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dig_path = Path(tmpdir) / "digest.bin"
-            dig_path.write_bytes(digest)
-            try:
-                res = subprocess.run(
-                    [
-                        "openssl",
-                        "pkeyutl",
-                        "-sign",
-                        "-rawin",
-                        "-keyform",
-                        "DER",
-                        "-inkey",
-                        f"/dev/fd/{r_fd}",
-                        "-in",
-                        str(dig_path),
-                    ],
-                    pass_fds=(r_fd,),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-            except FileNotFoundError as exc:
-                raise RuntimeError("`openssl` binary not found in PATH") from exc
-            if res.returncode != 0:
-                raise RuntimeError(
-                    f"openssl ML-DSA-87 sign failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
-                )
-            sig = res.stdout
-    finally:
-        if w_fd != -1:
-            os.close(w_fd)
-        os.close(r_fd)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        dig_path = Path(tmpdir) / "digest.bin"
+        dig_path.write_bytes(digest)
+        try:
+            res = subprocess.run(
+                [
+                    "openssl",
+                    "pkeyutl",
+                    "-sign",
+                    "-rawin",
+                    "-keyform",
+                    "DER",
+                    "-inkey",
+                    "/dev/stdin",
+                    "-in",
+                    str(dig_path),
+                ],
+                input=key_der,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError("`openssl` binary not found in PATH") from exc
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"openssl ML-DSA-87 sign failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
+            )
+        sig = res.stdout
     if len(sig) != MLDSA87_SIG_LEN:
         raise RuntimeError(
             f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(sig)} bytes"

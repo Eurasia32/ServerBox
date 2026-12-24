@@ -6822,7 +6822,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return '$publisher の他のプラグインと同じ鍵で署名されていません。$publisher が実際に鍵を変更した場合は、先にそれらのプラグインを削除してください。';
+    return '$publisher のインストール済みプラグインと同じ鍵で署名されていません。$publisher が実際に鍵を変更した場合は、先にそれらのインストール済みプラグインを削除してください。';
   }
 
   @override

@@ -7078,7 +7078,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String pluginErrPublisherKeyChanged(String publisher) {
-    return 'Tidak ditandatangani dengan kunci plugin lain dari $publisher. Jika $publisher memang mengganti kuncinya, hapus dahulu plugin tersebut.';
+    return 'Tidak ditandatangani dengan kunci plugin terpasang dari $publisher. Jika $publisher memang mengganti kuncinya, hapus dahulu plugin yang terpasang tersebut.';
   }
 
   @override

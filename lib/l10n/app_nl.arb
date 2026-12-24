@@ -1991,7 +1991,7 @@
   "pluginErrBadSignature": "Ongeldige pakkethandtekening",
   "pluginErrReservedPublisher": "Gereserveerde uitgever vereist een officiële handtekening",
   "pluginErrPublisherChanged": "Ondertekende plugin kan niet door een andere uitgever worden vervangen",
-  "pluginErrPublisherKeyChanged": "Niet ondertekend met de sleutel van de andere plug-ins van {publisher}. Als {publisher} echt een andere sleutel gebruikt, verwijder dan eerst die plug-ins.",
+  "pluginErrPublisherKeyChanged": "Niet ondertekend met de sleutel van de geïnstalleerde plug-ins van {publisher}. Als {publisher} echt een andere sleutel gebruikt, verwijder dan eerst die geïnstalleerde plug-ins.",
   "pluginPublisherKey": "Uitgeverssleutel {key}",
   "pluginErrIdMismatch": "Manifest-ID `{actual}` komt niet overeen met `{expected}`",
   "pluginErrCompileFailed": "Compilatie mislukt: {detail}",

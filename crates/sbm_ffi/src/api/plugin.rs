@@ -1327,6 +1327,7 @@ pub struct PluginExpectedInstall {
 impl From<PluginExpectedInstall> for ExpectedInstallState {
     fn from(v: PluginExpectedInstall) -> Self {
         Self {
+            reg_id: None,
             generation: v.generation,
             version: v.version,
             wasm_digest: v.wasm_digest,
@@ -1435,8 +1436,17 @@ pub async fn plugin_set_revocations(raw: String) -> Result<Vec<String>, PluginBr
 }
 
 /// Puts back the version the last update replaced, with what was approved for it.
-pub async fn plugin_rollback(id: String, locale: String) -> Result<PluginInfo, PluginBridgeError> {
-    replace_with(locale, move |mgr, locale| mgr.rollback(&id, locale)).await
+/// When [expected_version] is given, refuses with `Superseded` if the retained
+/// version changed in the meantime.
+pub async fn plugin_rollback(
+    id: String,
+    locale: String,
+    expected_version: Option<String>,
+) -> Result<PluginInfo, PluginBridgeError> {
+    replace_with(locale, move |mgr, locale| {
+        mgr.rollback_version(&id, expected_version.as_deref(), locale)
+    })
+    .await
 }
 
 /// Runs [replace] off the executor and answers the plugin, its hooks known.

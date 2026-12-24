@@ -10,7 +10,7 @@
   import { LL, locale } from '../../../i18n/i18n-svelte'
   import { pick } from '../../../components/stack/text'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
-  import { api } from '../../../lib/api'
+  import { api, ApiError } from '../../../lib/api'
   import { appFaultText, appRefusalText } from '../../../lib/appFault'
   import { publisherKeyText } from '../../../lib/publisherKey'
   import type { InstalledApp } from '../../../types'
@@ -197,10 +197,17 @@
     const { kind, app } = current
     try {
       if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
-      else if (kind === 'rollback') await api.rollbackApp(app.id, password)
+      else if (kind === 'rollback') await api.rollbackApp(app.id, password, app.previous_version)
       else await api.removeApp(app.id, password)
     } catch (e) {
       if (accessProblem(e) !== null) throw e
+      if (
+        e instanceof ApiError &&
+        (e.status === 409 || e.status === 404 || e.status === 403) &&
+        servers.currentId === serverId
+      ) {
+        void loadApps()
+      }
       throw new Error(refusal(e), { cause: e })
     }
     if (servers.currentId !== serverId) return
