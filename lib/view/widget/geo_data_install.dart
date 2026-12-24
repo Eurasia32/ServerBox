@@ -188,9 +188,9 @@ class _Progress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: progress,
-      builder: (_, value, _) {
+    return ValBuilder(
+      listenable: progress,
+      builder: (value) {
         final (got, total) = value;
         return Column(
           mainAxisSize: MainAxisSize.min,

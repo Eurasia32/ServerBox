@@ -261,11 +261,14 @@ extension _Widgets on _FloatTerminalState {
 
         return SizedBox(
           height: _keyRowHeight,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            itemCount: keys.length,
-            itemBuilder: (_, at) =>
-                _buildKey(keys[at], state, notifier, isDark),
+          child: EdgeFadeScroll(
+            builder: (_, controller) => ListView.builder(
+              controller: controller,
+              scrollDirection: Axis.horizontal,
+              itemCount: keys.length,
+              itemBuilder: (_, at) =>
+                  _buildKey(keys[at], state, notifier, isDark),
+            ),
           ),
         );
       },

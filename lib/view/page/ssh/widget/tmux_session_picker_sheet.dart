@@ -203,9 +203,9 @@ final class _TmuxNewSessionRow extends StatelessWidget {
       title: sheetContext.l10n.tmuxNewSession,
       childBuilder: (dialogContext) => DisposeWith(
         notifiers: [controller, name],
-        child: ValueListenableBuilder<String>(
-          valueListenable: name,
-          builder: (context, value, _) {
+        child: ValBuilder<String>(
+          listenable: name,
+          builder: (value) {
             final trimmed = value.trim();
             return Input(
               controller: controller,
@@ -215,7 +215,7 @@ final class _TmuxNewSessionRow extends StatelessWidget {
               suggestion: false,
               autoFocus: true,
               errorText: existingNames.contains(trimmed)
-                  ? context.l10n.nameAlreadyExistsFmt(trimmed)
+                  ? dialogContext.l10n.nameAlreadyExistsFmt(trimmed)
                   : null,
               onChanged: (text) => name.value = text,
               onSubmitted: (text) {
@@ -230,9 +230,9 @@ final class _TmuxNewSessionRow extends StatelessWidget {
       ),
       actionsBuilder: (dialogContext) => [
         Btn.cancel(onTap: () => Navigator.of(dialogContext).pop()),
-        ValueListenableBuilder<String>(
-          valueListenable: name,
-          builder: (context, value, _) => Btn.ok(
+        ValBuilder<String>(
+          listenable: name,
+          builder: (value) => Btn.ok(
             onTap: isValid(value)
                 ? () => Navigator.of(dialogContext).pop(value.trim())
                 : null,

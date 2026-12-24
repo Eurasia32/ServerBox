@@ -1116,11 +1116,11 @@ jobs:
         run: flutter pub get
 
       # Consider passing '--fatal-infos' for slightly stricter analysis.
-      # `integration_test` too: nothing else in CI reads that directory — the
-      # suites in it need a device — so without this a change there is unseen
-      # until somebody runs it by hand on one.
+      # The whole project, with no directories named: `integration_test` is read
+      # by nothing else in CI (the suites in it need a device), and with some
+      # named `flutter analyze` ends before `fl_lib_lints` has answered.
       - name: Analyze project source
-        run: flutter analyze lib test integration_test hook
+        run: flutter analyze
 
   # Sharded because `flutter test` compiles test files one at a time — its
   # `TestCompiler` is a queue, and concurrency only applies to running them. On

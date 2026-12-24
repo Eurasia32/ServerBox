@@ -18,7 +18,6 @@ import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
 import 'package:server_box/view/widget/built_from.dart';
-import 'package:server_box/view/widget/edge_fade_scroll.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
 /// Whether the detail telemetry area draws one large focused chart or a 2×2
@@ -465,19 +464,15 @@ class DetailMetricPills extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final fadeColor = CardTheme.of(context).color ?? scheme.surfaceContainerLow;
 
-    return EdgeFadeScroll(
+    return EdgeFadeRow(
       fadeColor: fadeColor,
-      builder: (_, controller) => SingleChildScrollView(
-        controller: controller,
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final (i, m) in metrics.indexed) ...[
-              if (i > 0) const SizedBox(width: 5),
-              _pill(m, scheme),
-            ],
+      child: Row(
+        children: [
+          for (final (i, m) in metrics.indexed) ...[
+            if (i > 0) const SizedBox(width: 5),
+            _pill(m, scheme),
           ],
-        ),
+        ],
       ),
     );
   }

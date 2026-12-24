@@ -551,9 +551,9 @@ final class _SheetErrorText extends StatelessWidget {
   final ValueNotifier<String?> error;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String?>(
-    valueListenable: error,
-    builder: (context, value, _) => value == null
+  Widget build(BuildContext context) => ValBuilder<String?>(
+    listenable: error,
+    builder: (value) => value == null
         ? const SizedBox.shrink()
         : Padding(
             padding: const EdgeInsets.only(top: 7),
@@ -635,9 +635,9 @@ Future<MonitorMcpPolicy?> _askPolicy(
     ),
     actions: [
       Btn.cancel(),
-      ValueListenableBuilder<bool>(
-        valueListenable: submitting,
-        builder: (_, busy, _) => Btn.ok(
+      ValBuilder<bool>(
+        listenable: submitting,
+        builder: (busy) => Btn.ok(
           onTap: busy
               ? null
               : () async {
@@ -765,9 +765,9 @@ Future<String?> _askAndMintToken(
     ),
     actions: [
       Btn.cancel(),
-      ValueListenableBuilder<bool>(
-        valueListenable: submitting,
-        builder: (_, busy, _) => Btn.ok(
+      ValBuilder<bool>(
+        listenable: submitting,
+        builder: (busy) => Btn.ok(
           onTap: busy
               ? null
               : () async {
@@ -918,9 +918,9 @@ Future<bool?> _askEditToken(
     ),
     actions: [
       Btn.cancel(),
-      ValueListenableBuilder<bool>(
-        valueListenable: submitting,
-        builder: (_, busy, _) => Btn.ok(
+      ValBuilder<bool>(
+        listenable: submitting,
+        builder: (busy) => Btn.ok(
           onTap: busy
               ? null
               : () async {

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/service/widget_sync.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -40,6 +41,8 @@ void main() {
   });
 
   tearDown(() async {
+    await WidgetSync.instance.editsSettledForTest;
+    await pumpEventQueue();
     container.dispose();
     await getIt.reset();
     await SqliteDb.close();

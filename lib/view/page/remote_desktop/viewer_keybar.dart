@@ -1,3 +1,4 @@
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -192,8 +193,7 @@ class RemoteDesktopKeybar extends ConsumerWidget {
           ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: EdgeFadeRow(
           child: Row(
             children: [
               keyBtn('Esc', _k(0x01, 0xff1b)),

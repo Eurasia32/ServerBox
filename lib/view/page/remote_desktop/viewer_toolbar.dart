@@ -400,6 +400,8 @@ class RemoteDesktopImeField extends StatelessWidget {
     height: 1,
     child: Opacity(
       opacity: 0,
+      // Never seen: it is where the soft keyboard types.
+      // ignore: fl_lib_lints/avoid_raw_widget
       child: TextField(
         focusNode: focusNode,
         controller: controller,

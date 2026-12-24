@@ -613,8 +613,7 @@ final class _State extends ConsumerState<ServerStatusSharePage> {
             mainAxisSize: MainAxisSize.min,
             spacing: 9,
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
+              EdgeFadeRow(
                 child: Row(
                   spacing: 7,
                   children: [

@@ -163,9 +163,9 @@ class AgentConversationView extends StatelessWidget {
     if (scope != null) return _buildLocal(context);
     // A server's task, picked in the history, takes the pane until a chat of
     // this device is.
-    return ValueListenableBuilder<RemoteTaskRef?>(
-      valueListenable: RemoteAgentTasks.selected,
-      builder: (context, task, _) => task == null
+    return ValBuilder<RemoteTaskRef?>(
+      listenable: RemoteAgentTasks.selected,
+      builder: (task) => task == null
           ? _buildLocal(context)
           : RemoteTaskView(
               key: ValueKey(task),
@@ -184,9 +184,9 @@ class AgentConversationView extends StatelessWidget {
   /// the history and the settings.
   Widget _buildLocal(BuildContext context) {
     final current = AgentChats.of(scope);
-    return ValueListenableBuilder<String?>(
-      valueListenable: current,
-      builder: (context, id, _) {
+    return ValBuilder<String?>(
+      listenable: current,
+      builder: (id) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

@@ -984,7 +984,9 @@ class ServersNotifier extends _$ServersNotifier {
             )
             // Once what a plugin kept of the server is under its new id.
             .then((_) {
-              if (ref.mounted) _tellPluginsServersChanged(added: [newSpi.id]);
+              if (ref.mounted && state.servers.containsKey(newSpi.id)) {
+                _tellPluginsServersChanged(added: [newSpi.id]);
+              }
             }),
       );
     } else if (sshLoginChanged) {

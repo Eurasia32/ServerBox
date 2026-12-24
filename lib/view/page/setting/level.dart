@@ -4,7 +4,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/view/page/setting/menu.dart';
-import 'package:server_box/view/widget/edge_fade_scroll.dart';
 
 /// Height of the floating tab bar, and the gap around it.
 ///
@@ -125,17 +124,13 @@ final class SettingsTabs extends StatelessWidget {
     //
     // A level wider than the window ends at the window's edge, and a tab cut
     // off square there reads as the last one rather than as one of several
-    // more — hence [EdgeFadeScroll] around it, which says the bar carries on.
+    // more — hence [EdgeFadeRow] around it, which says the bar carries on.
     return Align(
       alignment: Alignment.bottomCenter,
       heightFactor: 1,
-      child: EdgeFadeScroll(
-        builder: (context, controller) => SingleChildScrollView(
-          controller: controller,
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.all(kSettingsTabsMargin),
-          child: bar,
-        ),
+      child: EdgeFadeRow(
+        padding: const EdgeInsets.all(kSettingsTabsMargin),
+        child: bar,
       ),
     );
   }
@@ -328,23 +323,19 @@ final class SettingsContentHeader extends StatelessWidget {
               // language that spells them long is wider than the pane, and a
               // header that grew a second line would move the content under it.
               Expanded(
-                child: EdgeFadeScroll(
-                  builder: (context, controller) => SingleChildScrollView(
-                    controller: controller,
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 3,
-                      children: [
-                        for (final node in nodes)
-                          _SettingsPill(
-                            label: node.title,
-                            badge: node.badge?.call(),
-                            selected: node.id == selectedId,
-                            onTap: () => onTap(node),
-                          ),
-                      ],
-                    ),
+                child: EdgeFadeRow(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 3,
+                    children: [
+                      for (final node in nodes)
+                        _SettingsPill(
+                          label: node.title,
+                          badge: node.badge?.call(),
+                          selected: node.id == selectedId,
+                          onTap: () => onTap(node),
+                        ),
+                    ],
                   ),
                 ),
               ),

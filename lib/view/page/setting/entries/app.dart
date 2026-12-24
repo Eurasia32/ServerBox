@@ -492,9 +492,9 @@ final class _BgRunPermissionTileState extends State<_BgRunPermissionTile>
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: Stores.setting.bgRun.listenable(),
-      builder: (context, bgRun, _) {
+    return ValBuilder<bool>(
+      listenable: Stores.setting.bgRun.listenable(),
+      builder: (bgRun) {
         if (!bgRun || _allowed != false) return UIs.placeholder;
         final errorColor = Theme.of(context).colorScheme.error;
         return Column(

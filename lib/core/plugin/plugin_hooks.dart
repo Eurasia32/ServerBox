@@ -128,10 +128,28 @@ final class PluginHookDispatcher {
     required Err? error,
   }) async {
     if (_disposed) return;
-    final wasConnected = _connected.remove(serverId);
     final plugins = _pluginsOf(container);
-    if (plugins.isEmpty) return;
+    if (plugins.isEmpty) {
+      _connected.remove(serverId);
+      return;
+    }
     final kind = serverErrorKindOf(error);
+    final hasDisconnectSub = _hasHookSubscriber(
+      plugins,
+      ffi.PluginHookKind.serverDisconnected,
+    );
+    // Keep `_connected` while a prior disconnect dispatch is still in flight so
+    // a subsequent disconnect after a quick recovery is retried on the next
+    // failed refresh instead of being silently dropped.
+    final tellDisconnect =
+        _connected.contains(serverId) &&
+        hasDisconnectSub &&
+        !_inFlight.contains(
+          _key(ffi.PluginHookKind.serverDisconnected, serverId),
+        );
+    if (tellDisconnect || !hasDisconnectSub) {
+      _connected.remove(serverId);
+    }
     // Not while the last one is still being told: it would be dropped, and
     // taken for told. The next failed refresh asks again.
     final tellError =
@@ -140,8 +158,7 @@ final class PluginHookDispatcher {
         _hasHookSubscriber(plugins, ffi.PluginHookKind.serverError);
     if (tellError) _failing[serverId] = kind;
     await Future.wait([
-      if (wasConnected &&
-          _hasHookSubscriber(plugins, ffi.PluginHookKind.serverDisconnected))
+      if (tellDisconnect)
         _dispatchOnce(
           container: container,
           serverId: serverId,

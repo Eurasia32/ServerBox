@@ -21,6 +21,11 @@ Future<void> showPluginServerScopeSheet(
         if (choiceIds.contains(id)) id,
   };
 
+  void setAllowAll(StateSetter setModalState, bool value) => setModalState(() {
+    allowAll = value;
+    if (value) selected.clear();
+  });
+
   final saved = await showRowsSheet<bool>(
     context,
     title: l10n.pluginServerScope,
@@ -30,14 +35,18 @@ Future<void> showPluginServerScopeSheet(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.pluginAllServers),
-              value: allowAll,
-              onChanged: (v) => setModalState(() {
-                allowAll = v;
-                if (v) selected.clear();
-              }),
+            MergeSemantics(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.pluginAllServers),
+                trailing: ExcludeFocus(
+                  child: SwitchX(
+                    value: allowAll,
+                    onChanged: (v) => setAllowAll(setModalState, v),
+                  ),
+                ),
+                onTap: () => setAllowAll(setModalState, !allowAll),
+              ),
             ),
             if (!allowAll) ...[
               const Divider(height: 12),
