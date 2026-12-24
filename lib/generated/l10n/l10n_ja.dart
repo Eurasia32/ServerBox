@@ -6802,6 +6802,20 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return '失敗が続いたため無効になりました: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'クラッシュ';
+
+  @override
+  String get pluginFaultCpu => 'CPU の使いすぎ';
+
+  @override
+  String get pluginFaultTimeout => 'タイムアウト';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return '不明なメソッド: $method';
   }

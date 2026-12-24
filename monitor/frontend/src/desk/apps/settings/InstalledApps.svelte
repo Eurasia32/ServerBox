@@ -10,6 +10,7 @@
   import { LL } from '../../../i18n/i18n-svelte'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
   import { api, ApiError } from '../../../lib/api'
+  import { appFaultText } from '../../../lib/appFault'
   import type { InstalledApp } from '../../../types'
   import type { IconTone } from '../../lk/AppIcon.svelte'
   import { capabilitiesStore } from '../../../lib/capabilities.svelte'
@@ -113,6 +114,20 @@
     }
   }
 
+  async function resume(app: InstalledApp) {
+    busy = true
+    error = ''
+    try {
+      await api.resumeApp(app.id)
+      await loadApps()
+      await onchange()
+    } catch (e) {
+      error = errorText(e)
+    } finally {
+      busy = false
+    }
+  }
+
   async function confirm(password: string) {
     const current = asking
     if (!current) return
@@ -173,11 +188,15 @@
 <Group title={$LL.settingsInstalledApps()}>
   {#each apps as app (app.id)}
     {@const title = titleOf(app)}
-    <Row label={title} sub="{app.version} · {app.sha256.slice(0, 12)} · {app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}">
+    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}`}
+    <Row label={title} sub={app.stopped ? appFaultText(app.stopped.fault, $LL) : about}>
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
       {#if !app.approved_permissions}
         <Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>
         <Button size="sm" variant="tinted" onclick={() => (asking = { kind: 'approve', app })}>{$LL.settingsAppApprove()}</Button>
+      {:else if app.stopped}
+        <Badge tone="danger" dot>{$LL.settingsAppStopped()}</Badge>
+        <Button size="sm" variant="tinted" disabled={busy} onclick={() => resume(app)}>{$LL.settingsAppResume()}</Button>
       {/if}
       <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'remove', app })}>{$LL.settingsAppRemove()}</Button>
     </Row>

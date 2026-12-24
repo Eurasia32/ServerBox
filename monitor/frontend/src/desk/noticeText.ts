@@ -2,9 +2,10 @@
 /// their English subject and body.
 
 import type { TranslationFunctions } from '../i18n/i18n-types'
-import type { LocalizedText } from '../types'
+import type { AppFault, LocalizedText } from '../types'
 import type { DeskNotification } from './deskApi'
 import { pick } from '../components/stack/text'
+import { appFaultText } from '../lib/appFault'
 import { monitorBackupErrorText } from './apps/settings/monitorBackupText'
 
 export function noticeText(
@@ -44,6 +45,8 @@ export function noticeText(
         subject: ll.noticeAgentUpdate(),
         body: ll.noticeAgentUpdateBody({ version: stringParam(params, 'version'), current: stringParam(params, 'current') }),
       }
+    case 'app.stopped':
+      return { subject: ll.noticeAppStopped({ app }), body: appFaultText(stringParam(params, 'fault') as AppFault, ll) }
     case 'storage.arrayDegraded':
       return { subject: ll.noticeStorageArrayDegraded({ array: stringParam(params, 'array') }), body: ll.noticeStorageArrayDegradedBody() }
     case 'storage.arrayBack':

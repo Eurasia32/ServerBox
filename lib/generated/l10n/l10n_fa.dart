@@ -7099,6 +7099,20 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'پس از خطاهای پیاپی غیرفعال شد: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'از کار افتاد';
+
+  @override
+  String get pluginFaultCpu => 'مصرف بیش از حد CPU';
+
+  @override
+  String get pluginFaultTimeout => 'به‌موقع تمام نشد';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'متد ناشناخته: $method';
   }

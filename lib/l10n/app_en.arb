@@ -8404,6 +8404,17 @@
       }
     }
   },
+  "pluginTripped": "Turned off after failing over and over: {reason}",
+  "@pluginTripped": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginFaultTrap": "it crashed",
+  "pluginFaultCpu": "it used too much CPU",
+  "pluginFaultTimeout": "it did not finish in time",
   "pluginErrUnknownMethod": "Unknown method: {method}",
   "@pluginErrUnknownMethod": {
     "placeholders": {

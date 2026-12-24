@@ -7057,6 +7057,20 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Dinonaktifkan setelah gagal berulang kali: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'mengalami crash';
+
+  @override
+  String get pluginFaultCpu => 'memakai CPU terlalu banyak';
+
+  @override
+  String get pluginFaultTimeout => 'tidak selesai tepat waktu';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Metode tidak dikenal: $method';
   }

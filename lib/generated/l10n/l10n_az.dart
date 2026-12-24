@@ -7058,6 +7058,20 @@ class AppLocalizationsAz extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Təkrarlanan xətalardan sonra söndürüldü: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'çökdü';
+
+  @override
+  String get pluginFaultCpu => 'həddindən artıq CPU istifadəsi';
+
+  @override
+  String get pluginFaultTimeout => 'vaxtında bitmədi';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Naməlum metod: $method';
   }

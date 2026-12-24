@@ -12047,6 +12047,30 @@ abstract class AppLocalizations {
   /// **'Plugin is disabled: {id}'**
   String pluginErrDisabled(String id);
 
+  /// No description provided for @pluginTripped.
+  ///
+  /// In en, this message translates to:
+  /// **'Turned off after failing over and over: {reason}'**
+  String pluginTripped(String reason);
+
+  /// No description provided for @pluginFaultTrap.
+  ///
+  /// In en, this message translates to:
+  /// **'it crashed'**
+  String get pluginFaultTrap;
+
+  /// No description provided for @pluginFaultCpu.
+  ///
+  /// In en, this message translates to:
+  /// **'it used too much CPU'**
+  String get pluginFaultCpu;
+
+  /// No description provided for @pluginFaultTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'it did not finish in time'**
+  String get pluginFaultTimeout;
+
   /// No description provided for @pluginErrUnknownMethod.
   ///
   /// In en, this message translates to:

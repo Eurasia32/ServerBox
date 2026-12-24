@@ -5260,6 +5260,31 @@ type RootTranslation = {
 	 */
 	settingsAppWaiting: string
 	/**
+	 * S​t​o​p​p​e​d
+	 */
+	settingsAppStopped: string
+	/**
+	 * R​e​s​u​m​e
+	 */
+	settingsAppResume: string
+	/**
+	 * I​t​ ​c​r​a​s​h​e​d​ ​s​e​v​e​r​a​l​ ​t​i​m​e​s​ ​i​n​ ​a​ ​r​o​w​.
+	 */
+	appFaultTrap: string
+	/**
+	 * I​t​ ​u​s​e​d​ ​t​o​o​ ​m​u​c​h​ ​C​P​U​ ​s​e​v​e​r​a​l​ ​t​i​m​e​s​ ​i​n​ ​a​ ​r​o​w​.
+	 */
+	appFaultCpu: string
+	/**
+	 * I​t​ ​t​i​m​e​d​ ​o​u​t​ ​s​e​v​e​r​a​l​ ​t​i​m​e​s​ ​i​n​ ​a​ ​r​o​w​.
+	 */
+	appFaultTimeout: string
+	/**
+	 * {​a​p​p​}​ ​w​a​s​ ​s​t​o​p​p​e​d
+	 * @param {string} app
+	 */
+	noticeAppStopped: RequiredParams<'app'>
+	/**
 	 * A​p​p​r​o​v​e
 	 */
 	settingsAppApprove: string
@@ -13530,6 +13555,30 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Waiting
 	 */
 	settingsAppWaiting: () => LocalizedString
+	/**
+	 * Stopped
+	 */
+	settingsAppStopped: () => LocalizedString
+	/**
+	 * Resume
+	 */
+	settingsAppResume: () => LocalizedString
+	/**
+	 * It crashed several times in a row.
+	 */
+	appFaultTrap: () => LocalizedString
+	/**
+	 * It used too much CPU several times in a row.
+	 */
+	appFaultCpu: () => LocalizedString
+	/**
+	 * It timed out several times in a row.
+	 */
+	appFaultTimeout: () => LocalizedString
+	/**
+	 * {app} was stopped
+	 */
+	noticeAppStopped: (arg: { app: string }) => LocalizedString
 	/**
 	 * Approve
 	 */

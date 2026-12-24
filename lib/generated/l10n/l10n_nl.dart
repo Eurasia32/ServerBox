@@ -7116,6 +7116,20 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Uitgeschakeld na herhaalde fouten: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'gecrasht';
+
+  @override
+  String get pluginFaultCpu => 'te veel CPU-gebruik';
+
+  @override
+  String get pluginFaultTimeout => 'niet op tijd klaar';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Onbekende methode: $method';
   }

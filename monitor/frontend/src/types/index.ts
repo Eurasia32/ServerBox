@@ -1831,7 +1831,13 @@ export interface InstalledApp {
   signed_by?: string | null
   /// True when the app renders via declarative native UI (`POST /apps/{id}/ui`).
   native_ui?: boolean
+  /// Why nothing of it runs, when it kept failing: until it is resumed,
+  /// replaced or approved.
+  stopped?: { entry: string; fault: AppFault }
 }
+
+/// How an app's calls kept ending (`breaker::FaultKind`).
+export type AppFault = 'trap' | 'cpu' | 'timeout'
 
 /// A desk app package the agent offers (`GET /apps/catalog`).
 export interface OfferedApp {

@@ -2086,6 +2086,33 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     : () => _enterSelectMode(plugin.id),
               ),
               ),
+              if (plugin.tripped case final tripped?)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  color: scheme.errorContainer,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Icon(
+                        Icons.power_off_outlined,
+                        size: 16,
+                        color: scheme.onErrorContainer,
+                      ),
+                      Expanded(
+                        child: Text(
+                          formatPluginTripped(tripped),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (!_selectMode && hasPending)
                 Container(
                   padding: const EdgeInsets.symmetric(

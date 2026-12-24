@@ -25,6 +25,7 @@ use tokio::sync::{mpsc, watch};
 use zeroize::Zeroizing;
 
 use super::AppJob;
+use crate::api::desk::{DeskEvent, Level as NoticeLevel, Source as NoticeSource};
 use crate::agent_mode::command::{self, Spec, Stream};
 use crate::api::server::AppState;
 use crate::stacks::job::Job;
@@ -146,6 +147,38 @@ fn is_core_module(bytes: &[u8]) -> bool {
     bytes.get(..8) == Some(b"\0asm\x01\x00\x00\x00")
 }
 
+/// [outcome] of a call of [app]'s [entry], counted by its breaker
+/// (`Apps::note_outcome`): the owner is told when it stops the app.
+async fn settled<T>(
+    state: &Arc<AppState>,
+    app: &str,
+    expected_epoch: u64,
+    entry: ExportKind,
+    outcome: Result<T, InvokeError>,
+) -> Result<T, Failure> {
+    let Some(tripped) = state.apps.note_outcome(app, expected_epoch, entry, outcome.as_ref().map(|_| ())) else {
+        return outcome.map_err(Failure::from);
+    };
+    tracing::warn!(%app, "app stopped, it kept failing: {tripped:?}");
+    let params = serde_json::json!({ "app": app, "fault": tripped.fault });
+    let told = state
+        .desk
+        .notify(
+            &state.db,
+            NoticeLevel::Warning,
+            NoticeSource::App(app.to_string()),
+            &format!("{app} was stopped"),
+            "It failed several times in a row.",
+            Some(("app.stopped", &params)),
+        )
+        .await;
+    if let Err(e) = told {
+        tracing::warn!(%app, "app stopped notice: {e}");
+    }
+    state.desk.send(DeskEvent::Apps);
+    outcome.map_err(Failure::from)
+}
+
 impl Backend {
     /// From the component's bytes ([sha256] their digest), through [cache].
     pub fn load(bytes: &[u8], sha256: &str, cache: &Path) -> Result<Self, LoadError> {
@@ -204,14 +237,12 @@ impl Backend {
         cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
         let host: Arc<dyn AppHost> = Arc::new(ProbeParseHost {
-            app_id,
-            state,
+            app_id: app_id.clone(),
+            state: state.clone(),
             expected_epoch,
         });
-        self.inner
-            .probe_parse(results, permissions, host, cancel)
-            .await
-            .map_err(Failure::from)
+        let outcome = self.inner.probe_parse(results, permissions, host, cancel).await;
+        settled(&state, &app_id, expected_epoch, ExportKind::Probe, outcome).await
     }
 
     /// Whether the component exports typed lifecycle hooks (`sbm:app/hooks`).
@@ -229,10 +260,9 @@ impl Backend {
     /// Delivers [event] to `hooks.on-event` as [ctx] ([`Ctx::for_hook`]) allows.
     pub async fn invoke_hook(&self, event: &HookEvent, ctx: Ctx, cancel: watch::Receiver<bool>) -> Result<(), Failure> {
         let permissions = ctx.grant.permissions.clone();
-        self.inner
-            .invoke_hook(event, permissions, Arc::new(ctx), Some(cancel))
-            .await
-            .map_err(Failure::from)
+        let (state, app, epoch) = (ctx.grant.state.clone(), ctx.grant.app.clone(), ctx.expected_epoch);
+        let outcome = self.inner.invoke_hook(event, permissions, Arc::new(ctx), Some(cancel)).await;
+        settled(&state, &app, epoch, ExportKind::Hook, outcome).await
     }
 
     /// Whether the component exports `sbm:monitor/background` (`spec`, `run-watch`,
@@ -265,16 +295,14 @@ impl Backend {
     ) -> Result<(), Failure> {
         let exec_allow = load_exec_allow(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(BackgroundHost {
-            app_id,
-            state,
+            app_id: app_id.clone(),
+            state: state.clone(),
             exec_allow,
             expected_epoch,
             deadline: Instant::now() + wall,
         });
-        self.inner
-            .background_run_watch(watch_id, permissions, host, cancel, wall)
-            .await
-            .map_err(Failure::from)
+        let outcome = self.inner.background_run_watch(watch_id, permissions, host, cancel, wall).await;
+        settled(&state, &app_id, expected_epoch, ExportKind::Background, outcome).await
     }
 
     /// Runs a declared scheduled task (`background.run-task`) in unattended mode.
@@ -291,16 +319,14 @@ impl Backend {
     ) -> Result<(), Failure> {
         let exec_allow = load_exec_allow(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(BackgroundHost {
-            app_id,
-            state,
+            app_id: app_id.clone(),
+            state: state.clone(),
             exec_allow,
             expected_epoch,
             deadline: Instant::now() + wall,
         });
-        self.inner
-            .background_run_task(task_id, permissions, host, cancel, wall)
-            .await
-            .map_err(Failure::from)
+        let outcome = self.inner.background_run_task(task_id, permissions, host, cancel, wall).await;
+        settled(&state, &app_id, expected_epoch, ExportKind::Background, outcome).await
     }
 
     /// Evicts idle resident Wasmtime Stores older than [max_age] (or all idle
@@ -330,6 +356,7 @@ impl Backend {
             None
         };
 
+        let (state, app, epoch) = (ctx.grant.state.clone(), ctx.grant.app.clone(), ctx.expected_epoch);
         let host: Arc<dyn AppHost> = Arc::new(ctx);
         let wall = match kind {
             Kind::Job => None,
@@ -338,10 +365,11 @@ impl Backend {
             Kind::Background => Some(sbm_app_runtime::runtime::BACKGROUND_SPEC_WALL),
             Kind::Call | Kind::Ui => Some(CALL_WALL),
         };
-        self.inner
+        let outcome = self
+            .inner
             .invoke_with_timeout(kind.into(), name, args, permissions, host, cancel_rx, wall)
-            .await
-            .map_err(Failure::from)
+            .await;
+        settled(&state, &app, epoch, kind.into(), outcome).await
     }
 }
 

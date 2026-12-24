@@ -14,6 +14,7 @@ use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 use wasmtime::Engine;
 
+use crate::breaker::{Breaker, Tripped};
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
 use crate::hooks::{HookEvent, HookKind, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
@@ -193,6 +194,9 @@ struct RegistryRecord {
     id: String,
     source: PluginSource,
     enabled: bool,
+    /// Why it was turned off, when it was not a person who did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tripped: Option<Tripped>,
     #[serde(default)]
     approved_permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -265,6 +269,9 @@ pub struct PluginSnapshot {
     pub wasm_digest: String,
     pub generation: u64,
     pub enabled: bool,
+    /// Set when it was turned off for failing over and over, until it is turned
+    /// on again or replaced.
+    pub tripped: Option<Tripped>,
     pub is_dev: bool,
     pub has_native_ui: bool,
     pub has_server_card: bool,
@@ -472,6 +479,8 @@ struct LivePlugin {
     has_hooks: bool,
     methods: Vec<ExportedMethod>,
     enabled: bool,
+    breaker: Breaker,
+    tripped: Option<Tripped>,
     approved_permissions: Vec<String>,
     generation: u64,
     backend: Arc<LazyBackend>,
@@ -516,6 +525,7 @@ impl LivePlugin {
             id: self.manifest.id(),
             source: self.source.clone(),
             enabled: self.enabled,
+            tripped: self.tripped,
             approved_permissions: self.approved_permissions.clone(),
             signer: self.signer.clone(),
             cached_meta: self.cached_meta(),
@@ -565,6 +575,7 @@ impl LivePlugin {
             wasm_digest: self.wasm_digest.clone(),
             generation: self.generation,
             enabled: self.enabled,
+            tripped: self.tripped,
             is_dev,
             has_native_ui: self.has_native_ui,
             has_server_card: self.has_server_card,
@@ -809,6 +820,8 @@ impl PluginManager {
                         has_hooks: meta.has_hooks,
                         methods: meta.methods.clone(),
                         enabled: rec.enabled,
+                        breaker: Breaker::default(),
+                        tripped: rec.tripped,
                         approved_permissions: rec.approved_permissions,
                         generation: 1,
                         backend: lazy,
@@ -991,6 +1004,8 @@ impl PluginManager {
                                 has_hooks,
                                 methods,
                                 enabled: rec.enabled,
+                                breaker: Breaker::default(),
+                                tripped: rec.tripped,
                                 approved_permissions: rec.approved_permissions,
                                 generation: 1,
                                 backend: lazy,
@@ -1571,7 +1586,7 @@ impl PluginManager {
             let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow) = match prev {
                 Some(p) => (
                     p.generation + 1,
-                    p.enabled,
+                    p.enabled || p.tripped.is_some(),
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
                     Some(p.manifest.http_allow.as_slice()),
@@ -1579,7 +1594,7 @@ impl PluginManager {
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
                         1,
-                        u.record.enabled,
+                        u.record.enabled || u.record.tripped.is_some(),
                         if u.signer_verified {
                             u.record.approved_permissions.clone()
                         } else {
@@ -1660,6 +1675,7 @@ impl PluginManager {
                     id: id.clone(),
                     source: source.clone(),
                     enabled,
+                    tripped: None,
                     approved_permissions: approved_permissions.clone(),
                     signer: pkg.signer.clone(),
                     cached_meta,
@@ -1749,6 +1765,8 @@ impl PluginManager {
                 has_hooks,
                 methods,
                 enabled,
+                breaker: Breaker::default(),
+                tripped: None,
                 approved_permissions,
                 generation,
                 backend: lazy,
@@ -1835,6 +1853,8 @@ impl PluginManager {
             );
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
+                // New code: what the old one did is not its fault.
+                rec.enabled |= rec.tripped.take().is_some();
                 rec.approved_permissions = approved_permissions.clone();
                 rec.signer = pkg.signer.clone();
                 rec.cached_meta = match &source {
@@ -1907,7 +1927,9 @@ impl PluginManager {
                 has_probes,
                 has_hooks,
                 methods,
-                enabled: prev.enabled,
+                enabled: prev.enabled || prev.tripped.is_some(),
+                breaker: Breaker::default(),
+                tripped: None,
                 approved_permissions,
                 generation: prev.generation + 1,
                 backend: lazy,
@@ -1943,6 +1965,29 @@ impl PluginManager {
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), ManagerError> {
+        self.switch(id, enabled, None)
+    }
+
+    /// Counts how a call of [id]'s registration [reg_id] ended, and turns the
+    /// plugin off once it keeps failing ([`crate::breaker`]).
+    fn note_outcome(&self, id: &str, reg_id: u64, entry: ExportKind, outcome: Result<(), &InvokeError>) {
+        let tripped = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            match st.plugins.get_mut(id) {
+                Some(p) if p.reg_id == reg_id && p.enabled => p.breaker.record(entry, outcome),
+                _ => None,
+            }
+        };
+        if let Some(tripped) = tripped {
+            eprintln!("[sbm_app_runtime] {id} turned off: {tripped:?}");
+            if let Err(e) = self.switch(id, false, Some(tripped)) {
+                eprintln!("[sbm_app_runtime] turning {id} off failed: {e}");
+            }
+        }
+    }
+
+    /// Turns [id] on or off; [tripped] is why, when it is the host's doing.
+    fn switch(&self, id: &str, enabled: bool, tripped: Option<Tripped>) -> Result<(), ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1956,6 +2001,7 @@ impl PluginManager {
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
                 rec.enabled = enabled;
+                rec.tripped = tripped;
             }
             records
         };
@@ -1968,6 +2014,8 @@ impl PluginManager {
                 .get_mut(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
             entry.enabled = enabled;
+            entry.tripped = tripped;
+            entry.breaker = Breaker::default();
             if !enabled {
                 Some((entry.scope_cancel.clone(), entry.backend.get_loaded()))
             } else {
@@ -2199,7 +2247,7 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let (lazy_backend, policy, scope_rx) = {
+        let (lazy_backend, policy, scope_rx, reg_id) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -2216,6 +2264,7 @@ impl PluginManager {
                     http_allow: entry.manifest.http_allow.clone(),
                 },
                 entry.scope_cancel.subscribe(),
+                entry.reg_id,
             )
         };
 
@@ -2224,11 +2273,11 @@ impl PluginManager {
         let backend =
             Self::resolve_backend_cancellable(lazy_backend, scope_rx, cancel_rx.clone()).await?;
 
-        let val = backend
+        let outcome = backend
             .invoke(kind, method, args, policy.permissions.clone(), host, Some(cancel_rx))
-            .await
-            .map_err(InvokeFailure::Invoke)?;
-        Ok((val, policy))
+            .await;
+        self.note_outcome(id, reg_id, kind, outcome.as_ref().map(|_| ()));
+        Ok((outcome.map_err(InvokeFailure::Invoke)?, policy))
     }
 
     fn cache_discovered_hooks(
@@ -2440,6 +2489,11 @@ impl PluginManager {
                     self.cache_discovered_hooks(&id, reg_id, generation, validated);
                 }
                 if let Some(res) = outcome {
+                    match &res {
+                        Ok(()) => self.note_outcome(&id, reg_id, ExportKind::Hook, Ok(())),
+                        Err(InvokeFailure::Invoke(e)) => self.note_outcome(&id, reg_id, ExportKind::Hook, Err(e)),
+                        Err(InvokeFailure::Manager(_)) => {}
+                    }
                     indexed.push((idx, id, res));
                 }
             }
@@ -2609,7 +2663,7 @@ impl PluginManager {
         host: Arc<dyn AppHost>,
         caller_cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), InvokeFailure> {
-        let (lazy_backend, permissions, scope_rx) = {
+        let (lazy_backend, permissions, scope_rx, reg_id) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -2627,6 +2681,7 @@ impl PluginManager {
                 entry.backend.clone(),
                 entry.effective_permissions(),
                 entry.scope_cancel.subscribe(),
+                entry.reg_id,
             )
         };
 
@@ -2634,10 +2689,11 @@ impl PluginManager {
         let backend =
             Self::resolve_backend_cancellable(lazy_backend, scope_rx, cancel_rx.clone()).await?;
 
-        backend
+        let outcome = backend
             .probe_parse(results, permissions, host, Some(cancel_rx))
-            .await
-            .map_err(InvokeFailure::Invoke)
+            .await;
+        self.note_outcome(id, reg_id, ExportKind::Probe, outcome.as_ref().map(|_| ()));
+        outcome.map_err(InvokeFailure::Invoke)
     }
 
     /// Scans all mounted dev directories and triggers atomic hot reload for
@@ -2918,6 +2974,8 @@ mod archive_safety_tests {
                     has_hooks: true,
                     methods: Vec::new(),
                     enabled: true,
+                    breaker: Breaker::default(),
+                    tripped: None,
                     approved_permissions: Vec::new(),
                     generation: 1,
                     backend: lazy,
@@ -3033,6 +3091,7 @@ mod archive_safety_tests {
             id: "serverbox.stale".into(),
             source: PluginSource::Installed { file: pkg_path },
             enabled: true,
+            tripped: None,
             approved_permissions: vec!["status".into()],
             signer: Some("unknown-legacy-key".into()),
             cached_meta: Some(CachedPluginMeta {

@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
+use sbm_app_runtime::breaker::{FaultKind, Tripped};
 use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent};
 use sbm_app_runtime::manager::{
     ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
@@ -369,6 +370,38 @@ impl From<TaskCadence> for PluginScheduleCadence {
     }
 }
 
+/// How a plugin's calls kept ending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginFaultKind {
+    /// It crashed, or asked for more memory than it may have.
+    Trap,
+    /// Its CPU time ran out.
+    Cpu,
+    /// It did not finish in time.
+    Timeout,
+}
+
+/// Why a plugin was turned off by the app: until it is turned on again,
+/// updated or reloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PluginTripped {
+    pub entry: PluginExportKind,
+    pub fault: PluginFaultKind,
+}
+
+impl From<Tripped> for PluginTripped {
+    fn from(t: Tripped) -> Self {
+        Self {
+            entry: t.entry.into(),
+            fault: match t.fault {
+                FaultKind::Trap => PluginFaultKind::Trap,
+                FaultKind::Cpu => PluginFaultKind::Cpu,
+                FaultKind::Timeout => PluginFaultKind::Timeout,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginInfo {
     pub id: String,
@@ -389,6 +422,7 @@ pub struct PluginInfo {
     pub wasm_digest: String,
     pub generation: u64,
     pub enabled: bool,
+    pub tripped: Option<PluginTripped>,
     pub is_dev: bool,
     pub has_native_ui: bool,
     pub has_server_card: bool,
@@ -421,6 +455,7 @@ impl From<PluginSnapshot> for PluginInfo {
             wasm_digest: s.wasm_digest,
             generation: s.generation,
             enabled: s.enabled,
+            tripped: s.tripped.map(Into::into),
             is_dev: s.is_dev,
             has_native_ui: s.has_native_ui,
             has_server_card: s.has_server_card,

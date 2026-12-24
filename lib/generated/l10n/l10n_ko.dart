@@ -6805,6 +6805,20 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return '반복된 실패로 비활성화됨: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => '비정상 종료';
+
+  @override
+  String get pluginFaultCpu => 'CPU 과다 사용';
+
+  @override
+  String get pluginFaultTimeout => '시간 초과';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return '알 수 없는 메서드: $method';
   }

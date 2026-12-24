@@ -862,6 +862,68 @@ void main() {
     expect(adapter.cardCalls, greaterThanOrEqualTo(2));
   });
 
+  testWidgets('a plugin the app turned off says why, and is turned on again', (
+    tester,
+  ) async {
+    final notifier = _StaticPluginsNotifier(
+      PluginsState(
+        plugins: [
+          ffi.PluginInfo(
+            id: 'example.native_demo',
+            version: '1.0.0',
+            title: 'Native Demo',
+            glyph: 'dashboard',
+            tone: 'teal',
+            permissions: const [],
+            execAllow: const [],
+            httpAllow: const [],
+            os: const [],
+            approvedPermissions: const [],
+            pendingPermissions: const [],
+            wasmDigest: 'digest',
+            generation: BigInt.one,
+            enabled: false,
+            tripped: const ffi.PluginTripped(
+              entry: ffi.PluginExportKind.probe,
+              fault: ffi.PluginFaultKind.timeout,
+            ),
+            isDev: false,
+            hasNativeUi: true,
+            hasServerCard: false,
+            hasProbes: true,
+            hasHooks: false,
+            subscribedHooks: const [],
+            hasWebUi: false,
+            methods: const [],
+            sourcePath: '/tmp/native_demo.fsba',
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          pluginServiceProvider.overrideWithValue(
+            PluginService(ffiAdapter: _CardFfiAdapter()),
+          ),
+          pluginsProvider.overrideWith(() => notifier),
+          serversProvider.overrideWith(_EmptyServersNotifier.new),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const PluginRunPage(args: PluginRunArgs('example.native_demo')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final en = AppLocalizationsEn();
+    expect(find.text(en.pluginTripped(en.pluginFaultTimeout)), findsOneWidget);
+    await tester.tap(find.text(en.enable));
+    await tester.pumpAndSettle();
+    expect(notifier.setEnabledCalls, [('example.native_demo', true)]);
+  });
+
   testWidgets('PluginRunPage clears stale UI tree when switching to a failing server', (
     tester,
   ) async {

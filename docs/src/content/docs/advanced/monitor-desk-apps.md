@@ -72,6 +72,11 @@ permission), and the permissions it was approved with.
 **Remove** under **Installed** removes the app, together with what was stored
 in it.
 
+An app that crashes, runs out of memory or CPU time, or times out 5 times in a
+row is stopped: the desk is notified, and none of its calls, probes, hooks or
+schedules run. **Resume** under **Installed** starts it again; so does approving
+an update or restarting the Monitor.
+
 ## Build an app
 
 See [Developing Desk Apps](/docs/development/desk-apps/).

@@ -233,6 +233,9 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 - **Limits**: 64 MiB of memory; a trap after 10 seconds of the guest's own CPU
   time (time in host calls is not counted); a call ends after 60 seconds; at
   most 8 calls at once (`429`). A trap answers `422 { error: "trap" }`.
+  5 faults in a row (traps, CPU or memory limits, timeouts) of one kind of
+  export stop the app: its calls answer `503 { error: "appStopped" }` until
+  `POST /api/v1/apps/{id}/resume`, a new approval or an agent restart.
 - **Lifecycle hooks (`sbm:app/hooks`)**: the Monitor asks `subscribed` once per
   approved package and calls `on-event` with `server-connected` (its first
   sample, the first after one failed, and once to an app approved or updated

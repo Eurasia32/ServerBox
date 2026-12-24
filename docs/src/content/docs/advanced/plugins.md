@@ -59,6 +59,7 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 - Plugins never receive raw SSH private keys, SSH passwords, sudo passwords, or LK Cloud tokens.
 - Root actions always prompt through the host sudo dialog; the plugin never sees the password.
 - Persistent plugin data lives in an isolated bucketed KV store (`sbm:app/store`) with a hard byte quota (SQLite on Monitor, per-plugin/server files on the Flutter App).
+- A plugin whose calls crash, run out of memory or CPU time, or time out 5 times in a row is turned off, and its card says why. Turn it on again there, or install an update.
 
 ## Server detail card blending and quick picker
 

@@ -97,6 +97,9 @@ pub async fn run_scheduled_probes_at(
     let mut backends_by_app: HashMap<String, (Arc<Backend>, Vec<String>, u64)> = HashMap::new();
 
     for (app_id, approved_json, sha) in rows {
+        if state.apps.stopped(&app_id).is_some() {
+            continue;
+        }
         let app_epoch = state.apps.probe_app_epoch(&app_id);
         let permissions: Vec<String> =
             serde_json::from_str(&approved_json).unwrap_or_default();

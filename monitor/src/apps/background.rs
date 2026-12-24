@@ -244,6 +244,9 @@ pub async fn run_task_now_with_ip(
     if !sbm_app_runtime::background::valid_identifier(task_id) {
         return Err(AppError::InvalidArgument("invalidTask".into()));
     }
+    if state.apps.stopped(app_id).is_some() {
+        return Err(AppError::Unavailable("appStopped".into()));
+    }
     let ((backend, perms), spec, epoch) = load_approved_background(state, app_id)
         .await
         .ok_or_else(|| AppError::FailedPrecondition("backgroundNotSupported".into()))?;
@@ -368,7 +371,7 @@ async fn dispatch_tick(
 
     for (app_id, approved_json, sha) in rows {
         let permissions: Vec<String> = serde_json::from_str(&approved_json).unwrap_or_default();
-        if !permissions.iter().any(|p| p == "background") {
+        if !permissions.iter().any(|p| p == "background") || state.apps.stopped(&app_id).is_some() {
             continue;
         }
 

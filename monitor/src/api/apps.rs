@@ -38,6 +38,7 @@ use aws_lc_rs::hmac;
 use ntex::http::StatusCode;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
+use sbm_app_runtime::breaker::Tripped;
 use sha2::{Digest, Sha256};
 
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
@@ -421,6 +422,10 @@ pub struct Installed {
     /// (`POST /apps/{id}/ui`) rather than an iframe bundle (`ui/index.html`).
     #[serde(default)]
     pub native_ui: bool,
+    /// Why nothing of it runs, when it kept failing: until it is resumed
+    /// (`POST /apps/{id}/resume`), replaced or approved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Tripped>,
 }
 
 type Row = (String, String, String, String, Option<String>, String, Option<String>, Option<String>, bool);
@@ -454,6 +459,7 @@ fn installed(row: Row) -> Option<Installed> {
         approved_at,
         signed_by,
         native_ui,
+        stopped: None,
     })
 }
 
@@ -613,6 +619,7 @@ pub async fn list(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse
             let apps: Vec<Installed> = rows
                 .into_iter()
                 .filter_map(installed)
+                .map(|app| Installed { stopped: state.apps.stopped(&app.id), ..app })
                 .collect();
             Ok(HttpResponse::Ok().json(&serde_json::json!({ "apps": apps })))
         }
@@ -1237,6 +1244,21 @@ pub async fn approve(
     }
 }
 
+/// Lets an app that was stopped for failing over and over run again.
+pub async fn resume(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    if !state.apps.resume(&id) {
+        return Ok(not_found());
+    }
+    audit(&req, &state, Action::Write, format!("app resume {}", id.as_str())).await;
+    state.desk.send(DeskEvent::Apps);
+    Ok(HttpResponse::NoContent().build())
+}
+
 pub async fn remove(
     req: HttpRequest,
     id: web::types::Path<String>,
@@ -1656,6 +1678,7 @@ mod tests {
             installed_at: String::new(),
             approved_at: None,
             native_ui: true,
+            stopped: None,
         };
         let make_pkg = |version: &str, signed_by: Option<&'static str>| {
             let mut m = manifest();

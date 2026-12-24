@@ -7115,6 +7115,20 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Вимкнено після повторних збоїв: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'аварійне завершення';
+
+  @override
+  String get pluginFaultCpu => 'надмірне навантаження на процесор';
+
+  @override
+  String get pluginFaultTimeout => 'перевищено час очікування';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Невідомий метод: $method';
   }

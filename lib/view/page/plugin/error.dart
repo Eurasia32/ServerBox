@@ -2,6 +2,14 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+/// Why the app turned a plugin off.
+String formatPluginTripped(ffi.PluginTripped tripped) =>
+    l10n.pluginTripped(switch (tripped.fault) {
+      ffi.PluginFaultKind.trap => l10n.pluginFaultTrap,
+      ffi.PluginFaultKind.cpu => l10n.pluginFaultCpu,
+      ffi.PluginFaultKind.timeout => l10n.pluginFaultTimeout,
+    });
+
 /// Formats a typed [ffi.PluginBridgeError] exhaustively without string matching.
 String formatPluginBridgeError(ffi.PluginBridgeError error) => switch (error) {
   ffi.PluginBridgeError_NotInitialized() => l10n.pluginErrNotInitialized,

@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use sbm_app_runtime::breaker::{Breaker, Tripped};
+use sbm_app_runtime::runtime::{ExportKind, InvokeError};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -202,6 +204,9 @@ pub struct Apps {
     pub hooks: Mutex<hooks::Hooks>,
     /// Concurrency cap for lifecycle hooks.
     pub hook_slots: Arc<tokio::sync::Semaphore>,
+    /// Each app's faults in a row, and why it is stopped once it is. In memory:
+    /// a restarted agent gives it another try.
+    breakers: Mutex<HashMap<String, (Breaker, Option<Tripped>)>>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
     /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
@@ -251,6 +256,7 @@ impl Apps {
             watch_last_run: Mutex::default(),
             background_in_flight: Mutex::default(),
             hooks: Mutex::default(),
+            breakers: Mutex::default(),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
@@ -339,6 +345,45 @@ impl Apps {
         self.probe_app_epochs.locked().bump_app(app_id);
         // After the epoch: a hook visit writes only while it still holds.
         self.hooks.locked().forget(app_id);
+        self.breakers.locked().remove(app_id);
+    }
+
+    /// Why [app_id] is stopped for failing over and over, when it is: nothing of
+    /// it runs until [`Self::resume`], its replacement or its approval.
+    pub fn stopped(&self, app_id: &str) -> Option<Tripped> {
+        self.breakers.locked().get(app_id).and_then(|(_, tripped)| *tripped)
+    }
+
+    /// Lets [app_id] run again; false when it was not stopped.
+    pub fn resume(&self, app_id: &str) -> bool {
+        self.breakers.locked().remove(app_id).is_some_and(|(_, tripped)| tripped.is_some())
+    }
+
+    /// Takes in how a call of [app_id]'s [entry] ended: the reason when this one
+    /// stops the app, whose background runs are cancelled then.
+    pub fn note_outcome(
+        &self,
+        app_id: &str,
+        expected_epoch: u64,
+        entry: ExportKind,
+        outcome: Result<(), &InvokeError>,
+    ) -> Option<Tripped> {
+        if self.probe_app_epoch(app_id) != expected_epoch {
+            return None;
+        }
+        let tripped = {
+            let mut breakers = self.breakers.locked();
+            let (breaker, stopped) = breakers.entry(app_id.to_string()).or_default();
+            if stopped.is_some() {
+                return None;
+            }
+            *stopped = breaker.record(entry, outcome);
+            (*stopped)?
+        };
+        if let Some(tx) = self.background_cancels.locked().remove(app_id) {
+            let _ = tx.send(true);
+        }
+        Some(tripped)
     }
 
     /// Subscribes to the cancellation signal for [app_id]'s background runs.

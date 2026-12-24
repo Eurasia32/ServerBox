@@ -7061,6 +7061,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Turned off after failing over and over: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'it crashed';
+
+  @override
+  String get pluginFaultCpu => 'it used too much CPU';
+
+  @override
+  String get pluginFaultTimeout => 'it did not finish in time';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Unknown method: $method';
   }

@@ -1425,21 +1425,30 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         if (!plugin.enabled)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 36),
-            child: Center(
-              child: FilledButton.tonal(
-                onPressed: () async {
-                  try {
-                    await ref
-                        .read(pluginsProvider.notifier)
-                        .setEnabled(plugin.id, enabled: true);
-                  } on ffi.PluginBridgeError catch (e) {
-                    Toast.error(formatPluginBridgeError(e));
-                  } catch (e) {
-                    Toast.error(e.toString());
-                  }
-                },
-                child: Text(l10n.enable),
-              ),
+            child: Column(
+              spacing: 16,
+              children: [
+                if (plugin.tripped case final tripped?)
+                  Text(
+                    formatPluginTripped(tripped),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                FilledButton.tonal(
+                  onPressed: () async {
+                    try {
+                      await ref
+                          .read(pluginsProvider.notifier)
+                          .setEnabled(plugin.id, enabled: true);
+                    } on ffi.PluginBridgeError catch (e) {
+                      Toast.error(formatPluginBridgeError(e));
+                    } catch (e) {
+                      Toast.error(e.toString());
+                    }
+                  },
+                  child: Text(l10n.enable),
+                ),
+              ],
             ),
           )
         else if (plugin.hasNativeUi) ...[

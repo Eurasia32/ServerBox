@@ -440,6 +440,7 @@ async fn a_plaintext_link_only_reads() {
         (Method::GET, "/api/v1/apps/absent/schedules", None),
         (Method::PUT, "/api/v1/apps/absent/schedules", Some(json!({ "taskId": "scrub", "cadence": null }))),
         (Method::POST, "/api/v1/apps/absent/schedules/scrub/run", None),
+        (Method::POST, "/api/v1/apps/absent/resume", None),
     ];
     for (method, path, body) in cases {
         let resp = call_service(&app, request(method.clone(), path, body)).await;

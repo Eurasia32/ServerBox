@@ -7057,6 +7057,20 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Art arda hatalardan sonra kapatıldı: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'çöktü';
+
+  @override
+  String get pluginFaultCpu => 'aşırı CPU kullanımı';
+
+  @override
+  String get pluginFaultTimeout => 'zaman aşımı';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Bilinmeyen yöntem: $method';
   }

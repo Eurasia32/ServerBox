@@ -176,6 +176,9 @@ async fn prepare(
     if !(1..=64).contains(&body.function.len()) {
         return Err(refusal(400, "invalidArgument", "function"));
     }
+    if state.apps.stopped(id).is_some() {
+        return Err(refusal(503, "appStopped", ""));
+    }
     // Capture lifecycle epoch before loading DB state so concurrent removal
     // invalidates this invocation before it touches plugin storage or dirs.
     let epoch = state.apps.probe_app_epoch(id);

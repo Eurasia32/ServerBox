@@ -6698,6 +6698,20 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return '因连续失败已自动停用：$reason';
+  }
+
+  @override
+  String get pluginFaultTrap => '运行崩溃';
+
+  @override
+  String get pluginFaultCpu => '占用 CPU 过多';
+
+  @override
+  String get pluginFaultTimeout => '运行超时';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return '未知方法：$method';
   }
@@ -13941,6 +13955,20 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String pluginErrDisabled(String id) {
     return '外掛已停用：$id';
   }
+
+  @override
+  String pluginTripped(String reason) {
+    return '因連續失敗已自動停用：$reason';
+  }
+
+  @override
+  String get pluginFaultTrap => '執行崩潰';
+
+  @override
+  String get pluginFaultCpu => '佔用過多 CPU';
+
+  @override
+  String get pluginFaultTimeout => '執行逾時';
 
   @override
   String pluginErrUnknownMethod(String method) {

@@ -7154,6 +7154,20 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String pluginTripped(String reason) {
+    return 'Desactivado tras fallos repetidos: $reason';
+  }
+
+  @override
+  String get pluginFaultTrap => 'se bloqueó';
+
+  @override
+  String get pluginFaultCpu => 'usó demasiada CPU';
+
+  @override
+  String get pluginFaultTimeout => 'no terminó a tiempo';
+
+  @override
   String pluginErrUnknownMethod(String method) {
     return 'Método desconocido: $method';
   }

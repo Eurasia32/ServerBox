@@ -243,7 +243,7 @@ impl Visit {
         }
 
         for kind in self.update(|h| h.claim(&self.app_id, now)).unwrap_or_default() {
-            if !self.current() {
+            if !self.current() || self.state.apps.stopped(&self.app_id).is_some() {
                 return;
             }
             let Some(event) = event(kind) else { continue };
@@ -309,7 +309,7 @@ pub async fn sampled_at(state: &Arc<AppState>, ok: bool, now: Instant) {
     };
     let mut visits = JoinSet::new();
     for app_id in ids {
-        if !state.apps.hooks.locked().begin_visit(&app_id, now) {
+        if state.apps.stopped(&app_id).is_some() || !state.apps.hooks.locked().begin_visit(&app_id, now) {
             continue;
         }
         // Before the package is read: a replacement meanwhile ends the visit.

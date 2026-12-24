@@ -60,6 +60,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/catalog/{id}/install").route(web::post().to(apps::install_offered)))
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
+                    .service(web::resource("/apps/{id}/resume").route(web::post().to(apps::resume)))
                     .service(web::resource("/apps/{id}/launch").route(web::get().to(apps::launch)))
                     .service(web::resource("/apps/{id}/call").route(web::post().to(app_backend::call)))
                     .service(web::resource("/apps/{id}/ui").route(web::post().to(app_backend::ui)))
@@ -431,6 +432,38 @@ async fn a_backend_is_stopped_by_its_bounds() {
     let r = call_fn(&srv, "spin", json!(null)).await;
     assert_eq!((r.status, r.json["error"].as_str()), (422, Some("trap")), "{}", r.json);
     // The agent is still here.
+    assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
+}
+
+#[ntex::test]
+async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    installed_backend(&srv, &[]).await;
+    let stopped = async || call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["stopped"].clone();
+    for _ in 0..sbm_app_runtime::breaker::TRIP_AFTER {
+        assert_eq!(stopped().await, json!(null));
+        assert_eq!(call_fn(&srv, "grow", json!(null)).await.json["error"], "trap");
+    }
+    assert_eq!(stopped().await, json!({ "entry": "Api", "fault": "trap" }));
+    let r = call_fn(&srv, "refuse", json!(null)).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (503, Some("appStopped")));
+    hooks::sampled_at(&state, true, std::time::Instant::now()).await;
+    let (kind, params): (String, String) = sqlx::query_as("SELECT kind, params FROM desk_notification").fetch_one(&state.db).await.unwrap();
+    assert_eq!((kind.as_str(), params.as_str()), ("app.stopped", r#"{"app":"acme.notes","fault":"trap"}"#));
+
+    let resume = async || call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/resume", None).await.status;
+    assert_eq!(resume().await, 204);
+    assert_eq!(resume().await, 404, "not stopped any more");
+    assert_eq!(stopped().await, json!(null));
+    // No hook ran while it was stopped.
+    assert_eq!(get_fn(&srv, "events").await, "");
+
+    // New code, approved, starts with a clean slate.
+    for _ in 0..sbm_app_runtime::breaker::TRIP_AFTER {
+        call_fn(&srv, "grow", json!(null)).await;
+    }
+    assert_ne!(stopped().await, json!(null));
+    installed_backend(&srv, &[]).await;
     assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
 }
 
