@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/utils/server_dedup.dart';
@@ -75,11 +76,14 @@ class SnippetNotifier extends _$SnippetNotifier {
     final all = [...store.fetch()];
     runStoreTransaction(() {
       for (final snippet in snippets) {
-        // Where it runs is not compared: a server it names may not be here.
+        // Tags have no order here. Where it runs is not compared: a server it
+        // names may not be here.
         if (all.any(
           (e) =>
-              e.copyWith(id: snippet.id, autoRunOn: snippet.autoRunOn) ==
-              snippet,
+              e.name == snippet.name &&
+              e.script == snippet.script &&
+              e.note == snippet.note &&
+              setEquals({...?e.tags}, {...?snippet.tags}),
         )) {
           continue;
         }

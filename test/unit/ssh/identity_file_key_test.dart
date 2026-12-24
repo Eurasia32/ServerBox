@@ -22,6 +22,7 @@ import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/identities.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -487,18 +488,23 @@ void main() {
         pwd: 'secret',
       );
       var asked = 0;
-      final client = await RouteDialService.buildSshClient(
-        spi,
-        onKeyboardInteractive: (spi, request, cancel) =>
-            KeyboardInteractiveAuth.handle(
-              spi,
-              request,
-              cancel: cancel,
-              onInteractionRequired: () => asked++,
-            ),
-      );
-      addTearDown(client.close);
+      Future<SSHClient> connect({NonInteractiveSsh? unattended}) async {
+        final client = await RouteDialService.buildSshClient(
+          spi,
+          onKeyboardInteractive: (spi, request, cancel) =>
+              KeyboardInteractiveAuth.handle(
+                spi,
+                request,
+                cancel: cancel,
+                onInteractionRequired: () => asked++,
+              ),
+          unattended: unattended,
+        );
+        addTearDown(client.close);
+        return client;
+      }
 
+      var client = await connect();
       Future<List<String>?> answer(String prompt) async =>
           await client.onUserInfoRequest!(
             SSHUserInfoRequest('', '', [SSHUserInfoPrompt(prompt, false)]),
@@ -509,6 +515,15 @@ void main() {
       expect(asked, 1);
       expect(await answer('Password: '), isNull);
       expect(asked, 2);
+
+      // With nobody there, a sign-in that failed: one that needs a person
+      // would not be counted, and be tried again with the same password.
+      client = await connect(unattended: NonInteractiveSsh());
+      expect(await answer('Password: '), ['secret']);
+      expect(await answer('Password: '), isNull);
+      expect(asked, 2);
+      expect(await answer('Verification code: '), isNull);
+      expect(asked, 3);
     });
 
     test('a key it cannot read does not leave the socket open', () async {

@@ -2152,11 +2152,10 @@ buildSshClientForNode(
     label: 'Route(${node.id})',
   );
 
-  // The stored password answers each method once: refused, it would be refused
-  // again, and every try counts towards a ban or a locked account.
+  // The stored password is not sent again once refused ([StoredPasswordFill]).
   final pwd = (cred.pwd?.isEmpty ?? true) ? null : cred.pwd;
   var pwdLeft = pwd;
-  var kbPwdLeft = pwd;
+  final kbFill = StoredPasswordFill(pwd);
 
   final client = SSHClient(
     sshSocket,
@@ -2177,8 +2176,14 @@ buildSshClientForNode(
     onUserInfoRequest: onKb == null
         ? null
         : (request) async {
-            final filled = kbPwdLeft;
-            if (KeyboardInteractiveAuth.asksPassword(request)) kbPwdLeft = null;
+            final filled = kbFill.take(request);
+            // Nobody to ask for another: a sign-in that failed, which counts as
+            // one and leaves the other routes to be tried.
+            if (kbFill.refused &&
+                context.unattended != null &&
+                KeyboardInteractiveAuth.asksPassword(request)) {
+              return null;
+            }
             try {
               return await context.promptQueue.add(
                 // Bind keyboard-interactive password pre-fill strictly to this

@@ -126,7 +126,12 @@ void main() {
     tester,
   ) async {
     const mine = Snippet(id: 'example', name: 'uptime', script: 'uptime -p');
-    const same = Snippet(id: 'same', name: 'disk', script: 'df -h');
+    const same = Snippet(
+      id: 'same',
+      name: 'disk',
+      script: 'df -h',
+      tags: ['web', 'admin'],
+    );
     Stores.snippet.put(mine);
     Stores.snippet.put(same);
     final (ctx, ref) = await pumpHost(tester);
@@ -136,6 +141,7 @@ void main() {
       const Snippet(id: 'example', name: 'one', script: 'echo 1').toJson(),
       const Snippet(id: 'example', name: 'two', script: 'echo 2').toJson(),
       same.copyWith(autoRunOn: ['gone']).toJson(),
+      const Snippet(id: 'b', name: 'uptime', script: 'uptime -p', tags: []).toJson(),
     ]);
 
     final future = BackupImportActions.importSnippet(ctx, ref);

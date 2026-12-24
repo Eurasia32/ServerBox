@@ -30,6 +30,44 @@ typedef SSHKeyboardInteractiveHandler =
       DialCancel cancel,
     );
 
+/// When the stored password answers the prompts of one connection.
+///
+/// Refused, it would be refused again, and every try counts towards a ban or a
+/// locked account. The server does not say which of the answers of a round was
+/// wrong, so it stays right as long as something else was asked with it: a
+/// mistyped code is no reason to ask for the password.
+final class StoredPasswordFill {
+  StoredPasswordFill(this._password);
+
+  /// Rounds of a password and a code after which it is no longer taken for right.
+  static const _maxFills = 3;
+
+  final String? _password;
+  var _fills = 0;
+  var _otherAsked = false;
+
+  /// Whether it was filled in and is not any more.
+  bool get refused => _refused;
+  var _refused = false;
+
+  /// The password for the prompt of [request] that asks for it, or null when
+  /// none does or it is not to be filled in.
+  String? take(SSHUserInfoRequest request) {
+    final asks = KeyboardInteractiveAuth.asksPassword(request);
+    final others = request.prompts.length > (asks ? 1 : 0);
+    if (asks && _password != null && !_refused) {
+      if (_fills == 0 || _otherAsked && _fills < _maxFills) {
+        _fills++;
+        _otherAsked = others;
+        return _password;
+      }
+      _refused = true;
+    }
+    _otherAsked |= others;
+    return null;
+  }
+}
+
 abstract final class KeyboardInteractiveAuth {
   static const promptTimeout = Duration(minutes: 3);
 
