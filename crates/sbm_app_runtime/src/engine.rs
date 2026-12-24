@@ -118,15 +118,14 @@ pub fn build_engine(force_pulley: bool) -> wasmtime::Result<Engine> {
                         active = guard;
                     }
                 }
+                // The whole tick, whatever the count does meanwhile: a guest that
+                // yields goes through the host and back, and waking for that would
+                // make it yield again at once.
+                std::thread::sleep(EPOCH_TICK);
                 let Some(engine) = ticker.upgrade() else {
                     return;
                 };
                 engine.increment_epoch();
-                drop(engine);
-                let active = lock.lock().unwrap_or_else(|e| e.into_inner());
-                if *active > 0 {
-                    let _ = cvar.wait_timeout(active, EPOCH_TICK);
-                }
             }
         })
         .expect("spawn wasm epoch thread");

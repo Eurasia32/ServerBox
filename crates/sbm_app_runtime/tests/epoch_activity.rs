@@ -1,6 +1,8 @@
 //! Its own test binary: the epoch activity count is process-wide.
 
+use std::future::poll_fn;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,10 +10,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::json;
 use tempfile::tempdir;
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, Notify};
 
-use sbm_app_runtime::engine::{build_engine, epoch_active_stores};
-use sbm_app_runtime::runtime::{AppError, AppHost, ComponentBackend, ExecOutput, ExportKind, ResidentPoolConfig};
+use sbm_app_runtime::engine::{EPOCH_TICK, build_engine, epoch_active_stores};
+use sbm_app_runtime::runtime::{AppError, AppHost, ComponentBackend, ExecOutput, ExportKind, InvokeError, PureSpecHost, ResidentPoolConfig};
+
+/// The activity count is the process's: one test at a time.
+static ALONE: Mutex<()> = Mutex::const_new(());
 
 fn build_probe_wasm() -> Vec<u8> {
     let probe_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../monitor/tests/apps/probe");
@@ -50,8 +55,30 @@ impl AppHost for ParkedHost {
     }
 }
 
+/// Lets a guest that never returns run for 300 ms.
+#[tokio::test]
+async fn a_busy_guest_yields_once_a_tick() {
+    let _alone = ALONE.lock().await;
+    let cache = tempdir().unwrap();
+    let backend =
+        ComponentBackend::load_with_engine(build_engine(false).unwrap(), &build_probe_wasm(), "epoch-yield-test", cache.path()).unwrap();
+    let wall = Duration::from_millis(300);
+    let args = json!({});
+    let mut spin = pin!(backend.invoke_with_wall(ExportKind::Api, "spin", &args, vec![], Arc::new(PureSpecHost), None, wall));
+    let mut polls = 0;
+    let ended = poll_fn(|cx| {
+        polls += 1;
+        spin.as_mut().poll(cx)
+    })
+    .await;
+    assert!(matches!(ended, Err(InvokeError::DeadlineExceeded)), "{ended:?}");
+    let ticks = wall.as_millis() / EPOCH_TICK.as_millis();
+    assert!(polls <= 2 * ticks, "{polls} polls in {ticks} ticks");
+}
+
 #[tokio::test]
 async fn host_awaits_and_idle_resident_stores_release_the_epoch_ticker() {
+    let _alone = ALONE.lock().await;
     let wasm = build_probe_wasm();
     let cache = tempdir().unwrap();
     let backend = Arc::new(
