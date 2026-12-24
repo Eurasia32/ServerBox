@@ -27,7 +27,6 @@ import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/view/page/ssh/page/page.dart' show SSHPageState;
 import 'package:server_box/view/page/workspace/tab_host.dart';
 import 'package:server_box/view/page/workspace/view_meta.dart';
-import 'package:server_box/view/widget/edge_fade_scroll.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 
 part 'area.dart';

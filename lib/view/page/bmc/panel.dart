@@ -378,9 +378,9 @@ final class _BmcBootForm extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: picked,
-      builder: (_, req, _) => Column(
+    return ValBuilder(
+      listenable: picked,
+      builder: (req) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 13,

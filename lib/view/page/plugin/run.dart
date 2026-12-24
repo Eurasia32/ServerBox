@@ -1493,9 +1493,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                   ),
                 if (plugin.previousVersion case final version?
                     when plugin.tripped != null || plugin.revoked != null)
-                  TextButton(
-                    onPressed: () => _rollback(plugin.id),
-                    child: Text(l10n.pluginRollback(version)),
+                  Btn.text(
+                    text: l10n.pluginRollback(version),
+                    onTap: () => _rollback(plugin.id),
                   ),
               ],
             ),

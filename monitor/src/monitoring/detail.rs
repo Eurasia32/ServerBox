@@ -23,7 +23,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Utc};
-use sqlx::SqlitePool;
+use sqlx::Connection;
 
 use crate::utils::error::Result;
 use super::metrics::SystemMetrics;
@@ -252,16 +252,20 @@ pub(super) struct Stretch {
     pub(super) values: Vec<f64>,
 }
 
-/// Writes one sample's detail.
+/// Writes one sample's detail in [sample]'s transaction: all of it, or none.
 ///
 /// Each device's open stretch (the last row, which the table opens with
 /// `end = start`) is extended or closed in one statement, and a new one
 /// opened where the reading moved. A closed row's `end` is the instant the
 /// next sample was taken, not the instant before it: the value held until it
 /// was next observed.
-pub(super) async fn store(db: &SqlitePool, metrics: &SystemMetrics, detail: &DetailSample) -> Result<()> {
+pub(super) async fn store(
+    sample: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    metrics: &SystemMetrics,
+    detail: &DetailSample,
+) -> Result<()> {
     let at = metrics.timestamp;
-    let mut tx = db.begin().await?;
+    let mut tx = sample.begin().await?;
 
     store_disk(&mut tx, at, detail.prev_at, &detail.disk).await?;
     store_ifaces(&mut tx, at, detail.prev_at, &detail.ifaces).await?;

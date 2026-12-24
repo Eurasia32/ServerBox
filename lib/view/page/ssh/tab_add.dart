@@ -1426,8 +1426,7 @@ final class _TagFilterStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return EdgeFadeRow(
       child: Row(
         spacing: 6,
         children: [

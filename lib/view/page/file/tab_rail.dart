@@ -221,8 +221,7 @@ final class _FileSideRail extends ConsumerWidget {
               if (showTagStrip)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  child: EdgeFadeRow(
                     child: Row(
                       spacing: 6,
                       children: [
