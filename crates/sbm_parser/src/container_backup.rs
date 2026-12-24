@@ -199,6 +199,20 @@ pub fn size_command(runtime: ContainerType, mount: &Mount) -> String {
     format!("{} run --rm -v {}:/sbm-src:ro {HELPER_IMAGE} du -sb /sbm-src", runtime.name(), shell_quote_unix(mount.source()))
 }
 
+/// The one container that reads or writes a mount for a backup, by name: ending
+/// the `run` that started it does not end it.
+const HELPER_NAME: &str = "serverbox-container-backup";
+
+/// Ends the helper of [archive_command] or [restore_command], if one is left.
+pub fn end_helper_command(runtime: ContainerType) -> String {
+    format!("{} rm -f {HELPER_NAME} >/dev/null 2>&1 || true", runtime.name())
+}
+
+/// `run` of the helper, in the place of one a job cut short has left.
+fn run_helper(runtime: ContainerType) -> String {
+    format!("{}; {} run --rm --name {HELPER_NAME}", end_helper_command(runtime), runtime.name())
+}
+
 /// Archives [mount] into [dir]/[file] (a `.tar.gz`), read only.
 ///
 /// Refuses non-directory sources (e.g. single files or sockets that slipped
@@ -206,8 +220,8 @@ pub fn size_command(runtime: ContainerType, mount: &Mount) -> String {
 pub fn archive_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &str) -> String {
     let script = format!("test -d /sbm-src && tar czf {} -C /sbm-src .", shell_quote_unix(&format!("/sbm-backup/{file}")));
     format!(
-        "{} run --rm -v {}:/sbm-src:ro -v {}:/sbm-backup {HELPER_IMAGE} sh -c {}",
-        runtime.name(),
+        "{} -v {}:/sbm-src:ro -v {}:/sbm-backup {HELPER_IMAGE} sh -c {}",
+        run_helper(runtime),
         shell_quote_unix(mount.source()),
         shell_quote_unix(dir),
         shell_quote_unix(&script),
@@ -222,8 +236,8 @@ pub fn restore_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &
     let archive = shell_quote_unix(&format!("/sbm-backup/{file}"));
     let script = format!("tar tzf {archive} >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf {archive} -C /sbm-dst");
     format!(
-        "{} run --rm -v {}:/sbm-dst -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
-        runtime.name(),
+        "{} -v {}:/sbm-dst -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
+        run_helper(runtime),
         shell_quote_unix(mount.source()),
         shell_quote_unix(dir),
         shell_quote_unix(&script),
@@ -301,11 +315,11 @@ mod tests {
         );
         assert_eq!(
             archive_command(ContainerType::Docker, &bind, "/b/1", "m1.tar.gz"),
-            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro -v '/b/1':/sbm-backup docker.io/library/alpine:3 sh -c 'test -d /sbm-src && tar czf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-src .'"
+            "docker rm -f serverbox-container-backup >/dev/null 2>&1 || true; docker run --rm --name serverbox-container-backup -v '/srv/it'\\''s':/sbm-src:ro -v '/b/1':/sbm-backup docker.io/library/alpine:3 sh -c 'test -d /sbm-src && tar czf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-src .'"
         );
         assert_eq!(
             restore_command(ContainerType::Podman, &Mount::Volume { name: "pg".into(), destination: "/d".into() }, "/b/1", "m1.tar.gz"),
-            "podman run --rm -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
+            "podman rm -f serverbox-container-backup >/dev/null 2>&1 || true; podman run --rm --name serverbox-container-backup -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
         );
         assert_eq!(lifecycle_command(ContainerType::Docker, &["a".into(), "b".into()], false), "docker stop 'a' 'b'");
         assert_eq!(
