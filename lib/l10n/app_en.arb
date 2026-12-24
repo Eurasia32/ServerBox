@@ -8631,6 +8631,33 @@
       }
     }
   },
+  "pluginBatchServers": "On {count} servers",
+  "@pluginBatchServers": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginBatchDone": "{done} of {total} done",
+  "@pluginBatchDone": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginBatchFailed": "{count} failed",
+  "@pluginBatchFailed": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "pluginDiagExitCode": "exit {code}",
   "@pluginDiagExitCode": {
     "placeholders": {

@@ -7338,6 +7338,21 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return 'Op $count servers';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done van $total klaar';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count mislukt';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'exit $code';
   }

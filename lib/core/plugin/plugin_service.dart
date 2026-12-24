@@ -271,6 +271,13 @@ abstract interface class PluginFfiAdapter {
     String? locale,
   });
 
+  /// What is wrong with [args] for [command] of plugin [id] on a server.
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  );
+
   /// What an agent's [arguments] ask [command] of plugin [id] for.
   Future<ffi.PluginToolCall> toolCall(
     String id,
@@ -528,6 +535,13 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
       ffiCancel.releaseFromFfi();
     }
   }
+
+  @override
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  ) => ffi.pluginCheckCommand(id: id, command: command, args: args);
 
   @override
   Future<ffi.PluginToolCall> toolCall(
@@ -1322,6 +1336,14 @@ final class PluginService {
       locale: _resolveHostLocale(locale),
     ),
   );
+
+  /// What is wrong with [args] for [command] of [pluginId] on a server; nothing is
+  /// run.
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String pluginId,
+    String command,
+    Map<String, Object?> args,
+  ) => _ffi.checkCommand(pluginId, command, jsonEncode(args));
 
   /// Runs [command] of [pluginId] as an agent's [arguments], a JSON object, ask;
   /// what it answers.

@@ -12371,6 +12371,24 @@ abstract class AppLocalizations {
   /// **'every {background}, {focused} on the server\'s page'**
   String pluginUsageEvery(String background, String focused);
 
+  /// No description provided for @pluginBatchServers.
+  ///
+  /// In en, this message translates to:
+  /// **'On {count} servers'**
+  String pluginBatchServers(String count);
+
+  /// No description provided for @pluginBatchDone.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} done'**
+  String pluginBatchDone(String done, String total);
+
+  /// No description provided for @pluginBatchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} failed'**
+  String pluginBatchFailed(String count);
+
   /// No description provided for @pluginDiagExitCode.
   ///
   /// In en, this message translates to:

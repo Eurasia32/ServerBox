@@ -7344,6 +7344,21 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return 'Em $count servidores';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done de $total concluídos';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count com falha';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'saída $code';
   }

@@ -7269,6 +7269,21 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return '$count sunucuda';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done/$total tamamlandı';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count başarısız';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'çıkış $code';
   }

@@ -170,13 +170,14 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 | `contexts` | 显示位置 | `target` |
 |---|---|---|
 | `global` | 命令面板 | `global` |
-| `server` | 命令面板（会询问服务器），以及服务器的插件列表 | `server` |
+| `server` | 命令面板（会询问服务器，App 中可选择多台），以及服务器的插件列表 | `server` |
 | `file` | 服务器上文件或文件夹的菜单 | `file`：`path`、`directory` |
 | `container` | 容器的菜单（App）或操作栏（Monitor） | `container`：`id`、`name` |
 | `process` | 服务器页面中高占用进程的菜单（仅 App） | `process`：`pid`、`name` |
 
 - 命令面板在 App 中通过 `Ctrl+Shift+P`（`⌘⇧P`）或插件页面打开，在 Monitor 中为 Spotlight（`Ctrl+K`、`⌘K`）。
 - `run(command, server-id, target, args)` 收到的 `args` 为 JSON 对象，已校验并填入默认值。它是一次普通调用：最长 60 秒，使用已批准的权限，需要 root 时会询问 sudo 密码。
+- 在 App 的命令面板中选择多台服务器时，`server` 命令会在每台服务器上各调用一次，最多同时运行四个。参数只需填写并校验一次，各服务器的结果会逐一列出，失败的可以重新运行。
 - 返回的文本会显示给用户；返回空表示没有需要显示的内容。
 - `id` 最多 32 个字符，由小写字母、数字和 `_` 组成。`args` 使用与[设置项](#设置项)相同的类型，最多 8 个。最多 32 个命令。
 - `destructive` 命令运行前会请求确认。`icon` 为 Material Symbols 图标名，未设置时使用插件的 `glyph`。

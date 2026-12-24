@@ -341,6 +341,21 @@ void main() {
           detail: 'args.text: a value is required',
         ),
       );
+      // The same, asked before several servers run it.
+      expect(await svc.checkCommand('example.native_demo', 'note', const {}), const [
+        ffi.PluginSettingProblem(
+          key: 'text',
+          error: ffi.PluginSettingError.required_,
+        ),
+      ]);
+      expect(
+        await svc.checkCommand('example.native_demo', 'note', {'text': 'hi'}),
+        isEmpty,
+      );
+      await expectLater(
+        svc.checkCommand('example.native_demo', 'note_this', const {}),
+        throwsA(isA<ffi.PluginBridgeError_UnknownMethod>()),
+      );
       expect(
         await run('note', const ffi.PluginCommandTarget.server(), {
           'text': 'hi',

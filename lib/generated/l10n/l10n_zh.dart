@@ -6906,6 +6906,21 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return '在 $count 台服务器上';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '已完成 $done/$total';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count 台失败';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return '退出码 $code';
   }
@@ -14255,6 +14270,21 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String pluginUsageEvery(String background, String focused) {
     return '每 $background，開啟伺服器頁面時每 $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return '在 $count 台伺服器上';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '已完成 $done/$total';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count 台失敗';
   }
 
   @override

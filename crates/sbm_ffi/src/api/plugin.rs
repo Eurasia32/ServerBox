@@ -10,7 +10,7 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
-use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, tool_name};
+use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, params_of, tool_name};
 use sbm_app_runtime::guards::{GuardedAction, Objection, PowerAction, TargetAction};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
@@ -1816,21 +1816,37 @@ pub async fn plugin_run_command(
         .await;
     match ran {
         Ok(text) => Ok(PluginCommandAnswer::Done { text }),
-        Err(CommandFailure::Refused(e @ CommandError::Arguments(_))) => Ok(PluginCommandAnswer::Refused {
-            detail: e.explain(),
-            problems: match e {
-                CommandError::Arguments(refused) => refused,
-                CommandError::Unknown | CommandError::WrongContext => Default::default(),
-            }
-                .into_iter()
-                .map(|(key, e)| PluginSettingProblem { key, error: e.map_or(PluginSettingError::Unknown, Into::into) })
-                .collect(),
-        }),
-        // Neither is offered: an update since it was.
-        Err(CommandFailure::Refused(CommandError::Unknown | CommandError::WrongContext)) => {
-            Err(PluginBridgeError::UnknownMethod { method: call.command })
+        Err(CommandFailure::Refused(e)) => {
+            Ok(PluginCommandAnswer::Refused { detail: e.explain(), problems: argument_problems(e, call.command)? })
         }
         Err(CommandFailure::Invoke(e)) => Err(e.into()),
+    }
+}
+
+/// What is wrong with each argument.
+fn argument_problems(e: CommandError, command: String) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
+    match e {
+        CommandError::Arguments(refused) => Ok(refused
+            .into_iter()
+            .map(|(key, e)| PluginSettingProblem { key, error: e.map_or(PluginSettingError::Unknown, Into::into) })
+            .collect()),
+        // Neither is offered: an update since it was.
+        CommandError::Unknown | CommandError::WrongContext => Err(PluginBridgeError::UnknownMethod { method: command }),
+    }
+}
+
+/// What is wrong with [args], a JSON object, for [command] of plugin [id] on a
+/// server; nothing is run.
+pub async fn plugin_check_command(
+    id: String,
+    command: String,
+    args: String,
+) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
+    let commands = get_manager().await?.commands(&id)?;
+    let call = CommandCall { command, server_id: None, target: CommandTarget::Server, args: setting_values(&args)? };
+    match params_of(&commands, &call) {
+        Ok(_) => Ok(Vec::new()),
+        Err(e) => argument_problems(e, call.command),
     }
 }
 

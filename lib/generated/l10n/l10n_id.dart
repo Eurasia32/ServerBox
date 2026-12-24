@@ -7269,6 +7269,21 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return 'Di $count server';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done dari $total selesai';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count gagal';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'keluar $code';
   }

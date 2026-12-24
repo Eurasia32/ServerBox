@@ -218,6 +218,13 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   }) async => const ffi.PluginCommandAnswer.done();
 
   @override
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  ) async => const [];
+
+  @override
   Future<ffi.PluginToolCall> toolCall(
     String id,
     String command,

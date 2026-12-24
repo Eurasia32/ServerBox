@@ -170,13 +170,14 @@ A plugin declares commands in `manifest.json` and runs them in `sbm:app/commands
 | `contexts` | Shown in | `target` |
 |---|---|---|
 | `global` | The palette | `global` |
-| `server` | The palette, which asks for the server, and the server's plugins | `server` |
+| `server` | The palette, which asks for the server or, in the App, the servers, and the server's plugins | `server` |
 | `file` | The menu of a file or folder of a server | `file`: `path`, `directory` |
 | `container` | The menu of a container (the App), its actions (Monitor) | `container`: `id`, `name` |
 | `process` | The menu of a top process on a server's page (App only) | `process`: `pid`, `name` |
 
 - The palette is `Ctrl+Shift+P` (`⌘⇧P`) and the plugins page in the App, and Spotlight (`Ctrl+K`, `⌘K`) in Monitor.
 - `run(command, server-id, target, args)` gets `args` as a JSON object, checked and with the defaults filled in. It is an ordinary call: 60 seconds, the approved permissions, and sudo's password asked for when it needs root.
+- Run on several servers from the App's palette, a `server` command is a call for each, at most four at a time. Its arguments are asked for and checked once, and what each server answers is listed; those that failed can be run again.
 - The text it answers is shown; none means there is nothing to say.
 - `id` has at most 32 lowercase letters, digits and `_`. `args` take the types of [settings](#settings), at most 8. Up to 32 commands.
 - `destructive` asks before it runs. `icon` is a Material Symbols name; without one the plugin's `glyph` is used.

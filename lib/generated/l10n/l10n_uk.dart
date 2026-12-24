@@ -7325,6 +7325,21 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return 'Серверів: $count';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return 'Готово: $done з $total';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return 'Помилок: $count';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'код $code';
   }

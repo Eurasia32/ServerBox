@@ -183,6 +183,13 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }
 
   @override
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  ) async => const [];
+
+  @override
   Future<ffi.PluginUsage?> usage(String id) async => null;
 
   @override

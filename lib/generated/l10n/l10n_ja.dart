@@ -7011,6 +7011,21 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return '$count 台のサーバー';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done/$total 完了';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count 台が失敗';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return '終了コード $code';
   }

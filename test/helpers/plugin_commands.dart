@@ -38,8 +38,18 @@ class RecordingCommands extends RecordingHooks {
   Future<PluginCommandAnswer> Function(PluginCancelHandle cancel) answer =
       (_) async => const PluginCommandAnswer.done(text: 'All of it');
 
+  /// What is wrong with the arguments of a command for several servers.
+  List<PluginSettingProblem> problems = const [];
+
   @override
   PluginCancelHandle createCancelHandle() => _Cancel();
+
+  @override
+  Future<List<PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  ) async => problems;
 
   @override
   Future<PluginCommandAnswer> runCommand(

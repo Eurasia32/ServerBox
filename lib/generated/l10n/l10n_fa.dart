@@ -7311,6 +7311,21 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return 'روی $count سرور';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done از $total انجام شد';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count ناموفق';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return 'خروج $code';
   }

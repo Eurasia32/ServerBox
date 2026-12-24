@@ -7014,6 +7014,21 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String pluginBatchServers(String count) {
+    return '서버 $count대';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done/$total 완료';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count대 실패';
+  }
+
+  @override
   String pluginDiagExitCode(int code) {
     return '종료 코드 $code';
   }
