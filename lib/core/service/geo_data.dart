@@ -304,8 +304,10 @@ final class GeoData {
         );
       }
       final output = _stagingDir.joinPath(asset.unpackedName);
-      // Tens of megabytes: a frame would wait for all of it here.
-      await Isolate.run(() => _unpack(packed, asset, output));
+      // Tens of megabytes: a frame would wait for all of it here. Launched from
+      // a static helper so the outer closure's [onProgress] (which captures UI
+      // objects) is never pulled into the isolate message.
+      await _unpackInIsolate(packed, asset, output);
       final bundle = GeoBundle.open(output);
       final valid =
           bundle != null &&
@@ -331,6 +333,17 @@ final class GeoData {
       );
     }
     return _activateStaging(manifest);
+  }
+
+  static Future<void> _unpackInIsolate(
+    Uint8List packed,
+    GeoAsset asset,
+    String output,
+  ) {
+    final transferable = TransferableTypedData.fromList([packed]);
+    return Isolate.run(
+      () => _unpack(transferable.materialize().asUint8List(), asset, output),
+    );
   }
 
   /// Checks [asset] as it came, [packed], and writes it to [output] unpacked.

@@ -307,7 +307,8 @@ abstract final class SSHConfig {
         if (rawValue.toLowerCase() == 'all') {
           blocks.add(current);
         } else {
-          Loggers.app.info('SSH config: `Match $rawValue` is not applied');
+          // Do not log rawValue: `Match exec ...` can carry shell commands or arguments.
+          Loggers.app.info('SSH config: conditional Match block is not applied');
         }
       } else {
         current.options.add((key, rawValue));

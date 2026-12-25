@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -378,6 +379,29 @@ void main() {
     expect(await Directory('${data.dir}.installing').exists(), isFalse);
     expect(await Directory('${data.dir}.previous').exists(), isFalse);
     expect(seen, 1);
+  });
+
+  test('install succeeds when onProgress captures an unsendable object', () async {
+    final offer = await offerOf('2026-10');
+    clientFactory = () =>
+        Dio()..httpClientAdapter = _RouteAdapter(offer.bodies);
+    // ReceivePort cannot cross isolate boundaries; models UI state in onProgress.
+    final unsendable = ReceivePort();
+    addTearDown(unsendable.close);
+    var calls = 0;
+
+    expect(
+      await data.install(
+        offer.manifest,
+        onProgress: (received, total) {
+          unsendable.sendPort;
+          if (total > 0 && received >= 0) calls++;
+        },
+      ),
+      isTrue,
+    );
+    expect(calls, greaterThan(0));
+    expect(data.installed()?.generated, '2026-10');
   });
 
   test('an invalid primary manifest falls back to a readable one', () async {

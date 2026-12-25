@@ -1685,9 +1685,12 @@ final class WatchSync {
   }) async {
     // [ep]'s password is for [ep]'s agent alone: another address may be
     // somebody else's by now. A token given there expires by itself.
-    if (endpointOverride?.trim() case final url?
-        when url.isNotEmpty && !ep.withLegacyPeer.any((e) => e.endpoint == url)) {
-      Loggers.app.info('Watch token of ${spi.id} left to expire at $url');
+    final override = endpointOverride == null
+        ? ''
+        : normalizeAgentEndpoint(endpointOverride);
+    if (override.isNotEmpty &&
+        !ep.withLegacyPeer.any((e) => e.endpoint == override)) {
+      Loggers.app.info('Watch token of ${spi.id} left to expire at $override');
       return;
     }
     if (_revokeEndpointToken case final revoke?) {
@@ -2031,6 +2034,7 @@ final class _EndpointTokenSlot {
     activeKey = key;
     activeEndpoint = endpoint;
     legacyEndpointToRevoke = null;
+    issuedDue = null;
     phase = _SlotPhase.active;
   }
 
@@ -2044,6 +2048,7 @@ final class _EndpointTokenSlot {
     activeKey = key;
     activeEndpoint = endpoint;
     legacyEndpointToRevoke = legacyEndpoint;
+    issuedDue = null;
     phase = _SlotPhase.active;
   }
 
@@ -2064,6 +2069,7 @@ final class _EndpointTokenSlot {
     activeKey = null;
     activeEndpoint = null;
     legacyEndpointToRevoke = null;
+    issuedDue = null;
   }
 
   void requestRevoke(_PendingRevoke request, {DateTime? reusePendingAt}) {

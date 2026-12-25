@@ -268,7 +268,11 @@ abstract final class KeyboardInteractiveAuth {
     required ValueChanged<VoidCallback> onDismissReady,
     required VoidCallback onCancel,
   }) async {
-    // On a desktop also with the window hidden: it is found there afterwards.
+    // Never open a dialog once the engine is detaching. On a desktop also with
+    // the window hidden: it is found there afterwards.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.detached) {
+      return null;
+    }
     if (!isDesktop && !isAppForeground()) return null;
 
     final context = preferredContext?.mounted == true
