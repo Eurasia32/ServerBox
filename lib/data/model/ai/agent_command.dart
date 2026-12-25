@@ -70,6 +70,7 @@ class AgentCommand {
     this.modelSafeToRun = false,
     this.modelDestructive = false,
     this.targetIsLocal = false,
+    this.targetIsWindows = false,
   }) : _toolName = null,
        arguments = _freeze(arguments);
 
@@ -83,6 +84,7 @@ class AgentCommand {
     required this.modelSafeToRun,
     required this.modelDestructive,
     required this.targetIsLocal,
+    required this.targetIsWindows,
   });
 
   /// The call the model made to tool [kind] with [args], as the app reviews
@@ -92,11 +94,13 @@ class AgentCommand {
     required Map<String, Object?> args,
     String? id,
     bool targetIsLocal = false,
+    bool targetIsWindows = false,
   }) => AgentCommand.fromToolCall(
     id: id ?? kind.wire,
     name: kind.wire,
     args: args,
     targetIsLocal: targetIsLocal,
+    targetIsWindows: targetIsWindows,
   );
 
   /// The call the model made to tool [name] with [args], as the app reviews
@@ -111,6 +115,7 @@ class AgentCommand {
     required String name,
     required Map<String, Object?> args,
     bool targetIsLocal = false,
+    bool targetIsWindows = false,
   }) {
     final kind = AgentToolKind.fromWire(name);
     final command = switch (kind) {
@@ -134,6 +139,7 @@ class AgentCommand {
       // False when the model left it out; the local list still answers.
       modelDestructive: lenientBool(args['destructive']) ?? false,
       targetIsLocal: targetIsLocal,
+      targetIsWindows: targetIsWindows,
     );
   }
 
@@ -238,7 +244,10 @@ class AgentCommand {
       'list_servers' || 'get_status' => AgentCommandRisk.readOnly,
       _ => AgentCommandRisk.caution,
     },
-    AgentToolKind.shell || null => classifyRisk(command),
+    AgentToolKind.shell || null => classifyRisk(
+      command,
+      windows: targetIsWindows,
+    ),
   };
 
   /// What the app asks about, decided by two readers that answer separately.
@@ -277,6 +286,10 @@ class AgentCommand {
   /// True when the resolved server target is a configured `Spi.local` server.
   final bool targetIsLocal;
 
+  /// True when the command is given to PowerShell or cmd.exe, whose quotes are
+  /// not a POSIX shell's.
+  final bool targetIsWindows;
+
   /// This device holds the app's own stores, the user's keys and their
   /// files: a read-only command there is still one they did not see.
   bool get onThisDevice => serverId == LocalDevice.id || targetIsLocal;
@@ -295,8 +308,11 @@ class AgentCommand {
   /// The command's shape as `fl_pi_llm::permissions::risk` reads it: the
   /// same reading the monitor agent's Agent mode asks by.
   @visibleForTesting
-  static AgentCommandRisk classifyRisk(String command) =>
-      switch (LlmPermissionRules.classify(command)) {
+  static AgentCommandRisk classifyRisk(
+    String command, {
+    bool windows = false,
+  }) =>
+      switch (LlmPermissionRules.classify(command, windows: windows)) {
         LlmCommandRisk.readOnly => AgentCommandRisk.readOnly,
         LlmCommandRisk.unknown => AgentCommandRisk.unknown,
         LlmCommandRisk.caution => AgentCommandRisk.caution,

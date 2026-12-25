@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,10 +7,13 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
+import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/global_agent_tools.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/metric.dart';
+import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/view/agent/app_tools.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
@@ -63,7 +67,31 @@ abstract final class AgentTools {
     kind: kind,
     args: args,
     targetIsLocal: _isConfiguredLocal(args),
+    targetIsWindows: _runsOnWindows(args),
   );
+
+  /// [serverIsWindows] of the machine a call names; true for an ad-hoc
+  /// connection, whose system nobody asked.
+  static bool _runsOnWindows(Map<String, Object?> args) =>
+      switch (args['server_id']) {
+        final String id when id.trim().isNotEmpty => serverIsWindows(id.trim()),
+        _ => true,
+      };
+
+  /// Whether server [id] reads its commands with PowerShell or cmd.exe. One
+  /// that has not said what it is counts as such: a rule then allows only what
+  /// those two read alike, which a POSIX shell does too.
+  static bool serverIsWindows(String id) {
+    if (id == LocalDevice.id) return Platform.isWindows;
+    final container = AppContainer.maybeContainer;
+    final spi = container?.read(serversProvider).servers[id];
+    if (container == null || spi == null) return true;
+    final state = container.read(serverProvider(id));
+    final system =
+        spi.customSystemType ??
+        (serverNeverSampled(state) ? null : state.status.system);
+    return system == null || system == SystemType.windows;
+  }
 
   /// Ends the call when the user stops the reply, not when [run] does: a
   /// command the server will not let go of would otherwise hold the reply
@@ -242,6 +270,13 @@ final class TerminalRunTool extends ToolFunc {
 
   @override
   String? shellCommand(Map<String, Object?> args) => '${args['command'] ?? ''}';
+
+  @override
+  bool onWindows(Map<String, Object?> args, String chatId) =>
+      switch (AgentScope.terminalServerOf(LlmStores.chat.fetch(chatId))) {
+        final id? => AgentTools.serverIsWindows(id),
+        null => true,
+      };
 
   @override
   Widget preview(

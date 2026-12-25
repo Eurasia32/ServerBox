@@ -1,5 +1,6 @@
 //! [`crate::catalog::shell`]'s tools, answered on one [`Machine`].
 
+use cmd_rules::Shell;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -7,6 +8,7 @@ use super::containers::{self, ContainerPart};
 use super::{Audit, Machine, Run, Stage, tmux};
 use crate::access::{CommandPolicy, evaluate_layers};
 use crate::{CallToolResult, structured, tool_error};
+use sbm_parser::SystemType;
 use sbm_parser::container::ContainerAction;
 
 /// Answers [name] on [m]; `None` for a tool that is not one of
@@ -74,7 +76,11 @@ pub async fn run_command(
     if command.len() > max_bytes {
         return tool_error(format!("command exceeds the {max_bytes} byte limit"));
     }
-    if let Err(why) = evaluate_layers(command, layers) {
+    let shell = match m.system() {
+        SystemType::Windows => Shell::Windows,
+        SystemType::Linux | SystemType::Bsd => Shell::Posix,
+    };
+    if let Err(why) = evaluate_layers(command, shell, layers) {
         return tool_error(why);
     }
     m.record(Audit::Command { stage: Stage::Started, line: &command_summary(command) }).await;
@@ -124,7 +130,6 @@ mod tests {
     use super::super::fake::{Fake, ok};
     use super::*;
     use crate::access::CommandMode;
-    use sbm_parser::SystemType;
 
     #[tokio::test]
     async fn a_command_is_held_to_every_layer_and_recorded_before_it_runs() {
@@ -142,6 +147,26 @@ mod tests {
 
         let long = run_command(&m, &json!({ "command": "echo hi" }), &[], 3).await;
         assert_eq!(long.is_error, Some(true));
+    }
+
+    /// An allowlist holds in the shell the machine has: what one reads as quoted
+    /// is a command of its own in another.
+    #[tokio::test]
+    async fn an_allowlist_is_read_as_the_machines_shell_reads_the_command() {
+        let policy = CommandPolicy { mode: CommandMode::Allowlist, allow: vec!["echo *".into()], deny: vec![] };
+        let quoted = r#"echo "\" ; rd x #""#;
+        for (system, command, runs) in [
+            (SystemType::Linux, quoted, true),
+            (SystemType::Windows, quoted, false),
+            (SystemType::Windows, r#"echo "a b""#, true),
+            (SystemType::Linux, "TZ=x\u{c}echo touch y", false),
+            (SystemType::Bsd, "echo \\<<<EOF\necho '\nEOF\ntouch y\necho '", false),
+        ] {
+            let m = Fake::new(system, vec![("echo", ok(""))]);
+            let answer = run_command(&m, &json!({ "command": command }), &[("token", &policy)], 1024).await;
+            assert_eq!(answer.is_error != Some(true), runs, "{system:?}: {command}");
+            assert_eq!(!m.asked.lock().unwrap().is_empty(), runs, "{system:?}: {command}");
+        }
     }
 
     #[test]
