@@ -57,7 +57,7 @@
   let acting = $state<VirtPowerAction | null>(null)
   /// With the guest it is asked about: the list is read again meanwhile, and
   /// picks another when that one is gone from it.
-  let confirming = $state<{ action: VirtPowerAction; guest: VirtGuest } | null>(null)
+  let confirming = $state<{ action: VirtPowerAction; guest: VirtGuest; serverId: string } | null>(null)
   let pve = $state<PveConfigView | null>(null)
   let editing = $state(false)
   let removing = $state(false)
@@ -101,7 +101,10 @@
     timer = null
   }
 
+  let destroyed = false
+
   onDestroy(() => {
+    destroyed = true
     generation++
     stopPolling()
   })
@@ -113,6 +116,10 @@
       history = {}
       selected = null
       creating = false
+      confirming = null
+      editing = false
+      removing = false
+      acting = null
       awaiting = null
       section = 'guests'
       sudoPassword = null
@@ -257,24 +264,30 @@
 
   function ask(action: VirtPowerAction) {
     if (!current) return
-    if (action === 'start' || action === 'resume') void power(action, current)
-    else confirming = { action, guest: current }
+    const serverId = servers.currentId
+    if (action === 'start' || action === 'resume') void power(action, current, serverId)
+    else confirming = { action, guest: current, serverId }
   }
 
-  async function power(action: VirtPowerAction, guest: VirtGuest) {
+  async function power(action: VirtPowerAction, guest: VirtGuest, serverId = servers.currentId) {
     confirming = null
+    if (destroyed || serverId !== servers.currentId) return
     acting = action
     notice = ''
     requestError = ''
     try {
       const { error } = await api.virtPower(guest.id, action, sudoPassword ?? undefined)
+      if (destroyed || serverId !== servers.currentId) return
       if (error) requestError = virtErrorText(error)
       else notice = $LL.virtActDone({ action: actionText(action), name: guest.name })
     } catch (e) {
+      if (destroyed || serverId !== servers.currentId) return
       requestError = virtRequestText(e)
     } finally {
-      acting = null
-      void refresh()
+      if (!destroyed && serverId === servers.currentId) {
+        acting = null
+        void refresh(serverId)
+      }
     }
   }
 
@@ -781,7 +794,7 @@
   </SplitView>
 
 {#if confirming}
-  {@const { action, guest } = confirming}
+  {@const { action, guest, serverId } = confirming}
   <Dialog
     open
     title={actionText(action)}
@@ -792,7 +805,11 @@
   >
     {#snippet icon()}<AppIcon glyph={actionIcon(action)} tone="amber" size={52} />{/snippet}
     {#snippet actions()}
-      <Button block variant={destructive(action) ? 'destructive' : 'primary'} onclick={() => void power(action, guest)}>
+      <Button
+        block
+        variant={destructive(action) ? 'destructive' : 'primary'}
+        onclick={() => void power(action, guest, serverId)}
+      >
         {actionText(action)}
       </Button>
       <Button block variant="secondary" onclick={() => (confirming = null)}>{$LL.cancel()}</Button>

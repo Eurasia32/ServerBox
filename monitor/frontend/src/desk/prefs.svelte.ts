@@ -52,6 +52,7 @@ export class DeskPrefs {
   #unsaved: Change[] = []
   #saves = 0
   #saving: Promise<void> = Promise.resolve()
+  #loadSeq = 0
   #closed = false
 
   constructor(storage: DeskStorage) {
@@ -82,12 +83,15 @@ export class DeskPrefs {
   }
 
   async load() {
+    if (this.#closed) return
+    const seq = ++this.#loadSeq
     try {
       let saves: number
       let stored: Awaited<ReturnType<DeskStorage['load']>>
       do {
         saves = this.#saves
         stored = await this.#storage.load()
+        if (this.#closed || seq !== this.#loadSeq) return
         // Read before a save that has landed since: not what is stored now.
       } while (saves !== this.#saves)
       const { preferences, wallpaperSha, onboarded } = stored
@@ -96,17 +100,23 @@ export class DeskPrefs {
       // A preference newer than what was stored takes its default.
       this.value = this.#unsaved.reduce<DeskPreferences>((now, change) => ({ ...now, ...change(now) }), { ...defaults(), ...preferences })
       if (wallpaperSha !== this.#wallpaperSha) {
-        this.#setWallpaperUrl(wallpaperSha ? await this.#storage.wallpaperUrl() : null)
+        const nextUrl = wallpaperSha ? await this.#storage.wallpaperUrl() : null
+        if (this.#closed || seq !== this.#loadSeq) {
+          if (nextUrl) URL.revokeObjectURL(nextUrl)
+          return
+        }
+        this.#setWallpaperUrl(nextUrl)
         this.#wallpaperSha = wallpaperSha
       }
     } catch {
       // What is shown stands: the defaults, or what was read last.
     }
-    this.loaded = true
+    if (!this.#closed && seq === this.#loadSeq) this.loaded = true
   }
 
   /// [patch] as a function where it is made from what the preferences are.
   update(patch: Partial<DeskPreferences> | Change) {
+    if (this.#closed) return
     const change = typeof patch === 'function' ? patch : () => patch
     this.#unsaved.push(change)
     this.value = { ...this.value, ...change(this.value) }
@@ -114,6 +124,7 @@ export class DeskPrefs {
   }
 
   #saveIn(ms: number) {
+    if (this.#closed) return
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = setTimeout(() => {
       this.#timer = null
@@ -129,13 +140,16 @@ export class DeskPrefs {
       if (!this.#timer) this.#saveIn(RETRY_MS)
       return
     }
+    if (this.#unsaved.length === 0) return
     const sent = [...this.#unsaved]
     try {
       await this.#storage.savePreferences($state.snapshot(this.value) as DeskPreferences)
       this.#saves++
       this.#unsaved = this.#unsaved.filter((change) => !sent.includes(change))
     } catch {
-      // Sent again with the next change.
+      if (!this.#closed && !this.#timer && this.#unsaved.length > 0) {
+        this.#saveIn(RETRY_MS)
+      }
     }
   }
 

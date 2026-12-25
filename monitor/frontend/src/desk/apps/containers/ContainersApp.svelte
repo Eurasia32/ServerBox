@@ -145,8 +145,10 @@
   /// A reply that arrives after the desk has switched servers belongs to
   /// neither.
   const { stale } = useScope()
+  let loadSeq = 0
 
   async function load(part: Tab = tab, serverId = servers.currentId) {
+    const mine = ++loadSeq
     if (part === 'backups') {
       // What the tab left was waiting for is dropped.
       loading = false
@@ -156,13 +158,13 @@
     error = ''
     try {
       const next = await api.getContainers(part)
-      if (stale(serverId) || part !== tab) return
+      if (stale(serverId) || part !== tab || mine !== loadSeq) return
       answered = next
     } catch (e) {
-      if (stale(serverId) || part !== tab) return
+      if (stale(serverId) || part !== tab || mine !== loadSeq) return
       error = errorText(e)
     } finally {
-      if (!stale(serverId) && part === tab) loading = false
+      if (!stale(serverId) && part === tab && mine === loadSeq) loading = false
     }
   }
 
@@ -216,8 +218,11 @@
       if (stale(serverId)) return
       actionOutput = answer.output ?? ''
       actionExit = answer.exit_code
-      if (answer.part === tab) answered = answer
-      else void load(tab)
+      if (answer.part === tab) {
+        loadSeq++
+        loading = false
+        answered = answer
+      } else void load(tab)
       void loadUsage()
     } catch (e) {
       if (stale(serverId)) return
@@ -252,16 +257,17 @@
   async function openLogs(row: ContainerRow) {
     if (!row.id) return
     const mine = ++logsAsked
+    const serverId = servers.currentId
     logsFor = row
     logs = ''
     logsError = ''
     try {
       const answer = await api.getContainers('logs', row.id)
-      if (mine !== logsAsked) return
+      if (stale(serverId) || mine !== logsAsked) return
       logs = answer.logs ?? ''
       if (!logs && answer.reason) logsError = answer.reason
     } catch (e) {
-      if (mine === logsAsked) logsError = errorText(e)
+      if (!stale(serverId) && mine === logsAsked) logsError = errorText(e)
     }
   }
 

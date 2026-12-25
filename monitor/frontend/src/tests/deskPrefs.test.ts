@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DeskPrefs, defaults } from '../desk/prefs.svelte'
 import type { DeskPreferences } from '../desk/deskApi'
-import { BrowserStorage } from '../desk/storage'
+import { BrowserStorage, type DeskStorage } from '../desk/storage'
 
 const STORED: DeskPreferences = {
   ...defaults(),
@@ -14,26 +14,53 @@ const STORED: DeskPreferences = {
 }
 
 /// The account's desk, kept as the agent keeps it.
-class Agent extends BrowserStorage {
+class Agent implements DeskStorage {
+  readonly #fallback = new BrowserStorage('prefs-test')
   stored: DeskPreferences = structuredClone(STORED)
   saves: DeskPreferences[] = []
   down = false
   /// Held open, each until called.
   loads: (() => void)[] | null = null
   slow: (() => void)[] | null = null
+  wallpaperSha: string | null = null
+  wallpaperLoads: ((url: string | null) => void)[] | null = null
 
-  constructor() {
-    super('prefs-test')
+  get remote() {
+    return this.#fallback.remote
   }
+  get keepsThemes() {
+    return this.#fallback.keepsThemes
+  }
+  get events() {
+    return this.#fallback.events
+  }
+  appItems = (app: string) => this.#fallback.appItems(app)
+  appPut = (app: string, key: string, value: unknown) => this.#fallback.appPut(app, key, value)
+  appRemove = (app: string, key: string) => this.#fallback.appRemove(app, key)
+  setOnboarded = (done: boolean) => this.#fallback.setOnboarded(done)
+  loadSession = (device: string) => this.#fallback.loadSession(device)
+  saveSession = (device: string, expected: number, session: Parameters<DeskStorage['saveSession']>[2]) =>
+    this.#fallback.saveSession(device, expected, session)
+  putWallpaper = (_file: Blob) => this.#fallback.putWallpaper()
+  deleteWallpaper = () => this.#fallback.deleteWallpaper()
+  notifications = () => this.#fallback.notifications()
+  markRead = (_read: Parameters<DeskStorage['markRead']>[0]) => this.#fallback.markRead()
 
-  override async load() {
+  async load() {
     if (this.down) throw new Error('unreachable')
     const preferences = structuredClone(this.stored)
     if (this.loads) await new Promise<void>((resolve) => this.loads!.push(resolve))
-    return { preferences, wallpaperSha: null, onboarded: true }
+    return { preferences, wallpaperSha: this.wallpaperSha, onboarded: true }
   }
 
-  override async savePreferences(p: DeskPreferences) {
+  async wallpaperUrl() {
+    if (this.wallpaperLoads) {
+      return await new Promise<string | null>((resolve) => this.wallpaperLoads!.push(resolve))
+    }
+    return null
+  }
+
+  async savePreferences(p: DeskPreferences) {
     if (this.down) throw new Error('unreachable')
     if (this.slow) await new Promise<void>((resolve) => this.slow!.push(resolve))
     this.saves.push(p)
@@ -135,5 +162,60 @@ describe('desk preferences', () => {
     expect(agent.stored.dock).toEqual(['serverbox.terminal'])
     expect(agent.stored.background_denied).toEqual(['acme.greeter'])
     expect(agent.stored.icons.map((i) => i.app_id)).toEqual(['serverbox.files', 'serverbox.terminal', 'acme.greeter'])
+  })
+
+  it('retries a failed save after a transient error without requiring another edit', async () => {
+    await prefs.load()
+    agent.down = true
+    prefs.update({ accent: '#16a34a' })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(agent.saves).toHaveLength(0)
+
+    agent.down = false
+    await vi.advanceTimersByTimeAsync(5_500)
+    expect(agent.saves).toHaveLength(1)
+    expect(agent.stored.accent).toBe('#16a34a')
+  })
+
+  it('revokes a wallpaper object URL that resolves after close()', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    try {
+      agent.wallpaperSha = 'sha-1'
+      agent.wallpaperLoads = []
+      const loading = prefs.load()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(agent.wallpaperLoads).toHaveLength(1)
+
+      prefs.close()
+      agent.wallpaperLoads.shift()!('blob:stale-wallpaper')
+      await loading
+
+      expect(prefs.wallpaperUrl).toBeNull()
+      expect(revoke).toHaveBeenCalledWith('blob:stale-wallpaper')
+    } finally {
+      revoke.mockRestore()
+    }
+  })
+
+  it('drops an older concurrent load when a newer refresh finishes first', async () => {
+    agent.loads = []
+    const older = prefs.load()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(agent.loads).toHaveLength(1)
+
+    // Remote state changes and a newer load is triggered while the first is in flight.
+    agent.stored = { ...STORED, accent: '#2563eb' }
+    const newer = prefs.load()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(agent.loads).toHaveLength(2)
+
+    // Newer finishes first, then the stale older load resolves.
+    agent.loads.pop()!()
+    await newer
+    expect(prefs.value.accent).toBe('#2563eb')
+
+    agent.loads.shift()!()
+    await older
+    expect(prefs.value.accent).toBe('#2563eb')
   })
 })

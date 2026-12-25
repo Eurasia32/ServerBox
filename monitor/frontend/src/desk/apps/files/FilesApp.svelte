@@ -255,6 +255,12 @@
   }
 
   async function start(serverId: string) {
+    listing++
+    opening = false
+    owed = false
+    dialog = null
+    menu = null
+    busy = ''
     loading = true
     error = ''
     // Cleared rather than left showing the previous agent's tree while this
@@ -290,16 +296,19 @@
     void start(servers.currentId)
   })
 
-  async function act(what: string, fn: () => Promise<unknown>) {
+  async function act(what: string, fn: () => Promise<unknown>, serverId = servers.currentId) {
+    if (stale(serverId)) return
     busy = what
     error = ''
     try {
       await fn()
-      if (cwd) await load(cwd, servers.currentId, 'stay')
+      if (stale(serverId)) return
+      if (cwd) await load(cwd, serverId, 'stay')
     } catch (e) {
+      if (stale(serverId)) return
       error = errorText(e)
     } finally {
-      busy = ''
+      if (!stale(serverId)) busy = ''
     }
   }
 
@@ -362,15 +371,16 @@
       try {
         text = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer())
       } catch {
-        error = $LL.filesEditorNotText()
+        if (!stale(serverId)) error = $LL.filesEditorNotText()
         return
       }
+      if (stale(serverId)) return
       editing = { entry, path, text, serverId }
     } catch (e) {
       if (stale(serverId)) return
       error = errorText(e)
     } finally {
-      busy = ''
+      if (!stale(serverId)) busy = ''
     }
   }
 
@@ -393,39 +403,44 @@
     | { kind: 'rename'; entry: FsEntry; value: string }
     | { kind: 'chmod'; entry: FsEntry; value: string }
     | { kind: 'delete'; entry: FsEntry }
-  /// With the folder it is about, which the window may have left (a listing
-  /// that was slow to come) by the time it is answered.
-  let dialog = $state<(FileDialog & { dir: string }) | null>(null)
+  /// With the folder and server it is about, so neither a slow listing nor a
+  /// server switch can redirect the dialog to another directory or host.
+  let dialog = $state<(FileDialog & { dir: string; serverId: string }) | null>(null)
 
   function ask(asked: FileDialog) {
-    if (cwd) dialog = { ...asked, dir: cwd }
+    if (cwd) dialog = { ...asked, dir: cwd, serverId: servers.currentId }
   }
 
   async function submitDialog() {
     const d = dialog
     if (!d) return
-    const { dir } = d
+    const { dir, serverId } = d
     dialog = null
+    if (stale(serverId)) return
     switch (d.kind) {
       case 'mkdir':
         if (d.value.trim() === '') return
-        await act(d.value, () => api.fsMkdir(joinPath(dir, d.value.trim())))
+        await act(d.value, () => api.fsMkdir(joinPath(dir, d.value.trim())), serverId)
         return
       case 'rename':
         if (d.value.trim() === '') return
-        await act(d.entry.name, () =>
-          api.fsRename(joinPath(dir, d.entry.name), joinPath(dir, d.value.trim())),
+        await act(
+          d.entry.name,
+          () => api.fsRename(joinPath(dir, d.entry.name), joinPath(dir, d.value.trim())),
+          serverId,
         )
         return
       case 'chmod': {
         const mode = parseMode(d.value)
         if (mode === null) return
-        await act(d.entry.name, () => api.fsChmod(joinPath(dir, d.entry.name), mode))
+        await act(d.entry.name, () => api.fsChmod(joinPath(dir, d.entry.name), mode), serverId)
         return
       }
       case 'delete':
-        await act(d.entry.name, () =>
-          api.fsRemove(joinPath(dir, d.entry.name), d.entry.kind === 'dir'),
+        await act(
+          d.entry.name,
+          () => api.fsRemove(joinPath(dir, d.entry.name), d.entry.kind === 'dir'),
+          serverId,
         )
         return
     }

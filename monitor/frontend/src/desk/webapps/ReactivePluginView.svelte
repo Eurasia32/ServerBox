@@ -190,8 +190,9 @@
     if (destroyed) return
     if (typeof document !== 'undefined' && document.hidden) {
       clearPoll()
-    } else {
+    } else if (visible) {
       setupPoll(spec)
+      if (pollTimer && !pollInFlight && inFlightUser === 0) void runRemote(spec.poll!.action, {}, true, 0)
     }
   }
 

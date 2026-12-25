@@ -52,22 +52,33 @@ describe('Markdown', () => {
     })
     const links = [...container.querySelectorAll('a')]
     expect(links.map((a) => a.textContent)).toEqual(['web', 'mail'])
-    for (const a of links) {
-      expect(a.target).toBe('_blank')
-      expect(a.rel).toBe('noopener noreferrer')
-    }
+    expect(links[0].target).toBe('_blank')
+    expect(links[0].rel).toBe('noopener noreferrer')
+    expect(links[1].target).toBe('')
     expect(container.textContent).toContain('run data here JS')
   })
 
-  it('takes no path of this page for a page of the web', () => {
+  it('rejects malformed single-slash http(s) URLs instead of rewriting to a host', () => {
     const { container } = render(Markdown, { props: { text: '[x](https:/api/v1/x)' } })
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://api/v1/x')
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toContain('x')
   })
 
-  it('leaves brackets that are no link as they are', () => {
-    const { container } = render(Markdown, { props: { text: 'rows[0] and [note] stay' } })
+  it('leaves brackets that are no link as they are, including prototype names and unclosed brackets', () => {
+    const { container } = render(Markdown, {
+      props: { text: 'rows[0] and [note] and [constructor] and arr[0 stay' },
+    })
     expect(container.querySelector('a')).toBeNull()
-    expect(container.textContent).toContain('rows[0] and [note] stay')
+    expect(container.textContent).toContain('rows[0] and [note] and [constructor] and arr[0 stay')
+  })
+
+  it('neutralizes attribute-injection attempts via snarkdown replacement tokens', () => {
+    const { container } = render(Markdown, {
+      props: { text: '" onclick=alert(1) x="[click]($`)' },
+    })
+    for (const el of container.querySelectorAll('*')) {
+      expect(el.getAttribute('onclick')).toBeNull()
+    }
   })
 
   it('still shows comparison operators as text', () => {
