@@ -487,10 +487,10 @@ async fn an_alert_raised_once_waits_for_room() {
     push_firing(&state, &firing);
     let mut heard = vec![told.recv().await.unwrap()];
     let once = |message, thread| Alert { message, level: Level::Warning, thread };
-    push_all(&state, once("raid degraded", "storage:md0")).await;
-    push_all(&state, once("backup failing", "backup.failed")).await;
+    push_all(&state, once("raid degraded", "storage:md0"));
+    push_all(&state, once("backup failing", "backup.failed"));
     // About the same thing: only the newer is worth sending.
-    push_all(&state, once("backup failed", "backup.failed")).await;
+    push_all(&state, once("backup failed", "backup.failed"));
 
     let end = tokio::time::Instant::now() + Duration::from_secs(20);
     while heard.len() < 4 {
@@ -511,11 +511,11 @@ async fn an_alert_raised_once_waits_for_room() {
     );
 }
 
-/// Concurrent `push_all` calls cannot burst past `push_rate` via a check/acquire race.
+/// Alerts raised at once cannot burst past `push_rate`.
 #[ntex::test]
-async fn concurrent_push_all_respects_push_rate() {
+async fn alerts_raised_at_once_respect_push_rate() {
     use server_box_monitor::api::desk::Level;
-    use server_box_monitor::monitoring::push::{Alert, push_all};
+    use server_box_monitor::monitoring::push::{Alert, push_all, send_waiting};
 
     ensure_crypto_provider();
     let (answering, mut told) = answering_server().await;
@@ -532,15 +532,14 @@ async fn concurrent_push_all_respects_push_rate() {
     let a1 = Alert { message: "one", level: Level::Warning, thread: "t1" };
     let a2 = Alert { message: "two", level: Level::Warning, thread: "t2" };
     let a3 = Alert { message: "three", level: Level::Warning, thread: "t3" };
-    futures::join!(
-        push_all(&state, a1),
-        push_all(&state, a2),
-        push_all(&state, a3),
-    );
+    tokio::spawn(send_waiting(state.clone()));
+    for alert in [a1, a2, a3] {
+        push_all(&state, alert);
+    }
     let first = tokio::time::timeout(Duration::from_secs(2), told.recv()).await.unwrap().unwrap();
     assert!(!first.is_empty());
     assert!(
         tokio::time::timeout(Duration::from_millis(300), told.recv()).await.is_err(),
-        "second concurrent push bypassed 1/10s rate limit"
+        "a second push bypassed the 1/10s rate limit"
     );
 }

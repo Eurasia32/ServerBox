@@ -588,8 +588,7 @@ pub async fn dispatch_plugin_notice(
                 level,
                 thread: &thread,
             },
-        )
-        .await;
+        );
     }
     Ok(())
 }

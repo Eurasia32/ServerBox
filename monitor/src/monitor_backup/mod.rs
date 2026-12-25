@@ -1215,7 +1215,7 @@ async fn notify(state: &AppState, level: Level, subject: &str, body: &str, kind:
     }
     if push {
         let message = format!("{subject}: {body}");
-        push_all(state, Alert { message: &message, level, thread: kind }).await;
+        push_all(state, Alert { message: &message, level, thread: kind });
     }
 }
 
