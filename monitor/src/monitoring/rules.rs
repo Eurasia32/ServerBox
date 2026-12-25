@@ -681,7 +681,9 @@ mod tests {
             ("mem", "avail", "<10%"),
             ("swap", "avail", "<10%"),
             ("swap", "swap", ">=80%"),
-            ("network", "", ">10m/s"),
+            // What the app and the panel offer for these two.
+            ("network", "", ">=10m/s"),
+            ("temperature", "", ">=70c"),
             ("disk", "whatever it says", ">=90%"),
         ] {
             assert_eq!(validate(&rule(kind, matcher, threshold)), Ok(()), "{kind} {matcher}");

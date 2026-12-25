@@ -572,7 +572,7 @@ threshold = ">=80%"
 | `memory` | `free` | Percent not used |
 | `memory` | `avail` | Percent available |
 | `swap` | `used`, `swap` or blank | Percent used |
-| `swap` | `free` | Percent not used |
+| `swap` | `free` or `avail` | Percent not used |
 | `disk` | Ignored | Percent used across this machine's filesystems; NFS, SMB and similar count only with `disk_counts_network = true` under `[monitoring]` (also in Monitor settings) |
 | `network` | `rx` or `in` | Receive speed |
 | `network` | `tx` or `out` | Transmit speed |

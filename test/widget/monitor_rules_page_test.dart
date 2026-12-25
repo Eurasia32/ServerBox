@@ -66,6 +66,23 @@ void main() {
     expect(rule.matcher, isEmpty);
   });
 
+  testWidgets('a new type brings a threshold in its unit, a typed one stays', (
+    tester,
+  ) async {
+    final saved = await open(tester, const []);
+    await tester.tap(find.byIcon(Icons.add));
+    await frames(tester);
+    await pickType(tester, 'cpu', 'network');
+    expect(find.text('>=10m/s'), findsOneWidget);
+    await pickType(tester, 'network', 'temperature');
+    await tester.enterText(find.text('>=70c'), '>=85c');
+    await pickType(tester, 'temperature', 'disk');
+    await tester.tap(find.text(libL10n.ok));
+    await frames(tester);
+    expect(saved.single.single.monitorType, 'disk');
+    expect(saved.single.single.threshold, '>=85c');
+  });
+
   testWidgets('another type lets go of the reading of the old one', (
     tester,
   ) async {

@@ -345,7 +345,10 @@ class _AlertLine extends StatelessWidget {
                 Text(alert.rule, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 Text(
                   [
-                    '${alert.value} ${alert.matcher} ${alert.threshold}',
+                    // A blank matcher is the whole of what the type names.
+                    '${alert.value} '
+                        '${alert.matcher.isEmpty ? alert.monitorType : alert.matcher} '
+                        '${alert.threshold}',
                     if (since != null) l10n.monitorFiringFor(DateTime.now().difference(since).toAgoStr),
                   ].join(' · '),
                   style: UIs.text12Grey,
