@@ -211,6 +211,7 @@ impl TokenHost {
             db: Some(&self.state.db),
             remote_ip: self.remote_ip.clone(),
             mcp: Some(McpCommand { token_name: &self.token_name, recorded: &self.audited_before_run }),
+            told: Some(&self.state),
         }
     }
 

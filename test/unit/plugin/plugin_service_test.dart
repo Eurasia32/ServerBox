@@ -193,6 +193,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -747,7 +748,6 @@ void main() {
           serverId: 'srv-1',
           transport: 'ssh',
         ),
-        serverId: 'srv-1',
       );
       expect(fired, ['example.uptime']);
       expect(

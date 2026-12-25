@@ -8,6 +8,8 @@ import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
+import 'package:server_box/data/provider/app_container.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -344,6 +346,18 @@ abstract final class PluginBackup {
               local.enabled != enabled &&
               !local.isDev) {
             try {
+              if (!enabled) {
+                final container = AppContainer.maybeContainer;
+                if (container != null) {
+                  try {
+                    await container
+                        .read(pluginHookDispatcherProvider)
+                        .onPluginDisabling(container: container, pluginId: id);
+                  } on StateError {
+                    // Container was disposed before the last-call hook ran.
+                  }
+                }
+              }
               await activeService.setEnabled(
                 id,
                 enabled: enabled,

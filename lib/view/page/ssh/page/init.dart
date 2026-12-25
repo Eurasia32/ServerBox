@@ -117,10 +117,24 @@ extension _Init on SSHPageState {
     }
 
     if (mounted && widget.args.notFromTab) {
-      context.pop();
+      _closeOwnRoute();
     }
     widget.args.onSessionEnd?.call();
     TermSessionManager.remove(_sessionId);
+  }
+
+  /// Closes this page's own route without popping routes pushed on top of it
+  /// (such as files or Agent) and without removing the root route.
+  void _closeOwnRoute() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null) {
+      contextSafe?.pop();
+    } else if (route.isCurrent) {
+      if (!route.isFirst) context.pop();
+    } else if (route.isActive && !route.isFirst) {
+      Navigator.of(context).removeRoute(route);
+    }
   }
 
   void _initStoredCfg() {
@@ -454,7 +468,7 @@ extension _Init on SSHPageState {
       case ReconnectAskLeave():
         if (mounted) unawaited(_showDisconnectDialog());
       case ReconnectLeaveRequested():
-        contextSafe?.pop();
+        _closeOwnRoute();
       case ReconnectFallbackToSsh():
         _fallbackToSshFromMosh();
     }
