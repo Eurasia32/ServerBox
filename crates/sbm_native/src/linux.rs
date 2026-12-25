@@ -6,16 +6,10 @@
 //! text came from a shell pipeline or a direct file read. Zero extra
 //! dependencies.
 //!
-//! Two fields still shell out to a single, targeted command instead of
-//! reading a file: `uptime` (no simple procfs equivalent that already
-//! matches `common::parse_uptime`'s expected shape — `/proc/uptime` is a raw
-//! seconds count, not the `uptime` command's structured text) and `disks`
-//! (filesystem usage isn't in one clean procfs file — `df -kT` each sample,
-//! merged with the `lsblk` tree `block_devices` reads on the slower cycle, as
-//! the app's `commands::DISK` output is).
-//! These are still a big win over the old approach: one direct process
-//! spawn per field instead of building/writing/executing a whole generated
-//! multi-command script and splitting its output by `SrvBoxSep` markers.
+//! `disks` still shells out to one targeted command: filesystem usage isn't in
+//! one clean procfs file, so it is `df -kT` each sample, merged with the
+//! `lsblk` tree `block_devices` reads on the slower cycle, as the app's
+//! `commands::DISK` output is.
 //!
 //! `batteries`/`sensors`/`nvidia`/`amd`/`disk_smart` are intentionally left
 //! empty here — those stay on the shared script path (see monitor's
@@ -393,6 +387,20 @@ fn df() -> String {
     }
 }
 
+/// `/proc/uptime` in the words of the `uptime` command, which is what
+/// `common::parse_uptime` answers for the app: `3 days, 2:05`, `2:05`,
+/// `7 min`.
+fn uptime_text(raw: &str) -> Option<String> {
+    let seconds = raw.split_whitespace().next()?.parse::<f64>().ok().filter(|s| *s >= 0.0)? as u64;
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
+    let rest = if hours > 0 { format!("{hours}:{minutes:02}") } else { format!("{minutes} min") };
+    Some(match days {
+        0 => rest,
+        1 => format!("1 day, {rest}"),
+        _ => format!("{days} days, {rest}"),
+    })
+}
+
 /// `block_devices` is [`block_devices`]' last output, merged with a fresh
 /// [`df`] the way `commands::DISK`'s output is — see `linux::merge_disks`;
 /// `device_tree` is the same output parsed into the device tree.
@@ -413,9 +421,14 @@ pub fn sample(block_devices: &str, device_tree: &[BlockDevice]) -> ServerStatus 
     ));
     // Read once: three fields come out of the same block.
     let os_release = os_release_block();
-    let uptime_raw = run("uptime", &[]);
-    let load_avg = common::parse_load_avg(&read("/proc/loadavg"))
-        .or_else(|| common::parse_load_avg(&uptime_raw));
+    let mut uptime = uptime_text(&read("/proc/uptime"));
+    let mut load_avg = common::parse_load_avg(&read("/proc/loadavg"));
+    // A `/proc` that hides them: the command asks the kernel by another way.
+    if uptime.is_none() || load_avg.is_none() {
+        let raw = run("uptime", &[]);
+        uptime = uptime.or_else(|| common::parse_uptime(&raw));
+        load_avg = load_avg.or_else(|| common::parse_load_avg(&raw));
+    }
     let kernel = common::parse_hostname(&read("/proc/sys/kernel/osrelease"));
     let arch = Some(sysinfo::System::cpu_arch());
     let tcp_states =
@@ -449,7 +462,7 @@ pub fn sample(block_devices: &str, device_tree: &[BlockDevice]) -> ServerStatus 
         temps: linux::parse_temps(&temp_types, &temp_values, 1000.0),
         conn: linux::parse_conn(&read("/proc/net/snmp")),
         tcp_states,
-        uptime: common::parse_uptime(&uptime_raw),
+        uptime,
         load_avg,
         sys: common::parse_sys_version(&os_release),
         os_id: common::parse_os_id(&os_release),
@@ -505,6 +518,28 @@ mod tests {
     // Zones come out whole; a device of either kind missing one of its two
     // readings is skipped — what `parse_temps` needs to stay line-aligned
     // (#1957).
+    #[test]
+    fn uptime_reads_as_the_command_prints_it() {
+        // What `uptime` puts after "up" for the same number of seconds.
+        for (seconds, printed) in [
+            (0, "0 min"),
+            (59, "0 min"),
+            (420, "7 min"),
+            (3_600, "1:00"),
+            (7_500, "2:05"),
+            (86_400, "1 day, 0 min"),
+            (90_061, "1 day, 1:01"),
+            (266_700, "3 days, 2:05"),
+        ] {
+            let text = uptime_text(&format!("{seconds}.42 1234.5\n")).unwrap();
+            let days = seconds / 86_400;
+            let command = format!(" 10:00:00 up {}, 1 user,  load average: 0.00, 0.00, 0.00", if days > 0 { printed.replace(", ", ",  ") } else { printed.to_string() });
+            assert_eq!(text, printed);
+            assert_eq!(common::parse_uptime(&command).map(|t| t.replace("  ", " ")), Some(text), "{command}");
+        }
+        assert_eq!(uptime_text(""), None);
+    }
+
     #[test]
     fn zones_and_hwmons_come_out_line_aligned() {
         let sys = FakeSys::new("temps");
