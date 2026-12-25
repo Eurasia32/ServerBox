@@ -139,7 +139,9 @@ final class Workspace {
   /// The pane filling the workspace, the rest hidden; null when none is.
   final String? maxId;
 
-  /// Whether what is typed in one terminal goes to all of them.
+  /// Whether what is typed in one terminal goes to all of them. Not saved:
+  /// which terminals it was limited to is not known after a restart, and
+  /// "all of them" would include the ones left out.
   final bool sync;
 
   /// The first pane's share when a narrow window shows two of them.
@@ -175,10 +177,16 @@ final class Workspace {
     narrowRatio: narrowRatio ?? this.narrowRatio,
   );
 
-  /// [id] focused, the old focus remembered as the previous one.
+  /// [id] focused, the old focus remembered as the previous one. While a pane
+  /// fills the workspace, the one focused is the one that does: keys must not
+  /// go to a pane that is hidden.
   Workspace focus(String id) {
     if (focusId == id || !panes.containsKey(id)) return this;
-    return copyWith(focusId: () => id, prevId: () => focusId);
+    return copyWith(
+      focusId: () => id,
+      prevId: () => focusId,
+      maxId: () => maxId == null ? null : id,
+    );
   }
 
   Workspace _withPane(WsPane pane) => copyWith(panes: {...panes, pane.id: pane});
@@ -427,6 +435,55 @@ final class Workspace {
     return ws;
   }
 
+  /// The layout of [before], with everything opened here since kept: undoing
+  /// a close must not end a shell that was started after it.
+  ///
+  /// A tab opened since goes back to its pane, or into a pane of its own when
+  /// that one came later too. What is not about the layout — the name, sync,
+  /// which tabs are connected — stays as it is now.
+  Workspace reopening(Workspace before) {
+    if (before.isEmpty) return this;
+    final now = {for (final t in tabs) t.id: t};
+    final then = {for (final t in before.tabs) t.id};
+    var ws = before.copyWith(
+      name: name,
+      sync: sync,
+      narrowRatio: narrowRatio,
+      panes: {
+        for (final pane in before.panes.values)
+          pane.id: pane.copyWith(
+            tabs: [
+              for (final t in pane.tabs) now[t.id] ?? t,
+              for (final t in panes[pane.id]?.tabs ?? const <WsTab>[])
+                if (!then.contains(t.id)) t,
+            ],
+          ),
+      },
+    );
+    for (final id in order) {
+      if (before.panes.containsKey(id)) continue;
+      final tabs = [
+        for (final t in panes[id]!.tabs)
+          if (!then.contains(t.id)) t,
+      ];
+      if (tabs.isEmpty) continue;
+      final last = ws.order.last;
+      final prevActive = panes[id]!.activeId;
+      final activeId = tabs.any((t) => t.id == prevActive)
+          ? prevActive
+          : tabs.first.id;
+      ws = ws
+          .split(last, WsAxis.row, tabs.first, newPaneId: id)
+          ._withPane(WsPane(id: id, tabs: tabs, activeId: activeId));
+    }
+    // What was closed is what is looked for now.
+    return ws.copyWith(
+      focusId: () => before.focusId,
+      prevId: () => before.prevId,
+      maxId: () => before.maxId,
+    );
+  }
+
   /// Every tab of [oldId] pointed at [newId]: a server renamed keeps its id
   /// only until it is renamed.
   Workspace renameServer(String oldId, String newId) {
@@ -465,7 +522,6 @@ final class Workspace {
     'focus': focusId,
     'prev': prevId,
     if (maxId != null) 'max': maxId,
-    if (sync) 'sync': true,
     'narrowRatio': narrowRatio,
   };
 
@@ -499,7 +555,17 @@ final class Workspace {
     final order = root?.leaves ?? const <String>[];
     panes.removeWhere((k, _) => !order.contains(k));
     String? pick(Object? v) => order.contains(v) ? v as String : null;
-    final focus = pick(json['focus']) ?? order.firstOrNull;
+    final max = pick(json['max']);
+    final rawFocus = pick(json['focus']);
+    // Enforce `maxId == null || maxId == focusId` so persisted snapshots from
+    // older builds cannot direct keyboard input to a hidden pane.
+    final focus = max ?? rawFocus ?? order.firstOrNull;
+    final rawPrev = pick(json['prev']);
+    final prev = (rawPrev != null && rawPrev != focus)
+        ? rawPrev
+        : (rawFocus != null && rawFocus != focus)
+        ? rawFocus
+        : order.where((e) => e != focus).firstOrNull;
     final ratio = json['narrowRatio'];
     return Workspace(
       id: id,
@@ -507,9 +573,8 @@ final class Workspace {
       root: root,
       panes: panes,
       focusId: focus,
-      prevId: pick(json['prev']) ?? order.where((e) => e != focus).firstOrNull,
-      maxId: pick(json['max']),
-      sync: json['sync'] == true,
+      prevId: prev,
+      maxId: max,
       narrowRatio: ratio is num ? WsSplit.clampRatio(ratio.toDouble()) : 0.55,
     ).retainTabs(keep);
   }

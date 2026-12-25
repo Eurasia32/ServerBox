@@ -16,6 +16,7 @@ import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:xterm_plus/xterm_plus.dart' show TerminalColorScheme;
 
 import '../../helpers/fake_agent_health.dart';
 import '../../helpers/fake_shell.dart';
@@ -225,6 +226,100 @@ void main() {
       expect(a, ['x']);
       expect(b, ['x', 'y']);
       expect(utf8.decode(shell.written), 'xyz');
+      session.dispose();
+    });
+
+    test('what the app types reaches the shell and not a mirror of the keys', () {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _FakeShell();
+      session.bindForeground(shell);
+      final mirror = <String>[];
+      final all = <String>[];
+      session
+        ..addTypedListener(mirror.add, keysOnly: true)
+        ..addTypedListener(all.add);
+
+      session.terminal.textInput('ls');
+      session.typeAsApp(() => session.terminal.textInput('secret'));
+      expect(
+        () => session.typeAsApp(() => throw StateError('the shell is gone')),
+        throwsStateError,
+      );
+      session.terminal.textInput('pwd');
+
+      expect(mirror, ['ls', 'pwd']);
+      expect(all, ['ls', 'secret', 'pwd']);
+      expect(utf8.decode(shell.written), 'lssecretpwd');
+      session.dispose();
+    });
+
+    test('a focus report is the terminal\'s, not typing', () async {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _FakeShell();
+      session.bindForeground(shell);
+      final typed = <String>[];
+      session.addTypedListener(typed.add);
+      // What vim and tmux ask for.
+      shell.emit('\x1b[?1004h');
+      await flushed();
+
+      session.terminal.focusInput(true);
+      session.terminal.focusInput(false);
+      session.terminal.textInput('x');
+
+      expect(utf8.decode(shell.written), '\x1b[I\x1b[Ox');
+      expect(typed, ['x']);
+      session.dispose();
+    });
+
+    test('a color scheme report (?2031) is the terminal\'s, not typing', () async {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _FakeShell();
+      session.bindForeground(shell);
+      final typed = <String>[];
+      session.addTypedListener(typed.add);
+      // Enable DEC Mode 2031 color scheme change notifications.
+      shell.emit('\x1b[?2031h');
+      await flushed();
+
+      session.terminal.updateColorScheme(
+        TerminalColorScheme(
+          foreground: 0,
+          background: 0xffffff,
+          cursor: 0,
+          palette: List.filled(16, 0),
+        ),
+      );
+      session.terminal.updateColorScheme(TerminalColorScheme.defaultDark);
+      session.terminal.textInput('y');
+
+      expect(utf8.decode(shell.written), '\x1b[?997;2n\x1b[?997;1ny');
+      expect(typed, ['y']);
+      session.dispose();
+    });
+
+    test('re-entrant input listener preserves both inner and outer typing', () {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _FakeShell();
+      session.bindForeground(shell);
+      final typed = <String>[];
+      session.addTypedListener(typed.add);
+      // Simulates TerminalView's later-registered input listener flushing
+      // borrowed composition text synchronously before the outer key goes out.
+      var flushedBorrowed = false;
+      void onInput(String data) {
+        if (!flushedBorrowed && data == '\r') {
+          flushedBorrowed = true;
+          session.terminal.textInput('abc');
+        }
+      }
+
+      session.terminal.addInputListener(onInput);
+      session.terminal.textInput('\r');
+      session.terminal.removeInputListener(onInput);
+
+      expect(utf8.decode(shell.written), 'abc\r');
+      expect(typed, ['abc', '\r']);
       session.dispose();
     });
 

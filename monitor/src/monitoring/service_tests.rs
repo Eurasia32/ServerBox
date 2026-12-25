@@ -769,7 +769,7 @@ fn unix_monitor_branch(
     let body = &script[start..];
     let body = &body[..body.find("\n}\n").expect("function end")];
     let (_, branches) = body
-        .split_once("\tif [ \"$macSign\" = \"\" ] && [ \"$bsdSign\" = \"\" ]; then\n")
+        .split_once("\tif [ -z \"$isBsd\" ]; then\n")
         .expect("Unix system branch");
     let (linux, bsd) = branches.split_once("\n\telse\n").expect("Unix else branch");
     let (bsd, _) = bsd.split_once("\n\tfi\n").expect("Unix branch end");

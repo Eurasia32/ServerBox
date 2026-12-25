@@ -113,17 +113,36 @@
   /// contain. Every write to the page's state is behind this check.
   const { stale } = useScope()
 
+  /// The listing asked for last: one that answers after it is not shown. A
+  /// folder's name typed or clicked while another is still being read is where
+  /// the window is going.
+  let listing = 0
+  let opening = false
+  /// A refresh was asked for on the way to another folder.
+  let owed = false
+
   /// [step] is what the history does once the listing has arrived: `push` a
   /// new step, `stay` for a refresh (a write landed), or move to an index
   /// (back/forward). Only on success, so a listing that fails leaves the
-  /// history where the window still is.
-  async function load(path: string, serverId = servers.currentId, step: 'push' | 'stay' | number = 'push') {
+  /// history where the window still is. [kept] stays the error shown.
+  async function load(path: string, serverId = servers.currentId, step: 'push' | 'stay' | number = 'push', kept = '') {
+    // On the way to another folder: that one is read as it is then.
+    if (step === 'stay' && opening) {
+      owed = true
+      return
+    }
+    const mine = ++listing
+    let shown = false
+    opening = step !== 'stay'
     loading = true
-    error = ''
+    error = kept
     try {
       const listed = sortEntries(await api.fsList(path))
-      if (stale(serverId)) return
+      if (stale(serverId) || mine !== listing) return
       entries = listed
+      shown = true
+      // A menu open over the folder left is about an entry of that one.
+      if (path !== cwd) menu = null
       cwd = path
       selected = null
       if (step === 'push') {
@@ -136,10 +155,19 @@
       // The whole path: a tab or the title shows its last segment(s).
       win.setTitle(path)
     } catch (e) {
-      if (stale(serverId)) return
+      if (stale(serverId) || mine !== listing) return
       error = errorText(e)
     } finally {
-      if (!stale(serverId)) loading = false
+      if (mine === listing) {
+        opening = false
+        const again = owed && !shown
+        owed = false
+        if (!stale(serverId)) {
+          loading = false
+          // The window stays where it was after all.
+          if (again && cwd !== null) void load(cwd, serverId, 'stay', error)
+        }
+      }
     }
   }
 
@@ -227,6 +255,12 @@
   }
 
   async function start(serverId: string) {
+    listing++
+    opening = false
+    owed = false
+    dialog = null
+    menu = null
+    busy = ''
     loading = true
     error = ''
     // Cleared rather than left showing the previous agent's tree while this
@@ -262,16 +296,19 @@
     void start(servers.currentId)
   })
 
-  async function act(what: string, fn: () => Promise<unknown>) {
+  async function act(what: string, fn: () => Promise<unknown>, serverId = servers.currentId) {
+    if (stale(serverId)) return
     busy = what
     error = ''
     try {
       await fn()
-      if (cwd) await load(cwd, servers.currentId, 'stay')
+      if (stale(serverId)) return
+      if (cwd) await load(cwd, serverId, 'stay')
     } catch (e) {
+      if (stale(serverId)) return
       error = errorText(e)
     } finally {
-      busy = ''
+      if (!stale(serverId)) busy = ''
     }
   }
 
@@ -334,15 +371,16 @@
       try {
         text = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer())
       } catch {
-        error = $LL.filesEditorNotText()
+        if (!stale(serverId)) error = $LL.filesEditorNotText()
         return
       }
+      if (stale(serverId)) return
       editing = { entry, path, text, serverId }
     } catch (e) {
       if (stale(serverId)) return
       error = errorText(e)
     } finally {
-      busy = ''
+      if (!stale(serverId)) busy = ''
     }
   }
 
@@ -360,38 +398,49 @@
 
   /// The one open dialog, if any. One piece of state rather than four booleans:
   /// the dialogs are mutually exclusive and each carries the entry it is about.
-  let dialog = $state<
+  type FileDialog =
     | { kind: 'mkdir'; value: string }
     | { kind: 'rename'; entry: FsEntry; value: string }
     | { kind: 'chmod'; entry: FsEntry; value: string }
     | { kind: 'delete'; entry: FsEntry }
-    | null
-  >(null)
+  /// With the folder and server it is about, so neither a slow listing nor a
+  /// server switch can redirect the dialog to another directory or host.
+  let dialog = $state<(FileDialog & { dir: string; serverId: string }) | null>(null)
+
+  function ask(asked: FileDialog) {
+    if (cwd) dialog = { ...asked, dir: cwd, serverId: servers.currentId }
+  }
 
   async function submitDialog() {
     const d = dialog
-    if (!d || !cwd) return
+    if (!d) return
+    const { dir, serverId } = d
     dialog = null
+    if (stale(serverId)) return
     switch (d.kind) {
       case 'mkdir':
         if (d.value.trim() === '') return
-        await act(d.value, () => api.fsMkdir(joinPath(cwd!, d.value.trim())))
+        await act(d.value, () => api.fsMkdir(joinPath(dir, d.value.trim())), serverId)
         return
       case 'rename':
         if (d.value.trim() === '') return
-        await act(d.entry.name, () =>
-          api.fsRename(joinPath(cwd!, d.entry.name), joinPath(cwd!, d.value.trim())),
+        await act(
+          d.entry.name,
+          () => api.fsRename(joinPath(dir, d.entry.name), joinPath(dir, d.value.trim())),
+          serverId,
         )
         return
       case 'chmod': {
         const mode = parseMode(d.value)
         if (mode === null) return
-        await act(d.entry.name, () => api.fsChmod(joinPath(cwd!, d.entry.name), mode))
+        await act(d.entry.name, () => api.fsChmod(joinPath(dir, d.entry.name), mode), serverId)
         return
       }
       case 'delete':
-        await act(d.entry.name, () =>
-          api.fsRemove(joinPath(cwd!, d.entry.name), d.entry.kind === 'dir'),
+        await act(
+          d.entry.name,
+          () => api.fsRemove(joinPath(dir, d.entry.name), d.entry.kind === 'dir'),
+          serverId,
         )
         return
     }
@@ -546,9 +595,9 @@
     }
     items.push(
       { separator: true },
-      { label: $LL.filesRename(), icon: 'edit', action: () => (dialog = { kind: 'rename', entry, value: entry.name }) },
-      { label: $LL.filesPermissions(), icon: 'shield_lock', action: () => (dialog = { kind: 'chmod', entry, value: modeText(entry.mode) }) },
-      { label: $LL.filesDelete(), icon: 'delete', danger: true, action: () => (dialog = { kind: 'delete', entry }) },
+      { label: $LL.filesRename(), icon: 'edit', action: () => ask({ kind: 'rename', entry, value: entry.name }) },
+      { label: $LL.filesPermissions(), icon: 'shield_lock', action: () => ask({ kind: 'chmod', entry, value: modeText(entry.mode) }) },
+      { label: $LL.filesDelete(), icon: 'delete', danger: true, action: () => ask({ kind: 'delete', entry }) },
     )
     return items
   })
@@ -615,7 +664,7 @@
     if (cwd) {
       const at = cwd
       file.push(
-        { label: $LL.filesNewFolder(), icon: 'create_new_folder', shortcut: '⌥⌘N', action: () => (dialog = { kind: 'mkdir', value: '' }) },
+        { label: $LL.filesNewFolder(), icon: 'create_new_folder', shortcut: '⌥⌘N', action: () => ask({ kind: 'mkdir', value: '' }) },
         { label: $LL.filesUpload(), icon: 'upload', shortcut: '⌘U', action: () => uploadInput?.click() },
         { separator: true },
       )
@@ -699,7 +748,7 @@
     {#if available && cwd}
       <ToolbarGroup
         items={[
-          { label: $LL.filesNewFolder(), icon: 'create_new_folder', onclick: () => (dialog = { kind: 'mkdir', value: '' }) },
+          { label: $LL.filesNewFolder(), icon: 'create_new_folder', onclick: () => ask({ kind: 'mkdir', value: '' }) },
           { label: $LL.filesUpload(), icon: 'upload', onclick: () => uploadInput?.click() },
         ]}
       />

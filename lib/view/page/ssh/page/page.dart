@@ -1494,7 +1494,14 @@ class SSHPageState extends ConsumerState<SSHPage>
       bool alive() => mounted && identical(_session, shell);
 
       try {
-        await selected.runInTerm(_terminal, spi, alive: alive);
+        await selected.runInTerm(
+          _terminal,
+          spi,
+          alive: alive,
+          // `${host}`, `${pwd}` and the rest are filled in for this server,
+          // so the text is no other terminal's.
+          typeWith: selected.needsServer ? _sess.typeAsApp : null,
+        );
       } catch (e, s) {
         if (!mounted) return;
         context.showErrSheet(e, s, '${libL10n.snippet}: ${selected.name}');
@@ -1907,8 +1914,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       return;
     }
 
-    _terminal.textInput(password);
-    _terminal.keyInput(TerminalKey.enter);
+    _typeLine(password);
     _sess.clearOutputTail();
 
     if (!mounted) return;
@@ -1922,10 +1928,16 @@ class SSHPageState extends ConsumerState<SSHPage>
   Future<void> _runAnsweringSudo(String cmd) {
     _sess.drainOutput();
     _sess.clearOutputTail();
-    _terminal.textInput(cmd);
-    _terminal.keyInput(TerminalKey.enter);
+    _typeLine(cmd);
     return _answerSudo();
   }
+
+  /// [line] and Enter, typed by the app for this shell alone: a password or a
+  /// command of this server must not reach the terminals that mirror this one.
+  void _typeLine(String line) => _sess.typeAsApp(() {
+    _terminal.textInput(line);
+    _terminal.keyInput(TerminalKey.enter);
+  });
 
   /// Answers the sudo prompt the command just typed brings up, with the
   /// password typed for this server this session — without asking, and only
@@ -1946,8 +1958,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       if (!mounted || !identical(_session, shell)) return;
       _sess.drainOutput();
       if (_hasPendingSudoPrompt()) {
-        _terminal.textInput(password);
-        _terminal.keyInput(TerminalKey.enter);
+        _typeLine(password);
         _sess.clearOutputTail();
         return;
       }

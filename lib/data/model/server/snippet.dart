@@ -140,12 +140,19 @@ extension SnippetX on Snippet {
   ///
   /// Answers whether all of it was typed; nothing is where [alive] already
   /// says no.
+  ///
+  /// [typeWith] is given each piece to type, for a terminal that has to know
+  /// who is typing ([TerminalSession.typeAsApp]).
   Future<bool> runInTerm(
     Terminal terminal,
     Spi? spi, {
     bool autoEnter = false,
     bool Function()? alive,
+    void Function(void Function() type)? typeWith,
   }) async {
+    void type(void Function() write) =>
+        typeWith == null ? write() : typeWith(write);
+
     final steps = _call(() => ffi.snippetPlan(script: script, context: _context(spi)));
     if (alive != null && !alive()) return false;
 
@@ -164,22 +171,26 @@ extension SnippetX on Snippet {
     for (final step in steps) {
       switch (step) {
         case ffi.Step_Text(:final text):
-          terminal.textInput(text);
+          type(() => terminal.textInput(text));
         case ffi.Step_Combo(:final ctrl, :final alt, :final key, :final rest):
-          final ok = terminal.charInput(key.codeUnitAt(0), ctrl: ctrl, alt: alt);
-          if (!ok) Loggers.app.warning('Failed to input: $key');
-          terminal.textInput(rest);
+          type(() {
+            final ok = terminal.charInput(key.codeUnitAt(0), ctrl: ctrl, alt: alt);
+            if (!ok) Loggers.app.warning('Failed to input: $key');
+            terminal.textInput(rest);
+          });
         case ffi.Step_Sleep(:final seconds):
           await Future.delayed(Duration(seconds: seconds.toInt()));
           if (alive != null && !alive()) return false;
         case ffi.Step_Enter(:final times):
-          for (var i = 0; i < times; i++) {
-            terminal.keyInput(TerminalKey.enter);
-          }
+          type(() {
+            for (var i = 0; i < times; i++) {
+              terminal.keyInput(TerminalKey.enter);
+            }
+          });
       }
     }
 
-    if (autoEnter) terminal.keyInput(TerminalKey.enter);
+    if (autoEnter) type(() => terminal.keyInput(TerminalKey.enter));
     return true;
   }
 
