@@ -66,7 +66,7 @@ fn parse(pid: u32, stat: &str, page: u64) -> Option<ProcTicks> {
     if command.is_empty() || flags & KERNEL_THREAD != 0 {
         return None;
     }
-    Some(ProcTicks { pid, command: command.to_string(), ticks: utime + stime, rss_bytes: rss.saturating_mul(page) })
+    Some(ProcTicks { pid, command: command.to_string(), ticks: utime.saturating_add(stime), rss_bytes: rss.saturating_mul(page) })
 }
 
 #[cfg(test)]
@@ -99,7 +99,9 @@ mod tests {
             top = sample(&mut state, None);
             let procs = &state.prev.as_ref().unwrap().procs;
             seen.extend(procs.iter().find(|p| p.pid == child.id()).cloned());
-            if seen.last().is_some_and(|last| last.ticks > seen[0].ticks) {
+            if seen.last().is_some_and(|last| last.ticks > seen[0].ticks)
+                && top.iter().any(|p| p.cpu_percent > 0.0)
+            {
                 break;
             }
         }

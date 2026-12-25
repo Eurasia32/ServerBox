@@ -391,7 +391,12 @@ fn df() -> String {
 /// `common::parse_uptime` answers for the app: `3 days, 2:05`, `2:05`,
 /// `7 min`.
 fn uptime_text(raw: &str) -> Option<String> {
-    let seconds = raw.split_whitespace().next()?.parse::<f64>().ok().filter(|s| *s >= 0.0)? as u64;
+    let seconds = raw
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .filter(|s| s.is_finite() && *s >= 0.0)? as u64;
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
     let rest = if hours > 0 { format!("{hours}:{minutes:02}") } else { format!("{minutes} min") };
     Some(match days {

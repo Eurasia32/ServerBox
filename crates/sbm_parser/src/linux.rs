@@ -418,7 +418,7 @@ fn lsblk_fs_fields(device: &serde_json::Value) -> (u64, u64, u64, u32) {
 /// answers for itself: see [`df_row_typed`].
 fn parse_df(raw: &str) -> Vec<Disk> {
     let mut disks = Vec::new();
-    let mut rows: Vec<Vec<&str>> = Vec::new();
+    let mut rows: Vec<(Vec<&str>, &str, bool)> = Vec::new();
     let mut path_cache: Option<&str> = None;
 
     let mut lines = raw.trim().split('\n');
@@ -445,13 +445,26 @@ fn parse_df(raw: &str) -> Vec<Disk> {
         // left five fields, which the `>= 6` check below then dropped — so a
         // stock Ubuntu LVM install ("/dev/mapper/ubuntu--vg-ubuntu--lv", long
         // enough that df wraps it) reported no root filesystem at all.
-        if let Some(path) = path_cache.take() {
+        let wrapped = if let Some(path) = path_cache.take() {
             fields.insert(0, path);
-        }
-        rows.push(fields);
+            true
+        } else {
+            false
+        };
+        rows.push((fields, line, wrapped));
     }
 
-    for mut fields in rows {
+    let tail_after_fields = |line: &str, count: usize| -> Option<String> {
+        let mut rest = line.trim_start();
+        for _ in 0..count {
+            let end = rest.find(char::is_whitespace)?;
+            rest = rest[end..].trim_start();
+        }
+        let mount = rest.trim_end();
+        (!mount.is_empty()).then(|| mount.to_string())
+    };
+
+    for (mut fields, line, wrapped) in rows {
         let typed = header_typed.unwrap_or_else(|| df_row_typed(&fields));
         let fs_type = typed.then(|| fields.get(1).map(|t| t.to_string())).flatten();
         if typed && fields.len() > 1 {
@@ -459,8 +472,9 @@ fn parse_df(raw: &str) -> Vec<Disk> {
         }
         let parsed = (|| -> Option<Disk> {
             let fs = fields.first()?.to_string();
-            // The rest of the line: a name may hold spaces.
-            let mount = fields.get(mount_at..).filter(|m| !m.is_empty())?.join(" ");
+            // The rest of the original line: preserves consecutive spaces in mount points.
+            let skip = (mount_at + usize::from(typed)).saturating_sub(usize::from(wrapped));
+            let mount = tail_after_fields(line, skip)?;
             let disk = Disk {
                 used_percent: fields.get(4)?.trim_end_matches('%').parse().ok()?,
                 used: df_size_kib(fields.get(2)?)?,
@@ -741,4 +755,22 @@ fn is_generic_arm_model(model: &str) -> bool {
             || arch
                 .strip_prefix("ARMv")
                 .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())))
+}
+
+#[cfg(test)]
+mod df_space_tests {
+    use super::*;
+
+    #[test]
+    fn parse_df_preserves_consecutive_spaces_and_wrapped_lvm_mountpoints() {
+        let raw = "Filesystem     Type  1K-blocks     Used Available Use% Mounted on\n\
+                   /dev/mapper/ubuntu--vg-ubuntu--lv\n\
+                                  ext4   10000000  2000000   8000000  20% /mnt/My  Data Drive\n\
+                   /dev/sda1      ext4    5000000  1000000   4000000  20% /Volumes/Two  Spaces\n";
+        let disks = parse_df(raw);
+        assert_eq!(disks.len(), 2);
+        assert_eq!(disks[0].path, "/dev/mapper/ubuntu--vg-ubuntu--lv");
+        assert_eq!(disks[0].mount, "/mnt/My  Data Drive");
+        assert_eq!(disks[1].mount, "/Volumes/Two  Spaces");
+    }
 }

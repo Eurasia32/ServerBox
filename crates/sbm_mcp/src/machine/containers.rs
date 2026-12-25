@@ -311,11 +311,11 @@ async fn read(
         None => vec![ContainerType::Docker, ContainerType::Podman],
     };
     for ty in runtimes {
-        let mut answer = probe(m, ty, part, id).await;
+        let answer = probe(m, ty, part, id).await;
         // Asked again in its own words: what it said is in the format Docker's
         // commands ask for, which is not the one Podman is read in.
         if matches!(answer, Probe::Emulated) {
-            answer = probe(m, ContainerType::Podman, part, id).await;
+            return finish(part, probe(m, ContainerType::Podman, part, id).await);
         }
         match answer {
             Probe::NotInstalled { reason } => last = reason,

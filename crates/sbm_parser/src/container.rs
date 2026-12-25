@@ -1805,14 +1805,20 @@ pub fn format_podman_ports(raw: &serde_json::Value) -> Option<String> {
             .get("container_port")
             .map(as_i64)
             .unwrap_or(0);
-        if container_port == 0 {
+        if container_port <= 0 {
             continue;
         }
         let host_port = entry.get("host_port").map(as_i64).unwrap_or(0);
         // How many ports the entry is for, from these on.
         let count = entry.get("range").map(as_i64).unwrap_or(1);
-        let ports = |first: i64| if count > 1 { format!("{first}-{}", first + count - 1) } else { first.to_string() };
-        let rendered = if host_port == 0 {
+        let ports = |first: i64| {
+            if count > 1 {
+                format!("{first}-{}", first.saturating_add(count - 1))
+            } else {
+                first.to_string()
+            }
+        };
+        let rendered = if host_port <= 0 {
             ports(container_port)
         } else {
             format!("{}→{}", ports(host_port), ports(container_port))
@@ -3710,6 +3716,11 @@ mod tests {
     #[test]
     fn podman_ignores_entries_with_no_container_port() {
         assert_eq!(format_podman_ports(&json!([{"host_port": 8080}])), None);
+        assert_eq!(format_podman_ports(&json!([{"container_port": -1, "host_port": 8080}])), None);
+        assert_eq!(
+            format_podman_ports(&json!([{"container_port": 80, "host_port": -5, "range": i64::MAX}])).as_deref(),
+            Some(format!("80-{}", i64::MAX).as_str()),
+        );
         assert_eq!(format_podman_ports(&serde_json::Value::Null), None);
     }
 
