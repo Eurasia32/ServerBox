@@ -267,24 +267,17 @@ impl Underway {
         self.stopped.is_empty() && self.unfinished.is_empty()
     }
 
-    /// What [file] keeps, nothing without one. An error leaves the file as it
-    /// is: what it keeps is not known, and not to be written over. One that says
-    /// nothing readable is set aside.
+    /// What [file] keeps, nothing without one. Any read or JSON parse error
+    /// leaves the file intact and propagates `Err` so unknown recovery state is
+    /// never silently treated as empty or overwritten.
     fn read(file: &Path) -> std::io::Result<Self> {
         let raw = match read_regular_file(file, MAX_UNDERWAY_BYTES) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e),
         };
-        let mut underway: Self = match serde_json::from_slice(&raw) {
-            Ok(underway) => underway,
-            Err(e) => {
-                let aside = file.with_extension("json.bad");
-                std::fs::rename(file, &aside)?;
-                tracing::warn!("container backups: {UNDERWAY} does not parse, kept as {}: {e}", aside.display());
-                Self::default()
-            }
-        };
+        let mut underway: Self = serde_json::from_slice(&raw)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("parsing {UNDERWAY}: {e}")))?;
         underway.stopped.retain(|id| valid_container_id(id));
         Ok(underway)
     }
@@ -483,34 +476,27 @@ async fn run_while_down_with_hook(
     after_forget: impl FnOnce(),
 ) -> Result<(), StepError> {
     if job.is_cancelled() {
-        return Err(StepError::Cancelled);
+        return Err(StepError::CancelledBeforeStart);
     }
     let (reading, replacing, targets, end_helper) = match steps {
         Steps::Archive { steps, end_helper } => (steps, None, &[][..], end_helper),
         Steps::Restore { verify, replace, targets, end_helper } => (verify, Some(replace), targets, end_helper),
     };
     let Some(down) = down else {
-        match run_with_helper(backups, job, reading, end_helper).await {
-            RunOutcome::Done => {}
-            RunOutcome::CancelledBeforeStart => return Err(StepError::Cancelled),
-            RunOutcome::Failed(err) => return Err(err),
-        }
+        run_with_helper(backups, job, reading, end_helper).await?;
         let Some(replace) = replacing.filter(|r| !r.is_empty()) else {
             return Ok(());
         };
         if job.is_cancelled() {
-            return Err(StepError::Cancelled);
+            return Err(StepError::CancelledBeforeStart);
         }
-        // Clear any pre-existing recovery record for already-stopped restore
-        // targets before mutating their mounts.
-        let previously_tracked = if targets.is_empty() {
-            Vec::new()
-        } else {
-            forget_stopped(backups, targets.to_vec()).await.map_err(StepError::Failed)?
-        };
+        // Always validate `.underway.json` and clear any pre-existing recovery
+        // record for already-stopped restore targets before mutating mounts,
+        // even when `targets` is empty (no matching containers exist on host).
+        let previously_tracked = forget_stopped(backups, targets.to_vec()).await.map_err(StepError::Failed)?;
         after_forget();
         match run_with_helper(backups, job, replace, end_helper).await {
-            RunOutcome::Done => {
+            Ok(()) => {
                 // Replacement finished cleanly: preserve any prior recovery
                 // obligation for targets that were already pending restart.
                 if !previously_tracked.is_empty() {
@@ -518,17 +504,17 @@ async fn run_while_down_with_hook(
                 }
                 return Ok(());
             }
-            RunOutcome::CancelledBeforeStart => {
-                // Cancelled during `forget_stopped` before any replace command
-                // ran: data is untouched, so restore the removed obligations.
+            Err(StepError::CancelledBeforeStart) => {
+                // Cancelled before any replace command was spawned: data is
+                // untouched, so restore the removed obligations.
                 if !previously_tracked.is_empty()
                     && let Err(e) = repersist_stopped_or_fail(backups, previously_tracked).await
                 {
                     return Err(StepError::Failed(format!("cancelled; {e}")));
                 }
-                return Err(StepError::Cancelled);
+                return Err(StepError::CancelledBeforeStart);
             }
-            RunOutcome::Failed(err) => {
+            Err(err) => {
                 if !targets.is_empty() {
                     job.push(format!("not started again, their data is incomplete: {}", targets.join(" ")));
                 }
@@ -542,18 +528,14 @@ async fn run_while_down_with_hook(
     // shutting the container down.
     let stopped = job.run_after_step_typed(&down.stop, STOP_TIMEOUT).await;
     let mut result = match &stopped {
-        Ok(()) => match run_with_helper(backups, job, reading, end_helper).await {
-            RunOutcome::Done => Ok(()),
-            RunOutcome::CancelledBeforeStart => Err(StepError::Cancelled),
-            RunOutcome::Failed(err) => Err(err),
-        },
+        Ok(()) => run_with_helper(backups, job, reading, end_helper).await,
         Err(e) => Err(StepError::Failed(format!("stopping containers failed: {}", e.message()))),
     };
     if let (Ok(()), Some(replace)) = (&result, replacing)
         && !replace.is_empty()
     {
         if job.is_cancelled() {
-            result = Err(StepError::Cancelled);
+            result = Err(StepError::CancelledBeforeStart);
         } else {
             // Forget both `down.ids` and any already-stopped restore targets
             // before mutating mounts so a crash or failed replace leaves them down.
@@ -574,7 +556,7 @@ async fn run_while_down_with_hook(
                         }
                     }
                     match run_with_helper(backups, job, replace, end_helper).await {
-                        RunOutcome::Done => {
+                        Ok(()) => {
                             // Replacement succeeded: re-persist restart obligation
                             // for `down.ids` (and any previously tracked stopped
                             // target). Even if disk persistence fails (e.g. ENOSPC),
@@ -584,16 +566,16 @@ async fn run_while_down_with_hook(
                                 result = Err(StepError::Failed(e));
                             }
                         }
-                        RunOutcome::CancelledBeforeStart => {
-                            // Cancelled during `forget_stopped` before any replace
-                            // command ran: data is untouched, so restore recovery
-                            // records and fall through to restart `down`.
+                        Err(StepError::CancelledBeforeStart) => {
+                            // Cancelled before any replace command was spawned:
+                            // data is untouched, so restore recovery records and
+                            // fall through to restart `down`.
                             result = match repersist_stopped_or_fail(backups, to_track).await {
-                                Ok(()) => Err(StepError::Cancelled),
+                                Ok(()) => Err(StepError::CancelledBeforeStart),
                                 Err(e) => Err(StepError::Failed(format!("cancelled; {e}"))),
                             };
                         }
-                        RunOutcome::Failed(err) => {
+                        Err(err) => {
                             job.push(format!("not started again, their data is incomplete: {}", down.ids.join(" ")));
                             return Err(err);
                         }
@@ -652,27 +634,22 @@ async fn forget_started(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Re
     kept(blocking(move || b.forget_started(&ids)).await)
 }
 
-/// Outcome of running a slice of helper-backed commands, distinguishing
-/// pre-start cancellation (zero side effects) from mid-step failure.
-enum RunOutcome {
-    Done,
-    CancelledBeforeStart,
-    Failed(StepError),
-}
-
 /// Runs [steps], and ends any leftover helper container only when at least one
-/// step actually started and failed or was cancelled. If ending the helper
-/// fails, marks `helpers_cleaned = false` so recovery retries and blocks new
-/// jobs until the orphan helper is gone.
-async fn run_with_helper(backups: &ContainerBackups, job: &Job, steps: &[String], end_helper: Option<&str>) -> RunOutcome {
+/// command was actually spawned and then failed or was cancelled. If ending
+/// the helper fails, marks `helpers_cleaned = false` so recovery retries and
+/// blocks new jobs until the orphan helper is gone.
+async fn run_with_helper(
+    backups: &ContainerBackups,
+    job: &Job,
+    steps: &[String],
+    end_helper: Option<&str>,
+) -> Result<(), StepError> {
     if steps.is_empty() {
-        return if job.is_cancelled() { RunOutcome::CancelledBeforeStart } else { RunOutcome::Done };
-    }
-    if job.is_cancelled() {
-        return RunOutcome::CancelledBeforeStart;
+        return if job.is_cancelled() { Err(StepError::CancelledBeforeStart) } else { Ok(()) };
     }
     match job.run_steps_typed(steps).await {
-        Ok(()) => RunOutcome::Done,
+        Ok(()) => Ok(()),
+        Err(StepError::CancelledBeforeStart) => Err(StepError::CancelledBeforeStart),
         Err(err) => {
             if let Some(cmd) = end_helper
                 && let Err(e) = job.run_after_step_typed(cmd, LIFECYCLE_TIMEOUT).await
@@ -681,7 +658,7 @@ async fn run_with_helper(backups: &ContainerBackups, job: &Job, steps: &[String]
                 tracing::warn!("container backups: ending helper container failed: {}", e.message());
                 job.push(format!("warning: stopping helper container failed: {}", e.message()));
             }
-            RunOutcome::Failed(err)
+            Err(err)
         }
     }
 }
@@ -2309,7 +2286,7 @@ mod tests {
                 Steps::Archive { steps: &steps, end_helper: Some(&end_helper) },
             )
             .await;
-        assert_eq!(result.unwrap_err(), StepError::Cancelled);
+        assert_eq!(result.unwrap_err(), StepError::CancelledBeforeStart);
         // Archive step never started, so helper cleanup must not run needlessly.
         assert_eq!(p.said(), "stopping\nstopped\nstart\n");
         assert!(p.backups.left_stopped().unwrap().is_empty());
@@ -2324,7 +2301,7 @@ mod tests {
             .run(Some(p.web(p.say("stop"))), Steps::Archive { steps: &["echo step".into()], end_helper: None })
             .await
             .unwrap_err();
-        assert_eq!(err, StepError::Cancelled);
+        assert!(err.is_cancelled(), "{err:?}");
         assert_eq!(p.said(), "");
         assert!(p.backups.left_stopped().unwrap().is_empty());
     }
@@ -2410,7 +2387,7 @@ mod tests {
         let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
         let job = p.job.clone();
         let res = run_while_down_with_hook(&p.backups, &p.job, Some(p.web(p.say("stop"))), steps, || job.cancel()).await;
-        assert_eq!(res.unwrap_err(), StepError::Cancelled);
+        assert_eq!(res.unwrap_err(), StepError::CancelledBeforeStart);
         // `wipe` and `end-helper` never ran; `web` was restarted; `already-stopped` kept its record.
         assert_eq!(p.said(), "stop\nverify\nstart\n");
         assert_eq!(p.backups.left_stopped().unwrap(), ["already-stopped"]);
@@ -2425,9 +2402,39 @@ mod tests {
         let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
         let job = p.job.clone();
         let res = run_while_down_with_hook(&p.backups, &p.job, None, steps, || job.cancel()).await;
-        assert_eq!(res.unwrap_err(), StepError::Cancelled);
+        assert_eq!(res.unwrap_err(), StepError::CancelledBeforeStart);
         assert_eq!(p.said(), "verify\n");
         assert_eq!(p.backups.left_stopped().unwrap(), ["already-stopped"]);
+    }
+
+    /// Even when no containers from the backup exist (`down == None`,
+    /// `targets == []`), replacement must validate `.underway.json` and refuse
+    /// to clear volumes if recovery state is unreadable or malformed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn targetless_restore_validates_recovery_state_before_replacing() {
+        // Valid / absent recovery state still allows restoring volumes with no containers
+        // without creating or writing `.underway.json`.
+        let p = Played::new();
+        let verify = [p.say("verify")];
+        let replace = [p.say("replace")];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &[], end_helper: None };
+        p.run(None, steps).await.unwrap();
+        assert_eq!(p.said(), "verify\nreplace\n");
+        assert!(!p.backups.default_root.exists());
+
+        // Malformed `.underway.json` blocks replacement and stays intact on disk.
+        let p = Played::new();
+        std::fs::create_dir_all(&p.backups.default_root).unwrap();
+        let file = p.backups.default_root.join(UNDERWAY);
+        std::fs::write(&file, "{").unwrap();
+        let verify = [p.say("verify")];
+        let replace = [p.say("wipe")];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &[], end_helper: None };
+        let err = p.run(None, steps).await.unwrap_err();
+        assert!(err.message().starts_with("keeping what is stopped:"), "{err:?}");
+        assert_eq!(p.said(), "verify\n");
+        assert_eq!(std::fs::read(&file).unwrap(), b"{");
     }
 
     /// A failed partial restore must drop any pre-existing recovery record for
@@ -2800,11 +2807,15 @@ mod tests {
         assert!(backups.forget_stopped(&["web".into()]).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), long);
 
-        // One that does not parse is out of the way, and there to be read.
+        // Malformed JSON must also fail with InvalidData without overwriting,
+        // deleting, or renaming the file so unknown recovery state is never ignored.
         std::fs::write(&file, "{").unwrap();
-        backups.note_stopped(&["db".into()]).unwrap();
-        assert_eq!(backups.left_stopped().unwrap(), ["db"]);
-        assert_eq!(std::fs::read(file.with_extension("json.bad")).unwrap(), b"{");
+        assert_eq!(Underway::read(&file).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        assert!(backups.left_stopped().is_err());
+        assert!(backups.note_stopped(&["db".into()]).is_err());
+        assert!(backups.forget_stopped(&["web".into()]).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"{");
+        assert!(!file.with_extension("json.bad").exists());
     }
 
     #[cfg(unix)]
