@@ -7,9 +7,11 @@ import argparse
 import gzip
 import http.server
 import importlib.util
+import inspect
 import io
 import json
 import os
+import re
 import socketserver
 import subprocess
 import sys
@@ -273,14 +275,26 @@ class PrebuiltTests(unittest.TestCase):
                 h0,
             )
 
-            # Editing plugin-dev.py, UI, shared SDK, or SIGNATURE MUST invalidate inputsBlake3.
+            # Nor what no package is made of: this script's text, and what a shared
+            # crate's tests read.
             (root / "scripts" / "plugin-dev.py").write_text("# modified build script\n", encoding="utf-8")
-            h_script = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
-            self.assertNotEqual(h_script, h0)
+            (root / "crates" / "sbm_plugin_sdk" / "tests").mkdir()
+            (root / "crates" / "sbm_plugin_sdk" / "tests" / "a.rs").write_text("// test\n", encoding="utf-8")
+            self.assertEqual(pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True), h0)
+            with mock.patch.object(pd, "BUILD_RECIPE", pd.BUILD_RECIPE + 1):
+                self.assertNotEqual(pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True), h0)
 
+            # Files read once for all packages give the same digest.
+            digests: dict[Path, str] = {}
+            for _ in range(2):
+                self.assertEqual(
+                    pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True, digests=digests), h0
+                )
+
+            # Editing UI, shared SDK, or SIGNATURE MUST invalidate inputsBlake3.
             (pkg_dir / "ui" / "App.svelte").write_text("<span/>\n", encoding="utf-8")
             h1 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
-            self.assertNotEqual(h1, h_script)
+            self.assertNotEqual(h1, h0)
 
             (root / "crates" / "sbm_plugin_sdk" / "lib.rs").write_text("// changed\n", encoding="utf-8")
             h2 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
@@ -294,6 +308,34 @@ class PrebuiltTests(unittest.TestCase):
             (root / "LICENSE").unlink()
             with self.assertRaises(RuntimeError):
                 pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
+
+    def test_a_change_to_the_code_that_builds_packages_is_looked_at(self) -> None:
+        built_by = [
+            pd._copy_stage_tree,
+            pd._reproducible_stage,
+            pd.build_wasm,
+            pd._normalize_tarinfo,
+            pd._build_desk_ui_local,
+            pd._run_build_desk_ui_in_docker,
+            pd._collect_package_files,
+            pd.pack_fsba,
+        ]
+        source = "".join(inspect.getsource(f) for f in built_by)
+        self.assertEqual(
+            (pd.BUILD_RECIPE, pd._blake3_hex(source.encode("utf-8"))[:16]),
+            (1, "4f53220bf73f5259"),
+            "The code that builds packages changed. If a package comes out different, raise BUILD_RECIPE and "
+            "write the prebuilt pins again; then record the new pair here.",
+        )
+
+    def test_every_job_that_reads_the_inputs_has_the_real_files(self) -> None:
+        """Some inputs are Git LFS objects: a checkout without them holds pointer texts, which match no pin."""
+        for workflow in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            jobs = re.split(r"(?m)^(?=  [A-Za-z][\w-]*:$)", workflow.read_text(encoding="utf-8"))
+            for job in jobs:
+                if re.search(r"plugin-dev\.py build-desk\b|actions/build-desk-apps\b", job):
+                    name = job.split(":", 1)[0].strip()
+                    self.assertTrue("lfs: true" in job, f"{workflow.name}: {name} checks out without `lfs: true`")
 
     def test_validate_prebuilt_url_rel_url_and_redirects(self) -> None:
         pd._validate_prebuilt_url("https://serverbox.lollipopkit.com/plugins/a.fsba")
