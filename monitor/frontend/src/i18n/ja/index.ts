@@ -1866,6 +1866,7 @@ const ja = {
 	containerBackupDestinationNotWritable: 'Monitor はそのフォルダーに書き込めません。',
 	containerBackupNotEnoughSpace: 'バックアップ先の空き容量が不足しています。',
 	containerBackupDiskMissing: 'バックアップ用ディスクがマウントされていません。ストレージでマウントするか、別のフォルダーを選択してください。',
+	containerBackupRemovedWhenStopped: '--rm で起動したコンテナが含まれています。停止すると削除されます。',
 	containerBackupSchedules: 'スケジュール',
 	containerBackupDaily: '毎日 {at}',
 	containerBackupWeekly: '毎週{day} {at}',

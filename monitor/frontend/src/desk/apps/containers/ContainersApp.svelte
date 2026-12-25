@@ -136,9 +136,11 @@
           ? $LL.containerBackupNotEnoughSpace()
           : code === 'destinationMissing'
             ? $LL.containerBackupDiskMissing()
-            : e instanceof Error
-              ? e.message
-              : String(e)
+            : code === 'removedWhenStopped'
+              ? $LL.containerBackupRemovedWhenStopped()
+              : e instanceof Error
+                ? e.message
+                : String(e)
     }
   }
 

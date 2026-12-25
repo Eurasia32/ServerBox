@@ -144,7 +144,12 @@
     } catch (e) {
       const code = e instanceof ApiError ? (e.body as { error?: string } | undefined)?.error : undefined
       if (code === 'reauth' || code === 'throttled') throw e
-      error = code === 'busy' ? $LL.containerBackupBusy() : errorText(e)
+      error =
+        code === 'busy'
+          ? $LL.containerBackupBusy()
+          : code === 'removedWhenStopped'
+            ? $LL.containerBackupRemovedWhenStopped()
+            : errorText(e)
       asking = null
     }
   }

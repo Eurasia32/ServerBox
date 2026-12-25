@@ -1866,6 +1866,7 @@ const it = {
 	containerBackupDestinationNotWritable: 'Il Monitor non può scrivere in questa cartella.',
 	containerBackupNotEnoughSpace: 'Lo spazio libero nella destinazione dei backup non è sufficiente.',
 	containerBackupDiskMissing: 'Il disco di backup non è montato. Montalo in Archiviazione oppure scegli un’altra cartella.',
+	containerBackupRemovedWhenStopped: 'Un container è stato avviato con --rm: fermandolo verrebbe rimosso.',
 	containerBackupSchedules: 'Pianificati',
 	containerBackupDaily: 'Ogni giorno alle {at}',
 	containerBackupWeekly: 'Ogni {day} alle {at}',

@@ -1866,6 +1866,7 @@ const tr = {
 	containerBackupDestinationNotWritable: 'Monitor bu klasöre yazamıyor.',
 	containerBackupNotEnoughSpace: 'Yedekleme konumunda yeterli boş alan yok.',
 	containerBackupDiskMissing: 'Yedek diski bağlanmamış. Depolama bölümünden bağlayın veya başka bir klasör seçin.',
+	containerBackupRemovedWhenStopped: 'Bir konteyner --rm ile başlatılmış: durdurulursa silinir.',
 	containerBackupSchedules: 'Zamanlanmış',
 	containerBackupDaily: 'Her gün saat {at}',
 	containerBackupWeekly: 'Her {day} saat {at}',

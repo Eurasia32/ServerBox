@@ -5299,7 +5299,7 @@ type RootTranslation = {
 	 */
 	settingsAppPublisherKey: RequiredParams<'key'>
 	/**
-	 * N​o​t​ ​s​i​g​n​e​d​ ​w​i​t​h​ ​t​h​e​ ​k​e​y​ ​o​f​ ​t​h​e​ ​o​t​h​e​r​ ​a​p​p​s​ ​f​r​o​m​ ​t​h​i​s​ ​p​u​b​l​i​s​h​e​r​.​ ​I​f​ ​i​t​ ​r​e​a​l​l​y​ ​c​h​a​n​g​e​d​ ​i​t​s​ ​k​e​y​,​ ​r​e​m​o​v​e​ ​t​h​o​s​e​ ​a​p​p​s​ ​f​i​r​s​t​.
+	 * N​o​t​ ​s​i​g​n​e​d​ ​w​i​t​h​ ​t​h​e​ ​k​e​y​ ​o​f​ ​t​h​e​ ​i​n​s​t​a​l​l​e​d​ ​a​p​p​s​ ​f​r​o​m​ ​t​h​i​s​ ​p​u​b​l​i​s​h​e​r​.​ ​I​f​ ​i​t​ ​r​e​a​l​l​y​ ​c​h​a​n​g​e​d​ ​i​t​s​ ​k​e​y​,​ ​r​e​m​o​v​e​ ​a​l​l​ ​i​n​s​t​a​l​l​e​d​ ​a​p​p​s​ ​f​r​o​m​ ​t​h​i​s​ ​p​u​b​l​i​s​h​e​r​ ​f​i​r​s​t​.
 	 */
 	settingsAppKeyChanged: string
 	/**
@@ -7736,6 +7736,10 @@ type RootTranslation = {
 	 * T​h​e​ ​b​a​c​k​u​p​ ​d​i​s​k​ ​i​s​ ​n​o​t​ ​m​o​u​n​t​e​d​.​ ​M​o​u​n​t​ ​i​t​ ​i​n​ ​S​t​o​r​a​g​e​,​ ​o​r​ ​c​h​o​o​s​e​ ​a​n​o​t​h​e​r​ ​f​o​l​d​e​r​.
 	 */
 	containerBackupDiskMissing: string
+	/**
+	 * A​ ​c​o​n​t​a​i​n​e​r​ ​h​e​r​e​ ​w​a​s​ ​s​t​a​r​t​e​d​ ​w​i​t​h​ ​-​-​r​m​:​ ​s​t​o​p​p​i​n​g​ ​i​t​ ​w​o​u​l​d​ ​r​e​m​o​v​e​ ​i​t​.
+	 */
+	containerBackupRemovedWhenStopped: string
 	/**
 	 * S​c​h​e​d​u​l​e​d
 	 */
@@ -13627,7 +13631,7 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	settingsAppPublisherKey: (arg: { key: string }) => LocalizedString
 	/**
-	 * Not signed with the key of the other apps from this publisher. If it really changed its key, remove those apps first.
+	 * Not signed with the key of the installed apps from this publisher. If it really changed its key, remove all installed apps from this publisher first.
 	 */
 	settingsAppKeyChanged: () => LocalizedString
 	/**
@@ -15946,6 +15950,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * The backup disk is not mounted. Mount it in Storage, or choose another folder.
 	 */
 	containerBackupDiskMissing: () => LocalizedString
+	/**
+	 * A container here was started with --rm: stopping it would remove it.
+	 */
+	containerBackupRemovedWhenStopped: () => LocalizedString
 	/**
 	 * Scheduled
 	 */
