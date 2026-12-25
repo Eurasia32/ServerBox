@@ -553,10 +553,6 @@ mod shell {
     /// What a link there ends at is written, and the link stays one.
     #[test]
     fn a_write_goes_through_a_link() {
-        if !has_stat_c() {
-            eprintln!("skipped: this host's stat has no -c (BSD)");
-            return;
-        }
         use std::io::Write;
         use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = tempfile::tempdir().unwrap();
@@ -618,6 +614,7 @@ mod shell {
         assert_eq!(code, Some(0));
         assert_eq!(parse_records(&out).unwrap()[0].name, "x");
         assert_eq!(in_dir(&read_command("-n")), (Some(0), "hi".to_owned()));
+        assert!(!list_command("").starts_with("find '/'"));
     }
 
     #[test]

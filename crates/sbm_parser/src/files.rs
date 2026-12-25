@@ -80,7 +80,7 @@ fn operand(path: &str) -> String {
 /// The path ends in a slash: `find` does not enter a link it is given
 /// (`/bin`), and an older one has no `-H`.
 pub fn list_command(path: &str) -> String {
-    let slash = if path.ends_with('/') { "" } else { "/" };
+    let slash = if path.is_empty() || path.ends_with('/') { "" } else { "/" };
     format!(
         "find {} -mindepth 1 -maxdepth 1 -exec sh -c '{READ_META}for path do {}done' sh {{}} +",
         quote(&(operand(path) + slash)),
@@ -1032,7 +1032,7 @@ pub fn parse_capped_read(output: &str, max_bytes: u64) -> Result<(u64, Vec<u8>),
 /// bytes are written either way).
 pub fn atomic_write_command(path: &str) -> String {
     format!(
-        "set -e\np={}\n{FOLLOW_LINKS}\nif [ -d \"$p\" ]; then printf '%s: is a directory\\n' \"$p\" >&2; exit 1; fi\ntmp=$(mktemp \"$p.XXXXXX\")\ntrap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\nbase64 -d > \"$tmp\"\nif [ -f \"$p\" ]; then\n  mode=$(stat -c %a \"$p\" 2>/dev/null) || mode=\nelse\n  mode=$(printf '%o' $(( 0666 & ~0$(umask) ))) || mode=\nfi\nif [ -n \"$mode\" ]; then chmod \"$mode\" \"$tmp\" || :; fi\nmv -f -- \"$tmp\" \"$p\"\ntrap - EXIT HUP INT TERM",
+        "set -e\np={}\n{FOLLOW_LINKS}\nif [ -d \"$p\" ]; then printf '%s: is a directory\\n' \"$p\" >&2; exit 1; fi\ntmp=$(mktemp \"$p.XXXXXX\")\ntrap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\nbase64 -d > \"$tmp\"\nif [ -f \"$p\" ]; then\n  mode=$(stat -c %a \"$p\" 2>/dev/null || stat -f '%Mp%Lp' \"$p\" 2>/dev/null) || mode=\nelse\n  mode=$(printf '%o' $(( 0666 & ~0$(umask) ))) || mode=\nfi\nif [ -n \"$mode\" ]; then chmod \"$mode\" \"$tmp\" || :; fi\nmv -f -- \"$tmp\" \"$p\"\ntrap - EXIT HUP INT TERM",
         // `mktemp`'s template and `stat`'s and `chmod`'s operands begin as
         // the path does.
         quote(&operand(path))

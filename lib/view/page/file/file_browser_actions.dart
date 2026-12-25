@@ -143,6 +143,7 @@ extension _Actions on _FileBrowserPageState {
     FileWorkspacePeer peer, {
     required bool move,
   }) async {
+    final dir = _path.path;
     await transferEntriesToDirectory(
       context,
       ref,
@@ -158,7 +159,7 @@ extension _Actions on _FileBrowserPageState {
       refreshTarget: peer.refresh,
       move: move,
     );
-    if (mounted && _selecting) _clearSelection();
+    if (mounted && _path.path == dir && _selecting) _clearSelection();
   }
 
   Future<void> _acceptDrop(

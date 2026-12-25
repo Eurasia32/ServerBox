@@ -285,8 +285,12 @@ Future<CopyPlan> planCopy(
       );
     }
     checkCancelled();
-    for (final entry in await source.list(sourceDir)) {
-      if (items.length + dirs.length > kMaxCopyEntries) {
+    final entries = await source.list(sourceDir);
+    final byName = source.traits.statFollowsLinks
+        ? {for (final e in entries) e.name: e}
+        : const <String, FileEntry>{};
+    for (final entry in entries) {
+      if (items.length + dirs.length + skipped.length > kMaxCopyEntries) {
         throw FileSystemException(
           'More than $kMaxCopyEntries entries to copy',
           from,
@@ -321,10 +325,23 @@ Future<CopyPlan> planCopy(
         continue;
       }
       if (what.isDir) {
-        Future<String> real() async => _joinReal(await above.last(), name);
+        Future<String>? cachedReal;
+        Future<String> real() => cachedReal ??= () async {
+          return _joinReal(await above.last(), name);
+        }();
         var at = real;
         if (isLink) {
-          final target = await _realTarget(source, entry, childFrom, above.last);
+          final target = await _realTarget(
+            source,
+            entry,
+            childFrom,
+            above.last,
+            siblings: byName,
+          );
+          if (target == null) {
+            leaveOut(childFrom);
+            continue;
+          }
           final around = [for (final dir in above) await dir()];
           // A directory it is in, or one around that: what is in there is
           // being copied, and would lead back here.
@@ -348,7 +365,7 @@ Future<CopyPlan> planCopy(
     }
   }
 
-  late final realRoot = source.resolvePath(from);
+  late final realRoot = source.resolvePath(from).then(_normalizeRealPath);
   await walk(from, staging, depth: 0, above: [() => realRoot]);
   return CopyPlan(
     items: items,
@@ -374,28 +391,86 @@ bool _isUnread(FileBackend source, FileEntry entry) =>
     entry.modified == null &&
     !source.traits.permissions;
 
+final _drivePathRe = RegExp(r'^[A-Za-z]:(/|$)');
+
+String _normalizeRealPath(String path) {
+  final slash = path.replaceAll(r'\', '/');
+  if (_drivePathRe.hasMatch(slash)) {
+    final prefix = slash.substring(0, 2);
+    final rest = slash.length > 2 ? slash.substring(2) : '/';
+    final norm = p.posix.normalize(rest);
+    return '$prefix${norm.startsWith('/') ? norm : '/$norm'}';
+  }
+  return p.posix.normalize(slash);
+}
+
 /// Whether [path] is [dir] or somewhere in it.
-bool _holds(String dir, String path) =>
-    path == dir || path.startsWith(dir.endsWith('/') ? dir : '$dir/');
+bool _holds(String dir, String path) {
+  final a = _normalizeRealPath(dir);
+  final b = _normalizeRealPath(path);
+  final caseInsensitive = _drivePathRe.hasMatch(a) || _drivePathRe.hasMatch(b);
+  final d = caseInsensitive ? a.toLowerCase() : a;
+  final pth = caseInsensitive ? b.toLowerCase() : b;
+  return pth == d || pth.startsWith(d.endsWith('/') ? d : '$d/');
+}
 
 String _joinReal(String dir, String name) =>
     dir.endsWith('/') ? '$dir$name' : '$dir/$name';
 
+String _joinNormalizedTarget(String baseDir, String rawTarget) {
+  final slash = rawTarget.replaceAll(r'\', '/');
+  if (slash.startsWith('/') || _drivePathRe.hasMatch(slash)) {
+    return _normalizeRealPath(slash);
+  }
+  final base = _normalizeRealPath(baseDir);
+  if (_drivePathRe.hasMatch(base)) {
+    final prefix = base.substring(0, 2);
+    final rest = base.length > 2 ? base.substring(2) : '/';
+    final joined = p.posix.normalize(p.posix.join(rest, slash));
+    return '$prefix${joined.startsWith('/') ? joined : '/$joined'}';
+  }
+  return p.posix.normalize(p.posix.join(base, slash));
+}
+
 /// Where the link [entry] at [path] leads, to compare with the directories
 /// around it. A backend that cannot say (the agent's API resolves a path
 /// without returning it) lists what is written in the link, read from where
-/// its directory really is.
-Future<String> _realTarget(
+/// its directory really is. Returns null if a sibling symlink chain cycles.
+Future<String?> _realTarget(
   FileBackend source,
   FileEntry entry,
   String path,
-  Future<String> Function() dir,
-) async {
-  final written = entry.linkTarget;
+  Future<String> Function() dir, {
+  Map<String, FileEntry> siblings = const {},
+}) async {
+  var written = entry.linkTarget;
   if (!source.traits.statFollowsLinks || written == null) {
-    return source.resolvePath(path);
+    return _normalizeRealPath(await source.resolvePath(path));
   }
-  return p.posix.normalize(p.posix.join(await dir(), written));
+  final base = _normalizeRealPath(await dir());
+  final seen = <String>{entry.name};
+  for (var hop = 0; hop < 40; hop++) {
+    final resolved = _joinNormalizedTarget(base, written!);
+    // Follow chains of sibling symlinks inside the same directory in memory so
+    // `a -> b`, `b -> /srv/app` (or `a -> b`, `b -> a`) is detected without
+    // extra round trips.
+    final basePrefix = base.endsWith('/') ? base : '$base/';
+    if (resolved.startsWith(basePrefix)) {
+      final rel = resolved.substring(basePrefix.length);
+      if (rel.isNotEmpty && !rel.contains('/')) {
+        final next = siblings[rel];
+        if (next != null &&
+            next.kind == FileKind.link &&
+            next.linkTarget != null) {
+          if (!seen.add(rel)) return null;
+          written = next.linkTarget;
+          continue;
+        }
+      }
+    }
+    return resolved;
+  }
+  return null;
 }
 
 /// Thrown out of [runCopy] when [runCopy]'s `cancelled` says to stop.

@@ -118,16 +118,33 @@ class LocalFileBackend implements FileBackend {
 
   /// As `readlink -f`: the last name need not be there, so a link to nothing
   /// leads to where a write would create it.
-  static Future<String> _resolve(String native) async {
-    try {
-      return await File(native).resolveSymbolicLinks();
-    } on PathNotFoundException {
-      final parent = await Directory(p.dirname(native)).resolveSymbolicLinks();
-      final type = await FileSystemEntity.type(native, followLinks: false);
-      return type == FileSystemEntityType.link
-          ? _resolve(p.join(parent, await Link(native).target()))
-          : p.join(parent, p.basename(native));
+  static Future<String> _resolve(String native, {int hops = 0}) async {
+    if (hops >= 40) {
+      throw FileSystemException('Too many levels of symbolic links', native);
     }
+    final clean = _stripTrailingSlash(native);
+    try {
+      return await File(clean).resolveSymbolicLinks();
+    } on PathNotFoundException {
+      final parent = await Directory(p.dirname(clean)).resolveSymbolicLinks();
+      final type = await FileSystemEntity.type(clean, followLinks: false);
+      return type == FileSystemEntityType.link
+          ? _resolve(
+              p.join(parent, await Link(clean).target()),
+              hops: hops + 1,
+            )
+          : p.join(parent, p.basename(clean));
+    }
+  }
+
+  static String _stripTrailingSlash(String native) {
+    var s = native;
+    while (s.length > 1 &&
+        (s.endsWith('/') || (Platform.isWindows && s.endsWith(r'\')))) {
+      if (Platform.isWindows && s.length == 3 && s[1] == ':') break;
+      s = s.substring(0, s.length - 1);
+    }
+    return s;
   }
 
   @override

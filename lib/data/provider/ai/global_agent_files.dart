@@ -345,14 +345,19 @@ extension GlobalAgentFileTools on GlobalAgentToolService {
         // Only this deadline, not a timeout inside the backend (one before
         // any byte left): `close` below cancels the transfer, but the server
         // may have committed it already.
-        await writeTargetOf(backend, path)
-            .then(
-              (target) => backend.write(
+        await () async {
+              var target = path;
+              try {
+                target = await writeTargetOf(backend, path);
+              } catch (e) {
+                if (classifyFileError(e) != FileIssue.notFound) rethrow;
+              }
+              await backend.write(
                 target,
                 () => Stream<List<int>>.value(bytes),
                 size: bytes.length,
-              ),
-            )
+              );
+            }()
             .timeout(
               GlobalAgentToolService._operationTimeout,
               onTimeout: () => throw LlmException(
