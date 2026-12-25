@@ -442,6 +442,7 @@ final class Workspace {
   /// that one came later too. What is not about the layout — the name, sync,
   /// which tabs are connected — stays as it is now.
   Workspace reopening(Workspace before) {
+    if (before.isEmpty) return this;
     final now = {for (final t in tabs) t.id: t};
     final then = {for (final t in before.tabs) t.id};
     var ws = before.copyWith(
@@ -467,9 +468,13 @@ final class Workspace {
       ];
       if (tabs.isEmpty) continue;
       final last = ws.order.last;
+      final prevActive = panes[id]!.activeId;
+      final activeId = tabs.any((t) => t.id == prevActive)
+          ? prevActive
+          : tabs.first.id;
       ws = ws
           .split(last, WsAxis.row, tabs.first, newPaneId: id)
-          ._withPane(WsPane(id: id, tabs: tabs, activeId: tabs.first.id));
+          ._withPane(WsPane(id: id, tabs: tabs, activeId: activeId));
     }
     // What was closed is what is looked for now.
     return ws.copyWith(
@@ -550,7 +555,17 @@ final class Workspace {
     final order = root?.leaves ?? const <String>[];
     panes.removeWhere((k, _) => !order.contains(k));
     String? pick(Object? v) => order.contains(v) ? v as String : null;
-    final focus = pick(json['focus']) ?? order.firstOrNull;
+    final max = pick(json['max']);
+    final rawFocus = pick(json['focus']);
+    // Enforce `maxId == null || maxId == focusId` so persisted snapshots from
+    // older builds cannot direct keyboard input to a hidden pane.
+    final focus = max ?? rawFocus ?? order.firstOrNull;
+    final rawPrev = pick(json['prev']);
+    final prev = (rawPrev != null && rawPrev != focus)
+        ? rawPrev
+        : (rawFocus != null && rawFocus != focus)
+        ? rawFocus
+        : order.where((e) => e != focus).firstOrNull;
     final ratio = json['narrowRatio'];
     return Workspace(
       id: id,
@@ -558,8 +573,8 @@ final class Workspace {
       root: root,
       panes: panes,
       focusId: focus,
-      prevId: pick(json['prev']) ?? order.where((e) => e != focus).firstOrNull,
-      maxId: pick(json['max']),
+      prevId: prev,
+      maxId: max,
       narrowRatio: ratio is num ? WsSplit.clampRatio(ratio.toDouble()) : 0.55,
     ).retainTabs(keep);
   }

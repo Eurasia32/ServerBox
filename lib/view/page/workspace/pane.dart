@@ -468,24 +468,35 @@ class _DoubleClickState extends State<_DoubleClick> {
   ({Duration at, Offset where, Object? on})? _last;
 
   /// What the press going on landed on, from the innermost [_ClickedOn],
-  /// which hears of it first; null on the empty strip. Noted as it goes down:
-  /// a middle click closes its tab then, and nothing of the tab is left to
-  /// ask when it comes up.
+  /// which hears of it first; null on the empty strip. Consumed synchronously
+  /// in [_onDown] so an unmatched pointer sequence can never leave stale state.
   ({Object? id})? _hit;
+
+  /// The active pointer tracked for double-click detection, and what it hit.
+  int? _downPointer;
+  Object? _downOn;
 
   /// Whether that press can be half of a double click.
   bool _counts = false;
 
   void _onDown(PointerDownEvent e) {
     final hit = _hit;
+    _hit = null;
+    _downPointer = e.pointer;
+    _downOn = hit?.id;
     _counts = e.buttons == kPrimaryButton && (hit == null || hit.id != null);
+    if (!_counts) _last = null;
   }
 
   void _onUp(PointerUpEvent e) {
+    if (e.pointer != _downPointer) return;
     final last = _last;
-    final on = _hit?.id;
-    _hit = null;
-    if (!_counts) {
+    final on = _downOn;
+    final counts = _counts;
+    _downPointer = null;
+    _downOn = null;
+    _counts = false;
+    if (!counts) {
       _last = null;
       return;
     }
@@ -500,11 +511,21 @@ class _DoubleClickState extends State<_DoubleClick> {
     _last = (at: e.timeStamp, where: e.position, on: on);
   }
 
+  void _onCancel(PointerCancelEvent e) {
+    _hit = null;
+    if (e.pointer == _downPointer) {
+      _downPointer = null;
+      _downOn = null;
+      _counts = false;
+      _last = null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: _onDown,
     onPointerUp: _onUp,
-    onPointerCancel: (_) => _hit = null,
+    onPointerCancel: _onCancel,
     child: widget.child,
   );
 }

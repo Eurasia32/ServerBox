@@ -139,6 +139,7 @@ class TerminalSession {
     terminal.onPrivateOSC = _handlePrivateOSC;
     terminal.onStatus = _handleTerminalStatus;
     terminal.onTitleChange = _handleTitleChange;
+    terminal.addInputListener(_handleTerminalInput);
     tmux.activePaneMeta.addListener(_handleTmuxPaneMetaChanged);
     colorScheme.addListener(_syncColorScheme);
   }
@@ -1065,7 +1066,17 @@ class TerminalSession {
       moshLinkStatus.value = session.currentLinkStatus;
     }
 
+    _pendingTerminalInputs.clear();
     terminal.onOutput = (data) {
+      // Read before drainOutput() so re-entrant output replies cannot clobber
+      // it. Match against the pending input stack by identity so nested
+      // Terminal._input() calls (e.g. IME composition flush) preserve outer
+      // user input while ignoring unsolicited replies from drainOutput().
+      final isInput =
+          !_writingOutput &&
+          _pendingTerminalInputs.isNotEmpty &&
+          identical(_pendingTerminalInputs.last, data);
+      if (isInput) _pendingTerminalInputs.removeLast();
       if (session case final MoshShellSession mosh) {
         if (!_writingOutput) drainOutput();
         _syncMoshCursor(mosh);
@@ -1080,12 +1091,11 @@ class TerminalSession {
         Loggers.app.info('Terminal input not sent: $e');
         return;
       }
-      // What the terminal answers on its own while output is being written —
-      // a cursor position, a device attribute — is not typing, and sent to
-      // another shell it would arrive there as input nobody gave.
-      // Nor is it when a program that asked for it is told that the window
-      // gained or lost the focus.
-      if (!_writingOutput && !_focusReports.contains(data)) {
+      // Only data initiated through Terminal._input() (keys, text, paste, mouse)
+      // counts as user/app typing; terminal-generated replies (DA, CPR, ?1004
+      // focus reports, ?2031 color scheme reports) bypass _input() and must
+      // never be mirrored to other shells.
+      if (isInput) {
         // A copy: a listener may add or remove one while being told.
         for (final listener in [..._typedListeners.entries]) {
           final keysOnly = listener.value;
@@ -1183,6 +1193,7 @@ class TerminalSession {
     _detachMonitorCallbacks();
     terminal.onOutput = null;
     terminal.onResize = null;
+    _pendingTerminalInputs.clear();
     _foreground = null;
     if (!_disposed) _foregroundActive.value = false;
     drainOutput();
@@ -1200,6 +1211,7 @@ class TerminalSession {
     _detachMonitorCallbacks();
     terminal.onOutput = null;
     terminal.onResize = null;
+    _pendingTerminalInputs.clear();
     _foreground = null;
     if (!_disposed) _foregroundActive.value = false;
     _cancelOutputSubscriptions();
@@ -1291,6 +1303,8 @@ class TerminalSession {
     terminal.onTitleChange = null;
     terminal.onPrivateOSC = null;
     terminal.onStatus = null;
+    terminal.removeInputListener(_handleTerminalInput);
+    _pendingTerminalInputs.clear();
     tmux.activePaneMeta.removeListener(_handleTmuxPaneMetaChanged);
     colorScheme.removeListener(_syncColorScheme);
     _flushTimer?.cancel();
@@ -1419,12 +1433,20 @@ class TerminalSession {
   void removeOutputListener(void Function(String data) listener) =>
       _outputListeners.remove(listener);
 
-  /// Whether [terminal] is being given the shell's output, during which what
-  /// it sends back is a reply rather than typing — see [addTypedListener].
+  /// Whether [terminal] is being given the shell's output (used by Mosh
+  /// prediction flush).
   bool _writingOutput = false;
 
-  /// What the terminal sends as it gains and loses the focus (`?1004`).
-  static const _focusReports = {'\x1b[I', '\x1b[O'};
+  /// Pending payloads pushed by [Terminal.addInputListener] right before
+  /// `Terminal._input()` invokes `terminal.onOutput`. Using a stack preserves
+  /// outer input across re-entrant `Terminal._input()` calls (e.g. IME
+  /// composition flush) while filtering unsolicited replies (`?1004`, `?2031`,
+  /// DA/CPR).
+  final _pendingTerminalInputs = <String>[];
+
+  void _handleTerminalInput(String data) {
+    if (terminal.onOutput != null) _pendingTerminalInputs.add(data);
+  }
 
   /// Whether [typeAsApp] is typing.
   bool _typingAsApp = false;

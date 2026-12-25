@@ -259,6 +259,30 @@ void main() {
       expect(one.panes['p3']!.tabs.single.live, isFalse);
       expect(identical(one.wakeTab('tp2'), one), isTrue);
     });
+
+    test('fromJson aligns focusId to maxId and keeps prevId distinct', () {
+      final raw = _three().toJson()
+        ..['focus'] = 'p1'
+        ..['prev'] = 'p2'
+        ..['max'] = 'p2';
+      final restored = Workspace.fromJson(raw, keep: (_) => true)!;
+      expect(restored.maxId, 'p2');
+      expect(restored.focusId, 'p2');
+      expect(restored.prevId, 'p1');
+    });
+
+    test('reopening handles empty before and preserves activeId on new panes', () {
+      final before = _three();
+      final after = before
+          .closeTab('p3', 'tp3')
+          .split('p2', WsAxis.row, _tab('n1'), newPaneId: 'p4')
+          .addTab('p4', _tab('n2'), newPaneId: 'unused');
+      expect(after.panes['p4']!.activeId, 'n2');
+
+      final reopened = after.reopening(before);
+      expect(reopened.panes['p4']!.activeId, 'n2');
+      expect(after.reopening(const Workspace(id: 'w1', name: 'e')), after);
+    });
   });
 
   group('template', () {
