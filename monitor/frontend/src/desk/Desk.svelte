@@ -277,6 +277,7 @@
   bind:this={root}
   class="lk desk-root fixed inset-0 overflow-hidden bg-(--surface-desktop)"
   style={themeStyle}
+  inert={locked}
   data-reduce-motion={systemPrefs.value.reduceMotion || undefined}
   data-icon-shape={shellPrefs.iconShape}
   role="application"

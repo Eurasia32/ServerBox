@@ -93,16 +93,33 @@ pub fn generate_token_for_owner(secret: &str, pwd_since: i64) -> Result<String> 
 /// password set at [pwd_since]. It ends with the session, [`SESSION_LIFETIME`] after the password was
 /// given, however often it is renewed.
 pub fn renew_token(claims: &Claims, pwd_since: i64, secret: &str) -> Result<String> {
-    issue_token(secret, Some(pwd_since), Some(claims.auth_at.unwrap_or(claims.iat)))
+    let now = Utc::now();
+    let auth_at = claims.auth_at.unwrap_or(claims.iat);
+    let now_secs = now.timestamp().max(0) as usize;
+    let deadline = auth_at.saturating_add(SESSION_LIFETIME.num_seconds() as usize);
+    if now_secs >= deadline {
+        return Err(MonitorError::Auth("session expired".to_string()));
+    }
+    issue_token_at(now, secret, Some(pwd_since), Some(auth_at))
 }
 
 fn issue_token(secret: &str, pwd_since: Option<i64>, auth_at: Option<usize>) -> Result<String> {
-    let now = Utc::now();
-    let iat = now.timestamp() as usize;
+    issue_token_at(Utc::now(), secret, pwd_since, auth_at)
+}
+
+fn issue_token_at(
+    now: chrono::DateTime<Utc>,
+    secret: &str,
+    pwd_since: Option<i64>,
+    auth_at: Option<usize>,
+) -> Result<String> {
+    let iat = now.timestamp().max(0) as usize;
     let auth_at = auth_at.unwrap_or(iat);
     let claims = Claims {
         sub: SUBJECT.to_string(),
-        exp: (iat + TOKEN_LIFETIME.num_seconds() as usize).min(auth_at + SESSION_LIFETIME.num_seconds() as usize),
+        exp: iat
+            .saturating_add(TOKEN_LIFETIME.num_seconds() as usize)
+            .min(auth_at.saturating_add(SESSION_LIFETIME.num_seconds() as usize)),
         iat,
         iat_ms: Some(now.timestamp_millis()),
         pwd_since,
@@ -225,6 +242,11 @@ mod tests {
         // One signed before sessions had a start is as old as it is itself.
         let old = Claims { iat: now - 100, ..claims(600) };
         assert_eq!(verify_token(&renew_token(&old, 7, SECRET).unwrap(), SECRET).unwrap().auth_at, Some(now - 100));
+
+        // Past SESSION_LIFETIME (including within verify_token's 60s leeway):
+        // never mint an already-expired token.
+        let past_session = Claims { auth_at: Some(now - day - 10), ..claims(-10) };
+        assert!(renew_token(&past_session, 7, SECRET).is_err());
     }
 
     /// The wire format other JWT readers accept: `HS256` in the header, the

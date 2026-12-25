@@ -70,6 +70,7 @@ Monitor 只有一个账号，只用密码登录；它可以做 Monitor 运行所
 | Endpoint | 请求体 |
 |---|---|
 | `POST /api/v1/login` | `password`、`device`（可选）、`name`（可选）；`username` 字段会被忽略。返回 `token`；如果 Monitor 不认识该设备，还会返回新的 `device` token |
+| `POST /api/v1/login/renew` | 无需请求体（`session_renew` feature）。用当前有效的面板 JWT 换取新 `token`，最长可续期至最近一次密码登录后的 12 小时；修改密码会立即使其失效 |
 | `PUT /api/v1/me/password` | `current_password`、`new_password`（至少 8 个字符）；返回 `204` |
 
 客户端会按 Monitor 保存 `device` token（App 保存在 Keychain 或 Keystore，面板保存在 `localStorage`），并在之后每次登录时发送。`name` 是设备在 `GET /live` 中显示的名称；未提供时使用 User-Agent，最多 80 个字符，并会丢弃控制字符。每次登录，无论成功或被拒绝，都会写入 audit（`login`、地址，以及 `device known`、`new device`、`wrong password` 或 `throttled`）；其中不保存密码或 token。

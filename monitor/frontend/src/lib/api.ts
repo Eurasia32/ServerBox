@@ -192,7 +192,7 @@ export async function fetchFor(
   if (server && untrack(() => servers.expired[server.id])) throw signedOut()
   const res = await fetchAt(server?.url ?? '', path, { ...init, headers: authHeaders(server, init.headers as Record<string, string> | undefined) }, signal)
   if (res.status === 401 && path !== '/login') throw sessionExpired(server)
-  if (server?.token) servers.answered(server.id)
+  if (server?.token) servers.answered(server)
   return res
 }
 
@@ -274,7 +274,8 @@ export function uploadFor<T>(
   body: Blob,
   opts: { onProgress?: (sent: number) => void; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<T> {
-  const server = { ...entry }
+  const server = untrack(() => ({ ...entry }))
+  if (untrack(() => servers.expired[server.id])) return Promise.reject(signedOut())
   requireSecureUrl(server.url)
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -310,6 +311,7 @@ export function uploadFor<T>(
       } else if (xhr.status < 200 || xhr.status >= 300) {
         reject(errorFromBody(xhr.status, json))
       } else {
+        if (server.token) servers.answered(server)
         resolve(json as T)
       }
     }

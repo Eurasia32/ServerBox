@@ -118,9 +118,10 @@ describe('a session', () => {
     await waitFor(() => expect(servers.current?.token).toBe('t1b'))
     expect(typed().value).toBe('unsaved')
     expect(kept.token).toBe('t1b')
-    // Nor does a page load again for it.
+    // Nor does a page load again or re-poll `/status` for a renewed token.
     await api.getSettings()
     expect(asked.filter((a) => a.startsWith('/custom-cmds'))).toHaveLength(1)
+    expect(asked.filter((a) => a === '/status t1b')).toHaveLength(0)
     // What closes with the desk is still sent.
     servers.logout(id)
     expect(kept.token).toBe('t1b')
@@ -141,5 +142,83 @@ describe('a session', () => {
     servers.login('t2')
     await renewing
     expect(servers.current?.token).toBe('t2')
+  })
+
+  it('does not keep expired state for background or switched-away servers and allows explicit logout', async () => {
+    const { good } = agent()
+    render(DeskRoot)
+    await api.getSettings()
+    await fireEvent.input(typed(), { target: { value: 'unsaved' } })
+
+    // Add a second server B whose session expires in the background while A is mounted.
+    servers.add('https://b.example')
+    const idB = servers.currentId
+    servers.select(id)
+    servers.setSession(idB, 't1')
+    const entryB = servers.list.find((s) => s.id === idB)!
+    servers.answered(entryB)
+    servers.expire(entryB)
+    expect(servers.expired[idB]).toBeUndefined()
+
+    // Expire mounted server A, then switch to B: A's expired marker is cleared.
+    good.clear()
+    await expect(api.getSettings()).rejects.toMatchObject({ status: 401 })
+    expect(servers.expired[id]).toBe(true)
+    servers.select(idB)
+    await tick()
+    expect(servers.expired[id]).toBeUndefined()
+    expect(screen.queryByLabelText('typed')).toBeNull()
+
+    // Back on A in single-server mode: explicit Log Out on LockScreen clears the kept desk.
+    servers.remove(idB)
+    servers.servedByAgent = true
+    good.add('t1')
+    servers.login('t1')
+    await tick()
+    await api.getSettings()
+    good.clear()
+    await expect(api.getSettings()).rejects.toMatchObject({ status: 401 })
+    expect(typed()).toBeInTheDocument()
+    await fireEvent.click(await screen.findByRole('button', { name: ll.deskLogOut() }))
+    await tick()
+    expect(screen.queryByLabelText('typed')).toBeNull()
+  })
+
+  it('skips redundant renewal for freshly issued JWTs, handles fast server clocks, and ignores stale answered calls after logout', async () => {
+    const { good, asked } = agent()
+    const nowSec = Math.floor(Date.now() / 1000)
+    const freshJwt = `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ iat: nowSec, exp: nowSec + 3600 })).replace(/=+$/, '')}.sig`
+    good.add(freshJwt)
+    servers.login(freshJwt)
+    const staleEntry = { ...servers.current! }
+    asked.length = 0
+    await sessions.refresh()
+    expect(asked.some((a) => a.startsWith('/login/renew'))).toBe(false)
+
+    // A server clock ahead of the browser (negative age) must not block renewal forever.
+    const aheadJwt = `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ iat: nowSec + 1800, exp: nowSec + 5400 })).replace(/=+$/, '')}.sig`
+    good.add(aheadJwt)
+    servers.login(aheadJwt)
+    asked.length = 0
+    await sessions.refresh()
+    expect(asked.some((a) => a.startsWith('/login/renew'))).toBe(true)
+
+    // Logging out then receiving a late 200 on the old token must not resurrect `#answered`.
+    servers.logout(id)
+    servers.answered(staleEntry)
+    servers.login('stale-token')
+    servers.setMountedDesk(id)
+    try {
+      servers.expire(servers.current!)
+      expect(servers.expired[id]).toBeUndefined()
+      expect(servers.current?.token).toBeNull()
+      // Sanity check: once a live token actually answers while the desk is mounted, expire() locks it.
+      servers.login('live-token')
+      servers.answered(servers.current!)
+      servers.expire(servers.current!)
+      expect(servers.expired[id]).toBe(true)
+    } finally {
+      servers.setMountedDesk(null)
+    }
   })
 })

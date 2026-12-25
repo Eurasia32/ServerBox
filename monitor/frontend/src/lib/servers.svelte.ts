@@ -76,6 +76,10 @@ class ServersStore {
   /// Those that answered in this session: one that never did has no desk worth
   /// keeping.
   #answered = new Set<string>()
+  /// The server whose `<Desk>` is currently mounted in `DeskRoot`. Only a
+  /// mounted desk can enter `expired` so background 401s or switched-away
+  /// servers never leave a half-initialized desk behind.
+  #mountedDeskId: string | null = null
 
   /// Whether this panel is the agent's own: whether the origin the page came
   /// from is an agent that serves it.
@@ -206,6 +210,7 @@ class ServersStore {
       url: normalizeAgentUrl(url),
       token: null,
     }
+    if (this.currentId) delete this.expired[this.currentId]
     this.list.push(entry)
     this.currentId = entry.id
     this.#persist()
@@ -245,9 +250,23 @@ class ServersStore {
 
   select(id: string) {
     if (this.list.some((s) => s.id === id)) {
+      if (this.currentId && this.currentId !== id) {
+        delete this.expired[this.currentId]
+      }
       this.currentId = id
       this.#persist()
     }
+  }
+
+  /// Tracks which server currently owns the mounted `<Desk>` and discards any
+  /// stale `expired` marker belonging to unmounted servers.
+  setMountedDesk(id: string | null) {
+    this.#mountedDeskId = id
+    untrack(() => {
+      for (const key of Object.keys(this.expired)) {
+        if (key !== id) delete this.expired[key]
+      }
+    })
   }
 
   login(token: string) {
@@ -273,16 +292,19 @@ class ServersStore {
     this.#persist()
   }
 
-  /// [id] took its token.
-  answered(id: string) {
-    this.#answered.add(id)
+  /// [entry] took its token while it is still the active session for that server.
+  answered(entry: Pick<ServerEntry, 'id' | 'url' | 'token'>) {
+    if (!entry.token) return
+    const now = this.list.find((s) => s.id === entry.id)
+    if (!now || now.url !== entry.url || now.token !== entry.token || this.expired[entry.id]) return
+    this.#answered.add(entry.id)
   }
 
   /// The session on [entry] ran out, if it is still the one it was asked with.
   expire(entry: ServerEntry) {
     const now = this.list.find((s) => s.id === entry.id)
     if (!now?.token || now.url !== entry.url || now.token !== entry.token) return
-    const keep = this.#answered.has(entry.id)
+    const keep = this.#mountedDeskId === entry.id && this.#answered.has(entry.id)
     this.#over(now)
     if (keep) this.expired[entry.id] = true
     this.#persist()

@@ -178,10 +178,14 @@ pub(super) async fn login(
 /// it: how long a session lasts ([`auth::renew_token`]), and its end when the
 /// password changes.
 pub(super) async fn renew(req: HttpRequest, app_state: Arc<AppState>) -> Result<HttpResponse> {
-    let caller = require_jwt!(&req, &app_state);
+    let (caller, claims) = match authz::jwt_caller_with_claims(&req, &app_state).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
     let secret = app_state.config.get_jwt_secret();
-    let claims = auth::verify_token(bearer_token(&req)?, &secret)?;
-    let token = auth::renew_token(&claims, caller.since, &secret)?;
+    let Ok(token) = auth::renew_token(&claims, caller.since, &secret) else {
+        return Ok(authz::unauthorized());
+    };
     Ok(HttpResponse::Ok().json(&LoginResponse { token, device: None }))
 }
 

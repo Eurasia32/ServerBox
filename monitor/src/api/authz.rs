@@ -94,17 +94,26 @@ pub fn unauthorized() -> HttpResponse {
     )
 }
 
-/// The account behind the request's panel JWT. Watch tokens are refused: a
-/// watch token reads the numbers and does nothing else, and every route that
-/// takes this is one that does something else.
-pub async fn jwt_caller(req: &HttpRequest, state: &AppState) -> Result<Caller, HttpResponse> {
+/// The account and verified claims behind the request's panel JWT.
+pub async fn jwt_caller_with_claims(
+    req: &HttpRequest,
+    state: &AppState,
+) -> Result<(Caller, auth::Claims), HttpResponse> {
     let Ok(token) = bearer_token(req) else {
         return Err(unauthorized());
     };
     let Ok(claims) = auth::verify_token(token, &state.config.get_jwt_secret()) else {
         return Err(unauthorized());
     };
-    caller_of(state, &claims).await.ok_or_else(unauthorized)
+    let caller = caller_of(state, &claims).await.ok_or_else(unauthorized)?;
+    Ok((caller, claims))
+}
+
+/// The account behind the request's panel JWT. Watch tokens are refused: a
+/// watch token reads the numbers and does nothing else, and every route that
+/// takes this is one that does something else.
+pub async fn jwt_caller(req: &HttpRequest, state: &AppState) -> Result<Caller, HttpResponse> {
+    jwt_caller_with_claims(req, state).await.map(|(caller, _)| caller)
 }
 
 /// The account behind the request's panel JWT, over a link that may carry

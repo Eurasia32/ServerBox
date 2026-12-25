@@ -83,7 +83,7 @@
   /// fallen to the body (a focused button that became disabled), and only by
   /// the innermost dialog, so one opened from another closes alone.
   function onkeydown(e: KeyboardEvent) {
-    if (!topmost() || !dialog) return
+    if (!topmost() || !dialog || dialog.closest('[inert]')) return
     // Content that handled the key itself (an editor, a terminal) keeps it
     if (e.defaultPrevented) return
     const active = document.activeElement
@@ -119,7 +119,7 @@
   /// Focus that reached what the dialog covers (a script, the browser) comes
   /// back; another window of the desk keeps it.
   function onfocusin(e: FocusEvent) {
-    if (!topmost() || !dialog) return
+    if (!topmost() || !dialog || dialog.closest('[inert]')) return
     const target = e.target
     if (target instanceof Node && covered().contains(target) && !dialog.contains(target)) dialog.focus()
   }

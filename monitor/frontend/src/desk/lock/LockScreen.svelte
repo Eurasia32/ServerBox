@@ -379,6 +379,11 @@
                       </Button>
                     </div>
                   {/if}
+                  {#if !success && inst && servers.expired[inst.id]}
+                    <button type="button" class="link link--quiet mx-auto mt-[7px] block" disabled={busy} onclick={() => servers.logout(inst.id)}>
+                      {$LL.deskLogOut()}
+                    </button>
+                  {/if}
                 </div>
               {/key}
               {#if single && canAdd && (list.length > 0 || sel !== 'new')}
