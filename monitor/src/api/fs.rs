@@ -480,8 +480,8 @@ pub async fn write(
         parent,
         leaf_name,
         staging_name,
-        mut file,
         mut staged,
+        mut file,
     } = match tokio::task::spawn_blocking(move || {
         stage_write(&st.remote_access.fs.roots, &raw, no_replace)
     })
@@ -971,8 +971,8 @@ pub(crate) mod mcp_ops {
             parent,
             leaf_name,
             staging_name,
-            mut file,
             mut staged,
+            mut file,
         } = blocking(move || {
             stage_write(&st.remote_access.fs.roots, &raw, false).map_err(op_err_string)
         })
