@@ -819,8 +819,6 @@ export interface BmcTargetInput {
 
 export interface BmcList {
   targets: BmcTarget[]
-  /// Whether this caller may change the set (`access.ok`).
-  editable: boolean
   /// Which list this is: named by the write made from it (`lib/rewrite`).
   revision?: string
 }

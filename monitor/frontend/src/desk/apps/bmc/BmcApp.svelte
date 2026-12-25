@@ -4,7 +4,7 @@
   import BmcForm from './BmcForm.svelte'
   import { api } from '../../../lib/api'
   import { rewrite } from '../../../lib/rewrite'
-  import { bmcErrorText, intentText, keepPasswords, powerStateText } from '../../../lib/bmc'
+  import { bmcErrorText, intentText, isBmcLoginRefused, keepPasswords, powerStateText } from '../../../lib/bmc'
   import { servers } from '../../../lib/servers.svelte'
   import { useScope } from '../../../lib/scope.svelte'
   import { onDestroy, untrack } from 'svelte'
@@ -26,6 +26,9 @@
   let selected = $state<string | null>(null)
   let status = $state<BmcStatus | null>(null)
   let statusError = $state('')
+  /// The BMC refuses the password. It is not sent again by itself: many lock
+  /// an account after a few.
+  let refused = false
   let reading = $state(false)
   /// `undefined` = no form; `null` = a new target.
   let editing = $state<BmcTarget | null | undefined>(undefined)
@@ -80,12 +83,13 @@
     selected = id
     status = null
     statusError = ''
+    refused = false
     // A save that returns after the window closed would start a poll
     // nothing stops.
     if (id === null || !scope.alive) return
     void read(id)
     timer = setInterval(() => {
-      if (life.state !== 'background' && life.state !== 'suspended') void read(id)
+      if (!refused && life.state !== 'background' && life.state !== 'suspended') void read(id)
     }, POLL_MS)
   }
 
@@ -99,9 +103,11 @@
       if (stale(serverId) || pending !== own) return
       status = next
       statusError = ''
+      refused = false
     } catch (e) {
       if (stale(serverId) || pending !== own) return
       statusError = bmcErrorText(e)
+      refused = isBmcLoginRefused(e)
     } finally {
       if (pending === own) {
         pending = null
@@ -183,7 +189,7 @@
 
 <AppToolbar subtitle={list ? $LL.bmcSubtitle({ count: targets.length }) : undefined}>
   {#snippet actions()}
-    {#if list?.editable}<Button size="sm" variant="tinted" icon="add" onclick={() => (editing = null)}>{$LL.bmcAdd()}</Button>{/if}
+    {#if list}<Button size="sm" variant="tinted" icon="add" onclick={() => (editing = null)}>{$LL.bmcAdd()}</Button>{/if}
     <IconButton icon="refresh" label={$LL.refresh()} disabled={loading} onclick={() => void load()} />
   {/snippet}
 </AppToolbar>
@@ -208,7 +214,7 @@
         <div class="flex flex-col items-center gap-[9px] py-[34px] text-(--text-tertiary)">
           <Icon name="dns" size={48} weight={300} />
           <span class="text-[13px]">{$LL.bmcEmptyState()}</span>
-          {#if list.editable}<p class="max-w-md text-center text-[12px]">{$LL.bmcEmptyAdmin()}</p>{/if}
+          <p class="max-w-md text-center text-[12px]">{$LL.bmcEmptyAdmin()}</p>
         </div>
       {/if}
 
@@ -222,10 +228,8 @@
             </div>
             {#if reading}<Spinner size="sm" />{/if}
             <IconButton icon="refresh" label={$LL.refresh()} disabled={reading} onclick={() => void read(target.id)} />
-            {#if list.editable}
-              <IconButton icon="edit" label={$LL.bmcEdit()} onclick={() => (editing = target)} />
-              <IconButton icon="delete" label={$LL.bmcRemove()} onclick={() => (removing = target)} />
-            {/if}
+            <IconButton icon="edit" label={$LL.bmcEdit()} onclick={() => (editing = target)} />
+            <IconButton icon="delete" label={$LL.bmcRemove()} onclick={() => (removing = target)} />
           </div>
 
           {#if statusError}<p class="mt-[9px] whitespace-pre-wrap break-all text-[13px] text-(--color-danger)">{statusError}</p>
