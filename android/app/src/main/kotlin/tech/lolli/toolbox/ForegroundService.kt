@@ -52,6 +52,16 @@ internal object ForegroundServicePolicy {
 
     fun startCommandReturn(keepSticky: Boolean): Int =
         if (keepSticky) Service.START_STICKY else Service.START_NOT_STICKY
+
+    /**
+     * Whether what the service holds ends with an activity being destroyed.
+     * The connections are the engine's, and it goes with its activity: swiped
+     * out of Recents, the process would otherwise live on for a notification
+     * that says "connected". Not when another activity has taken over, nor when
+     * this one is about to come back.
+     */
+    fun endsWithActivity(ownedHandler: Boolean, isChangingConfigurations: Boolean): Boolean =
+        ownedHandler && !isChangingConfigurations
 }
 
 class ForegroundService : Service() {
@@ -98,9 +108,15 @@ class ForegroundService : Service() {
             stopAllHandler.set(owner to handler)
         }
 
-        fun unregisterStopAllHandler(owner: Any) {
-            stopAllHandler.updateAndGet { current -> if (current?.first === owner) null else current }
+        /** Whether [owner] was the one registered. */
+        fun unregisterStopAllHandler(owner: Any): Boolean {
+            val before = stopAllHandler.getAndUpdate { current -> if (current?.first === owner) null else current }
+            return before?.first === owner
         }
+
+        /** Whether an engine is up in this process, to say what is connected. */
+        internal val hasApp: Boolean
+            get() = stopAllHandler.get() != null
 
         internal fun invokeStopAllHandlerForTesting(): Boolean {
             val handler = stopAllHandler.get()?.second ?: return false
@@ -185,14 +201,18 @@ class ForegroundService : Service() {
             }
 
             // A null intent is the system restarting this service after killing
-            // the process, which is exactly what START_STICKY asks it to do.
-            // Stopping here threw that contract away: the one case the sticky
-            // restart exists for — a backgrounded app with a session open —
-            // ended with no service, no notification and a process free to be
-            // frozen, and nothing left running to notice. The placeholder is
-            // what re-enters the foreground; Dart re-states the session list
-            // through `updateSessions` as soon as an engine is up.
+            // the process, as START_STICKY asks. Every connection died with
+            // that process, and nothing here starts an engine: without one, a
+            // placeholder would only hold an empty process and stay until the
+            // app is opened. With one — the user was faster — it is what
+            // re-enters the foreground, and Dart re-states the session list
+            // through `updateSessions`.
             if (intent == null) {
+                if (!hasApp) {
+                    Log.i("ForegroundService", "Restarted without the app; nothing to hold")
+                    stopForegroundService(startId)
+                    return START_NOT_STICKY
+                }
                 Log.w("ForegroundService", "Restarted with a null intent; going foreground with a placeholder")
                 val started = ensureForeground(createMergedNotification(0, emptyList(), emptyList()), startId)
                 return ForegroundServicePolicy.startCommandReturn(started)
@@ -363,9 +383,8 @@ class ForegroundService : Service() {
 
 
     private fun createMergedNotification(count: Int, lines: List<String>, sessions: List<SessionItem>): Notification {
-        val notificationIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
-            this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE
+            this, 0, openAppIntent(this), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val stopIntent = Intent(this, ForegroundService::class.java).apply {
             action = actionStopForeground(packageName)

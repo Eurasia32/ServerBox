@@ -254,7 +254,11 @@ class MainActivity: FlutterFragmentActivity() {
         isForeground = true
         ForegroundService.clearStartBlockOnResume()
         // Paired with `activityPaused`; Flutter's `resumed` also waits for focus.
-        if (::channel.isInitialized) channel.invokeMethod("activityResumed", null)
+        if (::channel.isInitialized) {
+            // Taken back, should another activity have had it meanwhile.
+            setupStopAllHandler()
+            channel.invokeMethod("activityResumed", null)
+        }
         if (!privacyLocked) applyPrivacyCover(false)
         // Here rather than once: `desktop_drop` sets its own listener when it
         // attaches to the activity, and this one has to be the one in place.
@@ -1002,9 +1006,32 @@ class MainActivity: FlutterFragmentActivity() {
 
     override fun onDestroy() {
         dropListener?.dispose()
-        ForegroundService.unregisterStopAllHandler(this)
+        val ends = ForegroundServicePolicy.endsWithActivity(
+            ownedHandler = ForegroundService.unregisterStopAllHandler(this),
+            isChangingConfigurations = isChangingConfigurations,
+        )
         shortcutExecutor.shutdown()
         backgroundExecutor.shutdown()
         super.onDestroy()
+        // After the engine is gone, so nothing it says can follow.
+        if (ends) endBackgroundWork()
+    }
+
+    /**
+     * Takes down what said that something is running: Dart, which would, went
+     * with the engine.
+     */
+    private fun endBackgroundWork() {
+        val context = applicationContext
+        TransferNotification.update(context, null)
+        val service = Intent(context, ForegroundService::class.java)
+        try {
+            // As a command, for the reason given at `stopService` above. A
+            // running foreground service is what allows it from here.
+            context.startService(service.setAction(ForegroundService.actionStopService(packageName)))
+        } catch (e: IllegalStateException) {
+            // Nothing in the foreground, so nothing owed to the system either.
+            context.stopService(service)
+        }
     }
 }

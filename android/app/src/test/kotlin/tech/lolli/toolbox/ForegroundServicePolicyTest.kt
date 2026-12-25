@@ -160,12 +160,29 @@ class ForegroundServicePolicyTest {
 
         ForegroundService.registerStopAllHandler(firstOwner) { calls.add("first") }
         ForegroundService.registerStopAllHandler(secondOwner) { calls.add("second") }
-        ForegroundService.unregisterStopAllHandler(firstOwner)
+        assertFalse(ForegroundService.unregisterStopAllHandler(firstOwner))
+        assertTrue(ForegroundService.hasApp)
         assertTrue(ForegroundService.invokeStopAllHandlerForTesting())
         assertEquals(listOf("second"), calls)
 
-        ForegroundService.unregisterStopAllHandler(secondOwner)
+        assertTrue(ForegroundService.unregisterStopAllHandler(secondOwner))
+        assertFalse(ForegroundService.hasApp)
         assertFalse(ForegroundService.invokeStopAllHandlerForTesting())
+    }
+
+    /** Swiped out of Recents: the engine goes with its activity, the process does not. */
+    @Test
+    fun theServiceEndsWithTheActivityThatHoldsTheEngine() {
+        assertTrue(
+            ForegroundServicePolicy.endsWithActivity(ownedHandler = true, isChangingConfigurations = false),
+        )
+        // Another activity has taken over, or this one is about to come back.
+        assertFalse(
+            ForegroundServicePolicy.endsWithActivity(ownedHandler = false, isChangingConfigurations = false),
+        )
+        assertFalse(
+            ForegroundServicePolicy.endsWithActivity(ownedHandler = true, isChangingConfigurations = true),
+        )
     }
 
     @Test

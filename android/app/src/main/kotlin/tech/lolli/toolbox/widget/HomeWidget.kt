@@ -29,6 +29,7 @@ import tech.lolli.toolbox.MainActivity
 import tech.lolli.toolbox.R
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,13 +44,14 @@ internal data class EndpointKey(
     val allowInsecure: Boolean,
 )
 
-/** One fetch, kept to draw again at a new size or under a refresh. */
+/** One fetch, kept to draw again at a new size or under a refresh ([WidgetReadings]). */
 internal class Data(
     val reading: WidgetApi.Reading,
     val history: List<WidgetApi.HistoryPoint>,
     val config: WidgetConfig,
     val endpointKey: EndpointKey,
-    val time: String,
+    /** When it was fetched, in milliseconds since the epoch. */
+    val at: Long,
     val stale: Boolean = false,
 )
 
@@ -247,7 +249,13 @@ abstract class HomeWidget : AppWidgetProvider() {
     /** This widget with [SAMPLE_READING], at the size the picker shows it. */
     fun preview(context: Context): RemoteViews {
         val sampleEndpoint = EndpointKey("", "", null, null, false)
-        val data = Data(SAMPLE_READING, SAMPLE_HISTORY, WidgetConfig("", WidgetMetric.CPU), sampleEndpoint, "12:00")
+        val noon = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+        }
+        val data = Data(
+            SAMPLE_READING, SAMPLE_HISTORY, WidgetConfig("", WidgetMetric.CPU), sampleEndpoint, noon.timeInMillis,
+        )
         val spec = layoutSpec(context, PREVIEW_SIZE, data)
         val budget = chartPixelBudget(listOf(spec.form))
         return build(context, PREVIEW_SIZE, data, spec, tap = null, refreshing = false, chartPixels = budget)
@@ -368,6 +376,7 @@ abstract class HomeWidget : AppWidgetProvider() {
         cancelled.forEach { it.cancel() }
         for (id in appWidgetIds) {
             WidgetConfig.forget(appContext, id)
+            WidgetReadings.forget(appContext, id)
         }
     }
 
@@ -395,23 +404,26 @@ abstract class HomeWidget : AppWidgetProvider() {
                                 null,
                                 context.getString(R.string.widget_err_not_configured),
                             )
+                            WidgetReadings.forget(context, appWidgetId)
                         },
                     )
                     return@launch
                 }
 
                 val endpointKey = endpointKeyOf(server)
+                val inMemory = synchronized(stateLock) { states[appWidgetId]?.data != null }
+                val stored = if (inMemory) null else WidgetReadings.load(context, appWidgetId)
                 // Keep prior readings on screen marked as refreshing until the new
                 // fetch completes, only when both config and endpoint match.
                 val previous = synchronized(stateLock) {
                     val current = states[appWidgetId] ?: return@synchronized null
                     if (current.generation != gen) return@synchronized null
-                    val cached = current.data ?: return@synchronized null
+                    val cached = current.data ?: stored ?: return@synchronized null
                     if (!isCacheCompatible(cached.config, cached.endpointKey, config, server)) {
                         states[appWidgetId] = current.copy(data = null, refreshing = false)
                         return@synchronized null
                     }
-                    states[appWidgetId] = current.copy(refreshing = true)
+                    states[appWidgetId] = current.copy(data = cached, refreshing = true)
                     cached
                 }
                 previous?.let {
@@ -431,9 +443,7 @@ abstract class HomeWidget : AppWidgetProvider() {
                 val outcome = withTimeoutOrNull(COROUTINE_TIMEOUT + 500L) {
                     try {
                         val (reading, history) = WidgetApi.load(context, server, COROUTINE_TIMEOUT)
-                        val time = android.text.format.DateFormat.getTimeFormat(context)
-                            .format(java.util.Date())
-                        Result.success(Data(reading, history, config, endpointKey, time, stale = false))
+                        Result.success(Data(reading, history, config, endpointKey, System.currentTimeMillis()))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -465,7 +475,10 @@ abstract class HomeWidget : AppWidgetProvider() {
                             states[appWidgetId] = current.copy(data = data, refreshing = false)
                             true
                         },
-                        update = { safeUpdateAppWidget(manager, appWidgetId, views) },
+                        update = {
+                            safeUpdateAppWidget(manager, appWidgetId, views)
+                            WidgetReadings.save(context, appWidgetId, data)
+                        },
                     )
                 }.onFailure { e ->
                     Log.w(TAG, "Widget $appWidgetId update failed: ${e.message}")
@@ -510,7 +523,7 @@ abstract class HomeWidget : AppWidgetProvider() {
                 previous.history,
                 previous.config,
                 previous.endpointKey,
-                previous.time,
+                previous.at,
                 stale = true,
             )
             val views = render(context, manager, appWidgetId, staleData, refreshing = false)
@@ -543,7 +556,10 @@ abstract class HomeWidget : AppWidgetProvider() {
                 states[appWidgetId] = current.copy(data = null, refreshing = false)
                 true
             },
-            update = { showMessage(context, manager, appWidgetId, server, context.getString(message)) },
+            update = {
+                showMessage(context, manager, appWidgetId, server, context.getString(message))
+                WidgetReadings.forget(context, appWidgetId)
+            },
         )
     }
 
@@ -672,7 +688,7 @@ abstract class HomeWidget : AppWidgetProvider() {
             views.setInt(R.id.widget_refresh, "setImageAlpha", if (refreshing) REFRESHING_ALPHA else 255)
         }
         if (form == WidgetForm.MEDIUM || form == WidgetForm.LARGE) {
-            views.setTextViewText(R.id.widget_time, if (refreshing) "…" else data.time)
+            views.setTextViewText(R.id.widget_time, if (refreshing) "…" else readingTime(context, data.at))
         }
         views.setTextViewText(R.id.hero_value, content.hero)
         views.setTextViewText(R.id.hero_caption, content.caption)
