@@ -1997,17 +1997,14 @@ def _run_build_in_docker(
     is_store: bool = False,
 ) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    write_sigs = False if is_store else args.write_signatures
-    # `build-store --write-prebuilt` requires reusing valid committed SIGNATURE
-    # files and never signs fresh packages, so never inject the private key.
-    needs_docker_signing_key = (
-        (args.sign or write_sigs)
-        and not (is_store and getattr(args, "write_prebuilt", False))
-    )
-    if needs_docker_signing_key and not os.environ.get("SBM_APP_SIGNING_KEY", "").strip():
+    # The container runs the build scripts and macros of every dependency as
+    # root, and what a process was started with stays readable there
+    # (`/proc/<pid>/environ`): the private key never goes in.
+    if args.sign or (not is_store and args.write_signatures):
         raise RuntimeError(
-            "--docker signing requires SBM_APP_SIGNING_KEY; for local 1Password keys, "
-            "use `--emit-listings` with host `sign-listings` instead"
+            "--docker never takes the signing key: build with `--docker --emit-listings`, sign on the "
+            "host with `sign-listings`, then build with the committed SIGNATURE files"
+            + (" (`build-store --signed`)" if is_store else "")
         )
     store_desk_dir: Path | None = None
     if is_store and not args.no_desk:
@@ -2069,8 +2066,8 @@ def _run_build_in_docker(
         inner_args.extend(["--only", args.only])
     if args.offline:
         inner_args.append("--offline")
-    if args.sign:
-        inner_args.append("--sign")
+    if is_store and args.signed:
+        inner_args.append("--signed")
     if getattr(args, "write_prebuilt", False):
         inner_args.append("--write-prebuilt")
     if getattr(args, "prebuilt_url", None):
@@ -2080,8 +2077,6 @@ def _run_build_in_docker(
     if (is_desk or is_store) and args.ui_builder_image != DEFAULT_UI_BUILDER_IMAGE:
         inner_args.extend(["--ui-builder-image", args.ui_builder_image])
     if not is_store:
-        if args.write_signatures:
-            inner_args.append("--write-signatures")
         if args.no_signature:
             inner_args.append("--no-signature")
         if args.skip_verify_signature:
@@ -2103,7 +2098,7 @@ def _run_build_in_docker(
         chown_paths.append(out_container_path)
     rel_plugins, plugins_container_path = _repo_rel_container_path(args.plugins_dir, repo_root, "--plugins-dir")
     inner_args.extend(["--plugins-dir", plugins_container_path])
-    if (write_sigs or getattr(args, "write_prebuilt", False)) and rel_plugins != Path("."):
+    if getattr(args, "write_prebuilt", False) and rel_plugins != Path("."):
         chown_paths.append(plugins_container_path)
     if is_store and store_desk_dir is not None:
         rel_desk, desk_container_path = _repo_rel_container_path(store_desk_dir, repo_root, "--desk-dir")
@@ -2120,7 +2115,7 @@ def _run_build_in_docker(
         )
     else:
         parts.append(
-            "env -u SBM_APP_SIGNING_KEY sh -ceu "
+            "sh -ceu "
             + shlex.quote(
                 "(command -v python3 >/dev/null && command -v openssl >/dev/null || "
                 "if command -v apk >/dev/null; then apk add --no-cache python3 openssl >/dev/null; "
@@ -2149,7 +2144,7 @@ def _run_build_in_docker(
     if uid and chown_paths:
         quoted_chown = " ".join(shlex.quote(p) for p in chown_paths)
         trap_action = shlex.quote(
-            f"env -u SBM_APP_SIGNING_KEY chown -R {uid}:{gid} {quoted_chown} 2>/dev/null || true"
+            f"chown -R {uid}:{gid} {quoted_chown} 2>/dev/null || true"
         )
         inner_cmd = f"trap {trap_action} EXIT INT TERM; {inner_cmd}"
     docker_cmd = [
@@ -2165,9 +2160,6 @@ def _run_build_in_docker(
         *_proxy_docker_args(args.offline),
     ]
     docker_env = _sanitized_build_env()
-    if needs_docker_signing_key:
-        docker_cmd.extend(["-e", "SBM_APP_SIGNING_KEY"])
-        docker_env["SBM_APP_SIGNING_KEY"] = os.environ["SBM_APP_SIGNING_KEY"]
     docker_cmd.extend([args.builder_image, "sh", "-ceu", inner_cmd])
     print(f"[docker] running {cmd_name} in {args.builder_image}", flush=True)
     return subprocess.run(docker_cmd, env=docker_env).returncode
@@ -3058,6 +3050,11 @@ def main() -> int:
             )
         if sub_name == "build-store":
             sp.add_argument(
+                "--signed",
+                action="store_true",
+                help="Fail unless every package has a committed SIGNATURE by --key-id that holds; signs nothing",
+            )
+            sp.add_argument(
                 "--desk-dir",
                 type=Path,
                 default=None,
@@ -3569,7 +3566,7 @@ jobs:
                                 )
                                 sig_doc = json.loads(pkg_files["SIGNATURE"].decode("utf-8"))
                                 committed_key_id = str(sig_doc["key"])
-                                if not args.sign or committed_key_id == args.key_id:
+                                if not (args.sign or args.signed) or committed_key_id == args.key_id:
                                     signed_by_id = committed_key_id
                                     data = candidate
                                     reused_sig = True
@@ -3580,10 +3577,11 @@ jobs:
                                     raise
                                 pkg_files.pop("SIGNATURE", None)
                         if not reused_sig:
-                            if args.write_prebuilt:
+                            if args.write_prebuilt or args.signed:
                                 cmd = "build-desk" if src_is_desk else "build-bundled"
+                                flag = "--write-prebuilt" if args.write_prebuilt else "--signed"
                                 raise RuntimeError(
-                                    f"{plugin_id}: --write-prebuilt requires a valid committed SIGNATURE "
+                                    f"{plugin_id}: {flag} requires a valid committed SIGNATURE "
                                     f"matching key {args.key_id!r}; run `{cmd} --docker --emit-listings` "
                                     "and `sign-listings` first"
                                 )

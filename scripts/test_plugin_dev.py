@@ -618,10 +618,16 @@ class PrebuiltTests(unittest.TestCase):
             self.assertEqual(loaded_url, custom_url)
             self.assertEqual(sorted(pkgs.keys()), ["serverbox.a", "serverbox.b"])
 
-    def test_docker_build_store_write_prebuilt_never_injects_signing_key(self) -> None:
+    @staticmethod
+    def _docker_args(**changed: object) -> argparse.Namespace:
         ns = argparse.Namespace(
-            sign=True,
-            write_prebuilt=True,
+            sign=False,
+            signed=False,
+            write_signatures=False,
+            write_prebuilt=False,
+            emit_listings=None,
+            no_signature=False,
+            skip_verify_signature=False,
             no_desk=True,
             desk_dir=None,
             skip_ui=True,
@@ -635,16 +641,35 @@ class PrebuiltTests(unittest.TestCase):
             prebuilt_url=None,
             only=None,
         )
+        for name, value in changed.items():
+            setattr(ns, name, value)
+        return ns
+
+    def test_the_build_container_never_gets_the_signing_key(self) -> None:
         fake_res = subprocess.CompletedProcess(args=["docker"], returncode=0)
         with (
-            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.dict(os.environ, {"SBM_APP_SIGNING_KEY": "the-key"}),
             mock.patch.object(pd.subprocess, "run", return_value=fake_res) as run_mock,
         ):
-            os.environ.pop("SBM_APP_SIGNING_KEY", None)
-            rc = pd._run_build_in_docker(ns, is_desk=False, is_store=True)
-        self.assertEqual(rc, 0)
-        docker_cmd = run_mock.call_args.args[0]
-        self.assertNotIn("SBM_APP_SIGNING_KEY", docker_cmd)
+            for is_store, changed in (
+                (True, {"signed": True}),
+                (True, {"signed": True, "write_prebuilt": True}),
+                (False, {}),
+            ):
+                self.assertEqual(
+                    pd._run_build_in_docker(self._docker_args(**changed), is_desk=False, is_store=is_store), 0
+                )
+                command = run_mock.call_args.args[0]
+                self.assertNotIn("SIGNING_KEY", " ".join(command))
+                self.assertNotIn("SBM_APP_SIGNING_KEY", run_mock.call_args.kwargs["env"])
+                self.assertEqual("--signed" in command[-1].split(), "signed" in changed)
+
+            # Asked to sign in there, it refuses and names the way that keeps the key out.
+            run_mock.reset_mock()
+            for is_store, changed in ((True, {"sign": True}), (False, {"sign": True}), (False, {"write_signatures": True})):
+                with self.assertRaisesRegex(RuntimeError, "sign-listings"):
+                    pd._run_build_in_docker(self._docker_args(**changed), is_desk=False, is_store=is_store)
+            run_mock.assert_not_called()
 
     def test_build_from_source_env_and_write_prebuilt_guards(self) -> None:
         env = dict(os.environ, BUILD_FROM_SOURCE="1")
