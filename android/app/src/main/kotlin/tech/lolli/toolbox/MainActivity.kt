@@ -254,11 +254,7 @@ class MainActivity: FlutterFragmentActivity() {
         isForeground = true
         ForegroundService.clearStartBlockOnResume()
         // Paired with `activityPaused`; Flutter's `resumed` also waits for focus.
-        if (::channel.isInitialized) {
-            // Taken back, should another activity have had it meanwhile.
-            setupStopAllHandler()
-            channel.invokeMethod("activityResumed", null)
-        }
+        if (::channel.isInitialized) channel.invokeMethod("activityResumed", null)
         if (!privacyLocked) applyPrivacyCover(false)
         // Here rather than once: `desktop_drop` sets its own listener when it
         // attaches to the activity, and this one has to be the one in place.
@@ -678,7 +674,7 @@ class MainActivity: FlutterFragmentActivity() {
             }
         }
 
-        setupStopAllHandler()
+        registerWithService()
     }
 
     private fun requestNotificationPermissionOnce() {
@@ -944,18 +940,23 @@ class MainActivity: FlutterFragmentActivity() {
         linkChannel?.invokeMethod("opened", null)
     }
 
-    private fun setupStopAllHandler() {
-        ForegroundService.registerStopAllHandler(this) {
-            runOnUiThreadIfAlive {
-                if (::channel.isInitialized) {
-                    try {
-                        channel.invokeMethod("stopAllConnections", null)
-                    } catch (e: Exception) {
-                        android.util.Log.e("MainActivity", "Failed to invoke stopAllConnections: ${e.message}")
-                    }
+    private fun registerWithService() {
+        fun tell(method: String) = runOnUiThreadIfAlive {
+            if (::channel.isInitialized) {
+                try {
+                    channel.invokeMethod(method, null)
+                } catch (e: Exception) {
+                    android.util.Log.e("MainActivity", "Failed to invoke $method: ${e.message}")
                 }
             }
         }
+        ForegroundService.registerApp(
+            this,
+            AppHandler(
+                stopAll = { tell("stopAllConnections") },
+                restate = { tell("restateSessions") },
+            ),
+        )
     }
 
     override fun onRequestPermissionsResult(
@@ -1007,7 +1008,7 @@ class MainActivity: FlutterFragmentActivity() {
     override fun onDestroy() {
         dropListener?.dispose()
         val ends = ForegroundServicePolicy.endsWithActivity(
-            ownedHandler = ForegroundService.unregisterStopAllHandler(this),
+            wasLast = ForegroundService.unregisterApp(this),
             isChangingConfigurations = isChangingConfigurations,
         )
         shortcutExecutor.shutdown()

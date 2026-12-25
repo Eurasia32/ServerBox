@@ -9,7 +9,6 @@ import android.os.IBinder
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicReference
 
 internal enum class ForegroundStartBlock {
     NONE,
@@ -57,12 +56,21 @@ internal object ForegroundServicePolicy {
      * Whether what the service holds ends with an activity being destroyed.
      * The connections are the engine's, and it goes with its activity: swiped
      * out of Recents, the process would otherwise live on for a notification
-     * that says "connected". Not when another activity has taken over, nor when
-     * this one is about to come back.
+     * that says "connected". Not while another activity is there, whose engine
+     * may hold connections with nothing else to keep them from being frozen,
+     * nor when this one is about to come back.
      */
-    fun endsWithActivity(ownedHandler: Boolean, isChangingConfigurations: Boolean): Boolean =
-        ownedHandler && !isChangingConfigurations
+    fun endsWithActivity(wasLast: Boolean, isChangingConfigurations: Boolean): Boolean =
+        wasLast && !isChangingConfigurations
 }
+
+/** What the service asks of an engine that holds connections. */
+internal class AppHandler(
+    /** Disconnects everything. */
+    val stopAll: () -> Unit,
+    /** Says again what is connected: another engine's list was shown. */
+    val restate: () -> Unit,
+)
 
 class ForegroundService : Service() {
     companion object {
@@ -102,26 +110,33 @@ class ForegroundService : Service() {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
                 error is InvalidForegroundServiceTypeException
 
-        private val stopAllHandler = AtomicReference<Pair<Any, () -> Unit>?>(null)
+        /**
+         * One for each activity, whose engines hold connections of their own.
+         * There is a second one when another app opens a `serverbox://` link in
+         * its own task, and closing that one leaves the first where it was.
+         */
+        private val appHandlers = LinkedHashMap<Any, AppHandler>()
 
-        fun registerStopAllHandler(owner: Any, handler: () -> Unit) {
-            stopAllHandler.set(owner to handler)
+        internal fun registerApp(owner: Any, handler: AppHandler) {
+            synchronized(appHandlers) { appHandlers[owner] = handler }
         }
 
-        /** Whether [owner] was the one registered. */
-        fun unregisterStopAllHandler(owner: Any): Boolean {
-            val before = stopAllHandler.getAndUpdate { current -> if (current?.first === owner) null else current }
-            return before?.first === owner
+        /** Whether [owner] was the last one there; one that is left says what it holds. */
+        internal fun unregisterApp(owner: Any): Boolean {
+            val left = synchronized(appHandlers) {
+                if (appHandlers.remove(owner) == null) return false
+                appHandlers.values.toList()
+            }
+            left.lastOrNull()?.restate?.invoke()
+            return left.isEmpty()
         }
 
         /** Whether an engine is up in this process, to say what is connected. */
         internal val hasApp: Boolean
-            get() = stopAllHandler.get() != null
+            get() = synchronized(appHandlers) { appHandlers.isNotEmpty() }
 
-        internal fun invokeStopAllHandlerForTesting(): Boolean {
-            val handler = stopAllHandler.get()?.second ?: return false
-            handler()
-            return true
+        internal fun stopAllConnections() {
+            synchronized(appHandlers) { appHandlers.values.toList() }.forEach { it.stopAll() }
         }
 
         fun actionUpdateSessions(packageName: String): String = "$packageName.ACTION_UPDATE_SESSIONS"
@@ -165,7 +180,7 @@ class ForegroundService : Service() {
             // taken down yet, and it used to take the early exit — killing the
             // service without ever telling Flutter to disconnect anything.
             if (intent?.action == actionStopForeground(packageName)) {
-                stopAllHandler.get()?.second?.invoke()
+                stopAllConnections()
                 // A transfer is not a session to end, and it needs the process
                 // kept out of the freezer; Dart stops the service once it is done.
                 if (TransferNotification.active && isFgStarted) return START_STICKY

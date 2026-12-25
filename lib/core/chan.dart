@@ -700,7 +700,7 @@ abstract final class MethodChans {
   /// Register a handler for native -> Flutter callbacks.
   /// Currently handles:
   /// - `stopAllConnections` with no arguments
-  /// - `notificationPermissionGranted` with no arguments
+  /// - `notificationPermissionGranted` / `restateSessions` with no arguments
   /// - `activityPaused` / `activityResumed` with no arguments
   static void registerHandler({
     VoidCallback? onStopAll,
@@ -727,7 +727,10 @@ abstract final class MethodChans {
         // answers it. This is the only edge that says the answer was yes, and
         // without acting on it the foreground service stays stopped until
         // something else happens to sync — see [updateSessions].
-        case 'notificationPermissionGranted':
+        //
+        // `restateSessions`: a second activity's engine has gone, and the
+        // notification still lists what that one held.
+        case 'notificationPermissionGranted' || 'restateSessions':
           onNotificationPermissionGranted?.call();
           return null;
         case 'activityPaused':

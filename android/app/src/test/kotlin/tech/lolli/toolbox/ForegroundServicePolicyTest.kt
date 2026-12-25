@@ -26,7 +26,7 @@ class ForegroundServicePolicyTest {
     @After
     fun tearDown() {
         for (owner in registeredOwners) {
-            ForegroundService.unregisterStopAllHandler(owner)
+            ForegroundService.unregisterApp(owner)
         }
         registeredOwners.clear()
         ForegroundService.resetStartBlockForTesting()
@@ -152,37 +152,45 @@ class ForegroundServicePolicyTest {
         assertEquals("$pkg.EXTRA_FOREGROUND_START", ForegroundService.extraForegroundStart(pkg))
     }
 
+    /**
+     * The second one closes while the first, stopped behind another app, still
+     * has its sessions: a link opened in that app's own task.
+     */
     @Test
-    fun stopAllHandlerUsesOwnerIdentity() {
-        val firstOwner = Any().also(registeredOwners::add)
-        val secondOwner = Any().also(registeredOwners::add)
+    fun oneOfTwoActivitiesLeavesTheServiceToTheOther() {
+        val first = Any().also(registeredOwners::add)
+        val second = Any().also(registeredOwners::add)
         val calls = mutableListOf<String>()
-
-        ForegroundService.registerStopAllHandler(firstOwner) { calls.add("first") }
-        ForegroundService.registerStopAllHandler(secondOwner) { calls.add("second") }
-        assertFalse(ForegroundService.unregisterStopAllHandler(firstOwner))
-        assertTrue(ForegroundService.hasApp)
-        assertTrue(ForegroundService.invokeStopAllHandlerForTesting())
-        assertEquals(listOf("second"), calls)
-
-        assertTrue(ForegroundService.unregisterStopAllHandler(secondOwner))
+        fun handler(name: String) = AppHandler(
+            stopAll = { calls.add("stop $name") },
+            restate = { calls.add("restate $name") },
+        )
         assertFalse(ForegroundService.hasApp)
-        assertFalse(ForegroundService.invokeStopAllHandlerForTesting())
+        ForegroundService.registerApp(first, handler("first"))
+        ForegroundService.registerApp(second, handler("second"))
+
+        ForegroundService.stopAllConnections()
+        assertEquals(listOf("stop first", "stop second"), calls)
+        calls.clear()
+
+        val wasLast = ForegroundService.unregisterApp(second)
+        assertFalse(ForegroundServicePolicy.endsWithActivity(wasLast, isChangingConfigurations = false))
+        assertEquals(listOf("restate first"), calls)
+        assertTrue(ForegroundService.hasApp)
+        // Not there any more: nothing ends with it a second time.
+        assertFalse(ForegroundService.unregisterApp(second))
+
+        assertTrue(ForegroundService.unregisterApp(first))
+        assertFalse(ForegroundService.hasApp)
     }
 
     /** Swiped out of Recents: the engine goes with its activity, the process does not. */
     @Test
-    fun theServiceEndsWithTheActivityThatHoldsTheEngine() {
-        assertTrue(
-            ForegroundServicePolicy.endsWithActivity(ownedHandler = true, isChangingConfigurations = false),
-        )
-        // Another activity has taken over, or this one is about to come back.
-        assertFalse(
-            ForegroundServicePolicy.endsWithActivity(ownedHandler = false, isChangingConfigurations = false),
-        )
-        assertFalse(
-            ForegroundServicePolicy.endsWithActivity(ownedHandler = true, isChangingConfigurations = true),
-        )
+    fun theServiceEndsWithTheLastActivity() {
+        assertTrue(ForegroundServicePolicy.endsWithActivity(wasLast = true, isChangingConfigurations = false))
+        assertFalse(ForegroundServicePolicy.endsWithActivity(wasLast = false, isChangingConfigurations = false))
+        // About to come back.
+        assertFalse(ForegroundServicePolicy.endsWithActivity(wasLast = true, isChangingConfigurations = true))
     }
 
     @Test
