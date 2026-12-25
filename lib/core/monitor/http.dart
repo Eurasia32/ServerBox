@@ -129,7 +129,18 @@ class MonitorHttpClient {
   /// How long opening a connection may take, hops included.
   final Duration connectTimeout;
 
+  /// How long an idle connection is offered to the next request: less than the
+  /// agent keeps it, or a request can go out as the agent closes it, and fails.
+  /// An agent without [MonitorFeature.keepAlive] closes after 5 seconds, the
+  /// others after 75.
+  @visibleForTesting
+  static ({Duration legacy, Duration current}) idleTimeouts = (
+    legacy: const Duration(seconds: 4),
+    current: const Duration(minutes: 1),
+  );
+
   Dio? _dio;
+  HttpClient? _http;
   String? _token;
 
   /// Whether `/health` said the two of us understand each other; asked once,
@@ -195,7 +206,8 @@ class MonitorHttpClient {
   /// [MonitorNode.certSha256] names — an agent's own self-signed
   /// one, accepted by the user once (`sbm_redfish`'s `cert_pin_accepts`).
   HttpClient _httpClient() {
-    final client = HttpClient()
+    final client = _http = HttpClient()
+      ..idleTimeout = _keepsAlive ? idleTimeouts.current : idleTimeouts.legacy
       ..badCertificateCallback = (cert, _, _) {
         if (certPinAccepts(pin: node.certSha256, der: cert.der)) return true;
         _refusedCert = cert;
@@ -355,6 +367,9 @@ class MonitorHttpClient {
   /// Whether this agent has advertised `stream_half_close` in `/capabilities` (#2117).
   bool get supportsStreamHalfClose => _supportsStreamHalfClose;
   bool _supportsStreamHalfClose = false;
+
+  /// Whether this agent has advertised [MonitorFeature.keepAlive].
+  bool _keepsAlive = false;
 
   bool get supportsTmuxControl => _supportsTmuxControl;
   bool _supportsTmuxControl = false;
@@ -1719,6 +1734,8 @@ class MonitorHttpClient {
           caps.features.contains(MonitorFeature.streamHalfClose);
       _supportsTmuxControl =
           caps.features.contains(MonitorFeature.tmuxControl);
+      _keepsAlive = caps.features.contains(MonitorFeature.keepAlive);
+      if (_keepsAlive) _http?.idleTimeout = idleTimeouts.current;
       _capabilitiesRead = true;
       return caps;
     });
@@ -1855,6 +1872,7 @@ class MonitorHttpClient {
     if (!_abandoned.isCompleted) _abandoned.complete();
     _dio?.close(force: true);
     _dio = null;
+    _http = null;
     _token = null;
     _loginFuture = null;
   }

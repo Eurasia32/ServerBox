@@ -15,6 +15,11 @@ App 和 Monitor 使用同一个协议版本号（`sbm_parser::protocol`）。只
 - App 登录前先读取 `/health`。Monitor 的协议版本过旧时，App 会提示更新 Monitor；如果 Monitor 要求更高版本的协议，则会提示更新 App。
 - Monitor 按旧一个协议版本的客户端的格式回应它，除非该变更收紧了权限而无法保留旧格式：协议 5 要求修改 token 或全局 MCP 策略时重新输入密码，协议 4 客户端不会发送该字段，因此 `min_client_protocol` 为 5，这些客户端会被提示更新。App 不读取协议 2 以下的 Monitor，会提示更新 Monitor。
 
+## 连接
+
+- 客户端发送 `Accept-Encoding: gzip` 时，1 KiB 及以上的 JSON 响应会被压缩。文件和事件流按原样发送。
+- 空闲连接保留 75 秒；没有 `keep_alive` feature 的 Monitor 只保留 5 秒。复用连接的客户端必须在此之前停止使用该连接：如果请求发出时 Monitor 正好关闭连接，请求会失败。
+
 ## Capability discovery
 
 App 通过 `GET /api/v1/capabilities` 查询 Monitor 支持的功能，以及当前调用者能否使用它们。返回内容包括：

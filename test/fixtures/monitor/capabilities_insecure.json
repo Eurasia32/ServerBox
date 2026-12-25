@@ -45,7 +45,8 @@
         "mcp",
         "fs_no_replace",
         "stream_half_close",
-        "catalog_sources"
+        "catalog_sources",
+        "keep_alive"
     ],
     "stacks": [
         {

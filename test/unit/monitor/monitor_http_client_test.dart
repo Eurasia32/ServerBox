@@ -209,6 +209,54 @@ void main() {
     });
   });
 
+  test('a connection is kept for the next request as long as the agent keeps it', () async {
+    final before = MonitorHttpClient.idleTimeouts;
+    addTearDown(() => MonitorHttpClient.idleTimeouts = before);
+    expect(before.legacy, lessThan(const Duration(seconds: 5)));
+    expect(before.current, lessThan(const Duration(seconds: 75)));
+    MonitorHttpClient.idleTimeouts = (
+      legacy: const Duration(milliseconds: 100),
+      current: const Duration(seconds: 30),
+    );
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var features = const <String>[];
+    var ports = <int>{};
+    server.listen((req) async {
+      ports.add(req.connectionInfo!.remotePort);
+      if (await answerAgentHealth(req)) return;
+      await req.drain<void>();
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(
+        jsonEncode(switch (req.uri.path) {
+          '/api/v1/login' => {'token': 't1'},
+          '/api/v1/capabilities' => {'features': features},
+          _ => {'roots': const ['/']},
+        }),
+      );
+      await req.response.close();
+    });
+
+    /// The connections two requests take, a pause apart.
+    Future<int> connections() async {
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+      await c.capabilities();
+      ports = {};
+      await c.fsRoots();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await c.fsRoots();
+      return ports.length;
+    }
+
+    expect(await connections(), 2);
+    features = const ['keep_alive'];
+    expect(await connections(), 1);
+  });
+
   group('fsRoots uncached', () {
     test('queries the agent on every call', () async {
       var rootsCalls = 0;

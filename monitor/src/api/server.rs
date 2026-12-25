@@ -13,6 +13,8 @@ use crate::{
 };
 use ntex::http::header::RETRY_AFTER;
 use ntex::SharedCfg;
+use ntex::http::HttpServiceConfig;
+use ntex::time::Seconds;
 use ntex::web::{self, App, HttpRequest, HttpResponse, middleware::Logger};
 use ntex_files::Files;
 use sbm_parser::{SystemType, capabilities::Capabilities};
@@ -71,6 +73,7 @@ macro_rules! require_read_access {
 pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
     cfg.service(
         web::scope("/api/v1")
+            .middleware(crate::api::compress::Compress)
             .middleware(crate::api::protocol::Protocol)
             // Outermost, so an answer the protocol check gives first reads
             // the body too.
@@ -479,6 +482,14 @@ async fn api_not_found() -> HttpResponse {
 /// and wastes hundreds of MiB of memory for an agent serving a few clients.
 const MAX_HTTP_WORKERS: usize = 4;
 
+/// How long a connection waits for its next request (feature `keep_alive`).
+///
+/// ntex's own is 5 seconds, under what clients poll at: one asking every 10
+/// opened a connection, with its handshakes, for each request, and one asking
+/// every 6 lost a request in ten to a connection closed as it was sent. Longer
+/// than reverse proxies keep theirs (nginx 60 s).
+const KEEP_ALIVE: Seconds = Seconds(75);
+
 fn http_worker_count(parallelism: usize) -> usize {
     parallelism.clamp(1, MAX_HTTP_WORKERS)
 }
@@ -536,6 +547,7 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
     // machine with whatever the machine is for, so the scheduler places it.
     .affinity(ntex::server::Affinity::Disabled);
 
+    let http = || SharedCfg::new("API").add(HttpServiceConfig::new().set_keepalive(KEEP_ALIVE));
     let server = match &server_config.tls {
         Some(tls) => {
             info!("Starting web server on {} (TLS)", bind_addr);
@@ -545,7 +557,7 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
                     &bind_addr,
                     &load_ntex_tls_config(tls)?,
                     ntex::tls::Rustls,
-                    SharedCfg::default(),
+                    http(),
                 )?
             }
             // TODO(#2314): migrate Windows to `bind_tls` once `ntex-tls`'s `Identity`
@@ -554,12 +566,12 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
             #[cfg(windows)]
             #[allow(deprecated)]
             {
-                server.bind_rustls(&bind_addr, &load_rustls_config(tls)?, SharedCfg::default())?
+                server.bind_rustls(&bind_addr, &load_rustls_config(tls)?, http())?
             }
         }
         None => {
             info!("Starting web server on {}", bind_addr);
-            server.bind(&bind_addr, SharedCfg::default())?
+            server.bind(&bind_addr, http())?
         }
     };
     server.run().await?;

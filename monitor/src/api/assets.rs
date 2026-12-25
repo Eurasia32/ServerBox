@@ -127,7 +127,7 @@ fn content_type(name: &str) -> Option<&'static str> {
 
 /// Whether `Accept-Encoding` [offered] takes [coding] (`q=0` refuses it; `*`
 /// takes any).
-fn accepts(offered: &str, coding: &str) -> bool {
+pub(super) fn accepts(offered: &str, coding: &str) -> bool {
     offered.split(',').any(|item| {
         let mut parts = item.split(';');
         let token = parts.next().unwrap_or("").trim();

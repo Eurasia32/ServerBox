@@ -147,6 +147,94 @@ async fn history(srv: &TestServer, query: &str) -> Vec<serde_json::Value> {
     resp.json().await.unwrap()
 }
 
+/// GET [path] taking [encoding]: what the answer says it is encoded as, and its
+/// body as sent.
+async fn get_encoded(srv: &TestServer, path: &str, encoding: &str) -> (Option<String>, Vec<u8>) {
+    let token = generate_token(SECRET).unwrap();
+    let resp = srv
+        .get(path)
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept-Encoding", encoding)
+        .no_decompress()
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "GET {path}: {}", resp.status());
+    let encoded = resp.headers().get("content-encoding").map(|v| v.to_str().unwrap().to_string());
+    (encoded, resp.body().limit(4 << 20).await.unwrap().to_vec())
+}
+
+#[ntex::test]
+async fn a_long_json_answer_is_compressed_for_a_client_that_takes_it() {
+    let srv = test_server(state_with_samples(60).await).await;
+    let path = "/api/v1/metrics/history?minutes=60";
+    let (encoded, packed) = get_encoded(&srv, path, "gzip, br").await;
+    assert_eq!(encoded.as_deref(), Some("gzip"));
+    let mut json = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(packed.as_slice()), &mut json).unwrap();
+    assert!(packed.len() * 4 < json.len(), "{} of {}", packed.len(), json.len());
+    assert!(serde_json::from_slice::<Vec<serde_json::Value>>(&json).unwrap().len() > 290);
+
+    // Not asked for, refused, or too short to be worth it.
+    for (path, offered) in [(path, "identity"), (path, "gzip;q=0"), ("/api/v1/health", "gzip")] {
+        let (encoded, body) = get_encoded(&srv, path, offered).await;
+        assert_eq!(encoded, None, "{path} {offered}");
+        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
+    }
+}
+
+#[ntex::test]
+async fn a_file_is_sent_as_it_is() {
+    let srv = test_server(state_with_samples(1).await).await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.json");
+    let text = format!("[{}0]", "0,".repeat(4096));
+    std::fs::write(&file, &text).unwrap();
+    let path = format!("/api/v1/fs/read?path={}", file.display());
+    assert_eq!(get_encoded(&srv, &path, "gzip").await, (None, text.into_bytes()));
+}
+
+/// Every stretch of the window was read into memory first: a week of a busy
+/// container host took the agent from 50 MiB to over 400, and more at each
+/// request.
+#[cfg(target_os = "linux")]
+#[ntex::test]
+async fn a_long_window_does_not_cost_memory() {
+    fn anonymous_mib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find_map(|l| l.strip_prefix("RssAnon:")).unwrap();
+        line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() / 1024
+    }
+
+    let state = state_with_samples_every(7 * 24 * 3600, 600).await;
+    // 20 interfaces, a stretch a minute for a week.
+    sqlx::query(
+        "WITH RECURSIVE m(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM m WHERE i < 10079),
+                        n(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM n WHERE k < 20)
+         INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         SELECT 'veth' || k,
+                strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '-' || i || ' minutes'),
+                strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '-' || (i - 1) || ' minutes'),
+                100000 + i, 200000 + i
+         FROM m, n",
+    )
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let srv = test_server(state).await;
+    let before = anonymous_mib();
+    for _ in 0..2 {
+        let (_, body) = get_encoded(&srv, "/api/v1/metrics/history?minutes=10080", "identity").await;
+        let points: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        let ifaces = points[150]["ifaces"].as_array().unwrap();
+        assert_eq!(ifaces.len(), 20);
+        assert!(ifaces.is_sorted_by_key(|i| i["name"].as_str().unwrap().to_string()));
+    }
+    let grown = anonymous_mib().saturating_sub(before);
+    assert!(grown < 64, "{grown} MiB for two charts");
+}
+
 /// A stretch is drawn in every bucket it overlaps, with the value it held —
 /// once per bucket, and never in a bucket it does not reach.
 #[ntex::test]
