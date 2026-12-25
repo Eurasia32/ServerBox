@@ -359,17 +359,21 @@ Future<void> _handle(
       _log.info('${call.tool} caller=$callerId host=${call.host ?? '-'}');
     }
     if (response.container case final change?) {
-      unawaited(
-        container.read(pluginHookDispatcherProvider).tell(
-          container: container,
-          event: ffi_plugin.PluginHookEvent.containerChanged(
-            serverId: change.host,
-            target: change.target,
-            action: change.action,
-            ok: change.ok,
+      try {
+        unawaited(
+          container.read(pluginHookDispatcherProvider).tell(
+            container: container,
+            event: ffi_plugin.PluginHookEvent.containerChanged(
+              serverId: change.host,
+              target: change.target,
+              action: change.action,
+              ok: change.ok,
+            ),
           ),
-        ),
-      );
+        );
+      } on StateError {
+        // Container was disposed while serving MCP; still send the HTTP reply.
+      }
     }
     await answer(response.status, response.body);
   } catch (e, s) {

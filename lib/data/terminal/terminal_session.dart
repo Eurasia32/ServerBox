@@ -185,11 +185,10 @@ class TerminalSession {
   /// Whether plugins hear of it: a console is a machine's, not a shell.
   bool get _isShell => source is! ConsoleSource;
 
-  /// The server a plugin knows this terminal's shell by; null for this device.
-  String? get _pluginServerId => switch (spi) {
-    final spi? when !SpiRouteQuery.isLocalServer(spi) => spi.id,
-    _ => null,
-  };
+  /// The server a plugin knows this terminal's shell by; null for an unnamed
+  /// local shell (`LocalSource`). Configured local servers keep `spi.id` so
+  /// per-server plugin scopes and server lifecycle events match.
+  String? get _pluginServerId => spi?.id;
 
   final _commands = TerminalCommands();
 
@@ -199,10 +198,17 @@ class TerminalSession {
 
   void _tellCommands() {
     for (final end in _commands.take(status)) {
+      // Clamp/reject out-of-range OSC 133 codes so a 64-bit value like 2^32
+      // cannot silently truncate to 0 across the 32-bit FFI wire type.
+      final rawCode = end.exitCode;
+      final exitCode =
+          rawCode != null && rawCode >= -0x80000000 && rawCode <= 0x7fffffff
+          ? rawCode
+          : null;
       tellPlugins(
         ffi_plugin.PluginHookEvent.commandFinished(
           serverId: _pluginServerId,
-          exitCode: end.exitCode,
+          exitCode: exitCode,
           durationMs: end.ran.inMilliseconds.clamp(0, 0xffffffff),
         ),
       );
@@ -1322,11 +1328,7 @@ class TerminalSession {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    if (_told) {
-      tellPlugins(
-        ffi_plugin.PluginHookEvent.sessionClosed(serverId: _pluginServerId),
-      );
-    }
+    final wasTold = _told;
     terminal.onTitleChange = null;
     terminal.onPrivateOSC = null;
     terminal.onStatus = null;
@@ -1345,6 +1347,11 @@ class TerminalSession {
     predictionOverlay.dispose();
     moshLinkStatus.dispose();
     unawaited(tmux.disposeClient());
+    if (wasTold) {
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.sessionClosed(serverId: _pluginServerId),
+      );
+    }
   }
 
   // — Output ————————————————————————————————————————————————————————

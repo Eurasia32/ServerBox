@@ -8,14 +8,24 @@ typedef CommandEnd = ({TmuxPaneId? pane, int? exitCode, Duration ran});
 
 /// Picks out of a [TerminalStatus] the commands that ended since it was last
 /// asked. Asked on every change: a command is timed from when it was first
-/// seen running.
+/// seen running, using a monotonic clock by default so NTP jumps never produce
+/// negative durations.
 final class TerminalCommands {
-  TerminalCommands({DateTime Function()? now}) : _now = now ?? DateTime.now;
+  TerminalCommands({DateTime Function()? now})
+    : _now = now,
+      _clock = now == null ? (Stopwatch()..start()) : null;
 
-  final DateTime Function() _now;
+  final DateTime Function()? _now;
+  final Stopwatch? _clock;
 
-  /// When each terminal's running command was first seen running.
-  final _since = <TmuxPaneId?, DateTime>{};
+  /// Elapsed tick (in microseconds) when each running command was first seen.
+  final _since = <TmuxPaneId?, int>{};
+
+  int _tickUs() {
+    final clock = _clock;
+    if (clock != null) return clock.elapsedMicroseconds;
+    return _now!().microsecondsSinceEpoch;
+  }
 
   List<CommandEnd> take(TerminalStatus status) {
     final ended = <CommandEnd>[];
@@ -26,12 +36,13 @@ final class TerminalCommands {
     for (final MapEntry(key: pane, value: records) in terminals.entries) {
       final command = records.command;
       if (command != null && command.running) {
-        _since.putIfAbsent(pane, _now);
+        _since.putIfAbsent(pane, _tickUs);
       } else if (_since.remove(pane) case final since? when command != null) {
+        final deltaUs = _tickUs() - since;
         ended.add((
           pane: pane,
           exitCode: command.exitCode,
-          ran: _now().difference(since),
+          ran: deltaUs > 0 ? Duration(microseconds: deltaUs) : Duration.zero,
         ));
       }
     }

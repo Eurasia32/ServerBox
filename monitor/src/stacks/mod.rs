@@ -791,8 +791,7 @@ pub async fn install(
 }
 
 async fn conclude(state: &Arc<AppState>, job: &Job, id: &str, verb: &str, result: Result<(), String>) {
-    let change = changed(id, verb, result.is_ok());
-    spawn_tell(state.clone(), HookEvent::StackChanged(change));
+    let ok = result.is_ok();
     // A model server came, changed or went: Agent mode's providers follow.
     if state.stacks.package(id).is_some_and(|p| p.manifest.llm.is_some()) {
         crate::inference::refresh_providers(state);
@@ -809,6 +808,7 @@ async fn conclude(state: &Arc<AppState>, job: &Job, id: &str, verb: &str, result
             audit(state, Action::Close, Outcome::Error, format!("{verb} {id} failed: {e}")).await;
         }
     }
+    spawn_tell(state.clone(), HookEvent::StackChanged(changed(id, verb, ok)));
 }
 
 /// What can be done to a deployed stack with the settings it has.

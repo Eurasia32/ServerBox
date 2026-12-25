@@ -136,6 +136,32 @@ void main() {
       expect(ns.deviceIdx('nonexistent'), 0);
     });
 
+    test('an interface that appears first leaves the others their rates', () {
+      final ns = _seeded([
+        [_part('eth0', 1000, 500, 1000)],
+        [_part('docker0', 0, 0, 1002), _part('eth0', 3000, 1500, 1002)],
+      ]);
+      expect(ns.speedInBytesOf(device: 'docker0'), isNull);
+      expect(ns.speedInBytesOf(device: 'eth0'), 1000);
+      expect(ns.speedOutBytesOf(), 500);
+    });
+
+    test('deviceIdx follows each sample, and a copy keeps its own', () {
+      final ns = _seeded([
+        [_part('eth0', 1000, 500, 1000), _part('eth1', 1000, 500, 1000)],
+      ]);
+      final before = NetSpeed.copy(ns);
+      ns.update([
+        _part('veth1', 0, 0, 1003),
+        _part('eth1', 4000, 500, 1003),
+        _part('eth1', 9000, 500, 1003),
+      ]);
+      expect(ns.deviceIdx('eth1'), 1);
+      expect(ns.speedInBytesOf(device: 'eth1'), 1000);
+      expect(before.deviceIdx('eth0'), 0);
+      expect(before.sizeInBytesOf(device: 'eth1'), BigInt.from(1000));
+    });
+
     test('prefix list', () {
       expect(
         NetSpeed.realIfacePrefixs,

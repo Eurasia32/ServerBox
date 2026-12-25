@@ -13,6 +13,7 @@ import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
+import 'package:server_box/view/page/snippet/edit.dart';
 import 'package:server_box/view/page/snippet/list.dart';
 import 'package:xterm_plus/core.dart'
     show
@@ -131,6 +132,96 @@ void main() {
     expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.byIcon(Icons.add), findsOneWidget);
+  });
+
+  testWidgets('a draft outlives a window too narrow for the editor', (tester) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    final script = find.widgetWithText(TextField, 'echo hi');
+    await tester.enterText(script, 'echo hi --all');
+    await frames();
+
+    tester.view.physicalSize = const Size(500, 900);
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi --all'), findsNothing);
+    tester.view.physicalSize = const Size(1200, 900);
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi --all'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('opening the same snippet on a narrow window clears the offstage draft', (
+    tester,
+  ) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'echo hi'),
+      'stale draft',
+    );
+    await frames();
+
+    // Narrow the window, then open the same snippet in its pushed editor.
+    tester.view.physicalSize = const Size(500, 900);
+    await frames();
+    await tester.tap(find.text('deploy'));
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'stale draft'), findsNothing);
+
+    // Returning and widening does not resurrect the stale offstage draft.
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await frames();
+    tester.view.physicalSize = const Size(1200, 900);
+    await frames();
+    expect(find.widgetWithText(TextField, 'stale draft'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('one added right after another starts empty', (tester) async {
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.byIcon(Icons.add));
+    await frames();
+    await tester.enterText(find.byType(TextField).at(0), 'first');
+    await tester.enterText(find.byType(TextField).at(1), 'echo first');
+    await frames();
+    PaneScope.closeDetailOf(tester.element(find.byType(SnippetEditPage)))!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    // The pane that closed is still on its way out.
+    expect(find.byType(SnippetEditPage), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.add));
+    await frames();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SnippetEditPage), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'echo first'), findsNothing);
   });
 
   testWidgets('selecting a snippet opens workbench and inserts token chips', (
