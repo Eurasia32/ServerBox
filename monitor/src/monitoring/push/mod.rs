@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 use toml::Value as TomlValue;
 use tracing::{debug, info, warn};
 
@@ -345,7 +345,26 @@ pub struct Alert<'a> {
 pub struct PushState {
     channels: Mutex<HashMap<(usize, String), Arc<Record>>>,
     lkc: Arc<Record>,
+    /// An alert was put aside ([`Record::later`]).
+    waiting: Notify,
 }
+
+/// An [`Alert`] put aside until its outlet takes it.
+#[derive(Debug, Clone)]
+struct Waiting {
+    message: String,
+    level: Level,
+    thread: String,
+    /// How often sending it has failed.
+    failed: u32,
+}
+
+/// How many alerts wait for one outlet; past it the oldest is given up.
+const MAX_WAITING: usize = 32;
+/// How often one is tried. A channel that refuses it would hold up the others.
+const MAX_TRIES: u32 = 5;
+/// How long between two looks at whether an outlet has room.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// Where an alert goes.
 #[derive(Clone)]
@@ -447,6 +466,8 @@ struct Record {
     /// answer has one request waiting.
     round: Arc<AsyncMutex<()>>,
     past: Mutex<Past>,
+    /// Alerts said once, in the order they came.
+    later: Mutex<VecDeque<Waiting>>,
 }
 
 #[derive(Default)]
@@ -470,6 +491,26 @@ impl Record {
         let mut past = self.past.locked();
         past.failures = 0;
         past.retry_at = None;
+    }
+
+    /// Puts [alert] aside, for one before it about the same thing, which it
+    /// replaces on a device as well.
+    fn put_aside(&self, outlet: &str, alert: Waiting) {
+        let mut later = self.later.locked();
+        later.retain(|w| w.thread != alert.thread);
+        if later.len() >= MAX_WAITING
+            && let Some(dropped) = later.pop_front()
+        {
+            warn!("Push '{outlet}' has too many alerts waiting; giving up on {}", dropped.thread);
+        }
+        later.push_back(alert);
+    }
+
+    /// Whether an alert waits for room, which is then not the rules' to take:
+    /// they are raised again at the next check. One that failed waits for the
+    /// outlet, and holds nobody up.
+    fn is_wanted(&self) -> bool {
+        self.later.locked().front().is_some_and(|w| w.failed == 0)
     }
 
     fn waits(&self, now: Instant) -> bool {
@@ -501,16 +542,67 @@ fn rule_key(fired: &Firing) -> RuleKey {
     )
 }
 
-/// Sends [alert] through every configured channel, each within its rate
-/// limit, and to the LK Cloud account's devices when this agent is signed in.
+/// Sends [alert], which is raised once, through every configured channel, each
+/// within its rate limit, and to the LK Cloud account's devices when this agent
+/// is signed in. An outlet with no room for it, or one that fails, gets it later
+/// ([`send_waiting`]).
 pub async fn push_all(state: &AppState, alert: Alert<'_>) {
     let sends = Outlet::all(&state.config).into_iter().map(|outlet| async move {
         let record = outlet.record(&state.push_state);
-        if outlet.send(state, &record, alert).await == Sent::Limited {
-            warn!("Push '{}' rate limit reached, skipping", outlet.name());
-        }
+        // Behind those already waiting.
+        let sent = if record.later.locked().is_empty() { outlet.send(state, &record, alert).await } else { Sent::Limited };
+        let failed = match sent {
+            Sent::Yes | Sent::Skipped => return,
+            Sent::Limited => 0,
+            Sent::Failed => 1,
+        };
+        debug!("Push '{}' takes {} later", outlet.name(), alert.thread);
+        let Alert { message, level, thread } = alert;
+        record.put_aside(outlet.name(), Waiting { message: message.into(), level, thread: thread.into(), failed });
+        state.push_state.waiting.notify_one();
     });
     join_all(sends).await;
+}
+
+/// Sends what [`push_all`] put aside, as soon as an outlet takes it, until the
+/// agent stops.
+pub async fn send_waiting(state: Arc<AppState>) {
+    loop {
+        state.push_state.waiting.notified().await;
+        loop {
+            let looks = Outlet::all(&state.config).into_iter().map(|outlet| {
+                let state = &state;
+                async move { send_next(state, &outlet, &outlet.record(&state.push_state)).await }
+            });
+            if !join_all(looks).await.contains(&true) {
+                break;
+            }
+            tokio::time::sleep(LOOK_AGAIN).await;
+        }
+    }
+}
+
+/// Offers [outlet] the first alert waiting for it. Whether any is left.
+async fn send_next(state: &AppState, outlet: &Outlet, record: &Record) -> bool {
+    let Some(next) = record.later.locked().front().cloned() else { return false };
+    if record.waits(Instant::now()) {
+        return true;
+    }
+    let sent = outlet.send(state, record, Alert { message: &next.message, level: next.level, thread: &next.thread }).await;
+    let mut later = record.later.locked();
+    // Replaced by a newer one meanwhile: that one is still to be sent.
+    let first = later.front_mut().filter(|w| w.thread == next.thread && w.message == next.message);
+    match (sent, first) {
+        (Sent::Limited, _) | (_, None) => {}
+        (Sent::Failed, Some(w)) if w.failed + 1 < MAX_TRIES => w.failed += 1,
+        (sent, Some(w)) => {
+            if sent == Sent::Failed {
+                warn!("Push '{}' failed {MAX_TRIES} times; giving up on {}", outlet.name(), w.thread);
+            }
+            later.pop_front();
+        }
+    }
+    !later.is_empty()
 }
 
 /// Sends the alerts of the rules [firing] at one check like [`push_all`],
@@ -525,7 +617,7 @@ pub fn push_firing(state: &Arc<AppState>, firing: &[Firing]) {
     for outlet in Outlet::all(&state.config) {
         let record = outlet.record(&state.push_state);
         let Ok(round) = record.round.clone().try_lock_owned() else { continue };
-        if record.waits(Instant::now()) {
+        if record.waits(Instant::now()) || record.is_wanted() {
             continue;
         }
         let (state, firing) = (state.clone(), firing.clone());
@@ -1097,6 +1189,24 @@ mod tests {
             tried.push(first.message.clone());
         }
         assert_eq!(tried, [" >=80%", " >=90%", "disk >=90%", " >=80%"]);
+    }
+
+    #[test]
+    fn what_waits_is_bounded_and_one_a_thread() {
+        let record = Record::default();
+        let waiting = |thread: String, failed| Waiting { message: "m".into(), level: Level::Warning, thread, failed };
+        for i in 0..MAX_WAITING + 3 {
+            record.put_aside("ch", waiting(format!("t{i}"), 0));
+        }
+        record.put_aside("ch", waiting("t9".into(), 0));
+        let threads: Vec<String> = record.later.locked().iter().map(|w| w.thread.clone()).collect();
+        assert_eq!(threads.len(), MAX_WAITING);
+        assert_eq!((threads[0].as_str(), threads.last().unwrap().as_str()), ("t3", "t9"));
+        assert!(record.is_wanted());
+        // One that failed waits for the outlet, and the rules do not for it.
+        let failed = Record::default();
+        failed.put_aside("ch", waiting("t".into(), 1));
+        assert!(!failed.is_wanted());
     }
 
     #[test]

@@ -222,7 +222,7 @@ pub async fn roots(
 /// thread.
 fn list_entry_views(roots: &FsRoots, raw_path: &str) -> Result<Vec<EntryView>, FsOpError> {
     let (dir, dir_path) = roots.open_dir(raw_path)?;
-    let dir_is_procfs = FsRoots::is_procfs_dir(&dir);
+    let listed = FsRoots::listed(&dir);
     let names = dir.list_names().map_err(FsOpError::Io)?;
     let mut entries = Vec::with_capacity(names.len());
     for entry in names {
@@ -231,10 +231,11 @@ fn list_entry_views(roots: &FsRoots, raw_path: &str) -> Result<Vec<EntryView>, F
             continue;
         }
         let entry_path = dir_path.join(&entry.name);
-        if roots.hides_in_dir(dir_is_procfs, &entry.name, &entry_path) {
+        let meta = dir.stat_nofollow(&entry.name).ok();
+        if roots.hides_in_dir(&listed, &entry.name, &entry_path, meta.as_ref()) {
             continue;
         }
-        entries.push(view_from_cap(&dir, &entry.name));
+        entries.push(view_from_cap(&dir, &entry.name, meta.as_ref()));
     }
     Ok(entries)
 }
@@ -700,11 +701,11 @@ fn view_from_stat(stat: EntryStat) -> EntryView {
     view_from_meta(stat.name, &stat.meta, link_target)
 }
 
-/// One entry, described directly from its parent [`CapDir`] without following
-/// symlinks.
-fn view_from_cap(dir: &CapDir, name: &OsStr) -> EntryView {
+/// One entry, described by the [meta] read from its parent [`CapDir`] without
+/// following symlinks.
+fn view_from_cap(dir: &CapDir, name: &OsStr, meta: Option<&EntryMeta>) -> EntryView {
     let display = name.to_string_lossy().into_owned();
-    let Ok(meta) = dir.stat_nofollow(name) else {
+    let Some(meta) = meta else {
         return EntryView {
             name: display,
             kind: "other",
@@ -720,7 +721,7 @@ fn view_from_cap(dir: &CapDir, name: &OsStr) -> EntryView {
     } else {
         None
     };
-    view_from_meta(display, &meta, link_target)
+    view_from_meta(display, meta, link_target)
 }
 
 /// This exact state of a non-symlink entry, as an opaque token: modification
@@ -1190,7 +1191,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         let cap = CapDir::open_root(&root).unwrap();
-        let listed = view_from_cap(&cap, OsStr::new("link.txt"));
+        let listed = view_from_cap(&cap, OsStr::new("link.txt"), cap.stat_nofollow(OsStr::new("link.txt")).ok().as_ref());
         assert_eq!(listed.kind, "link");
         assert_eq!(listed.version, None);
 
