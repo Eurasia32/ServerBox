@@ -1272,7 +1272,7 @@ async fn back_up_inner(
         all.reverse();
         containers = inspect(state, runtime, &all).await?;
     }
-    if stop && containers.iter().any(|c| c.auto_remove) {
+    if stop && has_running_auto_remove(&containers) {
         return Err(refusal(409, "removedWhenStopped").into());
     }
     let label = match (&project, whole_project) {
@@ -1337,7 +1337,13 @@ async fn back_up_inner(
     let running = if stop {
         let target_ids: Vec<String> = containers.iter().map(|c| c.id.clone()).collect();
         match inspect(state, runtime, &target_ids).await {
-            Ok(fresh) => fresh.into_iter().filter(|c| c.running).map(|c| c.id).collect(),
+            Ok(fresh) => {
+                if has_running_auto_remove(&fresh) {
+                    job.finish(JobState::Failed, Some("removedWhenStopped".into()));
+                    return Err(refusal(409, "removedWhenStopped").into());
+                }
+                fresh.into_iter().filter(|c| c.running).map(|c| c.id).collect()
+            }
             Err(r) => {
                 job.finish(JobState::Failed, Some(r.error.into()));
                 return Err(r.into());
@@ -1460,10 +1466,23 @@ async fn back_up_inner(
         })
         .await;
         state.container_backups.clear_active_dir(&job2);
-        let result = result.and_then(|()| restarted.map_err(|e| StepError::Failed(format!("the backup is made, but {e}"))));
+        let result = combine_backup_outcome(result, restarted);
         finish(&state, &job2, &format!("container backup {id}"), result).await;
     });
     Ok(job)
+}
+
+fn has_running_auto_remove(containers: &[Inspected]) -> bool {
+    containers.iter().any(|c| c.running && c.auto_remove)
+}
+
+fn combine_backup_outcome(result: Result<(), StepError>, restarted: Result<(), String>) -> Result<(), StepError> {
+    match (result, restarted) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Err(e)) => Err(StepError::Failed(format!("the backup is made, but {e}"))),
+        (Err(err), Ok(())) => Err(err),
+        (Err(err), Err(e)) => Err(StepError::Failed(format!("{}; {e}", err.message()))),
+    }
 }
 
 /// Writes backup [id] back into the volumes and folders it came from, its
@@ -1523,7 +1542,7 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     // Only containers this backup named: a filter by name matches a prefix
     // in some runtimes.
     let present: Vec<Inspected> = present.into_iter().filter(|c| names.contains(&c.name)).collect();
-    if !restore_archives.is_empty() && present.iter().any(|c| c.running && c.auto_remove) {
+    if !restore_archives.is_empty() && has_running_auto_remove(&present) {
         job.finish(JobState::Failed, Some("removedWhenStopped".into()));
         return Err(refusal(409, "removedWhenStopped"));
     }
@@ -3056,5 +3075,36 @@ mod tests {
                 "bind {bad_bind} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn combine_backup_outcome_preserves_restart_error_when_meta_write_fails() {
+        let kept_only = combine_backup_outcome(Ok(()), Err("restarting containers failed: app".into())).unwrap_err();
+        assert_eq!(kept_only.message(), "the backup is made, but restarting containers failed: app");
+
+        let both = combine_backup_outcome(
+            Err(StepError::Failed("writing meta.json: ENOSPC".into())),
+            Err("restarting containers failed: app".into()),
+        )
+        .unwrap_err();
+        assert!(both.message().contains("writing meta.json: ENOSPC"), "{both:?}");
+        assert!(both.message().contains("restarting containers failed: app"), "{both:?}");
+    }
+
+    #[test]
+    fn running_auto_remove_check_allows_stopped_rm_containers_and_blocks_running_ones() {
+        let stopped_rm = Inspected {
+            id: "1".into(),
+            name: "once".into(),
+            image: "alpine".into(),
+            running: false,
+            auto_remove: true,
+            project: None,
+            mounts: vec![],
+        };
+        let running_rm = Inspected { running: true, ..stopped_rm.clone() };
+        let running_normal = Inspected { auto_remove: false, ..running_rm.clone() };
+        assert!(!has_running_auto_remove(&[stopped_rm.clone(), running_normal.clone()]));
+        assert!(has_running_auto_remove(&[stopped_rm, running_rm]));
     }
 }
