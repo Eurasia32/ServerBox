@@ -273,7 +273,9 @@ extension on _ServerDetailPageState {
         if (ra != rb) return ra.compareTo(rb);
         final bySpeed = sb.compareTo(sa);
         if (bySpeed != 0) return bySpeed;
-        return tb.compareTo(ta);
+        final byTotal = tb.compareTo(ta);
+        if (byTotal != 0) return byTotal;
+        return a.compareTo(b);
       });
 
     return _buildReadoutCard(

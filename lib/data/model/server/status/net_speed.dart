@@ -127,7 +127,9 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
   );
 
   double? _speed(int i, BigInt Function(NetSpeedPart) counter) {
-    if (!hasWindow || i >= now.length || appeared(i)) return null;
+    if (!hasWindow || i < 0 || i >= now.length || i >= pre.length || appeared(i)) {
+      return null;
+    }
     // Its own times: the first interface may be the one that has just
     // appeared, whose window is no time at all.
     final elapsed = elapsedSeconds(pre[i].time, now[i].time);
