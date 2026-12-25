@@ -228,6 +228,30 @@ void main() {
       session.dispose();
     });
 
+    test('what the app types reaches the shell and not a mirror of the keys', () {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _FakeShell();
+      session.bindForeground(shell);
+      final mirror = <String>[];
+      final all = <String>[];
+      session
+        ..addTypedListener(mirror.add, keysOnly: true)
+        ..addTypedListener(all.add);
+
+      session.terminal.textInput('ls');
+      session.typeAsApp(() => session.terminal.textInput('secret'));
+      expect(
+        () => session.typeAsApp(() => throw StateError('the shell is gone')),
+        throwsStateError,
+      );
+      session.terminal.textInput('pwd');
+
+      expect(mirror, ['ls', 'pwd']);
+      expect(all, ['ls', 'secret', 'pwd']);
+      expect(utf8.decode(shell.written), 'lssecretpwd');
+      session.dispose();
+    });
+
     test('what it prints reaches the terminal', () async {
       final session = TerminalSession(source: ServerSource(ssh));
       final shell = _FakeShell();

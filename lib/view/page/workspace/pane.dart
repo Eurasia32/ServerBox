@@ -51,8 +51,10 @@ class _Pane extends ConsumerWidget {
     final runtimes = [for (final t in pane.tabs) host._runtimeOf(t)];
     for (var i = 0; i < pane.tabs.length; i++) {
       final on = pane.tabs[i].id == active.id;
-      // Built the first time it is shown; kept from then on.
-      if (on && shown) runtimes[i].built = true;
+      // Built the first time it is on screen, not when a workspace nobody has
+      // opened lays it out: a terminal connects and runs its snippets from
+      // the moment it is built. Kept from then on.
+      if (on && visible) runtimes[i].built = true;
     }
     // After the frame: a notifier written while building tells its
     // listeners — the pages under this — to rebuild in the middle of it.
@@ -463,23 +465,53 @@ class _DoubleClick extends StatefulWidget {
 }
 
 class _DoubleClickState extends State<_DoubleClick> {
-  ({Duration at, Offset where})? _last;
+  ({Duration at, Offset where, Object? on})? _last;
+
+  /// What the click being told of landed on, from the innermost
+  /// [_ClickedOn], which hears of it first.
+  ({Object? id})? _hit;
 
   void _onUp(PointerUpEvent e) {
     final last = _last;
+    final on = _hit?.id;
+    final counts = _hit == null || on != null;
+    _hit = null;
+    if (!counts) {
+      _last = null;
+      return;
+    }
     if (last != null &&
+        last.on == on &&
         e.timeStamp - last.at <= kDoubleTapTimeout &&
         (e.position - last.where).distance <= kDoubleTapSlop) {
       _last = null;
       widget.onDoubleClick();
       return;
     }
-    _last = (at: e.timeStamp, where: e.position);
+    _last = (at: e.timeStamp, where: e.position, on: on);
   }
 
   @override
   Widget build(BuildContext context) =>
       Listener(onPointerUp: _onUp, child: widget.child);
+}
+
+/// Tells the [_DoubleClick] above what a click landed on, so that two quick
+/// clicks on two tabs are not one double click. A null [id] is never part of
+/// one: a tab's close button, under which the next tab moves.
+class _ClickedOn extends StatelessWidget {
+  const _ClickedOn({super.key, required this.id, required this.child});
+
+  final String? id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerUp: (_) => context
+        .findAncestorStateOfType<_DoubleClickState>()
+        ?._hit ??= (id: id),
+    child: child,
+  );
 }
 
 /// A pane's bar where there is room: every tab in a strip.
@@ -681,11 +713,14 @@ class _TabStrip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
             children: [
               for (final t in p.tabs)
-                _StripTab(
+                _ClickedOn(
                   key: ValueKey(t.id),
-                  pane: pane,
-                  tab: t,
-                  spi: servers[t.serverId],
+                  id: t.id,
+                  child: _StripTab(
+                    pane: pane,
+                    tab: t,
+                    spi: servers[t.serverId],
+                  ),
                 ),
             ],
           ),
@@ -732,7 +767,6 @@ final class _WsDropZoneHoverNotifier extends Notifier<WsDropZone?> {
 
 class _StripTab extends ConsumerStatefulWidget {
   const _StripTab({
-    super.key,
     required this.pane,
     required this.tab,
     required this.spi,
@@ -863,15 +897,18 @@ class _StripTabState extends ConsumerState<_StripTab> {
           const SizedBox(width: 3),
           Opacity(
             opacity: on || hover ? 1 : 0,
-            child: SizedBox.square(
-              dimension: 22,
-              child: Material(
-                type: MaterialType.transparency,
-                child: Btn.icon(
-                  padding: EdgeInsets.zero,
-                  text: kb.tip(libL10n.close, KbCommand.wsCloseTab),
-                  onTap: close,
-                  icon: Icon(Icons.close, size: 15, color: fg),
+            child: _ClickedOn(
+              id: null,
+              child: SizedBox.square(
+                dimension: 22,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Btn.icon(
+                    padding: EdgeInsets.zero,
+                    text: kb.tip(libL10n.close, KbCommand.wsCloseTab),
+                    onTap: close,
+                    icon: Icon(Icons.close, size: 15, color: fg),
+                  ),
                 ),
               ),
             ),

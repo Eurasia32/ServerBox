@@ -10,10 +10,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/workspace/tree.dart';
 import 'package:server_box/data/model/workspace/workspace.dart';
+import 'package:server_box/data/provider/workspace.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/workspace/tab.dart';
 
+import '../helpers/fake_shell.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
 
@@ -82,6 +86,7 @@ void main() {
         child: MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => ToastHost(child: child!),
           home: Builder(
             builder: (context) {
               l10n = AppLocalizations.of(context)!;
@@ -242,6 +247,117 @@ void main() {
     }
     expect(saved().single.sync, isFalse);
     expect(find.text(l10n.connect), findsNWidgets(3));
+  });
+
+  testWidgets('sync copies the keys, not what the app types for one server', (
+    tester,
+  ) async {
+    Stores.setting.sshTermHelpShown.put(true);
+    Stores.setting.tmuxAuto.put(false);
+    await pump(tester, const Size(1200, 800));
+    final ops = ProviderScope.containerOf(
+      tester.element(find.byType(WorkspaceTabPage)),
+    ).read(workspacesProvider.notifier);
+    final shells = [FakeShellSession(), FakeShellSession()];
+    final sessions = [
+      for (final shell in shells)
+        TerminalSession(
+          source: ServerSource(Stores.server.fetch().single),
+          backend: FakeShellBackend(),
+        )..bindForeground(shell),
+    ];
+    ops.addTab(null, WorkspaceView.term, 'srv-1', session: sessions[0]);
+    ops.split(saved().single.focusId!, WsAxis.row);
+    final right = saved().single.focusId!;
+    final placeholder = saved().single.panes[right]!.active.id;
+    ops
+      ..addTab(right, WorkspaceView.term, 'srv-1', session: sessions[1])
+      ..closeTab(right, placeholder)
+      ..setSync(true);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    for (final shell in shells) {
+      shell.written.clear();
+    }
+
+    sessions[0].terminal.textInput('ls');
+    sessions[0].typeAsApp(() => sessions[0].terminal.textInput('secret'));
+
+    expect(shells[0].written.toString(), 'lssecret');
+    expect(shells[1].written.toString(), 'ls');
+    for (final session in sessions) {
+      session.close();
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('a workspace builds its tabs once it is on screen', (
+    tester,
+  ) async {
+    Workspace status(String n) => Workspace(
+      id: 'w$n',
+      name: n,
+      root: WsLeaf('p$n'),
+      panes: {
+        'p$n': WsPane(
+          id: 'p$n',
+          tabs: [
+            WsTab(id: 't$n', view: WorkspaceView.term, serverId: 'srv-1'),
+          ],
+          activeId: 't$n',
+        ),
+      },
+      focusId: 'p$n',
+    );
+    save([status('1'), status('2')]);
+    await pump(tester, const Size(1200, 800));
+    final connect = find.text(l10n.connect, skipOffstage: false);
+    expect(connect, findsOneWidget);
+
+    ProviderScope.containerOf(
+      tester.element(find.byType(WorkspaceTabPage)),
+    ).read(workspacesProvider.notifier).select(1);
+    await tester.pump(const Duration(milliseconds: 100));
+    // The first stays built, off screen.
+    expect(connect, findsNWidgets(2));
+  });
+
+  testWidgets('a double click maximizes, two clicks on two tabs do not', (
+    tester,
+  ) async {
+    var ws = _three();
+    for (final id in ['x', 'y', 'z']) {
+      ws = ws.addTab(
+        'p1',
+        WsTab(id: id, view: WorkspaceView.status, serverId: 'srv-1'),
+        newPaneId: 'n',
+      );
+    }
+    save([ws]);
+    // Room for the whole strip, so nothing scrolls under the pointer.
+    await pump(tester, const Size(2800, 800));
+
+    // One after the other: the next tab is under the pointer by then.
+    final at = tester.getCenter(find.byIcon(Icons.close).at(1));
+    for (var i = 0; i < 2; i++) {
+      expect(tester.getCenter(find.byIcon(Icons.close).at(1)), at);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(saved().single.panes['p1']!.tabs, hasLength(2));
+    expect(saved().single.maxId, isNull);
+
+    final tab = find.text('web').first;
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(tab);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(tab);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(saved().single.maxId, 'p1');
+    // The toasts' timers.
+    await tester.pump(const Duration(seconds: 6));
   });
 
   test('WsSyncScope preserves per-workspace selections across switches', () {

@@ -407,7 +407,12 @@ extension _Init on SSHPageState {
     bool Function() current,
   ) async {
     try {
-      await snippet.runInTerm(_terminal, spi, alive: current);
+      await snippet.runInTerm(
+        _terminal,
+        spi,
+        alive: current,
+        typeWith: _sess.typeAsApp,
+      );
     } catch (e, s) {
       if (!mounted) return;
       context.showErrSheet(e, s, '${libL10n.snippet}: ${snippet.name}');

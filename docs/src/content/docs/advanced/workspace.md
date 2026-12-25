@@ -33,8 +33,9 @@ restore it. Double-clicking a pane's strip of tabs does the same. A narrow
 window has no maximize: it already shows at most two panes.
 
 You can undo the most recent tab or pane close from the message that appears,
-or use the **Reopen closed tab** shortcut. Reopening restores the workspace to
-the state before that close, so it also discards any layout changes made since.
+or use the **Reopen closed tab** shortcut. Reopening restores the layout from
+before that close, so it discards layout changes made since. Tabs opened since
+stay open.
 You cannot undo the close after closing that workspace or deleting a server used in it.
 
 ## After a restart
@@ -50,7 +51,9 @@ that has been deleted is removed.
 **Sync input** sends each key you type to every other terminal in the
 workspace, like tmux `synchronize-panes`. A bar above each terminal shows when
 it is enabled. Terminal-generated replies, such as cursor-position reports,
-are not copied.
+are not copied. Neither is what ServerBox types for one server: a saved sudo
+password, a snippet that runs on connect, or a snippet with a placeholder of
+that server, such as `${host}` or `${pwd}`. Sync input is off after a restart.
 
 ## Templates
 

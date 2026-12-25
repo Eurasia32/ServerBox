@@ -137,6 +137,33 @@ void main() {
       expect(ws.maxId, isNull);
     });
 
+    test('the pane that fills the workspace is the focused one', () {
+      final max = _three().copyWith(maxId: () => 'p1');
+      // By a tab of a hidden pane, as quick open does.
+      final picked = max.selectTab('p2', 'tp2');
+      expect(picked.focusId, 'p2');
+      expect(picked.maxId, 'p2');
+      expect(max.focus('p1').maxId, 'p1');
+      expect(_three().focus('p2').maxId, isNull);
+    });
+
+    test('sync does not outlive a restart', () {
+      final ws = _three().copyWith(sync: true);
+      final again = Workspace.fromJson(
+        jsonDecode(jsonEncode(ws.toJson())),
+        keep: (_) => true,
+      )!;
+      expect(again.sync, isFalse);
+      // Nor one an earlier release saved.
+      expect(
+        Workspace.fromJson(
+          {...ws.toJson(), 'sync': true},
+          keep: (_) => true,
+        )!.sync,
+        isFalse,
+      );
+    });
+
     test('dropping on an edge splits, in the centre merges', () {
       final edge = _three().dropTab(
         'p2',

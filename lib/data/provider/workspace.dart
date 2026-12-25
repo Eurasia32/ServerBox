@@ -197,24 +197,47 @@ class Workspaces extends _$Workspaces {
     _save();
   }
 
-  /// [f] applied, with what came before it kept for undo.
-  void _closing(Workspace Function(Workspace ws) f) {
-    final before = state.current;
-    edit(f);
+  /// [f] applied to the workspace that holds [paneId], on screen or not — a
+  /// shell can end while another one is shown — with what came before it kept
+  /// for undo.
+  void _closing(String paneId, Workspace Function(Workspace ws) f) {
+    final at = state.all.indexWhere((ws) => ws.panes.containsKey(paneId));
+    if (at < 0) return;
+    final before = state.all[at];
+    _editAt(at, f);
     // Nothing closed, nothing to reopen: a shell that ends after its tab was
     // closed would otherwise replace what the user could still bring back.
-    if (identical(state.current, before)) return;
+    if (identical(state.all[at], before)) return;
+    if (at != state.index) {
+      // Nor does one that ended out of sight; it only does not come back with
+      // what is reopened.
+      _editClosed((ws) => ws.id == before.id ? f(ws) : ws);
+      return;
+    }
     state = state.copyWith(
       closed: () => (workspaceId: before.id, before: before),
     );
   }
 
+  /// What reopening would put back, through [f].
+  void _editClosed(Workspace Function(Workspace ws) f) {
+    final closed = state.closed;
+    if (closed == null) return;
+    final before = f(closed.before);
+    if (identical(before, closed.before)) return;
+    state = state.copyWith(
+      closed: () => (workspaceId: closed.workspaceId, before: before),
+    );
+  }
+
   void closeTab(String paneId, String tabId) =>
-      _closing((ws) => ws.closeTab(paneId, tabId));
+      _closing(paneId, (ws) => ws.closeTab(paneId, tabId));
 
-  void closePane(String paneId) => _closing((ws) => ws.removePane(paneId));
+  void closePane(String paneId) =>
+      _closing(paneId, (ws) => ws.removePane(paneId));
 
-  /// Puts back what was closed last. False when there is nothing to put back,
+  /// Puts back what was closed last, beside what was opened since
+  /// ([Workspace.reopening]). False when there is nothing to put back,
   /// or its workspace has since been closed itself.
   bool reopen() {
     final closed = state.closed;
@@ -225,7 +248,7 @@ class Workspaces extends _$Workspaces {
       return false;
     }
     final all = [...state.all];
-    all[at] = closed.before;
+    all[at] = all[at].reopening(closed.before);
     state = state.copyWith(all: all, index: at, closed: () => null);
     _save();
     return true;
@@ -353,8 +376,10 @@ class Workspaces extends _$Workspaces {
   TerminalSession? takeSession(String tabId) => _handoff.remove(tabId);
 
   /// A server's tabs follow it to its new id.
-  void renameServer(String oldId, String newId) =>
-      _editAll((ws) => ws.renameServer(oldId, newId));
+  void renameServer(String oldId, String newId) {
+    _editAll((ws) => ws.renameServer(oldId, newId));
+    _editClosed((ws) => ws.renameServer(oldId, newId));
+  }
 
   /// A deleted server's tabs close, and so does any pane left empty. What was
   /// closed before can no longer be put back: it may hold the server too.

@@ -1085,8 +1085,9 @@ class TerminalSession {
       // another shell it would arrive there as input nobody gave.
       if (!_writingOutput) {
         // A copy: a listener may add or remove one while being told.
-        for (final listener in [..._typedListeners]) {
-          listener(data);
+        for (final listener in [..._typedListeners.entries]) {
+          final keysOnly = listener.value;
+          if (!(keysOnly && _typingAsApp)) listener.key(data);
         }
       }
     };
@@ -1394,12 +1395,16 @@ class TerminalSession {
   /// terminal sends by itself. For a host mirroring one terminal's input into
   /// others (a workspace's synchronized input).
   ///
-  /// A set rather than one callback: whoever listens takes back only its own
-  /// listener, so two of them never undo each other.
-  final _typedListeners = <void Function(String data)>{};
+  /// Keyed by the listener rather than one callback: whoever listens takes
+  /// back only its own, so two of them never undo each other. The value is
+  /// whether it leaves out what the app types — see [typeAsApp].
+  final _typedListeners = <void Function(String data), bool>{};
 
-  void addTypedListener(void Function(String data) listener) =>
-      _typedListeners.add(listener);
+  /// [keysOnly]: not told of what the app types by itself ([typeAsApp]).
+  void addTypedListener(
+    void Function(String data) listener, {
+    bool keysOnly = false,
+  }) => _typedListeners[listener] = keysOnly;
 
   void removeTypedListener(void Function(String data) listener) =>
       _typedListeners.remove(listener);
@@ -1415,6 +1420,24 @@ class TerminalSession {
   /// Whether [terminal] is being given the shell's output, during which what
   /// it sends back is a reply rather than typing — see [addTypedListener].
   bool _writingOutput = false;
+
+  /// Whether [typeAsApp] is typing.
+  bool _typingAsApp = false;
+
+  /// Runs [type], which types into [terminal] something that is for this
+  /// shell alone and that no key was pressed for: a saved password, a snippet
+  /// that runs on connect. A mirror of the input (`keysOnly`) is not told, so
+  /// it never reaches another server. [type] does not wait for anything: a
+  /// key pressed meanwhile would be left out too.
+  void typeAsApp(void Function() type) {
+    final outer = _typingAsApp;
+    _typingAsApp = true;
+    try {
+      type();
+    } finally {
+      _typingAsApp = outer;
+    }
+  }
 
   /// [data] to the shell as if typed here, without telling the typed
   /// listeners: the other end of a mirror, which must not echo it back.

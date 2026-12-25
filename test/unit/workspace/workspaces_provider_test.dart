@@ -106,6 +106,68 @@ void main() {
     );
   });
 
+  test('a shell that ends in a workspace off screen closes its tab there', () {
+    final tab = ops().addTab(null, WorkspaceView.term, 's1');
+    final other = ops().addTab(null, WorkspaceView.status, 's1');
+    final away = state().current;
+    ops().create();
+    ops().addTab(null, WorkspaceView.term, 's1');
+    final gone = ops().addTab(null, WorkspaceView.status, 's1');
+    ops().closeTab(state().current.focusId!, gone.id);
+
+    ops().closeTab(away.focusId!, tab.id);
+    expect(state().all.first.tabs.map((t) => t.id), [other.id]);
+    // What the user closed is still what undo brings back.
+    expect(ops().reopen(), isTrue);
+    expect(state().index, 1);
+    expect(state().current.tabs.map((t) => t.id), contains(gone.id));
+  });
+
+  group('reopening', () {
+    test('keeps what was opened since, and sync as it is now', () {
+      final a = ops().addTab(null, WorkspaceView.term, 's1');
+      final closed = ops().addTab(null, WorkspaceView.status, 's1');
+      ops().setSync(true);
+      final pane = state().current.focusId!;
+      ops().closeTab(pane, closed.id);
+
+      final since = ops().addTab(null, WorkspaceView.term, 's1');
+      ops().split(pane, WsAxis.col);
+      final beside = state().current.focused!;
+      ops().setSync(false);
+      ops().rename(state().index, 'renamed');
+
+      expect(ops().reopen(), isTrue);
+      final ws = state().current;
+      expect(ws.panes[pane]!.tabs.map((t) => t.id), [a.id, closed.id, since.id]);
+      expect(ws.panes[beside.id]!.tabs.single.id, beside.active.id);
+      expect(ws.order.toSet(), ws.panes.keys.toSet());
+      expect(ws.panes[pane]!.active.id, closed.id);
+      expect(ws.focusId, pane);
+      expect(ws.sync, isFalse);
+      expect(ws.name, 'renamed');
+    });
+
+    test('puts a closed pane back where it was', () {
+      ops().addTab(null, WorkspaceView.term, 's1');
+      ops().split(state().current.focusId!, WsAxis.row);
+      final before = state().current;
+      ops().closePane(before.focusId!);
+      expect(ops().reopen(), isTrue);
+      expect(state().current.order, before.order);
+      expect(state().current.focusId, before.focusId);
+    });
+
+    test('knows the server by the id it has now', () {
+      final tab = ops().addTab(null, WorkspaceView.status, 's1');
+      ops().addTab(null, WorkspaceView.term, 's1');
+      ops().closeTab(state().current.focusId!, tab.id);
+      ops().renameServer('s1', 's9');
+      expect(ops().reopen(), isTrue);
+      expect(state().current.tabs.map((t) => t.serverId).toSet(), {'s9'});
+    });
+  });
+
   test('a workspace that cannot be restored holds no tab id', () {
     final pane = {
       'id': 'p1',
