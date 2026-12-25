@@ -264,7 +264,12 @@ $cpus | ConvertTo-Json"#,
         key: UPTIME,
         cmd: r#"$up = (Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; if ($up.Days -gt 0) { "$($up.Days) days, $($up.Hours):$($up.Minutes.ToString('00'))" } else { "$($up.Hours):$($up.Minutes.ToString('00'))" }"#,
     },
-    CommandSpec { key: CONN, cmd: "(netstat -an | findstr ESTABLISHED | Measure-Object -Line).Count" },
+    // From .NET: `netstat` writes the state in the system's language, and
+    // `Measure-Object -Line` answers in `Lines`, its `Count` being always 1.
+    CommandSpec {
+        key: CONN,
+        cmd: "@([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections() | Where-Object { $_.State -eq 'Established' }).Count",
+    },
     CommandSpec {
         key: DISK,
         cmd: "Get-WmiObject -Class Win32_LogicalDisk | Select-Object DeviceID, Size, FreeSpace, FileSystem | ConvertTo-Json",

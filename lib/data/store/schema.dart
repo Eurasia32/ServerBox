@@ -147,7 +147,8 @@ abstract final class SchemaVersion {
   ///      optional `cloudflare` credential (service token) (#2130)
   /// v56: `benchmark_run` dropped (benchmarks migrated to `serverbox.benchmark` plugin)
   /// v57: `server.created_at` join timestamp backfilled from `ShortId` (#2261)
-  static const current = 57;
+  /// v58: `server.temp_is_celsius` is 0 for a server without custom settings
+  static const current = 58;
 
   /// Internal key names in the `'setting'` SQLite KV store.
   static const versionKey = '${StoreDefaults.prefixKey}schemaVersion';

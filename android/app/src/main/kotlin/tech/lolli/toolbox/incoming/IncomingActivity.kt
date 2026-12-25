@@ -13,8 +13,8 @@ import android.widget.Toast
 import androidx.core.content.IntentCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import tech.lolli.toolbox.MainActivity
 import tech.lolli.toolbox.R
+import tech.lolli.toolbox.openAppIntent
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -188,18 +188,8 @@ class IncomingActivity : Activity() {
             showFailedToast()
             return
         }
-        // Reordered rather than cleared to: what is above `MainActivity` in
-        // its task (a sign-in in progress, a picker awaiting its result) stays.
         try {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .setAction(ACTION_DELIVER)
-                    .addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                    ),
-            )
+            startActivity(openAppIntent(this).setAction(ACTION_DELIVER))
             IncomingInbox.commit(appContext, token)
         } catch (e: RuntimeException) {
             Log.w(TAG, "failed to launch MainActivity", e)

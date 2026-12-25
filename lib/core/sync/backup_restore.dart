@@ -93,13 +93,15 @@ abstract final class BackupArchive {
 
   /// [only] and [blobs] as [loadFromStore]; what [only] leaves out is
   /// taken from [carry] when given ([BackupV2Restore.carrying]). Never
-  /// written unsealed: it holds private keys and credentials.
+  /// written unsealed: it holds private keys and credentials. Written to
+  /// [dir], the documents folder unless given.
   static Future<String> backup(
     String? name,
     BackupSeal seal, {
     Set<SyncCategory>? only,
     ThemeBlobStore? blobs,
     BackupV2? carry,
+    String? dir,
   }) async {
     var bak = await loadFromStore(only: only, blobs: blobs);
     if (carry != null && only != null) bak = bak.carrying(carry, only);
@@ -116,7 +118,7 @@ abstract final class BackupArchive {
         utf8.encode(await AgeCryptor.encrypt(plain, password)),
     };
 
-    final path = Paths.doc.joinPath(
+    final path = (dir ?? Paths.doc).joinPath(
       name ??
           switch (seal) {
             SealToKey() => Miscs.bakFileName,

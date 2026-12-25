@@ -70,6 +70,79 @@ void main() {
     expect(requested, true);
   });
 
+  group('the stored password', () {
+    SSHUserInfoRequest asking(List<String> prompts) => SSHUserInfoRequest(
+      '',
+      '',
+      [for (final p in prompts) SSHUserInfoPrompt(p, false)],
+    );
+    final password = asking(['Password: ']);
+    final code = asking(['Verification code: ']);
+    final both = asking(['Password: ', 'Verification code: ']);
+
+    test('is refused when it is asked for again at once', () {
+      final fill = StoredPasswordFill('secret');
+      expect(fill.take(password), 'secret');
+      // PAM says something in between, without a question.
+      expect(fill.take(asking([])), isNull);
+      expect(fill.take(password), isNull);
+      expect(fill.refused, isTrue);
+      // For good, whatever is asked after.
+      expect(fill.take(code), isNull);
+      expect(fill.take(password), isNull);
+    });
+
+    test('stays right while a code may have been the wrong answer', () {
+      for (final round in [
+        [password, code],
+        [both],
+      ]) {
+        final fill = StoredPasswordFill('secret');
+        for (var i = 0; i < 3; i++) {
+          expect(fill.take(round.first), 'secret');
+          for (final next in round.skip(1)) {
+            expect(fill.take(next), isNull);
+          }
+          expect(fill.refused, isFalse);
+        }
+        expect(fill.take(round.first), isNull);
+        expect(fill.refused, isTrue);
+      }
+    });
+
+    test('that is not there is never refused', () {
+      final fill = StoredPasswordFill(null);
+      expect(fill.takePassword(), isNull);
+      expect(fill.take(password), isNull);
+      expect(fill.take(password), isNull);
+      expect(fill.refused, isFalse);
+    });
+
+    test('is not sent again across password and keyboard-interactive methods', () {
+      final pwFirst = StoredPasswordFill('secret');
+      expect(pwFirst.takePassword(), 'secret');
+      expect(pwFirst.refused, isFalse);
+      // Rejected by password auth: keyboard-interactive must not send it again.
+      expect(pwFirst.take(password), isNull);
+      expect(pwFirst.refused, isTrue);
+      expect(pwFirst.takePassword(), isNull);
+
+      final kbFirst = StoredPasswordFill('secret');
+      expect(kbFirst.take(password), 'secret');
+      expect(kbFirst.refused, isFalse);
+      // Rejected by keyboard-interactive: password auth must not send it again.
+      expect(kbFirst.takePassword(), isNull);
+      expect(kbFirst.refused, isTrue);
+      expect(kbFirst.take(password), isNull);
+
+      // Password auth followed by 2FA-only keyboard-interactive is not a refusal.
+      final pwThenOtp = StoredPasswordFill('secret');
+      expect(pwThenOtp.takePassword(), 'secret');
+      expect(pwThenOtp.take(code), isNull);
+      expect(pwThenOtp.refused, isFalse);
+    });
+  });
+
   test('empty keyboard-interactive request needs no dialog', () {
     final result = KeyboardInteractiveAuth.handle(
       _spi,

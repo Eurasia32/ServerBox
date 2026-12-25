@@ -219,12 +219,20 @@ export class Desk {
     void this.notifications?.markRead(n.id)
     const windowId = this.noticeWindows.get(n.id)
     if (windowId && this.windows.get(windowId)) {
-      this.panel = null
-      this.windows.focus(windowId)
+      this.focusWindow(windowId)
     } else {
       const from = this.noticeSource(n)
       this.open(from.appId, from.appState ? { appState: from.appState } : undefined)
     }
+  }
+
+  /// Brings window [id] forward, out of Agent mode when that is over it.
+  focusWindow(id: string) {
+    this.agentMode = false
+    this.spotlight = false
+    this.panel = null
+    this.menu = null
+    this.windows.focus(id)
   }
 
   /// The windows running out of sight (hidden, not suspended).

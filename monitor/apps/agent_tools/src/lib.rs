@@ -147,12 +147,6 @@ impl api::Guest for App {
             ConfigureError::Invalid => Error::InvalidArgument("invalid".into()),
             ConfigureError::Unreadable { path } => Error::FailedPrecondition(format!("unreadable\n{path}")),
         })?;
-        for w in &writes {
-            let out = shell::exec(&model::write_private_script(w.path), Some(w.content.as_bytes()))?;
-            if out.status != 0 {
-                return Err(Error::Internal(format!("writeFailed\n{}", w.path)));
-            }
-        }
         // OpenClaw's configuration changes only with its gateway stopped:
         // stopped first when it runs, started again after.
         let gateway_ran = tool == model::Tool::Openclaw && shell::exec(model::OPENCLAW_STATUS, None).is_ok_and(|o| model::openclaw_gateway_running(&text(&o.stdout)));
@@ -167,6 +161,17 @@ impl api::Guest for App {
                 let _ = shell::exec(&start, None);
             }
         };
+        // Not before the gateway stopped: one of them is the patch with the
+        // key, which the command below removes once it has run.
+        for w in &writes {
+            let error = match shell::exec(&model::write_private_script(w.path), Some(w.content.as_bytes())) {
+                Ok(o) if o.status == 0 => continue,
+                Ok(_) => Error::Internal(format!("writeFailed\n{}", w.path)),
+                Err(e) => e,
+            };
+            restart();
+            return Err(error);
+        }
         for cmd in &commands {
             match shell::exec(cmd, None) {
                 Ok(o) if o.status == 0 => {}

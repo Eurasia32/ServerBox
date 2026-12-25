@@ -46,6 +46,7 @@ enum WidgetPublisher {
 
         var allPersisted = true
         var servers: [WidgetServer] = []
+        var changedEndpointIds: [String] = []
         for entry in raw {
             guard let id = entry["id"] as? String, !id.isEmpty else { continue }
             if entry["preserveStored"] as? Bool == true {
@@ -127,6 +128,9 @@ enum WidgetPublisher {
             ) {
                 allPersisted = false
             }
+            // The last reading is of the machine at the old address; clear it
+            // once the updated server list has persisted below.
+            if stored != nil, !sameEndpoint { changedEndpointIds.append(id) }
             let expiresAt = (entry["expiresAt"] as? NSNumber)?.intValue ?? 0
             let persistedNodeId: String? = (hasNewToken && tokenPersisted)
                 ? entryNodeId
@@ -156,6 +160,11 @@ enum WidgetPublisher {
         }
 
         let saveResult = WidgetStore.setServersWithResult(servers)
+        if saveResult.listSaved {
+            for id in changedEndpointIds {
+                WidgetStore.removeSnapshot(id: id)
+            }
+        }
         if !saveResult.allOk {
             allPersisted = false
         }

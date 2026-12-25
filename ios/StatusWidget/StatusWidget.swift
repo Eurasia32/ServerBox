@@ -140,12 +140,27 @@ struct StatusWidgetEntryView: View {
         if let snapshot = entry.snapshot {
             switch family {
 #if os(iOS)
+            // No room for the reason on any of these; that there is one is
+            // what a Lock Screen must not leave out.
             case .accessoryInline:
-                Text("\(snapshot.name) \(snapshot.percentText(for: entry.configuration.metric))")
+                let line = "\(snapshot.name) \(snapshot.percentText(for: entry.configuration.metric))"
+                if entry.failure != nil {
+                    Label(line, systemImage: staleIcon)
+                } else {
+                    Text(line)
+                }
             case .accessoryRectangular:
-                AccessoryRectangular(snapshot: snapshot, metric: entry.configuration.metric)
+                AccessoryRectangular(
+                    snapshot: snapshot,
+                    metric: entry.configuration.metric,
+                    stale: entry.failure != nil
+                )
             case .accessoryCircular:
-                AccessoryCircular(snapshot: snapshot, metric: entry.configuration.metric)
+                AccessoryCircular(
+                    snapshot: snapshot,
+                    metric: entry.configuration.metric,
+                    stale: entry.failure != nil
+                )
 #endif
             default:
                 // The family *is* the choice: `.systemSmall` is the readings
@@ -188,6 +203,14 @@ private struct Unavailable: View {
 }
 
 // MARK: - Home screen families
+
+/// The time of a reading, or its day once that is not today: one kept through
+/// a week of failures reads as this afternoon's otherwise.
+private func readingTime(_ date: Date) -> Date.FormatStyle {
+    Calendar.current.isDateInToday(date)
+        ? Date.FormatStyle.dateTime.hour().minute()
+        : Date.FormatStyle.dateTime.month().day()
+}
 
 private struct HomeScreen: View {
     let snapshot: WidgetSnapshot
@@ -249,7 +272,7 @@ private struct HomeScreen: View {
     /// than in place of the whole widget.
     private var footer: some View {
         HStack(spacing: 4) {
-            Text(snapshot.updatedAt, style: .time)
+            Text(snapshot.updatedAt, format: readingTime(snapshot.updatedAt))
                 .font(.system(size: 9, design: .monospaced))
                 .foregroundStyle(.secondary)
             if let failure {
@@ -389,11 +412,13 @@ private struct TrendChart: View {
             ForEach(Array(values.enumerated()), id: \.offset) { index, value in
                 AreaMark(x: .value("t", index), y: .value("v", value))
                     .foregroundStyle(tint.opacity(0.22))
-                LineMark(x: .value("t", index), y: .value("v", value))
+                LineMark(x: .value("t", index), y: .value("v", value), series: .value("dir", "in"))
                     .foregroundStyle(tint)
             }
             ForEach(Array(secondary.enumerated()), id: \.offset) { index, value in
-                LineMark(x: .value("t", index), y: .value("v", value))
+                // A series of its own, or the chart draws one line through
+                // both directions.
+                LineMark(x: .value("t", index), y: .value("v", value), series: .value("dir", "out"))
                     .foregroundStyle(tint.opacity(0.5))
             }
         }
@@ -408,13 +433,20 @@ private struct TrendChart: View {
 // iOS only: the Mac has no Lock Screen, and the Mac gallery offers the system
 // families alone.
 #if os(iOS)
+/// The last refresh failed, and this is the reading before it.
+private let staleIcon = "exclamationmark.triangle"
+
 private struct AccessoryRectangular: View {
     let snapshot: WidgetSnapshot
     let metric: WidgetMetric
+    let stale: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
+                if stale {
+                    Image(systemName: staleIcon).font(.system(size: 11))
+                }
                 Text(snapshot.name)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .lineLimit(1)
@@ -442,11 +474,14 @@ private struct AccessoryRectangular: View {
 private struct AccessoryCircular: View {
     let snapshot: WidgetSnapshot
     let metric: WidgetMetric
+    let stale: Bool
+
+    private var icon: String { stale ? staleIcon : metric.icon }
 
     var body: some View {
         if let percent = snapshot.percent(for: metric) {
             Gauge(value: percent, in: 0 ... 100) {
-                Image(systemName: metric.icon)
+                Image(systemName: icon)
             } currentValueLabel: {
                 Text(String(format: "%.0f", percent))
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -460,7 +495,7 @@ private struct AccessoryCircular: View {
             // the "--" — a link moving traffic, rendered as a machine sitting
             // idle, which is the reading that text exists to avoid.
             VStack(spacing: 0) {
-                Image(systemName: metric.icon)
+                Image(systemName: icon)
                     .font(.system(size: 10))
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Text(line)

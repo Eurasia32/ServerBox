@@ -4,8 +4,11 @@
   /// tasks start in and whether Allow all may be picked, the command rules
   /// (allow, ask, deny), and the auto mode judge's rules.
 
+  import { onDestroy } from 'svelte'
   import { Button, Group, Row, SegmentedControl, Spinner, Switch, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { useScope } from '../../../lib/scope.svelte'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type AutoModeRules, type PermissionMode, type PermissionsView } from '../../../lib/agentApi'
@@ -17,12 +20,17 @@
   }
 
   const { onback }: Props = $props()
+  const { stale } = useScope()
 
   let loading = $state(true)
   let saving = $state(false)
   let saved = $state(false)
   let error = $state<string | null>(null)
   let view = $state<PermissionsView | null>(null)
+  let loadSeq = 0
+  let savedTimer: ReturnType<typeof setTimeout> | undefined
+
+  onDestroy(() => clearTimeout(savedTimer))
 
   let mode = $state<PermissionMode>('manual')
   let disableBypass = $state(false)
@@ -54,14 +62,18 @@
   async function load() {
     const entry = servers.current
     if (!entry) return
+    const seq = ++loadSeq
     loading = true
     error = null
+    view = null
     try {
-      fill(await agentApi.permissions(entry))
+      const next = await agentApi.permissions(entry)
+      if (seq !== loadSeq || stale(entry.id)) return
+      fill(next)
     } catch (e) {
-      error = errorText(e)
+      if (seq === loadSeq && !stale(entry.id)) error = errorText(e)
     } finally {
-      loading = false
+      if (seq === loadSeq && !stale(entry.id)) loading = false
     }
   }
 
@@ -72,7 +84,7 @@
 
   async function save() {
     const entry = servers.current
-    if (!entry || saving) return
+    if (!entry || saving || !view) return
     saving = true
     saved = false
     error = null
@@ -80,13 +92,16 @@
     // Empty is the built-in list.
     for (const k of AUTO) if (lines(auto[k]).length) autoMode[k] = lines(auto[k])
     try {
-      fill(await agentApi.savePermissions(entry, { defaultMode: mode, disableBypass, rules: { allow: lines(allow), ask: lines(ask), deny: lines(deny) }, autoMode }))
+      const next = await agentApi.savePermissions(entry, { defaultMode: mode, disableBypass, rules: { allow: lines(allow), ask: lines(ask), deny: lines(deny) }, autoMode })
+      if (stale(entry.id)) return
+      fill(next)
       saved = true
-      setTimeout(() => (saved = false), 1500)
+      clearTimeout(savedTimer)
+      savedTimer = setTimeout(() => (saved = false), 1500)
     } catch (e) {
-      error = e instanceof ApiError ? ((e.body?.reason as string | undefined) ?? e.message) : String(e)
+      if (!stale(entry.id)) error = e instanceof ApiError ? ((e.body?.reason as string | undefined) ?? e.message) : String(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -105,14 +120,16 @@
 <SettingsPage title={$LL.settingsAgentPermissions()} back={onback} description={$LL.settingsAgentPermissionsAbout()}>
   {#snippet actions()}
     {#if saving}<Spinner size="sm" />{:else if saved}<span class="text-[12px] text-(--text-tertiary)">{$LL.settingsAgentSaved()}</span>{/if}
-    {#if !loading}
+    {#if !loading && view}
       <Button variant="primary" size="sm" icon="save" disabled={saving} onclick={save}>{$LL.save()}</Button>
     {/if}
   {/snippet}
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
-  {:else if view}
+  {:else if !view}
+    <ReadFailed {error} onretry={() => void load()} />
+  {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 
     <Group>

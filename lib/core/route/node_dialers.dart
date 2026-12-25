@@ -2152,6 +2152,10 @@ buildSshClientForNode(
     label: 'Route(${node.id})',
   );
 
+  // The stored password is not sent again once refused ([StoredPasswordFill]).
+  final pwd = (cred.pwd?.isEmpty ?? true) ? null : cred.pwd;
+  final storedPassword = StoredPasswordFill(pwd);
+
   final client = SSHClient(
     sshSocket,
     username: cred.user,
@@ -2161,17 +2165,24 @@ buildSshClientForNode(
     algorithms: algorithms,
     hostCertificateTrust: hostCertificateTrust,
     onCheckHostKey: verifier.check,
-    onPasswordRequest:
-        (cred.pwd == null || cred.pwd!.isEmpty) ? null : () => cred.pwd!,
+    onPasswordRequest: pwd == null ? null : storedPassword.takePassword,
     onUserInfoRequest: onKb == null
         ? null
         : (request) async {
+            final filled = storedPassword.take(request);
+            // Nobody to ask for another: a sign-in that failed, which counts as
+            // one and leaves the other routes to be tried.
+            if (storedPassword.refused &&
+                context.unattended != null &&
+                KeyboardInteractiveAuth.asksPassword(request)) {
+              return null;
+            }
             try {
               return await context.promptQueue.add(
                 // Bind keyboard-interactive password pre-fill strictly to this
                 // node's credential rather than the server's primary route.
                 () async => await KeyboardInteractiveAuth.withPasswordOverride(
-                  cred.pwd,
+                  filled,
                   () => onKb(
                     nodeSpi.copyWith(routes: [ServerRoute(nodeId: node.id)]),
                     request,

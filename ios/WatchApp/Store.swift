@@ -28,8 +28,9 @@ enum WatchStore {
     private static let legacyPasswordService = "tech.lolli.toolbox.watch.monitor"
 
     /// Serializes Keychain reads, writes, conditional rejection deletes, and
-    /// stale-account cleanup so a stale 401/403 can never race a token renewal.
+    /// stale-account cleanup so a stale 401 can never race a token renewal.
     private static let tokenLock = NSLock()
+    private static let snapshotLock = NSLock()
 
     private struct TokenEnvelope: Codable {
         let v: Int
@@ -108,9 +109,8 @@ enum WatchStore {
                 )
             }
         }
-        for id in snapshots().keys where !liveServers.contains(id) {
-            removeSnapshot(id: id)
-        }
+        // Drop snapshots for removed servers atomically under `snapshotLock`.
+        removeSnapshots(whereNotIn: liveServers)
         tokenLock.lock()
         defer { tokenLock.unlock() }
         var cleanupSucceeded = true
@@ -180,9 +180,15 @@ enum WatchStore {
 
     // MARK: - Snapshots
 
-    static func snapshots() -> [String: WatchSnapshot] {
+    private static func readSnapshotsLocked() -> [String: WatchSnapshot] {
         guard let data = defaults.data(forKey: WatchKeys.snapshots) else { return [:] }
         return (try? JSONDecoder().decode([String: WatchSnapshot].self, from: data)) ?? [:]
+    }
+
+    static func snapshots() -> [String: WatchSnapshot] {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        return readSnapshotsLocked()
     }
 
     static func snapshot(id: String) -> WatchSnapshot? {
@@ -190,18 +196,33 @@ enum WatchStore {
     }
 
     static func setSnapshot(_ snapshot: WatchSnapshot) {
-        var all = snapshots()
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        var all = readSnapshotsLocked()
         all[snapshot.serverId] = snapshot
-        writeSnapshots(all)
+        writeSnapshotsLocked(all)
     }
 
     static func removeSnapshot(id: String) {
-        var all = snapshots()
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        var all = readSnapshotsLocked()
         guard all.removeValue(forKey: id) != nil else { return }
-        writeSnapshots(all)
+        writeSnapshotsLocked(all)
     }
 
-    private static func writeSnapshots(_ all: [String: WatchSnapshot]) {
+    private static func removeSnapshots(whereNotIn liveServers: Set<String>) {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        var all = readSnapshotsLocked()
+        let before = all.count
+        all = all.filter { liveServers.contains($0.key) }
+        if all.count != before {
+            writeSnapshotsLocked(all)
+        }
+    }
+
+    private static func writeSnapshotsLocked(_ all: [String: WatchSnapshot]) {
         guard let data = try? JSONEncoder().encode(all) else { return }
         defaults.set(data, forKey: WatchKeys.snapshots)
     }
@@ -330,7 +351,7 @@ enum WatchStore {
     }
 
     /// Deletes the Keychain credential for [account] only if it still holds
-    /// [rejectedToken], so an in-flight 401/403 from an older request never
+    /// [rejectedToken], so an in-flight 401 from an older request never
     /// wipes a newly persisted token renewal.
     static func deleteTokenIfMatches(_ rejectedToken: String, for account: TokenAccount) {
         tokenLock.lock()

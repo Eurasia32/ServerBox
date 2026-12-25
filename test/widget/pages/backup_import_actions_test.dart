@@ -122,6 +122,51 @@ void main() {
     expect(saved.map((e) => e.name), containsAll(['uptime', 'disk']));
   });
 
+  testWidgets('importSnippet adds every snippet and replaces none', (
+    tester,
+  ) async {
+    const mine = Snippet(id: 'example', name: 'uptime', script: 'uptime -p');
+    const same = Snippet(
+      id: 'same',
+      name: 'disk',
+      script: 'df -h',
+      tags: ['web', 'admin'],
+    );
+    Stores.snippet.put(mine);
+    Stores.snippet.put(same);
+    final (ctx, ref) = await pumpHost(tester);
+    clipboardText = jsonEncode([
+      const Snippet(id: 'a', name: 'uptime', script: 'uptime').toJson(),
+      // As the example was offered before: all of them with its id.
+      const Snippet(id: 'example', name: 'one', script: 'echo 1').toJson(),
+      const Snippet(id: 'example', name: 'two', script: 'echo 2').toJson(),
+      same.copyWith(autoRunOn: ['gone']).toJson(),
+      const Snippet(id: 'b', name: 'uptime', script: 'uptime -p', tags: []).toJson(),
+    ]);
+
+    final future = BackupImportActions.importSnippet(ctx, ref);
+    await pumpSheet(tester);
+    await tester.tap(find.text(libL10n.clipboard));
+    await drainComputeSheets(tester);
+    await tester.tap(find.text(libL10n.ok));
+    await pumpSheet(tester);
+    await future;
+
+    final saved = ref.read(snippetProvider).snippets;
+    expect(
+      {for (final s in saved) s.name: s.script},
+      {
+        'uptime': 'uptime -p',
+        'uptime (1)': 'uptime',
+        'disk': 'df -h',
+        'one': 'echo 1',
+        'two': 'echo 2',
+      },
+    );
+    expect(saved.map((s) => s.id).toSet(), hasLength(5));
+    expect(Stores.snippet.fetch(), hasLength(5));
+  });
+
   testWidgets('importSnippet shows error sheet when snippet JSON item is malformed', (
     tester,
   ) async {

@@ -29,7 +29,7 @@
 use crate::api::WebError;
 use crate::api::json::{Json, Max};
 use crate::utils::lock::LockExt;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
@@ -134,12 +134,11 @@ impl DeskHub {
         let now = chrono::Utc::now().to_rfc3339();
         let (started, ended): (Vec<Firing>, Vec<Firing>) = {
             let mut state = self.firing.locked();
-            let mut was: HashMap<String, Alert> =
-                state.alerts.drain(..).map(|alert| (alert.firing.rule.clone(), alert)).collect();
+            let mut was = std::mem::take(&mut state.alerts);
             let mut started = Vec::new();
             for fired in firing {
-                let since = match was.remove(&fired.rule) {
-                    Some(alert) => alert.since,
+                let since = match was.iter().position(|alert| alert.firing.is_of(&fired)) {
+                    Some(at) => was.swap_remove(at).since,
                     None => {
                         started.push(fired.clone());
                         now.clone()
@@ -148,7 +147,7 @@ impl DeskHub {
                 state.alerts.push(Alert { firing: fired, since });
             }
             state.checked_at = Some(now);
-            (started, was.into_values().map(|alert| alert.firing).collect())
+            (started, was.into_iter().map(|alert| alert.firing).collect())
         };
         for fired in &started {
             if let Err(e) = self.notify(db, Level::Warning, Source::Alert, &fired.rule, &fired.message, None).await {

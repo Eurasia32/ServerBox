@@ -486,6 +486,25 @@ async fn a_rule_notifies_when_it_starts_firing_not_every_cycle() {
     assert_eq!(count, 2);
 }
 
+/// Names are the operator's: rules named alike, as those left unnamed are, are
+/// told apart by the rest of them.
+#[ntex::test]
+async fn rules_named_alike_notify_once_each() {
+    let state = state().await;
+    let firing = || {
+        let (mut a, mut b) = (cpu_over("95.00%"), cpu_over("95.00%"));
+        (a.rule, b.rule) = (String::new(), String::new());
+        b.threshold = ">=80%".into();
+        // Written down twice, even.
+        vec![a.clone(), b, a]
+    };
+    for _ in 0..3 {
+        state.desk.rules_checked(&state.db, firing()).await;
+    }
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM desk_notification").fetch_one(&state.db).await.unwrap();
+    assert_eq!(count, 3);
+}
+
 /// `/alerts`: what fires now, with the last reading and since when it has
 /// been firing without a break.
 #[ntex::test]

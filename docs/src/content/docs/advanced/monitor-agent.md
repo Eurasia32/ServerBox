@@ -572,7 +572,7 @@ threshold = ">=80%"
 | `memory` | `free` | Percent not used |
 | `memory` | `avail` | Percent available |
 | `swap` | `used`, `swap` or blank | Percent used |
-| `swap` | `free` | Percent not used |
+| `swap` | `free` or `avail` | Percent not used |
 | `disk` | Ignored | Percent used across this machine's filesystems; NFS, SMB and similar count only with `disk_counts_network = true` under `[monitoring]` (also in Monitor settings) |
 | `network` | `rx` or `in` | Receive speed |
 | `network` | `tx` or `out` | Transmit speed |
@@ -609,8 +609,8 @@ The unit must match the metric:
 | `b`, `k`, `m`, `g`, `t` | Size | `network` |
 
 Network sizes use base 1024 and lowercase units. If a unit does not match its
-metric, such as `>=80%` on a `network` rule, the Monitor logs the error and the
-rule never fires.
+metric, such as `>=80%` on a `network` rule, the App and the panel cannot save
+it; in `config.toml`, the Monitor logs the error and the rule never fires.
 
 ### Examples
 
@@ -657,7 +657,12 @@ threshold = ">=70c"
   report one.
 
 Rate limits apply to each notification channel. Configure `push_rate` in
-`config.toml` or **Rate limit** in the App.
+`config.toml` or **Rate limit** in the App. While several rules fire, a channel
+tries the one it has tried least recently.
+
+After a failed send, a channel gets no rule alerts for 15 seconds, doubled with
+each further failure up to 5 minutes. A channel that is still sending the alerts
+of an earlier check skips those of the current one.
 
 ## Troubleshooting
 
