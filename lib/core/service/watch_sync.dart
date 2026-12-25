@@ -39,6 +39,7 @@ final class WatchSync {
       _revokeToken = null,
       _issueEndpointToken = null,
       _revokeEndpointToken = null,
+      _checkToken = null,
       _now = DateTime.now,
       _revokeRetryDelay = _defaultRevokeRetryDelay,
       _revokeCredentialTtl = _defaultRevokeCredentialTtl,
@@ -52,6 +53,7 @@ final class WatchSync {
     this._revokeToken,
     this._issueEndpointToken,
     this._revokeEndpointToken,
+    this._checkToken,
     DateTime Function()? now,
     this._revokeRetryDelay = Duration.zero,
     this._revokeCredentialTtl = _defaultRevokeCredentialTtl,
@@ -79,6 +81,7 @@ final class WatchSync {
     String? endpointOverride,
   )?
   _revokeEndpointToken;
+  final Future<bool?> Function(DirectMonitorEndpoint endpoint, String token)? _checkToken;
   final DateTime Function() _now;
   final Duration _revokeRetryDelay;
   final Duration _revokeCredentialTtl;
@@ -1859,6 +1862,50 @@ final class WatchSync {
     };
   }
 
+  /// How long the word of an agent about a token is taken for.
+  static const _checkAgain = Duration(minutes: 1);
+  final _checkedAt = <ScopedEndpointSlotKey, DateTime>{};
+
+  /// Tries the tokens handed over at their agents. One that was set up again,
+  /// or restored from a backup, knows none of them: the watch drops a token
+  /// that is refused and asks here, where it would be given the same again.
+  Future<void> _checkHandedOver() async {
+    final now = _now();
+    await Future.wait([
+      for (final slot in List.of(_slots.values))
+        if ((slot.activeToken, slot.activeEndpoint) case (final token?, final endpoint?)
+            when !token.legacySlot && now.difference(_checkedAt[slot.key] ?? DateTime(0)) >= _checkAgain)
+          _checkSlot(slot, token, endpoint, now),
+    ]);
+  }
+
+  Future<void> _checkSlot(
+    _EndpointTokenSlot slot,
+    ScopedToken token,
+    DirectMonitorEndpoint endpoint,
+    DateTime now,
+  ) async {
+    _checkedAt[slot.key] = now;
+    final bool? taken;
+    try {
+      taken = await switch (_checkToken) {
+        final check? => check(endpoint, token.token),
+        null => withDirectMonitor(
+          endpoint.withLegacyPeer,
+          (client) => client.takesWatchToken(token.token),
+        ),
+      };
+    } catch (e) {
+      Loggers.app.info('Watch token of ${slot.serverId} not checked: $e');
+      return;
+    }
+    if (_disposed || taken != false || !identical(slot.activeToken, token)) return;
+    // Another is issued, and pushed once it is there.
+    slot.clearActive();
+    slot.phase = _SlotPhase.idle;
+    _reconcileSlot(slot);
+  }
+
   @visibleForTesting
   Future<Map<String, dynamic>> handleWatchMessage(
     Map<String, dynamic> msg,
@@ -1884,6 +1931,7 @@ final class WatchSync {
     if (msg['action'] != 'requestData') return const {};
 
     final payload = await buildPayload(waitForMints: _mintWait);
+    unawaited(_checkHandedOver());
     if (!_persistPendingLegacyBeforeWrite(payload)) return const {};
     _markDeliveredLegacyCleanups(payload);
     if (_writeContext case final writeContext?) {

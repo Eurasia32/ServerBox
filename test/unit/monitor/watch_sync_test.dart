@@ -541,6 +541,50 @@ void main() {
       });
     }
 
+    test('a token its agent no longer knows is replaced when the watch asks', () async {
+      monitorSpi(id: 'a', name: 'Alpha');
+      final written = <Map<String, dynamic>>[];
+      var issued = 0;
+      var checks = 0;
+      var now = DateTime.utc(2026, 1, 1);
+      final known = <String>{};
+      final sync = WatchSync.forTest(
+        readContext: () async => null,
+        writeContext: (payload) async => written.add(payload),
+        issueEndpointToken: (_, ep, _) async {
+          final token = 'tok${++issued}';
+          known.add(token);
+          return ScopedToken(token: token, endpoint: ep.endpoint, expiresAt: 4000000000);
+        },
+        checkToken: (_, token) async {
+          checks++;
+          return known.contains(token);
+        },
+        now: () => now,
+      );
+      addTearDown(sync.dispose);
+      String handedOver(Map<String, dynamic> p) => payloadServers(p).single['token'] as String;
+      Future<Map<String, dynamic>> ask() async {
+        final answer = await sync.handleWatchMessage({'action': 'requestData'});
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return answer;
+      }
+
+      expect(handedOver(await ask()), 'tok1');
+      expect((issued, checks), (1, 1));
+      // Asked again at once: not tried again.
+      await ask();
+      expect((issued, checks), (1, 1));
+
+      // Set up again, with the same address and password.
+      known.clear();
+      now = now.add(const Duration(minutes: 2));
+      expect(handedOver(await ask()), 'tok1');
+      expect((issued, checks), (2, 2));
+      expect(handedOver(written.last), 'tok2');
+      expect(handedOver(await ask()), 'tok2');
+    });
+
     test('with no watch paired, a server is asked once to forget a token', () async {
       monitorSpi(id: 'a', name: 'Alpha');
       monitorSpi(id: 'b', name: 'Beta', addr: 'https://10.0.0.2:3770');

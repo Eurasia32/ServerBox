@@ -610,6 +610,23 @@ class MonitorHttpClient {
     });
   }
 
+  /// Whether the agent still takes [token], one of [issueWatchToken]'s: asked
+  /// with it alone, no sign-in. Null when the answer does not say.
+  Future<bool?> takesWatchToken(String token) async {
+    final resp = await _session().get<dynamic>(
+      '/api/v1/status',
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        validateStatus: (_) => true,
+      ),
+    );
+    return switch (resp.statusCode) {
+      200 => true,
+      401 => false,
+      _ => null,
+    };
+  }
+
   /// [maxPoints] is how many points to come back with; the agent averages the
   /// window into that many buckets rather than answering with its own default
   /// of 300 for the caller to throw most of away.
