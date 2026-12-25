@@ -1606,6 +1606,76 @@ void main() {
       }
     });
 
+    // The agent's clock weeks behind, or one that issues them for less.
+    test('a token issued with little time left is used, and asked for once', () async {
+      Stores.credential.put(
+        const route.MonitorCredential(id: 'mc-short', name: 'mc-short', pwd: 'secret'),
+      );
+      Stores.node.put(
+        MonitorNode(
+          id: 'mn-short',
+          name: 'mn-short',
+          url: Uri.parse('https://10.0.0.13:3770'),
+          credentialId: 'mc-short',
+        ),
+      );
+      Stores.server.put(
+        const Spi(
+          id: 'srv-short',
+          name: 'Short',
+          routes: [ServerRoute(nodeId: 'mn-short')],
+        ),
+      );
+      for (final (days, tokens) in [
+        (5, ['short-1']),
+        // Past its time already: the one before it is replaced on the agent.
+        (-1, const <String>[]),
+      ]) {
+        final payloads = <Map<String, dynamic>>[];
+        var asked = 0;
+        final sync = WatchSync.forTest(
+          now: () => now,
+          readContext: () async => {
+            'v': 3,
+            'ts': 1,
+            'servers': [
+              {
+                'id': 'srv-short',
+                'name': 'Short',
+                'endpoints': [
+                  {
+                    'nodeId': 'mn-short',
+                    'addr': 'https://10.0.0.13:3770',
+                    'token': 'held',
+                    'expiresAt': inDays(3),
+                  },
+                ],
+              },
+            ],
+          },
+          writeContext: (p) async => payloads.add(p),
+          issueEndpointToken: (s, ep, clientId) async => ScopedToken(
+            token: 'short-${++asked}',
+            endpoint: ep.endpoint,
+            expiresAt: inDays(days),
+          ),
+          revokeEndpointToken: (s, ep, clientId, _) async {},
+        );
+        await sync.push();
+        await pumpEventQueue();
+        // One, and not again for the push that hands it over.
+        expect(asked, 1);
+        await sync.push();
+        await pumpEventQueue();
+        expect(
+          (payloads.last['servers'] as List).map((e) => e['token']),
+          tokens,
+        );
+        if (tokens.isNotEmpty) expect(asked, 1);
+        sync.dispose();
+      }
+    });
+
     test('revokeEndpoint before seeding revokes legacy token only when issuing endpoint matches', () async {
       Stores.credential.put(
         const route.MonitorCredential(id: 'mc-un', name: 'mc-un', pwd: 'secret'),

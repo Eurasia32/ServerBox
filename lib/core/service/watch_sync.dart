@@ -349,7 +349,7 @@ final class WatchSync {
           // watch forget it, and the agent may be out of reach for days.
           if (reconcile &&
               (slot.needsLegacyUpgrade ||
-                  !tok.servesEndpoint(ep.endpoint, now))) {
+                  slot.isDue(tok, ep.endpoint, now))) {
             _reconcileSlot(slot);
           }
         } else {
@@ -1014,7 +1014,8 @@ final class WatchSync {
         now: _now(),
       );
       if (!slot.needsLegacyUpgrade &&
-          (usable?.servesEndpoint(ep.endpoint, _now()) ?? false)) {
+          usable != null &&
+          !slot.isDue(usable, ep.endpoint, _now())) {
         slot.phase = _SlotPhase.active;
         return;
       }
@@ -1084,18 +1085,20 @@ final class WatchSync {
         continue;
       }
 
-      if (!minted.servesEndpoint(ep.endpoint, _now())) {
+      if (!minted.worksAt(ep.endpoint, _now())) {
+        // Past its time by this clock, or for another address. The agent keeps
+        // one token for each client id, so the one held here is gone there; a
+        // legacy one has an id of its own.
+        if (!upgradingLegacy) slot.clearActive();
         slot.phase = slot.activeToken != null
             ? _SlotPhase.active
             : _SlotPhase.idle;
         return;
       }
 
-      slot.activate(
-        token: minted.copyWith(legacySlot: false),
-        key: key,
-        endpoint: ep,
-      );
+      final token = minted.copyWith(legacySlot: false);
+      slot.activate(token: token, key: key, endpoint: ep);
+      slot.issuedDue = token.servesEndpoint(ep.endpoint, _now()) ? null : token;
 
       // Defer revoking the pre-#2107 `watch:$serverId` token until the watch
       // acknowledges persisting this replacement per-node token in Keychain.
@@ -1996,6 +1999,15 @@ final class _EndpointTokenSlot {
 
   bool get isSettled =>
       !hasPendingRevoke && !deleting && activeToken == null && running == null;
+
+  /// The active token, when it was due for renewal from the start: the clocks
+  /// disagree, or the agent issues them for less. Another would be no better,
+  /// and each one issued is a push that asks again.
+  ScopedToken? issuedDue;
+
+  /// Whether to ask for a replacement of [token].
+  bool isDue(ScopedToken token, String endpoint, DateTime now) =>
+      token != issuedDue && !token.servesEndpoint(endpoint, now);
 
   /// The active token while the agent still takes it, due for renewal or not.
   ScopedToken? usableToken({
