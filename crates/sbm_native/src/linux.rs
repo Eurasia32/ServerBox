@@ -515,9 +515,6 @@ mod tests {
         }
     }
 
-    // Zones come out whole; a device of either kind missing one of its two
-    // readings is skipped — what `parse_temps` needs to stay line-aligned
-    // (#1957).
     #[test]
     fn uptime_reads_as_the_command_prints_it() {
         // What `uptime` puts after "up" for the same number of seconds.
@@ -540,6 +537,9 @@ mod tests {
         assert_eq!(uptime_text(""), None);
     }
 
+    // Zones come out whole; a device of either kind missing one of its two
+    // readings is skipped — what `parse_temps` needs to stay line-aligned
+    // (#1957).
     #[test]
     fn zones_and_hwmons_come_out_line_aligned() {
         let sys = FakeSys::new("temps");
