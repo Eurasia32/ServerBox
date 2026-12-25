@@ -1040,17 +1040,17 @@ class ContainerNotifier extends _$ContainerNotifier {
         return ContainerErr(type: ContainerErrType.unknown, message: '$e');
       }
 
-      if (generation != _refreshGeneration) return null;
-
+      final stale = _isStaleRefresh(generation);
       final err = _classifyExecError(
         result,
         type: type,
         needSudo: needSudo,
         isRefresh: false,
-        sentPassword: sudoPassword,
+        sentPassword: stale ? null : sudoPassword,
       );
       // A refused password ran nothing. Emit even if the page left (autoDispose)
-      // because the remote command already ran.
+      // or a refresh generation bumped (`resetSudoProbe`), because the remote
+      // command already ran.
       if (change != null && err?.type != ContainerErrType.sudoPasswordIncorrect) {
         try {
           unawaited(
@@ -1068,7 +1068,7 @@ class ContainerNotifier extends _$ContainerNotifier {
           // Container was disposed before the hook could be dispatched.
         }
       }
-      if (!ref.mounted) return null;
+      if (stale) return null;
       if (err != null) return err;
 
       finishRefreshTarget = refreshTarget;

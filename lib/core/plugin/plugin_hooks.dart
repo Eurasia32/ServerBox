@@ -39,6 +39,7 @@ final class PluginHookDispatcher {
   final Set<String> _enabled = {};
   final Set<String> _awaitingApproval = {};
   final Map<String, Future<void>> _disabling = {};
+  Future<void> _foregroundQueue = Future.value();
   bool _foreground = true;
 
   final Map<String, Future<void>> _inventoryQueue = {};
@@ -313,19 +314,22 @@ final class PluginHookDispatcher {
     await _dispatch(container: container, event: event);
   }
 
-  /// The App came to the front, or left it.
+  /// The App came to the front, or left it. Serialized so rapid pause/resume
+  /// transitions always reach plugins in transition order.
   Future<void> onForeground({
     required ProviderContainer container,
     required bool foreground,
-  }) async {
-    if (_foreground == foreground) return;
+  }) {
+    if (_disposed || _foreground == foreground) return Future.value();
     _foreground = foreground;
-    await tell(
-      container: container,
-      event: foreground
-          ? const ffi.PluginHookEvent.appForeground()
-          : const ffi.PluginHookEvent.appBackground(),
+    final event = foreground
+        ? const ffi.PluginHookEvent.appForeground()
+        : const ffi.PluginHookEvent.appBackground();
+    final next = _foregroundQueue.then(
+      (_) => tell(container: container, event: event),
     );
+    _foregroundQueue = next.catchError((_) {});
+    return next;
   }
 
   /// [plugins] as the App starts: nothing about them is news.
@@ -487,6 +491,7 @@ final class PluginHookDispatcher {
     _inventoryQueue.clear();
     _awaitingApproval.clear();
     _disabling.clear();
+    _foregroundQueue = Future.value();
   }
 }
 

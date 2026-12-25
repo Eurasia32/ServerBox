@@ -3055,13 +3055,14 @@ impl PluginManager {
         let rate_limited = kind.permission().is_some();
         let candidates: Vec<_> = if rate_limited {
             let mut rate = self.hook_rate.lock().unwrap_or_else(|e| e.into_inner());
+            let rate_now = Instant::now();
             candidates
                 .into_iter()
                 .filter(|(id, _, _, _, cached, cancel_rx)| {
                     if *cancel_rx.borrow() {
                         return false;
                     }
-                    cached.is_none() || rate.allow(id, kind, now)
+                    cached.is_none() || rate.allow(id, kind, rate_now)
                 })
                 .collect()
         } else {

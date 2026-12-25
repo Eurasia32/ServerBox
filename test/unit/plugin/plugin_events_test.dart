@@ -238,7 +238,7 @@ void main() {
     }
   });
 
-  test('the App is told as it comes and goes, once each', () async {
+  test('the App is told as it comes and goes, once each and in order', () async {
     Future<void> foreground(bool value) =>
         dispatcher().onForeground(container: container, foreground: value);
     // It started in front.
@@ -246,6 +246,21 @@ void main() {
     await foreground(false);
     await foreground(false);
     await foreground(true);
+    expect(hooks.take(), const [
+      PluginHookEvent.appBackground(),
+      PluginHookEvent.appForeground(),
+    ]);
+
+    // Rapid pause -> resume stays serialized even when background dispatch is slow.
+    final gate = Completer<void>();
+    hooks.hold = gate.future;
+    final bg = foreground(false);
+    final fg = foreground(true);
+    await pumpEventQueue();
+    expect(hooks.events, const [PluginHookEvent.appBackground()]);
+    hooks.hold = null;
+    gate.complete();
+    await Future.wait([bg, fg]);
     expect(hooks.take(), const [
       PluginHookEvent.appBackground(),
       PluginHookEvent.appForeground(),

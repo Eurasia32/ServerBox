@@ -384,15 +384,17 @@ impl Apps {
 
     /// Drops cached probe, background and hook state for [app_id], cancels any
     /// in-flight background runs and hooks, and bumps its epoch so finishing runs never
-    /// commit orphan state.
-    pub fn remove_plugin_probes(&self, app_id: &str) {
+    /// commit orphan state. Returns the new epoch.
+    pub fn remove_plugin_probes(&self, app_id: &str) -> u64 {
         self.probe_scheduler.locked().remove_plugin(app_id);
         self.watch_last_run.locked().retain(|(id, _), _| id != app_id);
         self.notice_limiter.locked().remove_plugin(app_id);
-        let old_cancel = {
+        let (new_epoch, old_cancel) = {
             let mut cancels = self.background_cancels.locked();
-            self.probe_app_epochs.locked().bump_app(app_id);
-            cancels.remove(app_id).map(|(_, tx)| tx)
+            let mut epochs = self.probe_app_epochs.locked();
+            epochs.bump_app(app_id);
+            let epoch = epochs.current(app_id);
+            (epoch, cancels.remove(app_id).map(|(_, tx)| tx))
         };
         if let Some(tx) = old_cancel {
             let _ = tx.send(true);
@@ -400,6 +402,7 @@ impl Apps {
         // After the epoch: a hook visit writes only while it still holds.
         self.hooks.locked().forget(app_id);
         self.breakers.locked().remove(app_id);
+        new_epoch
     }
 
     /// Why [app_id] is stopped for failing over and over, when it is: nothing of
@@ -501,12 +504,13 @@ impl Apps {
         now
     }
 
-    /// Lets [app_id] run again; false when it was not stopped.
-    pub fn resume(&self, app_id: &str) -> bool {
+    /// Lets [app_id] run again and returns its new lifecycle epoch; `None` when
+    /// it was not stopped.
+    pub fn resume(&self, app_id: &str) -> Option<u64> {
         let new_epoch = {
             let mut breakers = self.breakers.locked();
             if !breakers.get(app_id).is_some_and(|(_, tripped)| tripped.is_some()) {
-                return false;
+                return None;
             }
             breakers.remove(app_id);
             let mut epochs = self.probe_app_epochs.locked();
@@ -527,7 +531,7 @@ impl Apps {
         // Clear cached hook discovery backoff and rate state so `PluginEnabled`
         // emitted right after resume is not suppressed by pre-trip failures.
         self.hooks.locked().forget(app_id);
-        true
+        Some(new_epoch)
     }
 
     /// Takes in how a call of [app_id]'s [entry] ended: the reason when this one
@@ -791,10 +795,10 @@ mod tests {
             assert_eq!(fault(apps.probe_app_epoch(app)), None);
         }
         // Calling resume before the breaker trips must not clear the fault count.
-        assert!(!apps.resume(app));
+        assert!(apps.resume(app).is_none());
         assert!(fault(apps.probe_app_epoch(app)).is_some());
         assert!(apps.stopped(app).is_some());
-        assert!(apps.resume(app));
+        assert!(apps.resume(app).is_some());
         assert!(apps.stopped(app).is_none());
 
         // Re-trip and confirm end_all_jobs resets all breakers.
@@ -841,8 +845,8 @@ mod tests {
         assert!(apps.stopped(app).is_some());
         assert!(*old_rx.borrow());
 
-        assert!(apps.resume(app));
-        let new_epoch = apps.probe_app_epoch(app);
+        let new_epoch = apps.resume(app).expect("resumed stopped app");
+        assert_eq!(new_epoch, apps.probe_app_epoch(app));
         assert_ne!(new_epoch, old_epoch);
         let new_rx = apps.background_cancel_rx(app);
         assert!(!*new_rx.borrow());

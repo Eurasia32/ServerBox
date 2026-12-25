@@ -309,11 +309,17 @@ impl Visit {
 
     /// The kinds the app subscribed to, asked once and kept. Under a hook slot.
     async fn kinds(&self, backend: &Backend, cancel: &watch::Receiver<bool>, now: Instant) -> Vec<HookKind> {
-        let known = self.state.apps.hooks.locked().apps.get(&self.app_id).and_then(|a| a.kinds.clone());
+        let (known, retry_at) = {
+            let hooks = self.state.apps.hooks.locked();
+            hooks
+                .apps
+                .get(&self.app_id)
+                .map_or((None, None), |a| (a.kinds.clone(), a.retry_at))
+        };
         if let Some(kinds) = known {
             return kinds;
         }
-        if !self.alive() {
+        if retry_at.is_some_and(|at| now.max(Instant::now()) < at) || !self.alive() {
             return Vec::new();
         }
         let kinds = if backend.has_hooks() {
@@ -324,7 +330,7 @@ impl Visit {
         if kinds.is_none() {
             tracing::warn!(app = %self.app_id, "hooks.subscribed failed, asked again later");
         }
-        self.update(|h| h.learned(&self.app_id, kinds.clone(), now));
+        self.update(|h| h.learned(&self.app_id, kinds.clone(), now.max(Instant::now())));
         kinds.unwrap_or_default()
     }
 
@@ -501,6 +507,18 @@ pub async fn tell(state: &Arc<AppState>, event: &HookEvent, only: Option<&str>) 
         told.spawn(async move { visit.tell(&event, now).await });
     }
     while told.join_next().await.is_some() {}
+}
+
+/// Tells [app_id] of [event] only while its lifecycle epoch still equals
+/// [epoch], so a detached lifecycle notification created for one package can
+/// never be delivered to a replacement that landed before the task ran.
+pub async fn tell_at_epoch(state: &Arc<AppState>, event: &HookEvent, app_id: &str, epoch: u64) {
+    let now = Instant::now();
+    let visit = Visit { state: state.clone(), app_id: app_id.to_string(), epoch };
+    if !visit.alive() || !state.apps.hooks.locked().may_want(app_id, event.kind(), now) {
+        return;
+    }
+    visit.tell(event, now).await;
 }
 
 /// What was done to [target] on this machine, or became of it.

@@ -917,6 +917,15 @@ async fn an_app_is_told_of_its_own_changes_and_of_what_it_may_hear() {
     .await;
     assert_eq!(rb.status, 200);
     told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("2.0.0"), version: "1.0.0" })"#]).await;
+
+    // Uploading a replacement when rollback is impossible (e.g. previous version
+    // withdrawn) still preserves the lifecycle predecessor across approval, even
+    // across multiple consecutive unapproved uploads.
+    withdraw(&state, 1, &["1.0.0"]).await;
+    install(&srv, version("2.5.0", &granted)).await;
+    install(&srv, version("3.0.0", &granted)).await;
+    assert_eq!(approve(&srv, &granted, common::PASSWORD).await.status, 200);
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("1.0.0"), version: "3.0.0" })"#]).await;
 }
 
 #[ntex::test]

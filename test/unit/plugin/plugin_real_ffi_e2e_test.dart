@@ -214,8 +214,24 @@ void main() {
           'disabling 1.0.0',
         ),
       ]) {
+        final isPluginOwn =
+            event is ffi.PluginHookEvent_PluginEnabled ||
+            event is ffi.PluginHookEvent_PluginUpdated ||
+            event is ffi.PluginHookEvent_PluginDisabling;
+        if (isPluginOwn) {
+          // Plugin-own lifecycle events must never broadcast without `only`.
+          expect(
+            await svc.dispatchHook(container: container, event: event),
+            isEmpty,
+            reason: '$told without only',
+          );
+        }
         expect(
-          await svc.dispatchHook(container: container, event: event),
+          await svc.dispatchHook(
+            container: container,
+            event: event,
+            only: isPluginOwn ? 'example.native_demo' : null,
+          ),
           contains('example.native_demo'),
           reason: told,
         );
