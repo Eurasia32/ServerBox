@@ -128,10 +128,11 @@ impl HookKind {
         self.permission().is_none_or(|needed| permissions.iter().any(|p| p == needed))
     }
 
-    /// Whether this event belongs to a single plugin's own lifecycle and must
-    /// never be broadcast without an explicit target plugin ID.
+    /// Whether this event is about a single plugin, its lifecycle or its
+    /// settings, and must never be broadcast without an explicit target plugin
+    /// ID.
     pub const fn is_plugin_own(self) -> bool {
-        matches!(self, Self::PluginEnabled | Self::PluginUpdated | Self::PluginDisabling)
+        matches!(self, Self::PluginEnabled | Self::PluginUpdated | Self::PluginDisabling | Self::SettingsChanged)
     }
 }
 
