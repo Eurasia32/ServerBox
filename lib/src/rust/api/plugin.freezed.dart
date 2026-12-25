@@ -2103,66 +2103,30 @@ as String,
 /// @nodoc
 mixin _$PluginHookEvent {
 
- String get serverId;
-/// Create a copy of PluginHookEvent
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PluginHookEventCopyWith<PluginHookEvent> get copyWith => _$PluginHookEventCopyWithImpl<PluginHookEvent>(this as PluginHookEvent, _$identity);
+
 
 
 
 @override
 bool operator ==(Object other) {
-  final _this = this as PluginHookEvent;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent&&(identical(other.serverId, _this.serverId) || other.serverId == _this.serverId));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent);
 }
 
 
 @override
-int get hashCode {
-  final _this = this as PluginHookEvent;
-  return Object.hash(runtimeType,_this.serverId);
-}
+int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  final _this = this as PluginHookEvent;
-  return 'PluginHookEvent(serverId: ${_this.serverId})';
+    return 'PluginHookEvent()';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $PluginHookEventCopyWith<$Res>  {
-  factory $PluginHookEventCopyWith(PluginHookEvent value, $Res Function(PluginHookEvent) _then) = _$PluginHookEventCopyWithImpl;
-@useResult
-$Res call({
- String serverId
-});
-
-
-
-
-}
-/// @nodoc
-class _$PluginHookEventCopyWithImpl<$Res>
-    implements $PluginHookEventCopyWith<$Res> {
-  _$PluginHookEventCopyWithImpl(this._self, this._then);
-
-  final PluginHookEvent _self;
-  final $Res Function(PluginHookEvent) _then;
-
-/// Create a copy of PluginHookEvent
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? serverId = null,}) {
-  return _then(_self.copyWith(
-serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
+class $PluginHookEventCopyWith<$Res>  {
+$PluginHookEventCopyWith(PluginHookEvent _, $Res Function(PluginHookEvent) __);
 }
 
 
@@ -2180,7 +2144,7 @@ extension PluginHookEventPatterns on PluginHookEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult Function( PluginHookEvent_ServerError value)?  serverError,TResult Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult Function( PluginHookEvent_ServerError value)?  serverError,TResult Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,TResult Function( PluginHookEvent_SessionOpened value)?  sessionOpened,TResult Function( PluginHookEvent_SessionClosed value)?  sessionClosed,TResult Function( PluginHookEvent_CommandFinished value)?  commandFinished,TResult Function( PluginHookEvent_TransferFinished value)?  transferFinished,TResult Function( PluginHookEvent_ContainerChanged value)?  containerChanged,TResult Function( PluginHookEvent_AppForeground value)?  appForeground,TResult Function( PluginHookEvent_AppBackground value)?  appBackground,TResult Function( PluginHookEvent_PluginEnabled value)?  pluginEnabled,TResult Function( PluginHookEvent_PluginUpdated value)?  pluginUpdated,TResult Function( PluginHookEvent_PluginDisabling value)?  pluginDisabling,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
@@ -2189,7 +2153,17 @@ return serverStatus(_that);case PluginHookEvent_ServerDisconnected() when server
 return serverDisconnected(_that);case PluginHookEvent_ServerError() when serverError != null:
 return serverError(_that);case PluginHookEvent_ServerAdded() when serverAdded != null:
 return serverAdded(_that);case PluginHookEvent_ServerRemoved() when serverRemoved != null:
-return serverRemoved(_that);case _:
+return serverRemoved(_that);case PluginHookEvent_SessionOpened() when sessionOpened != null:
+return sessionOpened(_that);case PluginHookEvent_SessionClosed() when sessionClosed != null:
+return sessionClosed(_that);case PluginHookEvent_CommandFinished() when commandFinished != null:
+return commandFinished(_that);case PluginHookEvent_TransferFinished() when transferFinished != null:
+return transferFinished(_that);case PluginHookEvent_ContainerChanged() when containerChanged != null:
+return containerChanged(_that);case PluginHookEvent_AppForeground() when appForeground != null:
+return appForeground(_that);case PluginHookEvent_AppBackground() when appBackground != null:
+return appBackground(_that);case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
+return pluginEnabled(_that);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
+return pluginUpdated(_that);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
+return pluginDisabling(_that);case _:
   return orElse();
 
 }
@@ -2207,7 +2181,7 @@ return serverRemoved(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHookEvent_ServerConnected value)  serverConnected,required TResult Function( PluginHookEvent_ServerStatus value)  serverStatus,required TResult Function( PluginHookEvent_ServerDisconnected value)  serverDisconnected,required TResult Function( PluginHookEvent_ServerError value)  serverError,required TResult Function( PluginHookEvent_ServerAdded value)  serverAdded,required TResult Function( PluginHookEvent_ServerRemoved value)  serverRemoved,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHookEvent_ServerConnected value)  serverConnected,required TResult Function( PluginHookEvent_ServerStatus value)  serverStatus,required TResult Function( PluginHookEvent_ServerDisconnected value)  serverDisconnected,required TResult Function( PluginHookEvent_ServerError value)  serverError,required TResult Function( PluginHookEvent_ServerAdded value)  serverAdded,required TResult Function( PluginHookEvent_ServerRemoved value)  serverRemoved,required TResult Function( PluginHookEvent_SessionOpened value)  sessionOpened,required TResult Function( PluginHookEvent_SessionClosed value)  sessionClosed,required TResult Function( PluginHookEvent_CommandFinished value)  commandFinished,required TResult Function( PluginHookEvent_TransferFinished value)  transferFinished,required TResult Function( PluginHookEvent_ContainerChanged value)  containerChanged,required TResult Function( PluginHookEvent_AppForeground value)  appForeground,required TResult Function( PluginHookEvent_AppBackground value)  appBackground,required TResult Function( PluginHookEvent_PluginEnabled value)  pluginEnabled,required TResult Function( PluginHookEvent_PluginUpdated value)  pluginUpdated,required TResult Function( PluginHookEvent_PluginDisabling value)  pluginDisabling,}){
 final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected():
@@ -2216,7 +2190,17 @@ return serverStatus(_that);case PluginHookEvent_ServerDisconnected():
 return serverDisconnected(_that);case PluginHookEvent_ServerError():
 return serverError(_that);case PluginHookEvent_ServerAdded():
 return serverAdded(_that);case PluginHookEvent_ServerRemoved():
-return serverRemoved(_that);}
+return serverRemoved(_that);case PluginHookEvent_SessionOpened():
+return sessionOpened(_that);case PluginHookEvent_SessionClosed():
+return sessionClosed(_that);case PluginHookEvent_CommandFinished():
+return commandFinished(_that);case PluginHookEvent_TransferFinished():
+return transferFinished(_that);case PluginHookEvent_ContainerChanged():
+return containerChanged(_that);case PluginHookEvent_AppForeground():
+return appForeground(_that);case PluginHookEvent_AppBackground():
+return appBackground(_that);case PluginHookEvent_PluginEnabled():
+return pluginEnabled(_that);case PluginHookEvent_PluginUpdated():
+return pluginUpdated(_that);case PluginHookEvent_PluginDisabling():
+return pluginDisabling(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -2230,7 +2214,7 @@ return serverRemoved(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult? Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult? Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult? Function( PluginHookEvent_ServerError value)?  serverError,TResult? Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult? Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult? Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult? Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult? Function( PluginHookEvent_ServerError value)?  serverError,TResult? Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult? Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,TResult? Function( PluginHookEvent_SessionOpened value)?  sessionOpened,TResult? Function( PluginHookEvent_SessionClosed value)?  sessionClosed,TResult? Function( PluginHookEvent_CommandFinished value)?  commandFinished,TResult? Function( PluginHookEvent_TransferFinished value)?  transferFinished,TResult? Function( PluginHookEvent_ContainerChanged value)?  containerChanged,TResult? Function( PluginHookEvent_AppForeground value)?  appForeground,TResult? Function( PluginHookEvent_AppBackground value)?  appBackground,TResult? Function( PluginHookEvent_PluginEnabled value)?  pluginEnabled,TResult? Function( PluginHookEvent_PluginUpdated value)?  pluginUpdated,TResult? Function( PluginHookEvent_PluginDisabling value)?  pluginDisabling,}){
 final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
@@ -2239,7 +2223,17 @@ return serverStatus(_that);case PluginHookEvent_ServerDisconnected() when server
 return serverDisconnected(_that);case PluginHookEvent_ServerError() when serverError != null:
 return serverError(_that);case PluginHookEvent_ServerAdded() when serverAdded != null:
 return serverAdded(_that);case PluginHookEvent_ServerRemoved() when serverRemoved != null:
-return serverRemoved(_that);case _:
+return serverRemoved(_that);case PluginHookEvent_SessionOpened() when sessionOpened != null:
+return sessionOpened(_that);case PluginHookEvent_SessionClosed() when sessionClosed != null:
+return sessionClosed(_that);case PluginHookEvent_CommandFinished() when commandFinished != null:
+return commandFinished(_that);case PluginHookEvent_TransferFinished() when transferFinished != null:
+return transferFinished(_that);case PluginHookEvent_ContainerChanged() when containerChanged != null:
+return containerChanged(_that);case PluginHookEvent_AppForeground() when appForeground != null:
+return appForeground(_that);case PluginHookEvent_AppBackground() when appBackground != null:
+return appBackground(_that);case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
+return pluginEnabled(_that);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
+return pluginUpdated(_that);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
+return pluginDisabling(_that);case _:
   return null;
 
 }
@@ -2256,7 +2250,7 @@ return serverRemoved(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String serverId,  String transport)?  serverConnected,TResult Function( String serverId,  String transport)?  serverStatus,TResult Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult Function( String serverId)?  serverAdded,TResult Function( String serverId)?  serverRemoved,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String serverId,  String transport)?  serverConnected,TResult Function( String serverId,  String transport)?  serverStatus,TResult Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult Function( String serverId)?  serverAdded,TResult Function( String serverId)?  serverRemoved,TResult Function( String? serverId)?  sessionOpened,TResult Function( String? serverId)?  sessionClosed,TResult Function( String? serverId,  int? exitCode,  int? durationMs)?  commandFinished,TResult Function( String? fromServer,  String? toServer,  bool directory,  bool ok)?  transferFinished,TResult Function( String serverId,  String target,  String action,  bool ok)?  containerChanged,TResult Function()?  appForeground,TResult Function()?  appBackground,TResult Function( String version)?  pluginEnabled,TResult Function( String previous,  String version)?  pluginUpdated,TResult Function( String version)?  pluginDisabling,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
 return serverConnected(_that.serverId,_that.transport);case PluginHookEvent_ServerStatus() when serverStatus != null:
@@ -2264,7 +2258,17 @@ return serverStatus(_that.serverId,_that.transport);case PluginHookEvent_ServerD
 return serverDisconnected(_that.serverId,_that.reason);case PluginHookEvent_ServerError() when serverError != null:
 return serverError(_that.serverId,_that.error);case PluginHookEvent_ServerAdded() when serverAdded != null:
 return serverAdded(_that.serverId);case PluginHookEvent_ServerRemoved() when serverRemoved != null:
-return serverRemoved(_that.serverId);case _:
+return serverRemoved(_that.serverId);case PluginHookEvent_SessionOpened() when sessionOpened != null:
+return sessionOpened(_that.serverId);case PluginHookEvent_SessionClosed() when sessionClosed != null:
+return sessionClosed(_that.serverId);case PluginHookEvent_CommandFinished() when commandFinished != null:
+return commandFinished(_that.serverId,_that.exitCode,_that.durationMs);case PluginHookEvent_TransferFinished() when transferFinished != null:
+return transferFinished(_that.fromServer,_that.toServer,_that.directory,_that.ok);case PluginHookEvent_ContainerChanged() when containerChanged != null:
+return containerChanged(_that.serverId,_that.target,_that.action,_that.ok);case PluginHookEvent_AppForeground() when appForeground != null:
+return appForeground();case PluginHookEvent_AppBackground() when appBackground != null:
+return appBackground();case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
+return pluginEnabled(_that.version);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
+return pluginUpdated(_that.previous,_that.version);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
+return pluginDisabling(_that.version);case _:
   return orElse();
 
 }
@@ -2282,7 +2286,7 @@ return serverRemoved(_that.serverId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String serverId,  String transport)  serverConnected,required TResult Function( String serverId,  String transport)  serverStatus,required TResult Function( String serverId,  PluginDisconnectReason reason)  serverDisconnected,required TResult Function( String serverId,  PluginServerErrorKind error)  serverError,required TResult Function( String serverId)  serverAdded,required TResult Function( String serverId)  serverRemoved,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String serverId,  String transport)  serverConnected,required TResult Function( String serverId,  String transport)  serverStatus,required TResult Function( String serverId,  PluginDisconnectReason reason)  serverDisconnected,required TResult Function( String serverId,  PluginServerErrorKind error)  serverError,required TResult Function( String serverId)  serverAdded,required TResult Function( String serverId)  serverRemoved,required TResult Function( String? serverId)  sessionOpened,required TResult Function( String? serverId)  sessionClosed,required TResult Function( String? serverId,  int? exitCode,  int? durationMs)  commandFinished,required TResult Function( String? fromServer,  String? toServer,  bool directory,  bool ok)  transferFinished,required TResult Function( String serverId,  String target,  String action,  bool ok)  containerChanged,required TResult Function()  appForeground,required TResult Function()  appBackground,required TResult Function( String version)  pluginEnabled,required TResult Function( String previous,  String version)  pluginUpdated,required TResult Function( String version)  pluginDisabling,}) {final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected():
 return serverConnected(_that.serverId,_that.transport);case PluginHookEvent_ServerStatus():
@@ -2290,7 +2294,17 @@ return serverStatus(_that.serverId,_that.transport);case PluginHookEvent_ServerD
 return serverDisconnected(_that.serverId,_that.reason);case PluginHookEvent_ServerError():
 return serverError(_that.serverId,_that.error);case PluginHookEvent_ServerAdded():
 return serverAdded(_that.serverId);case PluginHookEvent_ServerRemoved():
-return serverRemoved(_that.serverId);}
+return serverRemoved(_that.serverId);case PluginHookEvent_SessionOpened():
+return sessionOpened(_that.serverId);case PluginHookEvent_SessionClosed():
+return sessionClosed(_that.serverId);case PluginHookEvent_CommandFinished():
+return commandFinished(_that.serverId,_that.exitCode,_that.durationMs);case PluginHookEvent_TransferFinished():
+return transferFinished(_that.fromServer,_that.toServer,_that.directory,_that.ok);case PluginHookEvent_ContainerChanged():
+return containerChanged(_that.serverId,_that.target,_that.action,_that.ok);case PluginHookEvent_AppForeground():
+return appForeground();case PluginHookEvent_AppBackground():
+return appBackground();case PluginHookEvent_PluginEnabled():
+return pluginEnabled(_that.version);case PluginHookEvent_PluginUpdated():
+return pluginUpdated(_that.previous,_that.version);case PluginHookEvent_PluginDisabling():
+return pluginDisabling(_that.version);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -2304,7 +2318,7 @@ return serverRemoved(_that.serverId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String serverId,  String transport)?  serverConnected,TResult? Function( String serverId,  String transport)?  serverStatus,TResult? Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult? Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult? Function( String serverId)?  serverAdded,TResult? Function( String serverId)?  serverRemoved,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String serverId,  String transport)?  serverConnected,TResult? Function( String serverId,  String transport)?  serverStatus,TResult? Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult? Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult? Function( String serverId)?  serverAdded,TResult? Function( String serverId)?  serverRemoved,TResult? Function( String? serverId)?  sessionOpened,TResult? Function( String? serverId)?  sessionClosed,TResult? Function( String? serverId,  int? exitCode,  int? durationMs)?  commandFinished,TResult? Function( String? fromServer,  String? toServer,  bool directory,  bool ok)?  transferFinished,TResult? Function( String serverId,  String target,  String action,  bool ok)?  containerChanged,TResult? Function()?  appForeground,TResult? Function()?  appBackground,TResult? Function( String version)?  pluginEnabled,TResult? Function( String previous,  String version)?  pluginUpdated,TResult? Function( String version)?  pluginDisabling,}) {final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
 return serverConnected(_that.serverId,_that.transport);case PluginHookEvent_ServerStatus() when serverStatus != null:
@@ -2312,7 +2326,17 @@ return serverStatus(_that.serverId,_that.transport);case PluginHookEvent_ServerD
 return serverDisconnected(_that.serverId,_that.reason);case PluginHookEvent_ServerError() when serverError != null:
 return serverError(_that.serverId,_that.error);case PluginHookEvent_ServerAdded() when serverAdded != null:
 return serverAdded(_that.serverId);case PluginHookEvent_ServerRemoved() when serverRemoved != null:
-return serverRemoved(_that.serverId);case _:
+return serverRemoved(_that.serverId);case PluginHookEvent_SessionOpened() when sessionOpened != null:
+return sessionOpened(_that.serverId);case PluginHookEvent_SessionClosed() when sessionClosed != null:
+return sessionClosed(_that.serverId);case PluginHookEvent_CommandFinished() when commandFinished != null:
+return commandFinished(_that.serverId,_that.exitCode,_that.durationMs);case PluginHookEvent_TransferFinished() when transferFinished != null:
+return transferFinished(_that.fromServer,_that.toServer,_that.directory,_that.ok);case PluginHookEvent_ContainerChanged() when containerChanged != null:
+return containerChanged(_that.serverId,_that.target,_that.action,_that.ok);case PluginHookEvent_AppForeground() when appForeground != null:
+return appForeground();case PluginHookEvent_AppBackground() when appBackground != null:
+return appBackground();case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
+return pluginEnabled(_that.version);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
+return pluginUpdated(_that.previous,_that.version);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
+return pluginDisabling(_that.version);case _:
   return null;
 
 }
@@ -2327,12 +2351,12 @@ class PluginHookEvent_ServerConnected extends PluginHookEvent {
   const PluginHookEvent_ServerConnected({required this.serverId, required this.transport}): super._();
   
 
-@override final  String serverId;
+ final  String serverId;
  final  String transport;
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
 $PluginHookEvent_ServerConnectedCopyWith<PluginHookEvent_ServerConnected> get copyWith => _$PluginHookEvent_ServerConnectedCopyWithImpl<PluginHookEvent_ServerConnected>(this, _$identity);
 
@@ -2360,7 +2384,7 @@ String toString() {
 /// @nodoc
 abstract mixin class $PluginHookEvent_ServerConnectedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
   factory $PluginHookEvent_ServerConnectedCopyWith(PluginHookEvent_ServerConnected value, $Res Function(PluginHookEvent_ServerConnected) _then) = _$PluginHookEvent_ServerConnectedCopyWithImpl;
-@override @useResult
+@useResult
 $Res call({
  String serverId, String transport
 });
@@ -2379,7 +2403,7 @@ class _$PluginHookEvent_ServerConnectedCopyWithImpl<$Res>
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? transport = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? transport = null,}) {
   return _then(PluginHookEvent_ServerConnected(
 serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
 as String,transport: null == transport ? _self.transport : transport // ignore: cast_nullable_to_non_nullable
@@ -2397,12 +2421,12 @@ class PluginHookEvent_ServerStatus extends PluginHookEvent {
   const PluginHookEvent_ServerStatus({required this.serverId, required this.transport}): super._();
   
 
-@override final  String serverId;
+ final  String serverId;
  final  String transport;
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
 $PluginHookEvent_ServerStatusCopyWith<PluginHookEvent_ServerStatus> get copyWith => _$PluginHookEvent_ServerStatusCopyWithImpl<PluginHookEvent_ServerStatus>(this, _$identity);
 
@@ -2430,7 +2454,7 @@ String toString() {
 /// @nodoc
 abstract mixin class $PluginHookEvent_ServerStatusCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
   factory $PluginHookEvent_ServerStatusCopyWith(PluginHookEvent_ServerStatus value, $Res Function(PluginHookEvent_ServerStatus) _then) = _$PluginHookEvent_ServerStatusCopyWithImpl;
-@override @useResult
+@useResult
 $Res call({
  String serverId, String transport
 });
@@ -2449,7 +2473,7 @@ class _$PluginHookEvent_ServerStatusCopyWithImpl<$Res>
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? transport = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? transport = null,}) {
   return _then(PluginHookEvent_ServerStatus(
 serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
 as String,transport: null == transport ? _self.transport : transport // ignore: cast_nullable_to_non_nullable
@@ -2467,12 +2491,12 @@ class PluginHookEvent_ServerDisconnected extends PluginHookEvent {
   const PluginHookEvent_ServerDisconnected({required this.serverId, required this.reason}): super._();
   
 
-@override final  String serverId;
+ final  String serverId;
  final  PluginDisconnectReason reason;
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
 $PluginHookEvent_ServerDisconnectedCopyWith<PluginHookEvent_ServerDisconnected> get copyWith => _$PluginHookEvent_ServerDisconnectedCopyWithImpl<PluginHookEvent_ServerDisconnected>(this, _$identity);
 
@@ -2500,7 +2524,7 @@ String toString() {
 /// @nodoc
 abstract mixin class $PluginHookEvent_ServerDisconnectedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
   factory $PluginHookEvent_ServerDisconnectedCopyWith(PluginHookEvent_ServerDisconnected value, $Res Function(PluginHookEvent_ServerDisconnected) _then) = _$PluginHookEvent_ServerDisconnectedCopyWithImpl;
-@override @useResult
+@useResult
 $Res call({
  String serverId, PluginDisconnectReason reason
 });
@@ -2519,7 +2543,7 @@ class _$PluginHookEvent_ServerDisconnectedCopyWithImpl<$Res>
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? reason = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? reason = null,}) {
   return _then(PluginHookEvent_ServerDisconnected(
 serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
 as String,reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
@@ -2537,12 +2561,12 @@ class PluginHookEvent_ServerError extends PluginHookEvent {
   const PluginHookEvent_ServerError({required this.serverId, required this.error}): super._();
   
 
-@override final  String serverId;
+ final  String serverId;
  final  PluginServerErrorKind error;
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
 $PluginHookEvent_ServerErrorCopyWith<PluginHookEvent_ServerError> get copyWith => _$PluginHookEvent_ServerErrorCopyWithImpl<PluginHookEvent_ServerError>(this, _$identity);
 
@@ -2570,7 +2594,7 @@ String toString() {
 /// @nodoc
 abstract mixin class $PluginHookEvent_ServerErrorCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
   factory $PluginHookEvent_ServerErrorCopyWith(PluginHookEvent_ServerError value, $Res Function(PluginHookEvent_ServerError) _then) = _$PluginHookEvent_ServerErrorCopyWithImpl;
-@override @useResult
+@useResult
 $Res call({
  String serverId, PluginServerErrorKind error
 });
@@ -2589,7 +2613,7 @@ class _$PluginHookEvent_ServerErrorCopyWithImpl<$Res>
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? error = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? error = null,}) {
   return _then(PluginHookEvent_ServerError(
 serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
 as String,error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
@@ -2607,11 +2631,11 @@ class PluginHookEvent_ServerAdded extends PluginHookEvent {
   const PluginHookEvent_ServerAdded({required this.serverId}): super._();
   
 
-@override final  String serverId;
+ final  String serverId;
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
 $PluginHookEvent_ServerAddedCopyWith<PluginHookEvent_ServerAdded> get copyWith => _$PluginHookEvent_ServerAddedCopyWithImpl<PluginHookEvent_ServerAdded>(this, _$identity);
 
@@ -2639,7 +2663,7 @@ String toString() {
 /// @nodoc
 abstract mixin class $PluginHookEvent_ServerAddedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
   factory $PluginHookEvent_ServerAddedCopyWith(PluginHookEvent_ServerAdded value, $Res Function(PluginHookEvent_ServerAdded) _then) = _$PluginHookEvent_ServerAddedCopyWithImpl;
-@override @useResult
+@useResult
 $Res call({
  String serverId
 });
@@ -2658,7 +2682,7 @@ class _$PluginHookEvent_ServerAddedCopyWithImpl<$Res>
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? serverId = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,}) {
   return _then(PluginHookEvent_ServerAdded(
 serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
 as String,
@@ -2675,11 +2699,11 @@ class PluginHookEvent_ServerRemoved extends PluginHookEvent {
   const PluginHookEvent_ServerRemoved({required this.serverId}): super._();
   
 
-@override final  String serverId;
+ final  String serverId;
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
 $PluginHookEvent_ServerRemovedCopyWith<PluginHookEvent_ServerRemoved> get copyWith => _$PluginHookEvent_ServerRemovedCopyWithImpl<PluginHookEvent_ServerRemoved>(this, _$identity);
 
@@ -2707,7 +2731,7 @@ String toString() {
 /// @nodoc
 abstract mixin class $PluginHookEvent_ServerRemovedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
   factory $PluginHookEvent_ServerRemovedCopyWith(PluginHookEvent_ServerRemoved value, $Res Function(PluginHookEvent_ServerRemoved) _then) = _$PluginHookEvent_ServerRemovedCopyWithImpl;
-@override @useResult
+@useResult
 $Res call({
  String serverId
 });
@@ -2726,9 +2750,635 @@ class _$PluginHookEvent_ServerRemovedCopyWithImpl<$Res>
 
 /// Create a copy of PluginHookEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? serverId = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,}) {
   return _then(PluginHookEvent_ServerRemoved(
 serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_SessionOpened extends PluginHookEvent {
+  const PluginHookEvent_SessionOpened({this.serverId}): super._();
+  
+
+ final  String? serverId;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_SessionOpenedCopyWith<PluginHookEvent_SessionOpened> get copyWith => _$PluginHookEvent_SessionOpenedCopyWithImpl<PluginHookEvent_SessionOpened>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_SessionOpened&&(identical(other.serverId, serverId) || other.serverId == serverId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,serverId);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.sessionOpened(serverId: $serverId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_SessionOpenedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_SessionOpenedCopyWith(PluginHookEvent_SessionOpened value, $Res Function(PluginHookEvent_SessionOpened) _then) = _$PluginHookEvent_SessionOpenedCopyWithImpl;
+@useResult
+$Res call({
+ String? serverId
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_SessionOpenedCopyWithImpl<$Res>
+    implements $PluginHookEvent_SessionOpenedCopyWith<$Res> {
+  _$PluginHookEvent_SessionOpenedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_SessionOpened _self;
+  final $Res Function(PluginHookEvent_SessionOpened) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? serverId = freezed,}) {
+  return _then(PluginHookEvent_SessionOpened(
+serverId: freezed == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_SessionClosed extends PluginHookEvent {
+  const PluginHookEvent_SessionClosed({this.serverId}): super._();
+  
+
+ final  String? serverId;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_SessionClosedCopyWith<PluginHookEvent_SessionClosed> get copyWith => _$PluginHookEvent_SessionClosedCopyWithImpl<PluginHookEvent_SessionClosed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_SessionClosed&&(identical(other.serverId, serverId) || other.serverId == serverId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,serverId);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.sessionClosed(serverId: $serverId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_SessionClosedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_SessionClosedCopyWith(PluginHookEvent_SessionClosed value, $Res Function(PluginHookEvent_SessionClosed) _then) = _$PluginHookEvent_SessionClosedCopyWithImpl;
+@useResult
+$Res call({
+ String? serverId
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_SessionClosedCopyWithImpl<$Res>
+    implements $PluginHookEvent_SessionClosedCopyWith<$Res> {
+  _$PluginHookEvent_SessionClosedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_SessionClosed _self;
+  final $Res Function(PluginHookEvent_SessionClosed) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? serverId = freezed,}) {
+  return _then(PluginHookEvent_SessionClosed(
+serverId: freezed == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_CommandFinished extends PluginHookEvent {
+  const PluginHookEvent_CommandFinished({this.serverId, this.exitCode, this.durationMs}): super._();
+  
+
+ final  String? serverId;
+ final  int? exitCode;
+ final  int? durationMs;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_CommandFinishedCopyWith<PluginHookEvent_CommandFinished> get copyWith => _$PluginHookEvent_CommandFinishedCopyWithImpl<PluginHookEvent_CommandFinished>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_CommandFinished&&(identical(other.serverId, serverId) || other.serverId == serverId)&&(identical(other.exitCode, exitCode) || other.exitCode == exitCode)&&(identical(other.durationMs, durationMs) || other.durationMs == durationMs));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,serverId,exitCode,durationMs);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.commandFinished(serverId: $serverId, exitCode: $exitCode, durationMs: $durationMs)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_CommandFinishedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_CommandFinishedCopyWith(PluginHookEvent_CommandFinished value, $Res Function(PluginHookEvent_CommandFinished) _then) = _$PluginHookEvent_CommandFinishedCopyWithImpl;
+@useResult
+$Res call({
+ String? serverId, int? exitCode, int? durationMs
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_CommandFinishedCopyWithImpl<$Res>
+    implements $PluginHookEvent_CommandFinishedCopyWith<$Res> {
+  _$PluginHookEvent_CommandFinishedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_CommandFinished _self;
+  final $Res Function(PluginHookEvent_CommandFinished) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? serverId = freezed,Object? exitCode = freezed,Object? durationMs = freezed,}) {
+  return _then(PluginHookEvent_CommandFinished(
+serverId: freezed == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
+as String?,exitCode: freezed == exitCode ? _self.exitCode : exitCode // ignore: cast_nullable_to_non_nullable
+as int?,durationMs: freezed == durationMs ? _self.durationMs : durationMs // ignore: cast_nullable_to_non_nullable
+as int?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_TransferFinished extends PluginHookEvent {
+  const PluginHookEvent_TransferFinished({this.fromServer, this.toServer, required this.directory, required this.ok}): super._();
+  
+
+ final  String? fromServer;
+ final  String? toServer;
+ final  bool directory;
+ final  bool ok;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_TransferFinishedCopyWith<PluginHookEvent_TransferFinished> get copyWith => _$PluginHookEvent_TransferFinishedCopyWithImpl<PluginHookEvent_TransferFinished>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_TransferFinished&&(identical(other.fromServer, fromServer) || other.fromServer == fromServer)&&(identical(other.toServer, toServer) || other.toServer == toServer)&&(identical(other.directory, directory) || other.directory == directory)&&(identical(other.ok, ok) || other.ok == ok));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,fromServer,toServer,directory,ok);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.transferFinished(fromServer: $fromServer, toServer: $toServer, directory: $directory, ok: $ok)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_TransferFinishedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_TransferFinishedCopyWith(PluginHookEvent_TransferFinished value, $Res Function(PluginHookEvent_TransferFinished) _then) = _$PluginHookEvent_TransferFinishedCopyWithImpl;
+@useResult
+$Res call({
+ String? fromServer, String? toServer, bool directory, bool ok
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_TransferFinishedCopyWithImpl<$Res>
+    implements $PluginHookEvent_TransferFinishedCopyWith<$Res> {
+  _$PluginHookEvent_TransferFinishedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_TransferFinished _self;
+  final $Res Function(PluginHookEvent_TransferFinished) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? fromServer = freezed,Object? toServer = freezed,Object? directory = null,Object? ok = null,}) {
+  return _then(PluginHookEvent_TransferFinished(
+fromServer: freezed == fromServer ? _self.fromServer : fromServer // ignore: cast_nullable_to_non_nullable
+as String?,toServer: freezed == toServer ? _self.toServer : toServer // ignore: cast_nullable_to_non_nullable
+as String?,directory: null == directory ? _self.directory : directory // ignore: cast_nullable_to_non_nullable
+as bool,ok: null == ok ? _self.ok : ok // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_ContainerChanged extends PluginHookEvent {
+  const PluginHookEvent_ContainerChanged({required this.serverId, required this.target, required this.action, required this.ok}): super._();
+  
+
+ final  String serverId;
+ final  String target;
+ final  String action;
+ final  bool ok;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_ContainerChangedCopyWith<PluginHookEvent_ContainerChanged> get copyWith => _$PluginHookEvent_ContainerChangedCopyWithImpl<PluginHookEvent_ContainerChanged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_ContainerChanged&&(identical(other.serverId, serverId) || other.serverId == serverId)&&(identical(other.target, target) || other.target == target)&&(identical(other.action, action) || other.action == action)&&(identical(other.ok, ok) || other.ok == ok));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,serverId,target,action,ok);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.containerChanged(serverId: $serverId, target: $target, action: $action, ok: $ok)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_ContainerChangedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_ContainerChangedCopyWith(PluginHookEvent_ContainerChanged value, $Res Function(PluginHookEvent_ContainerChanged) _then) = _$PluginHookEvent_ContainerChangedCopyWithImpl;
+@useResult
+$Res call({
+ String serverId, String target, String action, bool ok
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_ContainerChangedCopyWithImpl<$Res>
+    implements $PluginHookEvent_ContainerChangedCopyWith<$Res> {
+  _$PluginHookEvent_ContainerChangedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_ContainerChanged _self;
+  final $Res Function(PluginHookEvent_ContainerChanged) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? serverId = null,Object? target = null,Object? action = null,Object? ok = null,}) {
+  return _then(PluginHookEvent_ContainerChanged(
+serverId: null == serverId ? _self.serverId : serverId // ignore: cast_nullable_to_non_nullable
+as String,target: null == target ? _self.target : target // ignore: cast_nullable_to_non_nullable
+as String,action: null == action ? _self.action : action // ignore: cast_nullable_to_non_nullable
+as String,ok: null == ok ? _self.ok : ok // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_AppForeground extends PluginHookEvent {
+  const PluginHookEvent_AppForeground(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_AppForeground);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginHookEvent.appForeground()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginHookEvent_AppBackground extends PluginHookEvent {
+  const PluginHookEvent_AppBackground(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_AppBackground);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginHookEvent.appBackground()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginHookEvent_PluginEnabled extends PluginHookEvent {
+  const PluginHookEvent_PluginEnabled({required this.version}): super._();
+  
+
+ final  String version;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_PluginEnabledCopyWith<PluginHookEvent_PluginEnabled> get copyWith => _$PluginHookEvent_PluginEnabledCopyWithImpl<PluginHookEvent_PluginEnabled>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_PluginEnabled&&(identical(other.version, version) || other.version == version));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,version);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.pluginEnabled(version: $version)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_PluginEnabledCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_PluginEnabledCopyWith(PluginHookEvent_PluginEnabled value, $Res Function(PluginHookEvent_PluginEnabled) _then) = _$PluginHookEvent_PluginEnabledCopyWithImpl;
+@useResult
+$Res call({
+ String version
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_PluginEnabledCopyWithImpl<$Res>
+    implements $PluginHookEvent_PluginEnabledCopyWith<$Res> {
+  _$PluginHookEvent_PluginEnabledCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_PluginEnabled _self;
+  final $Res Function(PluginHookEvent_PluginEnabled) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? version = null,}) {
+  return _then(PluginHookEvent_PluginEnabled(
+version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_PluginUpdated extends PluginHookEvent {
+  const PluginHookEvent_PluginUpdated({required this.previous, required this.version}): super._();
+  
+
+ final  String previous;
+ final  String version;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_PluginUpdatedCopyWith<PluginHookEvent_PluginUpdated> get copyWith => _$PluginHookEvent_PluginUpdatedCopyWithImpl<PluginHookEvent_PluginUpdated>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_PluginUpdated&&(identical(other.previous, previous) || other.previous == previous)&&(identical(other.version, version) || other.version == version));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,previous,version);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.pluginUpdated(previous: $previous, version: $version)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_PluginUpdatedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_PluginUpdatedCopyWith(PluginHookEvent_PluginUpdated value, $Res Function(PluginHookEvent_PluginUpdated) _then) = _$PluginHookEvent_PluginUpdatedCopyWithImpl;
+@useResult
+$Res call({
+ String previous, String version
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_PluginUpdatedCopyWithImpl<$Res>
+    implements $PluginHookEvent_PluginUpdatedCopyWith<$Res> {
+  _$PluginHookEvent_PluginUpdatedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_PluginUpdated _self;
+  final $Res Function(PluginHookEvent_PluginUpdated) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? previous = null,Object? version = null,}) {
+  return _then(PluginHookEvent_PluginUpdated(
+previous: null == previous ? _self.previous : previous // ignore: cast_nullable_to_non_nullable
+as String,version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginHookEvent_PluginDisabling extends PluginHookEvent {
+  const PluginHookEvent_PluginDisabling({required this.version}): super._();
+  
+
+ final  String version;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_PluginDisablingCopyWith<PluginHookEvent_PluginDisabling> get copyWith => _$PluginHookEvent_PluginDisablingCopyWithImpl<PluginHookEvent_PluginDisabling>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_PluginDisabling&&(identical(other.version, version) || other.version == version));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,version);
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.pluginDisabling(version: $version)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_PluginDisablingCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_PluginDisablingCopyWith(PluginHookEvent_PluginDisabling value, $Res Function(PluginHookEvent_PluginDisabling) _then) = _$PluginHookEvent_PluginDisablingCopyWithImpl;
+@useResult
+$Res call({
+ String version
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_PluginDisablingCopyWithImpl<$Res>
+    implements $PluginHookEvent_PluginDisablingCopyWith<$Res> {
+  _$PluginHookEvent_PluginDisablingCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_PluginDisabling _self;
+  final $Res Function(PluginHookEvent_PluginDisabling) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? version = null,}) {
+  return _then(PluginHookEvent_PluginDisabling(
+version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }

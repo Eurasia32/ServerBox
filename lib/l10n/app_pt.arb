@@ -1902,6 +1902,7 @@
   "pluginPermNetwork": "Fazer solicitações de rede externas",
   "pluginPermNotifications": "Enviar notificações",
   "pluginPermBackground": "Executar tarefas e agendamentos em segundo plano",
+  "pluginPermEvents": "Saber quando terminais abrem e fecham, quando seus comandos e transferências de arquivos terminam e quando contêineres mudam, sem o conteúdo",
   "pluginPermProviders": "Acessar provedores de modelos de IA e suas chaves",
   "pluginPermExecArgv": "Executar comandos permitidos diretamente sem shell",
   "resolved": "Resolvido",

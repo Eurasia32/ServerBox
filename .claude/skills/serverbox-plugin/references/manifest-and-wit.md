@@ -39,11 +39,13 @@ Package limits (`package.rs`):
 | `status` | Read `core.*` and other plugins' namespaces via `sbm:app/metrics` | — (checked at runtime; own `plugin.<self-id>.*` always readable) |
 | `metrics` | Publish `plugin.<self-id>.*` samples via `sbm:app/metrics.publish` | — (checked at runtime) |
 | `process` | Unprivileged `sh -c` execution (`sbm:app/shell`, `sbm:app/job.run`, `exec-cmd` probes) | `import sbm:app/shell` |
+| `exec-argv` | Runs a program of `execAllow` with no shell (`sbm:app/argv.exec`) | `import sbm:app/argv` |
 | `root` | Privileged `sh -c` execution with user-confirmed sudo (`sbm:app/root`, `sbm:app/job.run-root`) | `import sbm:app/root` |
 | `network` | Outbound HTTP(S) (`sbm:app/http.fetch`, `sbm:monitor/http`) | `import sbm:app/http`, `import sbm:monitor/http` |
 | `notifications` | Structured Desk + push notices (`sbm:monitor/notify`) | `import sbm:monitor/notify` |
 | `background` | Monitor background watches & calendar schedules (`sbm:monitor/schedule`, `background`) | `import sbm:monitor/schedule`, `export sbm:monitor/background` |
 | `providers` | Access Monitor AI Agent providers & endpoints (`sbm:monitor/agent.providers/endpoint`) | — (checked at runtime) |
+| `events` | Hooks about what people do: `session-*`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-*` | — (those kinds are not sent without it) |
 
 Security guarantees:
 - Plugins never receive raw SSH private keys, SSH passwords, sudo passwords, or LK Cloud credentials.
@@ -66,7 +68,7 @@ Security guarantees:
 - **Exports**:
   - `sbm:app/ui@0.1.0`: `spec()`, `action(action-id, payload)`, `card()`.
   - `sbm:app/probes@0.1.0`: `spec() -> list<probe-def>`, `parse(results)` (tiers: `fast`, `medium`, `slow`, `on-demand`; sources: `read-files` zero-fork allowlist or `exec-cmd`).
-  - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`; 10 s per event, no sudo password, not retried). Commands work only in the first two in the App. Monitor sends the first four, for its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
+  - `sbm:app/hooks@0.1.0`: `subscribed() -> list<hook-kind>`, `on-event(hook-event)` (`server-connected`, `server-status`, `server-disconnected`, `server-error`, `server-added`, `server-removed`, `app-foreground`, `app-background`, `plugin-enabled`, `plugin-updated`, `plugin-disabling`, and with the `events` permission `session-opened`, `session-closed`, `command-finished`, `transfer-finished`, `container-changed`, `stack-changed`, `alert-firing`, `alert-resolved`; 10 s per event, no sudo password, not retried). Which host sends which, and where commands work, is in the table there. Monitor's are of its own machine (`server-id` `local`). Payloads and compatibility: `docs/src/content/docs/development/plugins.md`.
   - Plugin-named `api` and `jobs` interfaces for custom RPCs and streaming jobs.
 
 ### Monitor-only (`sbm:monitor@0.1.0`)
@@ -90,6 +92,7 @@ All public protocol structs, enums, and struct variants in `sbm_plugin_sdk` (`0.
 - **`UiActionSpec`**: local 0 ms (`set`, `toggle`, `open_sheet`, `close_sheet`, `push_page`, `pop_page`, `copy`) and remote (`remote` with `with_send_keys`, `with_arg`, `with_from_row`, `with_confirm`).
 - **`UiEffect`** (returned in `UiActionResult.effects`): `toast`, `open_sheet`, `close_sheet`, `push_page`, `pop_page`, `copy`, `trigger`, `run_job`.
 - **`Payload`**: typed payload accessor constructed as `Payload(&val)` with `str`, `opt_str`, `required_str`, `bool`, `bool_loose`, `i64`, `i64_loose`, `u64`, `u64_loose`, `f64`, `f64_loose`, `str_vec`.
+- **`define_hooks!`**: `sbm:app/hooks` from one handler per event; `subscribed` answers exactly those.
 - **`define_store!`**: macro in `sbm_plugin_sdk::store` providing typed default-bucket `get`/`set`/`delete` + bucketed helpers over `sbm:app/store`.
 
 ## 5. `scripts/plugin-dev.py` Commands

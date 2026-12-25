@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -77,6 +78,89 @@ void main() {
     await frames(tester);
     return (session, shell, () => shellClosed);
   }
+
+  testWidgets('a shell that ends takes its own page away, not the one over it', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    final shell = FakeShellSession();
+    final session = TerminalSession(
+      source: ConsoleSource(
+        id: 'virt-console:s:g',
+        label: 'web-01',
+        connect: () async => FakeShellBackend(),
+      ),
+      backend: FakeShellBackend(),
+    )..bindForeground(shell);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          navigatorKey: navigator,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: Text('home')),
+        ),
+      ),
+    );
+    void push(Widget page) => unawaited(
+      navigator.currentState!.push(AppPageRoute<void>(builder: (_) => page)),
+    );
+    push(SSHPage(args: SshPageArgs(source: session.source, session: session)));
+    await frames(tester);
+    push(const Scaffold(body: Text('files')));
+    await frames(tester);
+
+    shell.finish();
+    await frames(tester);
+    expect(find.text('files'), findsOneWidget);
+    expect(find.byType(SSHPage, skipOffstage: false), findsNothing);
+
+    navigator.currentState!.pop();
+    await frames(tester);
+    expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('nor the one it was opened from while it is leaving', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    final shell = FakeShellSession();
+    final session = TerminalSession(
+      source: ConsoleSource(
+        id: 'virt-console:s:g',
+        label: 'web-01',
+        connect: () async => FakeShellBackend(),
+      ),
+      backend: FakeShellBackend(),
+    )..bindForeground(shell);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          navigatorKey: navigator,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: Text('home')),
+        ),
+      ),
+    );
+    void push(Widget page) => unawaited(
+      navigator.currentState!.push(AppPageRoute<void>(builder: (_) => page)),
+    );
+    push(const Scaffold(body: Text('servers')));
+    await frames(tester);
+    push(SSHPage(args: SshPageArgs(source: session.source, session: session)));
+    await frames(tester);
+
+    navigator.currentState!.pop();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(SSHPage, skipOffstage: false), findsOneWidget);
+    shell.finish();
+    await frames(tester);
+    expect(find.byType(SSHPage, skipOffstage: false), findsNothing);
+    expect(find.text('servers'), findsOneWidget);
+  });
 
   testWidgets('with onLeave: handed on, still running', (tester) async {
     TerminalSession? left;
