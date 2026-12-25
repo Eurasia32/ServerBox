@@ -112,12 +112,20 @@ async fn every_event_reaches_the_guest_that_may_hear_it() {
     for (event, payload) in [
         (HookEvent::AppForeground, "HookEvent::AppForeground"),
         (HookEvent::AppBackground, "HookEvent::AppBackground"),
+    ] {
+        let (_, told) = tell(&event, None).await;
+        assert!(told.contains(payload), "{event:?}: {told}");
+    }
+    for (event, payload) in [
         (HookEvent::PluginEnabled(version(None)), r#"VersionChange { previous: None, version: "2.0.0" }"#),
         (HookEvent::PluginUpdated(version(Some("1.0.0"))), r#"VersionChange { previous: Some("1.0.0"), version: "2.0.0" }"#),
         (HookEvent::PluginDisabling(version(None)), r#"VersionChange { previous: None, version: "2.0.0" }"#),
         (HookEvent::SettingsChanged { keys: vec!["a".into(), "b".into()] }, r#"SettingsChange { keys: ["a", "b"] }"#),
     ] {
-        let (_, told) = tell(&event, None).await;
+        // Plugin-own lifecycle events must never broadcast when `only` is None.
+        assert_eq!(tell(&event, None).await.0, 0, "{event:?} must not broadcast");
+        let (count, told) = tell(&event, Some("example.probe")).await;
+        assert_eq!(count, 1);
         assert!(told.contains(payload), "{event:?}: {told}");
     }
     let own = HookEvent::PluginEnabled(version(None));
@@ -126,21 +134,44 @@ async fn every_event_reaches_the_guest_that_may_hear_it() {
     let granted: Vec<&str> = bare.iter().copied().chain([EVENTS_PERMISSION, WATCH_PERMISSION]).collect();
     std::fs::write(dev.path().join("manifest.json"), manifest(&granted)).unwrap();
     mgr.mount_dev_dir(dev.path().to_path_buf(), "en", true).unwrap();
-    mgr.hydrate_hooks().await;
+    // Do NOT hydrate first: concurrent cold dispatches must still obey RATE_MAX.
+    let command = HookEvent::CommandFinished { server_id: None, exit_code: Some(0), duration_ms: Some(1) };
+    let mut cold_runs = tokio::task::JoinSet::new();
+    let mgr = Arc::new(mgr);
+    for _ in 0..(RATE_MAX + 5) {
+        let mgr = mgr.clone();
+        let host = host.clone();
+        let command = command.clone();
+        cold_runs.spawn(async move {
+            mgr.dispatch_hook_filtered_with_policy(&command, None, None, |_, _, _| host.clone()).await.len()
+        });
+    }
+    let mut cold_told = 0usize;
+    while let Some(res) = cold_runs.join_next().await {
+        cold_told += res.unwrap();
+    }
+    assert_eq!(cold_told, RATE_MAX, "cold concurrent dispatches must not bypass RATE_MAX");
+    // Disabling and re-enabling resets the plugin's rate-limit bucket.
+    mgr.set_enabled("example.probe", false, "en").unwrap();
+    mgr.set_enabled("example.probe", true, "en").unwrap();
+
     for (event, payload) in &sensitive {
-        let (_, told) = tell(event, None).await;
+        host.0.lock().unwrap().clear();
+        let fired = mgr.dispatch_hook_filtered_with_policy(event, None, None, |_, _, _| host.clone()).await;
+        assert_eq!(fired.len(), 1);
+        let told = String::from_utf8(host.0.lock().unwrap().clone()).unwrap();
         assert!(told.contains(payload), "{event:?}: {told}");
     }
 
-    // A loop of commands is not an instance each.
-    let command = HookEvent::CommandFinished { server_id: None, exit_code: Some(0), duration_ms: Some(1) };
+    // A loop of commands is not an instance each (one CommandFinished already ran in `sensitive`).
     let mut told = 1;
-    while tell(&command, None).await.0 == 1 {
+    while mgr.dispatch_hook_filtered_with_policy(&command, None, None, |_, _, _| host.clone()).await.len() == 1 {
         told += 1;
     }
     assert_eq!(told, RATE_MAX);
     let status = HookEvent::ServerStatus(ServerEvent { server_id: "s".into(), transport: "ssh".into() });
-    assert_eq!((status.kind(), tell(&status, None).await.0), (HookKind::ServerStatus, 1));
+    let status_fired = mgr.dispatch_hook_filtered_with_policy(&status, None, None, |_, _, _| host.clone()).await;
+    assert_eq!((status.kind(), status_fired.len()), (HookKind::ServerStatus, 1));
 }
 
 #[tokio::test]

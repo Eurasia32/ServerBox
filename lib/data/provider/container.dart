@@ -1050,6 +1050,7 @@ class ContainerNotifier extends _$ContainerNotifier {
         }
       }
 
+      final container = ref.container;
       try {
         final exec = await ref.read(serverProvider(serverId).notifier).ensureExec();
         if (_isStaleRefresh(generation)) return null;
@@ -1065,30 +1066,36 @@ class ContainerNotifier extends _$ContainerNotifier {
         return ContainerErr(type: ContainerErrType.unknown, message: '$e');
       }
 
-      if (_isStaleRefresh(generation)) return null;
-
+      final stale = _isStaleRefresh(generation);
       final err = _classifyExecError(
         result,
         type: type,
         needSudo: needSudo,
         isRefresh: false,
-        sentPassword: sudoPassword,
+        sentPassword: stale ? null : sudoPassword,
       );
-      // A refused password ran nothing.
+      // A refused password ran nothing. Emit even if the page left (autoDispose)
+      // or a refresh generation bumped (`resetSudoProbe`), because the remote
+      // command already ran.
       if (_lifecycle.contains(action.action) &&
           err?.type != ContainerErrType.sudoPasswordIncorrect) {
-        unawaited(
-          ref.read(pluginHookDispatcherProvider).tell(
-            container: ref.container,
-            event: ffi_plugin.PluginHookEvent.containerChanged(
-              serverId: serverId,
-              target: action.target,
-              action: action.action,
-              ok: err == null,
+        try {
+          unawaited(
+            container.read(pluginHookDispatcherProvider).tell(
+              container: container,
+              event: ffi_plugin.PluginHookEvent.containerChanged(
+                serverId: serverId,
+                target: action.target,
+                action: action.action,
+                ok: err == null,
+              ),
             ),
-          ),
-        );
+          );
+        } on StateError {
+          // Container was disposed before the hook could be dispatched.
+        }
       }
+      if (stale) return null;
       if (err != null) return err;
 
       finishRefreshTarget = refreshTarget;

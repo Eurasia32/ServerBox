@@ -21,6 +21,7 @@ SERVICE="server_box_monitor.service"
 RC_SERVICE="server-box-monitor"
 TMP_DIR=""
 TEMP_SCRIPT=""
+STAGE_DIR=""
 # TODO(migration residue; remove once no legacy users remain): bare binary location of legacy installs
 LEGACY_BIN="/usr/local/bin/server_box_monitor"
 INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/monitor/install.sh"
@@ -129,6 +130,17 @@ if [ "$INIT" = "systemd" ]; then
         UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE"
         SYSTEMCTL="systemctl --user"
         RUN_USER="$(id -un)"
+        # An installed agent is where its unit says. XDG_DATA_HOME may be set
+        # in a login shell alone, and the panel's update runs without one:
+        # looked for in the default place, the agent was not found and a second
+        # one was installed there, with an empty database.
+        if [ -f "$UNIT" ]; then
+            installed_dir=$(sed -n 's/^WorkingDirectory=//p' "$UNIT" | head -n 1 | tr -d '\r')
+            case "$installed_dir" in
+                \"*\") installed_dir=${installed_dir#\"}; installed_dir=${installed_dir%\"} ;;
+            esac
+            [ -n "$installed_dir" ] && APP_DIR="$installed_dir"
+        fi
         if [ "$(id -u)" -eq 0 ]; then
             # Silently installing a root service under `sudo` is how the agent
             # ends up owning the machine; make the choice explicit instead.
@@ -279,9 +291,9 @@ download() {
         cleanup
         ensure_tmp_dir
         if [ -d "$SBM_INSTALL_PKG" ]; then
-            cp -r "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor"
+            cp -R "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor" || refuse "Copying the package failed."
         elif [ -f "$SBM_INSTALL_PKG" ]; then
-            tar -xzf "$SBM_INSTALL_PKG" -C "$TMP_DIR"
+            tar -xzf "$SBM_INSTALL_PKG" -C "$TMP_DIR" || refuse "Unpacking the package failed."
         else
             echo "SBM_INSTALL_PKG is neither a directory nor a file: $SBM_INSTALL_PKG"
             exit 1
@@ -338,7 +350,7 @@ download() {
         exit 1
     fi
 
-    tar -xzf "$TMP_DIR/pkg.tar.gz" -C "$TMP_DIR"
+    tar -xzf "$TMP_DIR/pkg.tar.gz" -C "$TMP_DIR" || refuse "Unpacking the package failed."
     if [ ! -f "$TMP_DIR/server-box-monitor/server_box_monitor" ]; then
         echo "Unexpected package layout"
         exit 1
@@ -352,7 +364,30 @@ ensure_tmp_dir() {
     TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/server-box-monitor-install.XXXXXX") || exit 1
 }
 
+needs_drop_priv() {
+    [ "$(id -u)" -eq 0 ] && [ "${RUN_USER:-root}" != "root" ]
+}
+
+sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# Runs a POSIX shell command as $RUN_USER when this script is root for an
+# ordinary account (OpenRC --user), so root never creates, modifies, or deletes
+# paths inside a directory controlled by an unprivileged user.
+run_as_owner_cmd() {
+    if needs_drop_priv; then
+        su -s /bin/sh "$RUN_USER" -c "$1"
+    else
+        sh -c "$1"
+    fi
+}
+
 cleanup() {
+    if [ -n "$STAGE_DIR" ]; then
+        run_as_owner_cmd "rm -rf $(sh_quote "$STAGE_DIR")" 2>/dev/null || true
+        STAGE_DIR=""
+    fi
     if [ -n "$TMP_DIR" ]; then
         rm -rf "$TMP_DIR"
         TMP_DIR=""
@@ -368,52 +403,121 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Ends the script before anything installed was touched.
+refuse() {
+    echo "$1"
+    echo "Nothing was changed."
+    if [ -n "${APP_DIR:-}" ]; then
+        run_as_owner_cmd "rm -rf $(sh_quote "$APP_DIR/.new")" 2>/dev/null || true
+        STAGE_DIR=""
+    fi
+    exit 1
+}
+
 # Overwrite program files, keep .env and the database.
 #
-# Each one is copied beside its target and renamed over it, so the running
-# agent keeps its own until the restart: copying onto a running binary fails
-# ("Text file busy"), and stopping the agent first would end an upgrade run
-# from a terminal the agent itself opened, before anything started it again.
+# All of them are copied beside their targets first, and the new binary is run
+# once: a full disk or a package for another machine must leave the agent that
+# is there. Each is then renamed over the old one, so the running agent keeps
+# its own until the restart: copying onto a running binary fails ("Text file
+# busy"), and stopping the agent first would end an upgrade run from a terminal
+# the agent itself opened, before anything started it again.
+#
+# Under OpenRC --user (root running on behalf of an ordinary account), the
+# entire staging, verification, .env generation, and swap runs as $RUN_USER so
+# root never touches symlinks or files inside an unprivileged user's directory.
 install_files() {
     pkg="$TMP_DIR/server-box-monitor"
-    mkdir -p "$APP_DIR"
-    cp "$pkg/server_box_monitor" "$APP_DIR/.server_box_monitor.new"
-    chmod 755 "$APP_DIR/.server_box_monitor.new"
-    mv -f "$APP_DIR/.server_box_monitor.new" "$APP_DIR/server_box_monitor"
-    for dir in frontend migrations plugins; do
-        [ -d "$pkg/$dir" ] || continue
-        rm -rf "$APP_DIR/.$dir.new" "$APP_DIR/.$dir.old"
-        cp -r "$pkg/$dir" "$APP_DIR/.$dir.new"
-        [ -e "$APP_DIR/$dir" ] && mv "$APP_DIR/$dir" "$APP_DIR/.$dir.old"
-        mv "$APP_DIR/.$dir.new" "$APP_DIR/$dir"
-        rm -rf "$APP_DIR/.$dir.old"
-    done
-    cp "$pkg/config.example.toml" "$pkg/.env.example" "$APP_DIR/"
+    STAGE_DIR="$APP_DIR/.new"
 
-    if [ ! -f "$APP_DIR/.env" ]; then
-        cp "$pkg/.env.example" "$APP_DIR/.env"
-        # Generate a random JWT_SECRET to avoid deploying a weak default
-        secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-        sed -i "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$APP_DIR/.env"
-        chmod 600 "$APP_DIR/.env"
+    if needs_drop_priv; then
+        # Let $RUN_USER read (never write) the extracted release files.
+        chmod 755 "$TMP_DIR" || refuse "Preparing temporary directory failed."
+        chmod -R a+rX "$pkg" || refuse "Preparing package permissions failed."
     fi
+
+    {
+        printf 'APP_DIR=%s\nPKG=%s\nINIT=%s\n' \
+            "$(sh_quote "$APP_DIR")" \
+            "$(sh_quote "$pkg")" \
+            "$(sh_quote "$INIT")"
+        cat <<'SBM_STAGE_EOF'
+set -u
+new="$APP_DIR/.new"
+refuse_inner() {
+    echo "$1"
+    echo "Nothing was changed."
+    rm -rf "$new"
+    exit 1
+}
+
+mkdir -p "$APP_DIR" && rm -rf "$new" || refuse_inner "$APP_DIR cannot be written."
+if ! cp -R "$PKG" "$new" || ! chmod 755 "$new" "$new/server_box_monitor"; then
+    refuse_inner "Copying the new version to $APP_DIR failed. Is the disk full?"
+fi
+
+for req in server_box_monitor config.example.toml .env.example; do
+    if [ ! -f "$new/$req" ]; then
+        refuse_inner "Package is missing required file: $req"
+    fi
+done
+
+ver_err=$("$new/server_box_monitor" --version 2>&1 >/dev/null)
+if [ $? -ne 0 ]; then
+    if [ -n "$ver_err" ]; then
+        printf '%s\n' "$ver_err" | tail -n 5 >&2
+    fi
+    refuse_inner "The new version does not run on this machine."
+fi
+
+if [ ! -f "$APP_DIR/.env" ]; then
+    # Generate a random JWT_SECRET to avoid deploying a weak default
+    secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    [ ${#secret} -eq 64 ] || refuse_inner "No random secret could be made."
+    if ! (umask 077 && sed "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$new/.env.example" > "$new/.env") ||
+        ! mv "$new/.env" "$APP_DIR/.env"; then
+        refuse_inner "Writing $APP_DIR/.env failed. Is the disk full?"
+    fi
+fi
+
+for dir in frontend migrations plugins; do
+    [ -d "$new/$dir" ] || continue
+    rm -rf "$APP_DIR/.$dir.old"
+    had_old=0
+    if [ -e "$APP_DIR/$dir" ] || [ -L "$APP_DIR/$dir" ]; then
+        had_old=1
+        mv "$APP_DIR/$dir" "$APP_DIR/.$dir.old" || exit 1
+    fi
+    if ! mv "$new/$dir" "$APP_DIR/$dir"; then
+        [ "$had_old" -eq 1 ] && mv "$APP_DIR/.$dir.old" "$APP_DIR/$dir" 2>/dev/null
+        exit 1
+    fi
+    rm -rf "$APP_DIR/.$dir.old"
+done
+
+for file in server_box_monitor config.example.toml .env.example; do
+    mv -f "$new/$file" "$APP_DIR/$file" || exit 1
+done
+rm -rf "$new"
+
+# OpenRC has no journal, so the agent's own log is the only record there
+# is; the run user has to be able to write it.
+if [ "$INIT" = "openrc" ]; then
+    mkdir -p "$APP_DIR/log" || exit 1
+fi
+SBM_STAGE_EOF
+    } | if needs_drop_priv; then
+        su -s /bin/sh "$RUN_USER" -c 'sh'
+    else
+        sh
+    fi || exit 1
+
+    STAGE_DIR=""
 
     # Clean up the bare binary of legacy installs
     if [ "$MODE" = "system" ] && [ -f "$LEGACY_BIN" ]; then
         echo "Removing legacy binary $LEGACY_BIN"
         rm -f "$LEGACY_BIN"
-    fi
-
-    # OpenRC has no journal, so the agent's own log is the only record there
-    # is; the run user has to be able to write it.
-    [ "$INIT" = "openrc" ] && mkdir -p "$APP_DIR/log"
-
-    # Only ever true where this script is root and the agent is not — which is
-    # the OpenRC default. Under systemd's user mode these files are written by
-    # their owner already. Here rather than beside the service script, because
-    # `upgrade` replaces files without touching the service.
-    if [ "$(id -u)" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
-        chown -R "$RUN_USER" "$APP_DIR"
     fi
 
     cleanup
@@ -442,6 +546,40 @@ svc_restart() {
     else
         rc-service "$RC_SERVICE" restart
     fi
+}
+
+# Whether the agent is still up a moment after it was started. A service manager
+# answers for having started it, also when it ended at once; it is tried again
+# only after 3 seconds (`RestartSec`, `respawn_delay`).
+svc_stayed_up() {
+    sleep 2
+    if [ "$INIT" = "systemd" ]; then
+        $SYSTEMCTL is-active --quiet "$SERVICE"
+    else
+        rc-service "$RC_SERVICE" status >/dev/null 2>&1 || return 1
+        # `supervise-daemon` stays alive during `respawn_delay=3` even when the
+        # agent exited at once; verify the supervised child process is alive too.
+        if [ -r "/run/supervise-${RC_SERVICE}.pid" ]; then
+            sup_pid=$(cat "/run/supervise-${RC_SERVICE}.pid" 2>/dev/null)
+            if [ -n "$sup_pid" ] && command -v pgrep >/dev/null 2>&1; then
+                pgrep -P "$sup_pid" >/dev/null 2>&1 || return 1
+            fi
+        fi
+        return 0
+    fi
+}
+
+require_up() {
+    svc_stayed_up && return
+    echo "The agent was started and ended again. What it said:"
+    if [ "$INIT" = "openrc" ]; then
+        echo "  $APP_DIR/log/agent.err"
+    elif [ "$MODE" = "user" ]; then
+        echo "  journalctl --user -u $SERVICE"
+    else
+        echo "  journalctl -u $SERVICE"
+    fi
+    exit 1
 }
 
 svc_stop() {
@@ -501,10 +639,7 @@ write_openrc_script() {
     } > "$UNIT"
     chmod 755 "$UNIT"
 
-    mkdir -p "$APP_DIR/log"
-    if [ "$RUN_USER" != "root" ]; then
-        chown -R "$RUN_USER" "$APP_DIR"
-    fi
+    run_as_owner_cmd "mkdir -p $(sh_quote "$APP_DIR/log")" || exit 1
 }
 
 install_service() {
@@ -512,6 +647,7 @@ install_service() {
         write_openrc_script
         svc_enable || { echo "Enable service failed"; exit 1; }
         svc_restart || { echo "Start service failed"; exit 1; }
+        require_up
         svc_status
         return
     fi
@@ -573,6 +709,7 @@ install_service() {
         fi
     fi
 
+    require_up
     svc_status
 }
 
@@ -613,6 +750,7 @@ upgrade() {
     # (systemd's job runs in the service manager either way).
     trap '' HUP
     svc_restart || { echo "Restart service failed"; exit 1; }
+    require_up
     echo "Upgrade success"
 }
 
@@ -694,7 +832,7 @@ uninstall() {
             ans=""
         fi
         case "$ans" in
-            y|Y) rm -rf "$APP_DIR" ;;
+            y|Y) run_as_owner_cmd "rm -rf $(sh_quote "$APP_DIR")" ;;
             *) echo "Kept $APP_DIR (remove it by hand to drop the database and .env)" ;;
         esac
     fi

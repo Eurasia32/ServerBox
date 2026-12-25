@@ -1718,9 +1718,16 @@ final class PluginService {
         );
       };
 
-  static bool _isConnected(ProviderContainer container, String serverId) =>
-      container.read(serversProvider).servers.containsKey(serverId) &&
-      !(container.read(serverProvider(serverId)).conn < ServerConn.connected);
+  static bool _isConnected(ProviderContainer container, String serverId) {
+    try {
+      if (serverId == LocalDevice.id) return LocalDevice.isOffered;
+      return container.read(serversProvider).servers.containsKey(serverId) &&
+          !(container.read(serverProvider(serverId)).conn <
+              ServerConn.connected);
+    } on StateError {
+      return false;
+    }
+  }
 
   static bool _runsCommand(ffi.PluginHostCall call) => switch (call) {
     ffi.PluginHostCall_Exec() ||

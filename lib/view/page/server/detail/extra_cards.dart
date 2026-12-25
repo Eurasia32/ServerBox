@@ -241,20 +241,23 @@ extension on _ServerDetailPageState {
     final ns = ss.netSpeed;
     if (ns.ifaces.isEmpty) return null;
     final realSet = ns.realIfaces.toSet();
+    // Read once for each, not at every comparison: a container host has an
+    // interface for every container.
+    final figures = {
+      for (final dev in ns.ifaces)
+        dev: (
+          speed:
+              (ns.speedInBytesOf(device: dev) ?? 0) +
+              (ns.speedOutBytesOf(device: dev) ?? 0),
+          total:
+              (ns.sizeInBytesOf(device: dev) ?? BigInt.zero) +
+              (ns.sizeOutBytesOf(device: dev) ?? BigInt.zero),
+        ),
+    };
     final ifaces = [...ns.ifaces]
       ..sort((a, b) {
-        final sa =
-            (ns.speedInBytesOf(device: a) ?? 0) +
-            (ns.speedOutBytesOf(device: a) ?? 0);
-        final sb =
-            (ns.speedInBytesOf(device: b) ?? 0) +
-            (ns.speedOutBytesOf(device: b) ?? 0);
-        final ta =
-            (ns.sizeInBytesOf(device: a) ?? BigInt.zero) +
-            (ns.sizeOutBytesOf(device: a) ?? BigInt.zero);
-        final tb =
-            (ns.sizeInBytesOf(device: b) ?? BigInt.zero) +
-            (ns.sizeOutBytesOf(device: b) ?? BigInt.zero);
+        final (speed: sa, total: ta) = figures[a]!;
+        final (speed: sb, total: tb) = figures[b]!;
         // Active interfaces (with traffic or live rate) always rank ahead of
         // unused 0 B interfaces (e.g. disconnected Wi-Fi adapters).
         final activeA = (sa > 0 || ta > BigInt.zero) ? 0 : 1;
@@ -270,7 +273,9 @@ extension on _ServerDetailPageState {
         if (ra != rb) return ra.compareTo(rb);
         final bySpeed = sb.compareTo(sa);
         if (bySpeed != 0) return bySpeed;
-        return tb.compareTo(ta);
+        final byTotal = tb.compareTo(ta);
+        if (byTotal != 0) return byTotal;
+        return a.compareTo(b);
       });
 
     return _buildReadoutCard(

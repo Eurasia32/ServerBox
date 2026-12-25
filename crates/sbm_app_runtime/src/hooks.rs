@@ -132,6 +132,13 @@ impl HookKind {
     pub fn allowed(self, permissions: &[String]) -> bool {
         self.permission().is_none_or(|needed| permissions.iter().any(|p| p == needed))
     }
+
+    /// Whether this event is about a single plugin, its lifecycle or its
+    /// settings, and must never be broadcast without an explicit target plugin
+    /// ID.
+    pub const fn is_plugin_own(self) -> bool {
+        matches!(self, Self::PluginEnabled | Self::PluginUpdated | Self::PluginDisabling | Self::SettingsChanged)
+    }
 }
 
 /// Payload carried by server lifecycle events.
@@ -278,7 +285,7 @@ pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// Holds what people do ([`EVENTS_PERMISSION`]) to [`RATE_MAX`], by plugin and
 /// kind. The other kinds have bounds of their own.
 #[derive(Debug, Default)]
-pub struct HookRate(HashMap<(String, HookKind), VecDeque<Instant>>);
+pub struct HookRate(HashMap<String, HashMap<HookKind, VecDeque<Instant>>>);
 
 impl HookRate {
     /// Whether [plugin] may be told of another [kind] at [now], counted when so.
@@ -286,7 +293,11 @@ impl HookRate {
         if kind.permission() != Some(EVENTS_PERMISSION) {
             return true;
         }
-        let told = self.0.entry((plugin.to_string(), kind)).or_default();
+        let per_kind = match self.0.get_mut(plugin) {
+            Some(map) => map,
+            None => self.0.entry(plugin.to_string()).or_default(),
+        };
+        let told = per_kind.entry(kind).or_default();
         while told.front().is_some_and(|at| now.saturating_duration_since(*at) >= RATE_WINDOW) {
             told.pop_front();
         }
@@ -298,7 +309,7 @@ impl HookRate {
     }
 
     pub fn forget(&mut self, plugin: &str) {
-        self.0.retain(|(id, _), _| id != plugin);
+        self.0.remove(plugin);
     }
 }
 
