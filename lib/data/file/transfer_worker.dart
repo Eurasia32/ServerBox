@@ -49,11 +49,17 @@ class TransferKeyboardInteractivePrompt {
   final SSHUserInfoRequest request;
   final DateTime expiresAt;
 
+  /// What fills in the password, as the worker's dial bound it
+  /// ([KeyboardInteractiveAuth.withPasswordOverride]): nothing once the server
+  /// refused the stored one.
+  final ({String? password})? override;
+
   const TransferKeyboardInteractivePrompt({
     required this.id,
     required this.spi,
     required this.request,
     required this.expiresAt,
+    this.override,
   });
 }
 
@@ -222,6 +228,7 @@ Future<List<String>?> _requestKeyboardInteractive(
       spi: spi,
       request: request,
       expiresAt: expiresAt,
+      override: KeyboardInteractiveAuth.passwordOverride,
     ),
   );
   final disposeCancel = cancel.listen(() {
@@ -522,12 +529,17 @@ class FileTransferWorker {
             try {
               final timeout = prompt.expiresAt.difference(DateTime.now());
               if (timeout <= Duration.zero) return null;
-              return await KeyboardInteractiveAuth.handle(
+              FutureOr<List<String>?> ask() => KeyboardInteractiveAuth.handle(
                 prompt.spi,
                 prompt.request,
                 timeout: timeout,
                 cancel: cancel,
               );
+              return await switch (prompt.override) {
+                (:final password) =>
+                  KeyboardInteractiveAuth.withPasswordOverride(password, ask),
+                null => ask(),
+              };
             } catch (e, s) {
               Loggers.app.warning('Transfer interactive auth failed', e, s);
               return null;
