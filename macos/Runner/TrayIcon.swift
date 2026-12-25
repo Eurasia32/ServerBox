@@ -235,7 +235,31 @@ final class TrayIcon: NSObject, NSMenuDelegate {
 
     // MARK: - Building
 
+    /// While the menu is open an update waits in `pending`: it replaces every
+    /// item, and the one the arrow keys are on goes with them.
+    private var isOpen = false
+    private var pending: [String: Any]?
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
+        // Not here: the menu may not be changed from this call.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isOpen, let root = self.pending else { return }
+            self.pending = nil
+            self.update(root)
+        }
+    }
+
     private func update(_ root: [String: Any]) {
+        if isOpen {
+            pending = root
+            return
+        }
+        pending = nil
         ensureItem()
 
         let config = root["config"] as? [String: Any] ?? [:]

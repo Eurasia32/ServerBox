@@ -127,6 +127,8 @@ enum WidgetPublisher {
             ) {
                 allPersisted = false
             }
+            // The last reading is of the machine at the old address.
+            if stored != nil, !sameEndpoint { WidgetStore.removeSnapshot(id: id) }
             let expiresAt = (entry["expiresAt"] as? NSNumber)?.intValue ?? 0
             let persistedNodeId: String? = (hasNewToken && tokenPersisted)
                 ? entryNodeId

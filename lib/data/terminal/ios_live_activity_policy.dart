@@ -26,3 +26,24 @@ IosLiveActivityAction decideIosLiveActivityAction({
   if (hasSessions && enabled) return IosLiveActivityAction.update;
   return IosLiveActivityAction.stop;
 }
+
+/// What was sent to the Live Activity last, and when.
+typedef LiveActivitySent = ({String payload, DateTime at});
+
+/// How long an unchanged Live Activity is left alone. Sending it again only
+/// moves the time after which iOS calls it out of date, five minutes from each
+/// update (`LiveActivityManager.staleAfter`).
+const liveActivityRefresh = Duration(minutes: 2);
+
+/// Whether [payload] is worth a round trip to the system's activity service,
+/// which draws the activity again for each: a change is, at once.
+bool sendsLiveActivity(
+  String payload, {
+  required LiveActivitySent? last,
+  required DateTime now,
+}) {
+  if (last == null || last.payload != payload) return true;
+  final since = now.difference(last.at);
+  // Negative after the clock was set back.
+  return since.isNegative || since >= liveActivityRefresh;
+}

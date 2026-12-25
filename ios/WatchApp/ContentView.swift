@@ -30,6 +30,8 @@ struct ContentView: View {
 
     @State private var serverIndex: Int = 0
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         Group {
             if mgr.servers.isEmpty {
@@ -52,6 +54,9 @@ struct ContentView: View {
         // it — and holding a bare index would leave the page on whatever
         // machine had moved into that slot.
         .onChange(of: mgr.servers) { _ in serverIndex = storedIndex() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { ComplicationRefresh.schedule() }
+        }
         .onChange(of: serverIndex) { newValue in
             // The complication shows whichever server the user last looked at.
             WatchStore.selectedServerId =
@@ -100,13 +105,27 @@ struct ServerPage: View {
 
     @State private var state: LoadState = .loading
     @State private var chart: WatchChart = .overview
+    @State private var onScreen = false
+    /// The server being read, so that two reasons to read it make one request.
+    @State private var reading: String?
+
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         content
             // Re-runs when the page is reused for a different server, which is
             // the only way a value-identified page can change servers.
             .task(id: server.id) { await load() }
-            .onAppear { chart = WatchStore.selectedChart }
+            .onAppear {
+                chart = WatchStore.selectedChart
+                onScreen = true
+            }
+            .onDisappear { onScreen = false }
+            // `task` runs when the page appears, which a wrist raised an hour
+            // later does not make it do.
+            .onChange(of: scenePhase) { phase in
+                if phase == .active, onScreen { Task { await reloadIfOld() } }
+            }
             .onChange(of: chart) { newValue in
                 WatchStore.selectedChart = newValue
                 WidgetCenter.shared.reloadAllTimelines()
@@ -157,7 +176,19 @@ struct ServerPage: View {
         }
     }
 
+    private func reloadIfOld() async {
+        if case .loaded(let snapshot) = state,
+           Date().timeIntervalSince(snapshot.updatedAt) < 60 {
+            return
+        }
+        await load()
+    }
+
     private func load() async {
+        guard reading != server.id else { return }
+        reading = server.id
+        defer { reading = nil }
+
         // Show the last reading rather than a spinner when there is one: a
         // watch wakes up on a wrist raise and the fetch takes a moment.
         if case .loading = state, let cached = WatchStore.snapshot(id: server.id) {
@@ -165,30 +196,37 @@ struct ServerPage: View {
         }
 
         do {
-            let (reading, history) = try await MonitorClient.shared(for: server).load()
-            let snapshot = WatchSnapshot(
-                serverId: server.id,
-                name: reading.name.isEmpty ? server.name : reading.name,
-                updatedAt: Date(),
-                cpu: reading.cpu,
-                mem: reading.mem,
-                disk: reading.disk,
-                memText: reading.memText,
-                diskText: reading.diskText,
-                netText: reading.netText,
-                uptime: reading.uptime,
-                cpuSeries: history.tailValues(\.cpu),
-                memSeries: history.tailValues(\.memory),
-                netRxSeries: history.tailValues(\.net_rx_speed),
-                netTxSeries: history.tailValues(\.net_tx_speed),
-                diskSeries: history.tailValues(\.disk)
-            )
-            WatchStore.setSnapshot(snapshot)
-            WidgetCenter.shared.reloadAllTimelines()
-            state = .loaded(snapshot)
+            state = .loaded(try await WatchReader.read(server))
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+}
+
+enum WatchReader {
+    /// Reads [server] once, stores it, and has the complication draw it.
+    static func read(_ server: WatchServer) async throws -> WatchSnapshot {
+        let (reading, history) = try await MonitorClient.shared(for: server).load()
+        let snapshot = WatchSnapshot(
+            serverId: server.id,
+            name: reading.name.isEmpty ? server.name : reading.name,
+            updatedAt: Date(),
+            cpu: reading.cpu,
+            mem: reading.mem,
+            disk: reading.disk,
+            memText: reading.memText,
+            diskText: reading.diskText,
+            netText: reading.netText,
+            uptime: reading.uptime,
+            cpuSeries: history.tailValues(\.cpu),
+            memSeries: history.tailValues(\.memory),
+            netRxSeries: history.tailValues(\.net_rx_speed),
+            netTxSeries: history.tailValues(\.net_tx_speed),
+            diskSeries: history.tailValues(\.disk)
+        )
+        WatchStore.setSnapshot(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+        return snapshot
     }
 }
 

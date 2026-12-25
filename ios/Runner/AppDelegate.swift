@@ -436,9 +436,17 @@ import UserNotifications
     }
 
     override func applicationWillTerminate(_ application: UIApplication) {
-        // Stop Live Activity when app is about to terminate
+        // Waited for: the process ends when this returns, and a task that was
+        // only started went with it, leaving "Connected" on the Lock Screen.
+        // Detached, since a plain one would run on this thread, which is the
+        // one waiting. The system gives about five seconds.
         if #available(iOS 16.2, *) {
-            Task { await LiveActivityManager.shared.stop() }
+            let ended = DispatchSemaphore(value: 0)
+            Task.detached {
+                await LiveActivityManager.shared.stop()
+                ended.signal()
+            }
+            _ = ended.wait(timeout: .now() + 2)
         }
         // This one FlutterAppDelegate does implement, and it is how registered
         // plugins hear that the app is going away.

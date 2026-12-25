@@ -215,6 +215,25 @@ struct WatchSnapshot: Codable, Hashable {
     }
 }
 
+/// When a reading on a watch face stops passing for the present.
+///
+/// The face shows what was last read, and nothing on it says when that was:
+/// the reading behind "37%" can be from last week.
+enum ReadingAge {
+    /// Twice the interval of `ComplicationRefresh`, so one refresh the system
+    /// put off does not mark every reading.
+    static let currentFor: TimeInterval = 60 * 60
+
+    static func isOld(_ updatedAt: Date, at date: Date) -> Bool {
+        date.timeIntervalSince(updatedAt) >= currentFor
+    }
+
+    /// When a face drawn at [now] has to be drawn again; nil once it is old.
+    static func turnsOld(_ updatedAt: Date, after now: Date) -> Date? {
+        isOld(updatedAt, at: now) ? nil : updatedAt.addingTimeInterval(currentFor)
+    }
+}
+
 /// Byte counts the way the rest of the app prints them ("1.3g"), so a watch
 /// face and a server card don't disagree about the same number.
 func formatBytes(_ bytes: Double) -> String {
