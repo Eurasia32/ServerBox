@@ -18,6 +18,7 @@ import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
@@ -279,8 +280,16 @@ class _TailscaleAccountEditPageState
     super.dispose();
   }
 
+  late final _fields = Listenable.merge([_nameCtrl, _controlUrlCtrl, _hostnameCtrl, _authKeyCtrl, _authMode, _ephemeral]);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => EditGuard(
+    listenable: _fields,
+    isDirty: () => _hasUnsavedEdits,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final existing = _account;
     final serversState = ref.watch(serversProvider);
     ref.watch(routeNodesProvider);

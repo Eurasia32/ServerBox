@@ -144,17 +144,14 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
     tracing::debug!("Matches: {:?}", matches);
 
     let mut config = Config::load().await?;
-    // `--addr` has a default value, so only an explicit argument or environment
-    // value may override the config file.
-    let addr = (matches.value_source("addr") != Some(clap::parser::ValueSource::DefaultValue))
-        .then(|| matches.get_one::<String>("addr"))
-        .flatten();
-    let cert = matches.get_one::<String>("cert");
-    let key = matches.get_one::<String>("key");
+    // `--addr` has a default value, so only an explicit argument, process env,
+    // or `.env` `SBM_ADDR` may override the config file.
+    let addr = resolve_serve_addr(matches, crate::core::config::env_var);
+    let (cert, key) = resolve_serve_tls(matches, crate::core::config::env_var);
     config.apply_cli_overrides(
-        addr.map(String::as_str),
-        cert.map(String::as_str),
-        key.map(String::as_str),
+        addr.as_deref(),
+        cert.as_deref(),
+        key.as_deref(),
     )?;
     config.resolve_jwt_secret()?;
 
@@ -247,8 +244,8 @@ async fn handle_password(matches: &clap::ArgMatches) -> anyhow::Result<()> {
     // The password never travels via CLI arguments (avoiding shell history /
     // ps leaks): environment variable or no-echo interactive input
     let password = match matches.get_one::<String>("password-env") {
-        Some(var) => std::env::var(var)
-            .map_err(|_| anyhow::anyhow!("Environment variable {var} is not set"))?,
+        Some(var) => crate::core::config::env_var(var)
+            .ok_or_else(|| anyhow::anyhow!("Environment variable {var} is not set"))?,
         None => {
             let first = rpassword::prompt_password("New password: ")?;
             let second = rpassword::prompt_password("Confirm password: ")?;
@@ -295,7 +292,8 @@ fn newest(found: Vec<crate::monitor_backup::Listed>, folder: &url::Url) -> anyho
 /// [env] when named, else asked without echo.
 fn secret(env: Option<&String>, prompt: &str) -> anyhow::Result<String> {
     match env {
-        Some(var) => std::env::var(var).map_err(|_| anyhow::anyhow!("Environment variable {var} is not set")),
+        Some(var) => crate::core::config::env_var(var)
+            .ok_or_else(|| anyhow::anyhow!("Environment variable {var} is not set")),
         None => Ok(rpassword::prompt_password(prompt)?),
     }
 }
@@ -427,7 +425,7 @@ async fn handle_config(matches: &clap::ArgMatches) -> anyhow::Result<()> {
         Some(("show", _)) => {
             info!("Loading configuration...");
             let config = Config::load().await?;
-            let content = serde_json::to_string_pretty(&config)?;
+            let content = serde_json::to_string_pretty(&config.redacted_for_display())?;
             println!("{}", content);
         }
         _ => {
@@ -487,4 +485,82 @@ async fn handle_cleanup(matches: &clap::ArgMatches) -> anyhow::Result<()> {
     }
     
     Ok(())
+}
+
+fn resolve_serve_addr(
+    matches: &clap::ArgMatches,
+    env_lookup: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if matches.value_source("addr") != Some(clap::parser::ValueSource::DefaultValue) {
+        matches.get_one::<String>("addr").cloned()
+    } else {
+        env_lookup("SBM_ADDR").filter(|s| !s.is_empty())
+    }
+}
+
+fn resolve_serve_tls(
+    matches: &clap::ArgMatches,
+    env_lookup: impl Fn(&str) -> Option<String>,
+) -> (Option<String>, Option<String>) {
+    let cert = matches
+        .get_one::<String>("cert")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_lookup("SBM_TLS_CERT").filter(|s| !s.is_empty()));
+    let key = matches
+        .get_one::<String>("key")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_lookup("SBM_TLS_KEY").filter(|s| !s.is_empty()));
+    (cert, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_serve_addr_falls_back_to_private_dotenv_when_default() {
+        let m = build_cli()
+            .mut_subcommand("serve", |s| {
+                s.mut_arg("addr", |a| a.env(None::<&str>))
+            })
+            .try_get_matches_from(["server_box_monitor", "serve"])
+            .unwrap();
+        let serve = m.subcommand_matches("serve").unwrap();
+        assert_eq!(
+            resolve_serve_addr(serve, |k| (k == "SBM_ADDR").then(|| "127.0.0.1:4000".into())),
+            Some("127.0.0.1:4000".into())
+        );
+        assert_eq!(resolve_serve_addr(serve, |_| None), None);
+    }
+
+    #[test]
+    fn resolve_serve_addr_prefers_explicit_cli_flag_over_dotenv() {
+        let m = build_cli()
+            .try_get_matches_from(["server_box_monitor", "serve", "--addr", "127.0.0.1:5000"])
+            .unwrap();
+        let serve = m.subcommand_matches("serve").unwrap();
+        assert_eq!(
+            resolve_serve_addr(serve, |k| (k == "SBM_ADDR").then(|| "127.0.0.1:4000".into())),
+            Some("127.0.0.1:5000".into())
+        );
+    }
+
+    #[test]
+    fn resolve_serve_tls_combines_cli_and_private_dotenv_sources() {
+        let m = build_cli()
+            .mut_subcommand("serve", |s| {
+                s.mut_arg("cert", |a| a.env(None::<&str>))
+                    .mut_arg("key", |a| a.env(None::<&str>))
+            })
+            .try_get_matches_from(["server_box_monitor", "serve", "--cert", "cli-cert.pem"])
+            .unwrap();
+        let serve = m.subcommand_matches("serve").unwrap();
+        let (cert, key) = resolve_serve_tls(serve, |k| {
+            (k == "SBM_TLS_KEY").then(|| "dotenv-key.pem".into())
+        });
+        assert_eq!(cert.as_deref(), Some("cli-cert.pem"));
+        assert_eq!(key.as_deref(), Some("dotenv-key.pem"));
+    }
 }

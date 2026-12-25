@@ -9,6 +9,9 @@
 /// falls through to them.
 library;
 
+import 'dart:typed_data';
+
+import 'package:collection/collection.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh/algorithms.dart';
@@ -208,6 +211,20 @@ void main() {
     });
   });
 
+  test('AES-GCM goes first where it is native, and the rest keep their order', () {
+    bool gcm(String n) => n.contains('-gcm');
+    for (final node in [plain, optedIn]) {
+      sshCryptoBackend = null;
+      final without = names(SshAlgorithms.of(node).cipher);
+      expect(gcm(without.first), isFalse);
+
+      sshCryptoBackend = const _FakeGcmBackend();
+      final cipher = names(SshAlgorithms.of(node).cipher);
+      expect(cipher.take(2), ['aes256-gcm@openssh.com', 'aes128-gcm@openssh.com']);
+      expect(cipher.skip(2), without.whereNot(gcm));
+    }
+  });
+
   test('opting in appends them after the modern ones', () {
     final offered = SshAlgorithms.of(optedIn);
 
@@ -270,4 +287,17 @@ final class _FakeMlDsaBackend extends SSHCryptoBackend {
 
   @override
   bool get supportsMlDsa44 => true;
+}
+
+/// A library that has AES-GCM.
+final class _FakeGcmBackend extends SSHCryptoBackend {
+  const _FakeGcmBackend();
+
+  @override
+  SSHAeadCipher? createAead(String algorithm, Uint8List key) => _FakeAead();
+}
+
+final class _FakeAead implements SSHAeadCipher {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

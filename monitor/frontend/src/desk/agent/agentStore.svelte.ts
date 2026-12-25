@@ -4,7 +4,7 @@
 /// account says.
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
-import type { ServerEntry } from '../../lib/servers.svelte'
+import { sessionOf, type ServerEntry } from '../../lib/servers.svelte'
 import { errorText } from '../../lib/errorText'
 import { Draft } from './attachments.svelte'
 import { agentApi, type Answer, type Entry, type Flow, type FlowDetail, type FlowStatus, type LiveOutput, type OutLine, type Pending, type PermissionMode, type Choices, type TaskChoice } from '../../lib/agentApi'
@@ -86,7 +86,7 @@ export class AgentStore {
   #modeSeq = 0
 
   constructor(entry: ServerEntry) {
-    this.entry = { ...entry }
+    this.entry = sessionOf(entry)
   }
 
   get running(): number {

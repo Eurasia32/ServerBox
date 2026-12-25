@@ -34,6 +34,16 @@ describe('Desktop page', () => {
     getDesktops.mockResolvedValue({ desktops: [office], protocols })
   })
 
+  it('offers no new one until the set was read, which a save replaces whole', async () => {
+    getDesktops.mockRejectedValueOnce(new ApiError('down'))
+    render(Desktop)
+    expect(await screen.findByText('down')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: ll.desktopAdd() })).toBeNull()
+
+    await fireEvent.click(screen.getByRole('button', { name: ll.refresh() }))
+    expect(await screen.findByRole('button', { name: ll.desktopAdd() })).toBeInTheDocument()
+  })
+
   it('asks for the password only when a session is opened', async () => {
     render(Desktop)
     await fireEvent.click(await screen.findByRole('button', { name: /office/ }))

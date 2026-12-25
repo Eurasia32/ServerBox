@@ -1878,6 +1878,7 @@ const ru = {
 	containerBackupDestinationNotWritable: 'У Monitor нет прав на запись в эту папку.',
 	containerBackupNotEnoughSpace: 'В месте хранения резервных копий недостаточно свободного места.',
 	containerBackupDiskMissing: 'Диск для резервных копий не смонтирован. Смонтируйте его в разделе «Хранилище» или выберите другую папку.',
+	containerBackupRemovedWhenStopped: 'Один из контейнеров запущен с --rm: при остановке он будет удалён.',
 	containerBackupSchedules: 'Расписание',
 	containerBackupDaily: 'Каждый день в {at}',
 	containerBackupWeekly: 'По {day} в {at}',

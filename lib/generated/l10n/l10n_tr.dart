@@ -5601,6 +5601,11 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    return '$count öğe kopyalanmadı';
+  }
+
+  @override
   String get syncKeyRotate => 'Eşitleme anahtarını değiştir';
 
   @override
