@@ -623,6 +623,15 @@ fn goes_back(apps: &Apps, id: &str, newer: Origin<'_>, older: Origin<'_>) -> boo
         && apps.withdrawn(id, older.version, older.publisher_key).is_none()
 }
 
+struct StoredApp {
+    app: Installed,
+    /// Previous approved version replaced by this install, even when the old
+    /// package is not eligible for rollback (e.g., trust upgrade or withdrawal fix).
+    previous_approved_version: Option<String>,
+    /// True when the exact same approved package sha256 was already installed.
+    unchanged_approved: bool,
+}
+
 /// Stores [package] as [how] says, replacing an installed version: none when
 /// the agent's own install finds the app declined. An admin's install takes
 /// a decline back. Its files go to [blobs] first, the rows naming them after;
@@ -634,7 +643,7 @@ async fn store(
     blobs: &Arc<Blobs>,
     package: &Package,
     how: Install,
-) -> Result<Option<Installed>, PutError> {
+) -> Result<Option<StoredApp>, PutError> {
     let m = &package.manifest;
     let id = m.id();
     let writing = blobs.writing().await;
@@ -703,6 +712,13 @@ async fn store(
         .execute(&mut *tx)
         .await?;
     }
+    let unchanged_approved = previous
+        .as_ref()
+        .is_some_and(|old| old.sha256 == package.sha256 && old.approved_permissions.is_some());
+    let replaced_approved_version = previous
+        .as_ref()
+        .filter(|old| old.sha256 != package.sha256 && old.approved_permissions.is_some())
+        .map(|old| old.version.clone());
     // What ran until now is kept to go back to. One that never was approved is
     // not worth keeping: the version before it stays, where this package can go
     // back to that.
@@ -755,12 +771,17 @@ async fn store(
     let stored = load_on(&mut *tx, &id)
         .await?
         .ok_or_else(|| PutError::Internal(format!("stored app {id} could not be reloaded")))?;
+    let previous_approved_version = replaced_approved_version.or_else(|| stored.previous_version.clone());
     tx.commit().await?;
     drop(_revoking);
     drop(writing);
     // The files of the version it replaced.
     blobs.collect_soon(db);
-    Ok(Some(stored))
+    Ok(Some(StoredApp {
+        app: stored,
+        previous_approved_version,
+        unchanged_approved,
+    }))
 }
 
 /// Drops the version kept to go back to when [newer] cannot go back to it.
@@ -1218,16 +1239,16 @@ fn tell_own(state: &Arc<AppState>, app: &str, event: HookEvent) {
 }
 
 /// Tells [app], approved just now, that it runs: for the first time, or in place
-/// of the version kept to go back to.
-fn tell_running(state: &Arc<AppState>, app: &Installed) {
-    let change = VersionChange { previous: app.previous_version.clone(), version: app.version.clone() };
+/// of [previous_version].
+fn tell_running(state: &Arc<AppState>, app: &Installed, previous_version: Option<String>) {
+    let change = VersionChange { previous: previous_version, version: app.version.clone() };
     let event = if change.previous.is_some() { HookEvent::PluginUpdated(change) } else { HookEvent::PluginEnabled(change) };
     tell_own(state, &app.id, event);
 }
 
 /// Stores [package] as [how] says (`store`); none when the agent's own
 /// install finds the app declined.
-async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option<Installed>, PutError> {
+async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option<StoredApp>, PutError> {
     // Before compiling it, which is most of the work; `store` asks again.
     {
         let mut db = state.db.acquire().await?;
@@ -1260,14 +1281,14 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
         }
     }
     match store(&state.db, &state.apps, &state.blobs, package, how).await {
-        Ok(Some(app)) => {
+        Ok(Some(stored)) => {
             if before.is_none() {
                 // Clear any leftover store dir from a prior crashed uninstall so a
                 // fresh install under the same id always starts clean.
-                state.apps.remove_plugin_store(&app.id).await;
+                state.apps.remove_plugin_store(&stored.app.id).await;
             }
-            replaced(state, &app, before.filter(|sha| backend_sha_of(package).as_deref() != Some(sha))).await;
-            Ok(Some(app))
+            replaced(state, &stored.app, before.filter(|sha| backend_sha_of(package).as_deref() != Some(sha))).await;
+            Ok(Some(stored))
         }
         Ok(None) => {
             if let Some(sha) = backend_sha_of(package).filter(|sha| before.as_deref() != Some(sha)) {
@@ -1289,12 +1310,13 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
 /// an app the admin had uninstalled is no longer declined.
 async fn install_package(req: &HttpRequest, state: &Arc<AppState>, package: Package, how: Install) -> Result<HttpResponse, WebError> {
     match put(state, &package, how).await {
-        Ok(Some(app)) => {
+        Ok(Some(stored)) => {
+            let StoredApp { app, previous_approved_version, unchanged_approved } = stored;
             let verb = if how == Install::Approved { "install approved" } else { "install" };
             audit(req, state, Action::Write, format!("app {verb} {} {} {}", app.id, app.version, package.sha256)).await;
             state.desk.send(DeskEvent::Apps);
-            if app.approved_permissions.is_some() {
-                tell_running(state, &app);
+            if app.approved_permissions.is_some() && !unchanged_approved {
+                tell_running(state, &app, previous_approved_version);
             }
             Ok(HttpResponse::Ok().json(&app))
         }
@@ -1304,9 +1326,13 @@ async fn install_package(req: &HttpRequest, state: &Arc<AppState>, package: Pack
 }
 
 /// Grants [app] exactly what its manifest asks for, if it is still the
-/// package [app] names: false when it was replaced meanwhile.
+/// unapproved package [app] names: false when it was already approved or
+/// replaced meanwhile.
 async fn grant(db: &sqlx::SqlitePool, app: &Installed) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("UPDATE desk_app_package SET approved_permissions = ?, approved_at = ? WHERE app_id = ? AND sha256 = ?")
+    let done = sqlx::query(
+        "UPDATE desk_app_package SET approved_permissions = ?, approved_at = ? \
+         WHERE app_id = ? AND sha256 = ? AND approved_permissions IS NULL",
+    )
         .bind(serde_json::to_string(&app.manifest.permissions).unwrap_or_default())
         .bind(chrono::Utc::now().to_rfc3339())
         .bind(&app.id)
@@ -1444,9 +1470,12 @@ pub async fn keep_first_party(state: &Arc<AppState>) {
             continue;
         }
         match put(state, package, Install::Agent).await {
-            Ok(Some(app)) => {
+            Ok(Some(stored)) => {
+                let StoredApp { app, previous_approved_version, unchanged_approved } = stored;
                 tracing::info!("desk app {id} {} installed", app.version);
-                tell_running(state, &app);
+                if !unchanged_approved {
+                    tell_running(state, &app, previous_approved_version);
+                }
                 state.desk.send(DeskEvent::Apps);
                 Event::new(Kind::Admin, Action::Write, Outcome::Ok)
                     .detail(format!("app preinstall {id} {} {}", app.version, app.sha256))
@@ -1811,12 +1840,16 @@ pub async fn approve(
     if state.apps.withdrawn(&app.id, &app.version, app.publisher_key.as_deref()).is_some() {
         return Ok(put_refused(PutError::Revoked));
     }
+    if app.approved_permissions.is_some() {
+        drop(_revoking);
+        return Ok(HttpResponse::Ok().json(&app));
+    }
     let granted = grant(&state.db, &app).await;
     drop(_revoking);
     match granted {
         Ok(true) => {
             state.apps.remove_plugin_probes(&app.id);
-            tell_running(&state, &app);
+            tell_running(&state, &app, app.previous_version.clone());
             audit(&req, &state, Action::Write, format!("app approve {} {} {}", app.id, app.version, app.sha256)).await;
             state.desk.send(DeskEvent::Apps);
             match load(&state.db, &app.id).await {
@@ -1825,8 +1858,14 @@ pub async fn approve(
                 Err(e) => Ok(super::respond::internal(&e)),
             }
         }
-        // Replaced between the read and the write.
-        Ok(false) => Ok(HttpResponse::Conflict().json(&refused("permissionsChanged"))),
+        // Replaced or concurrently approved between the read and the write.
+        Ok(false) => match load(&state.db, &app.id).await {
+            Ok(Some(current)) if current.sha256 == app.sha256 && current.approved_permissions.is_some() => {
+                Ok(HttpResponse::Ok().json(&current))
+            }
+            Ok(_) => Ok(HttpResponse::Conflict().json(&refused("permissionsChanged"))),
+            Err(e) => Ok(super::respond::internal(&e)),
+        },
         Err(e) => Ok(super::respond::internal(&e)),
     }
 }
@@ -1877,6 +1916,15 @@ pub async fn resume(
     if !state.apps.resume(&id) {
         return Ok(not_found());
     }
+    if let Ok(Some(app)) = load(&state.db, &id).await
+        && app.approved_permissions.is_some()
+    {
+        tell_own(
+            &state,
+            &app.id,
+            HookEvent::PluginEnabled(VersionChange { previous: None, version: app.version }),
+        );
+    }
     audit(&req, &state, Action::Write, format!("app resume {}", id.as_str())).await;
     state.desk.send(DeskEvent::Apps);
     Ok(HttpResponse::NoContent().build())
@@ -1891,6 +1939,7 @@ pub async fn remove(
     require!(authz::acting_caller(&req, &state).await);
     let password = body.and_then(|b| b.into_inner().current_password);
     require!(reauth(&req, &state, password.as_deref()).await);
+    let _removing = state.apps.lock_removing(&id).await;
     if let Ok(Some(app)) = load(&state.db, &id).await
         && app.approved_permissions.is_some()
     {

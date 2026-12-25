@@ -10,6 +10,7 @@ ffi.PluginInfo hookedPlugin(
   List<ffi.PluginHookKind> kinds, {
   String version = '1.0.0',
   bool enabled = true,
+  List<String> pendingPermissions = const [],
 }) => ffi.PluginInfo(
   id: 'example.hooked',
   version: version,
@@ -22,7 +23,7 @@ ffi.PluginInfo hookedPlugin(
   httpAllow: const [],
   os: const [],
   approvedPermissions: const ['status'],
-  pendingPermissions: const [],
+  pendingPermissions: pendingPermissions,
   signer: null,
   wasmDigest: 'd',
   generation: BigInt.one,

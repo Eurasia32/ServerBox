@@ -1024,6 +1024,7 @@ class ContainerNotifier extends _$ContainerNotifier {
         }
       }
 
+      final container = ref.container;
       try {
         final exec = await ref.read(serverProvider(serverId).notifier).ensureExec();
         if (_isStaleRefresh(generation)) return null;
@@ -1039,7 +1040,7 @@ class ContainerNotifier extends _$ContainerNotifier {
         return ContainerErr(type: ContainerErrType.unknown, message: '$e');
       }
 
-      if (_isStaleRefresh(generation)) return null;
+      if (generation != _refreshGeneration) return null;
 
       final err = _classifyExecError(
         result,
@@ -1048,20 +1049,26 @@ class ContainerNotifier extends _$ContainerNotifier {
         isRefresh: false,
         sentPassword: sudoPassword,
       );
-      // A refused password ran nothing.
+      // A refused password ran nothing. Emit even if the page left (autoDispose)
+      // because the remote command already ran.
       if (change != null && err?.type != ContainerErrType.sudoPasswordIncorrect) {
-        unawaited(
-          ref.read(pluginHookDispatcherProvider).tell(
-            container: ref.container,
-            event: ffi_plugin.PluginHookEvent.containerChanged(
-              serverId: serverId,
-              target: change.target,
-              action: change.action,
-              ok: err == null,
+        try {
+          unawaited(
+            container.read(pluginHookDispatcherProvider).tell(
+              container: container,
+              event: ffi_plugin.PluginHookEvent.containerChanged(
+                serverId: serverId,
+                target: change.target,
+                action: change.action,
+                ok: err == null,
+              ),
             ),
-          ),
-        );
+          );
+        } on StateError {
+          // Container was disposed before the hook could be dispatched.
+        }
       }
+      if (!ref.mounted) return null;
       if (err != null) return err;
 
       finishRefreshTarget = refreshTarget;

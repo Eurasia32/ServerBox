@@ -1192,7 +1192,7 @@ const tr = {
 	settingsPermProviders: 'Agent modunun model sağlayıcılarını ve anahtarlarını kullanmasına',
 	settingsPermExecArgv: 'izin verilen komutları shell olmadan doğrudan çalıştırmasına',
 	settingsPermNetwork: 'bu sunucudan web isteği göndermesine ve dosyaları kendi klasörüne indirmesine',
-	settingsPermEvents: 'bu sunucudaki kapsayıcıların ve web uygulamalarının değiştiğini ve uyarı kurallarının tetiklendiğini öğrenmek',
+	settingsPermEvents: 'bu sunucudaki kapsayıcıların ve web uygulamalarının değiştiğini ve uyarı kurallarının tetiklendiğini öğrenmesine',
 	settingsAppNoPermissions: 'İzin yok',
 	settingsAppRefused: 'Paket reddedildi: {reason}',
 	settingsAppApproveRisk: 'Uygulama, onu açan hesabın yetkileriyle çalışır ve sunucudan okuduğu verileri başka yerlere gönderebilir.',

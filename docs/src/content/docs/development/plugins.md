@@ -99,9 +99,9 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 | `stack-changed` * | A web app was installed, updated or removed, went down or came back | `target`, `action`, `ok` | — | yes |
 | `alert-firing`, `alert-resolved` * | An alert rule started firing, and stopped | `rule`, `metric`, `value`, `threshold` | — | yes |
 | `app-foreground`, `app-background` | The App came to the front, and left it | no `server-id` | yes | — |
-| `plugin-enabled` | This plugin was turned on, installed or approved | `version` | yes | yes |
-| `plugin-updated` | This plugin runs as another version than before, also one gone back to | `previous`, `version` | yes | yes |
-| `plugin-disabling` | This plugin is about to be turned off or removed, which waits for it for at most 3 seconds | `version` | yes | on removal |
+| `plugin-enabled` | This plugin was turned on, installed or approved | `version` (no `server-id`) | yes | yes |
+| `plugin-updated` | This plugin runs as another version than before, also one gone back to | `previous`, `version` (no `server-id`) | yes | yes |
+| `plugin-disabling` | This plugin is about to be turned off or removed, which waits for it for at most 3 seconds | `version` (no `server-id`) | yes | on removal |
 
 \* Needs the `events` permission, and at most 30 of a kind are sent in a minute. `server-id` is none for a terminal or a file on the App's own device.
 

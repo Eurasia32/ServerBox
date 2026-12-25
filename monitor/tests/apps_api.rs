@@ -817,7 +817,9 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     assert_eq!(install(&srv, wasm_package(probe(), PROBE_REQUIRED_PERMS)).await.status, 200);
     hooks::sampled_at(&state, true, t0).await;
     assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
-    assert_eq!(told(&srv).await, Vec::<String>::new());
+    // Wait for the background PluginEnabled delivery before clearing events so
+    // it cannot race with `told()`.
+    told_soon(&srv, &[r#"HookEvent::PluginEnabled(VersionChange { previous: None, version: "1.0.0" })"#]).await;
 
     // Approved while the agent runs: told of the connection it missed.
     hooks::sampled_at(&state, true, after(1)).await;
@@ -896,6 +898,25 @@ async fn an_app_is_told_of_its_own_changes_and_of_what_it_may_hear() {
         hooks::tell(&state, &stopped, None).await;
     }
     assert_eq!(told(&srv).await.len(), RATE_MAX - 1);
+
+    // Repeating approval on an already-approved package is idempotent and does
+    // not fire a duplicate PluginEnabled.
+    assert_eq!(approve(&srv, &granted, common::PASSWORD).await.status, 200);
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(get_fn(&srv, "events").await, "");
+
+    // Rolling back tells the app of its version change.
+    let rb_body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let rb = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/acme.notes/rollback",
+        Some((rb_body, "application/json")),
+    )
+    .await;
+    assert_eq!(rb.status, 200);
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("2.0.0"), version: "1.0.0" })"#]).await;
 }
 
 #[ntex::test]

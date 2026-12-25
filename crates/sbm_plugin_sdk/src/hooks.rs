@@ -25,19 +25,31 @@
 macro_rules! define_hooks {
     ($plugin:ty, $hooks:path, { $($kind:ident $(($ev:pat))? => $body:expr),+ $(,)? }) => {
         const _: () = {
-            use $hooks as wit_hooks;
+            use $hooks as __sbm_wit_hooks;
 
-            impl wit_hooks::Guest for $plugin {
-                fn subscribed() -> Result<Vec<wit_hooks::HookKind>, wit_hooks::Error> {
-                    Ok(vec![$(wit_hooks::HookKind::$kind),+])
+            // Reject duplicate arms for the same HookKind at compile time so
+            // `subscribed()` never returns duplicates and every event has one handler.
+            #[allow(dead_code)]
+            #[deny(unreachable_patterns)]
+            fn _unique_hook_kinds(kind: __sbm_wit_hooks::HookKind) {
+                match kind {
+                    $(__sbm_wit_hooks::HookKind::$kind => {},)+
+                    #[allow(unreachable_patterns)]
+                    _ => {},
+                }
+            }
+
+            impl __sbm_wit_hooks::Guest for $plugin {
+                fn subscribed() -> ::core::result::Result<::std::vec::Vec<__sbm_wit_hooks::HookKind>, __sbm_wit_hooks::Error> {
+                    ::core::result::Result::Ok(::std::vec![$(__sbm_wit_hooks::HookKind::$kind),+])
                 }
 
-                fn on_event(event: wit_hooks::HookEvent) -> Result<(), wit_hooks::Error> {
+                fn on_event(event: __sbm_wit_hooks::HookEvent) -> ::core::result::Result<(), __sbm_wit_hooks::Error> {
                     match event {
-                        $(wit_hooks::HookEvent::$kind $(($ev))? => $body,)+
+                        $(__sbm_wit_hooks::HookEvent::$kind $(($ev))? => $body,)+
                         // Not subscribed to.
                         #[allow(unreachable_patterns)]
-                        _ => Ok(()),
+                        _ => ::core::result::Result::Ok(()),
                     }
                 }
             }

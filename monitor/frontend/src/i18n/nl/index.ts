@@ -1192,7 +1192,7 @@ const nl = {
 	settingsPermProviders: 'de modelproviders van de Agent-modus te gebruiken, inclusief hun sleutels',
 	settingsPermExecArgv: 'toegestane opdrachten direct uit te voeren zonder shell',
 	settingsPermNetwork: 'webverzoeken vanaf deze server te doen en bestanden naar de eigen map te downloaden',
-	settingsPermEvents: 'horen wanneer containers en webapps op deze server veranderen en wanneer waarschuwingsregels afgaan',
+	settingsPermEvents: 'te horen wanneer containers en webapps op deze server veranderen en wanneer waarschuwingsregels afgaan',
 	settingsAppNoPermissions: 'Geen machtigingen',
 	settingsAppRefused: 'Het pakket is geweigerd: {reason}',
 	settingsAppApproveRisk: 'De app draait met het account van degene die haar opent en kan gelezen servergegevens elders naartoe sturen.',

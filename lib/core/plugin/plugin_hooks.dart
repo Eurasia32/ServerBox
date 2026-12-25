@@ -33,9 +33,12 @@ final class PluginHookDispatcher {
   final Map<String, ffi.PluginServerErrorKind> _failing = {};
   final Set<String> _inFlight = {};
 
-  /// The version each plugin last ran as, and the ones turned on.
+  /// The version each plugin last ran as, the ones turned on, those still
+  /// waiting for permission approval, and in-flight `pluginDisabling` futures.
   final Map<String, String> _versions = {};
   final Set<String> _enabled = {};
+  final Set<String> _awaitingApproval = {};
+  final Map<String, Future<void>> _disabling = {};
   bool _foreground = true;
 
   final Map<String, Future<void>> _inventoryQueue = {};
@@ -329,17 +332,26 @@ final class PluginHookDispatcher {
   void onPluginsLoaded(List<ffi.PluginInfo> plugins) {
     _versions
       ..clear()
-      ..addAll({for (final p in plugins) p.id: p.version});
+      ..addAll({
+        for (final p in plugins)
+          if (p.enabled) p.id: p.version,
+      });
     _enabled
       ..clear()
       ..addAll({
         for (final p in plugins)
           if (p.enabled) p.id,
       });
+    _awaitingApproval
+      ..clear()
+      ..addAll({
+        for (final p in plugins)
+          if (p.enabled && p.pendingPermissions.isNotEmpty) p.id,
+      });
   }
 
-  /// [plugins] as they are now: each that was turned on, or runs as another
-  /// version than it last did, hears of it, whatever changed it.
+  /// [plugins] as they are now: each that was turned on, approved, or runs as
+  /// another version than it last did, hears of it, whatever changed it.
   Future<void> onPluginsChanged({
     required ProviderContainer container,
     required List<ffi.PluginInfo> plugins,
@@ -348,22 +360,27 @@ final class PluginHookDispatcher {
     final present = {for (final p in plugins) p.id};
     _versions.removeWhere((id, _) => !present.contains(id));
     _enabled.retainAll(present);
+    _awaitingApproval.retainAll(present);
     final told = <Future<void>>[];
     for (final p in plugins) {
       if (!p.enabled) {
         _enabled.remove(p.id);
-        _versions.putIfAbsent(p.id, () => p.version);
+        _awaitingApproval.remove(p.id);
         continue;
       }
       final previous = _versions[p.id];
       _versions[p.id] = p.version;
       final turnedOn = _enabled.add(p.id);
+      final wasAwaiting = _awaitingApproval.remove(p.id);
+      final stillAwaiting = p.pendingPermissions.isNotEmpty;
+      if (stillAwaiting) _awaitingApproval.add(p.id);
+      final approved = wasAwaiting && !stillAwaiting;
       final event = previous != null && previous != p.version
           ? ffi.PluginHookEvent.pluginUpdated(
               previous: previous,
               version: p.version,
             )
-          : turnedOn
+          : (turnedOn || approved)
           ? ffi.PluginHookEvent.pluginEnabled(version: p.version)
           : null;
       if (event == null || !p.hasHooks) continue;
@@ -373,20 +390,33 @@ final class PluginHookDispatcher {
   }
 
   /// [pluginId] is about to be turned off or removed: its last call, which
-  /// that waits for only so long.
+  /// waits for only so long. Concurrent callers share the same in-flight
+  /// future so the hook runs once and teardown never interrupts it early.
   Future<void> onPluginDisabling({
     required ProviderContainer container,
     required String pluginId,
-  }) async {
-    if (_disposed) return;
-    for (final p in _pluginsOf(container)) {
-      if (p.id != pluginId || !p.enabled || !p.hasHooks) continue;
-      await _dispatch(
-        container: container,
-        event: ffi.PluginHookEvent.pluginDisabling(version: p.version),
-        only: pluginId,
-      ).timeout(lastCall, onTimeout: () {});
-    }
+  }) {
+    if (_disposed) return Future.value();
+    final existing = _disabling[pluginId];
+    if (existing != null) return existing;
+    late final Future<void> run;
+    run = () async {
+      for (final p in _pluginsOf(container)) {
+        if (p.id != pluginId || !p.enabled || !p.hasHooks) continue;
+        await _dispatch(
+          container: container,
+          event: ffi.PluginHookEvent.pluginDisabling(version: p.version),
+          only: pluginId,
+        ).timeout(lastCall, onTimeout: () {});
+        break;
+      }
+    }().whenComplete(() {
+      if (identical(_disabling[pluginId], run)) {
+        _disabling.remove(pluginId);
+      }
+    });
+    _disabling[pluginId] = run;
+    return run;
   }
 
   void _pruneStatusTimestamps(DateTime now) {
@@ -455,6 +485,8 @@ final class PluginHookDispatcher {
     _versions.clear();
     _enabled.clear();
     _inventoryQueue.clear();
+    _awaitingApproval.clear();
+    _disabling.clear();
   }
 }
 
@@ -463,11 +495,15 @@ final class PluginHookDispatcher {
 void tellPlugins(ffi.PluginHookEvent event) {
   final container = AppContainer.maybeContainer;
   if (container == null) return;
-  unawaited(
-    container
-        .read(pluginHookDispatcherProvider)
-        .tell(container: container, event: event),
-  );
+  try {
+    unawaited(
+      container
+          .read(pluginHookDispatcherProvider)
+          .tell(container: container, event: event),
+    );
+  } on StateError {
+    // Container was disposed before the event could be dispatched.
+  }
 }
 
 extension PluginHookEventX on ffi.PluginHookEvent {

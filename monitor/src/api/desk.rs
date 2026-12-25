@@ -128,8 +128,6 @@ impl DeskHub {
         let _ = self.events.send(event);
     }
 
-    /// The rules firing now: a notification for each that was not firing at
-    /// the last check, and what `/alerts` answers until the next.
     /// The rules [firing] at a check. Answers those that started since the last
     /// one, each told on the desk, and those that stopped.
     pub async fn rules_checked(&self, db: &SqlitePool, firing: Vec<Firing>) -> (Vec<Firing>, Vec<Firing>) {

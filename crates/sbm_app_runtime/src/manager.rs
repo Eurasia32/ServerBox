@@ -774,7 +774,7 @@ pub struct PluginManager {
     dev_watch_notify: Arc<tokio::sync::Notify>,
     /// Active revocation list and whether it has been persisted to `revoked.json`.
     revocations: Mutex<(Revocations, bool)>,
-    hook_rate: Mutex<HookRate>,
+    hook_rate: Arc<Mutex<HookRate>>,
 }
 
 /// Precondition checked atomically under `commit_lock` before replacing an
@@ -847,7 +847,7 @@ impl PluginManager {
             probe_scheduler: Mutex::new(ProbeScheduler::new()),
             dev_watch_notify: Arc::new(tokio::sync::Notify::new()),
             revocations: Mutex::new((Revocations::default(), true)),
-            hook_rate: Mutex::default(),
+            hook_rate: Arc::new(Mutex::new(HookRate::default())),
         };
         match std::fs::read_to_string(mgr.revocations_path()) {
             Ok(raw) => match Revocations::read(&raw) {
@@ -1934,6 +1934,7 @@ impl PluginManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove_plugin(id);
+        self.forget_hook_rate(id);
         let _ = self.events.send(PluginEvent::PermissionsChanged {
             id: id.to_string(),
             pending: vec![],
@@ -2287,6 +2288,7 @@ impl PluginManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove_plugin(&snapshot.id);
+        self.forget_hook_rate(&snapshot.id);
         if let Some(old) = evict_digest {
             remove_cached_component(&old, &self.cache_dir());
         }
@@ -2478,6 +2480,7 @@ impl PluginManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove_plugin(&snapshot.id);
+        self.forget_hook_rate(&snapshot.id);
         if let Some(old) = evict_digest {
             remove_cached_component(&old, &self.cache_dir());
         }
@@ -2575,6 +2578,8 @@ impl PluginManager {
             entry.tripped = why.tripped();
             entry.withdrawn = why.withdrawn();
             entry.breaker = Breaker::default();
+            entry.hook_retry_after = None;
+            entry.hook_failures = 0;
             if !enabled {
                 Some((entry.scope_cancel.clone(), entry.backend.get_loaded()))
             } else {
@@ -2592,6 +2597,7 @@ impl PluginManager {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove_plugin(id);
+            self.forget_hook_rate(id);
         }
         let _ = self.events.send(PluginEvent::Toggled {
             id: id.to_string(),
@@ -2637,6 +2643,7 @@ impl PluginManager {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove_plugin(id);
+                self.forget_hook_rate(id);
                 if let Some(digest) = evict {
                     remove_cached_component(&digest, &self.cache_dir());
                 }
@@ -2676,6 +2683,7 @@ impl PluginManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove_plugin(id);
+        self.forget_hook_rate(id);
         if let Some(digest) = evict_digest {
             remove_cached_component(&digest, &self.cache_dir());
         }
@@ -2981,6 +2989,13 @@ impl PluginManager {
             .await
     }
 
+    fn forget_hook_rate(&self, id: &str) {
+        self.hook_rate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget(id);
+    }
+
     /// Same as [`dispatch_hook_filtered`], passing each candidate plugin's
     /// locked [`InvocationPolicy`] and cancellation receiver to [host_for] so
     /// the host bridge is bound to the exact registration running the hook. An
@@ -2997,6 +3012,10 @@ impl PluginManager {
         F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
         let kind = event.kind();
+        if kind.is_plugin_own() && only.is_none() {
+            return Vec::new();
+        }
+        let now = Instant::now();
         let candidates: Vec<_> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.plugins
@@ -3004,7 +3023,7 @@ impl PluginManager {
                 .filter(|p| p.enabled && p.has_hooks)
                 .filter(|p| match &p.subscribed_hooks {
                     Some(hooks) => hooks.contains(&kind),
-                    None => true,
+                    None => p.hook_retry_after.is_none_or(|t| now >= t),
                 })
                 .filter_map(|p| {
                     let id = p.manifest.id();
@@ -3013,11 +3032,6 @@ impl PluginManager {
                     }
                     let permissions = p.effective_permissions();
                     if !kind.allowed(&permissions) {
-                        return None;
-                    }
-                    // Not counted for one whose kinds are not known yet.
-                    let mut rate = self.hook_rate.lock().unwrap_or_else(|e| e.into_inner());
-                    if p.subscribed_hooks.is_some() && !rate.allow(&id, kind, Instant::now()) {
                         return None;
                     }
                     Some((
@@ -3038,6 +3052,24 @@ impl PluginManager {
         if candidates.is_empty() {
             return Vec::new();
         }
+        let rate_limited = kind.permission().is_some();
+        let candidates: Vec<_> = if rate_limited {
+            let mut rate = self.hook_rate.lock().unwrap_or_else(|e| e.into_inner());
+            candidates
+                .into_iter()
+                .filter(|(id, _, _, _, cached, cancel_rx)| {
+                    if *cancel_rx.borrow() {
+                        return false;
+                    }
+                    cached.is_none() || rate.allow(id, kind, now)
+                })
+                .collect()
+        } else {
+            candidates
+        };
+        if candidates.is_empty() {
+            return Vec::new();
+        }
         let mut join_set = tokio::task::JoinSet::new();
         for (idx, (id, identity, lazy_backend, policy, cached, cancel_rx)) in
             candidates.into_iter().enumerate()
@@ -3045,6 +3077,7 @@ impl PluginManager {
             let host = host_for(&id, &policy, cancel_rx.clone());
             let perms = policy.permissions;
             let ev = event.clone();
+            let hook_rate = self.hook_rate.clone();
             join_set.spawn(async move {
                 let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
                     Ok(b) => b,
@@ -3056,6 +3089,17 @@ impl PluginManager {
                     let answer = Self::query_plugin_hooks(&backend, cancel_rx.clone()).await;
                     let should_run = answer.as_ref().is_ok_and(|list| list.contains(&kind));
                     if !should_run {
+                        return (idx, id, identity, Some(answer), None);
+                    }
+                    if *cancel_rx.borrow() {
+                        return (idx, id, identity, None, None);
+                    }
+                    if rate_limited
+                        && !hook_rate
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .allow(&id, kind, Instant::now())
+                    {
                         return (idx, id, identity, Some(answer), None);
                     }
                     Some(answer)

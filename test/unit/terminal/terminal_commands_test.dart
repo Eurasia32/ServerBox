@@ -50,4 +50,17 @@ void main() {
     status.applyPane(TmuxPaneId('%1'), _ended(0));
     expect(commands.take(status), isEmpty);
   });
+
+  test('clamps backward clock jumps to zero duration', () {
+    var now = DateTime(2026, 1, 2, 12);
+    final status = TerminalStatus();
+    final commands = TerminalCommands(now: () => now);
+    status.shell.apply(_started);
+    expect(commands.take(status), isEmpty);
+    now = now.subtract(const Duration(seconds: 5));
+    status.shell.apply(_ended(0));
+    expect(commands.take(status), [
+      (pane: null, exitCode: 0, ran: Duration.zero),
+    ]);
+  });
 }
