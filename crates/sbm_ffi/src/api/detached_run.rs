@@ -1,12 +1,13 @@
 //! A script that outlives the request that started it, on a server reached
-//! through its agent (sbm_parser::detached_run).
+//! through its agent (crate::detached_run).
 
 use flutter_rust_bridge::frb;
-use sbm_parser::detached_run as dr;
-pub use sbm_parser::detached_run::RunState;
-use crate::api::exec_session::SudoEntry;
 
-/// How a run is (mirrors sbm_parser::detached_run::RunState).
+use crate::api::exec_session::SudoEntry;
+use crate::detached_run as dr;
+pub use crate::detached_run::RunState;
+
+/// How a run is (mirrors crate::detached_run::RunState).
 #[frb(mirror(RunState))]
 pub enum _RunState {
     Running,

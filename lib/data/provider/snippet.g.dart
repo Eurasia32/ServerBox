@@ -41,7 +41,7 @@ final class SnippetNotifierProvider
   }
 }
 
-String _$snippetNotifierHash() => r'18b37d16b920b1bed517e7d1834f826edcede58b';
+String _$snippetNotifierHash() => r'2706a3bac368121446090403a282acb8816b6da4';
 
 abstract class _$SnippetNotifier extends $Notifier<SnippetState> {
   SnippetState build();

@@ -5,12 +5,15 @@
 //! about ([`start_command`], [`poll_command`]): its output is in a file, its
 //! exit status in another once it has ended. POSIX `sh`; a machine without one
 //! starts nothing, and says so by not answering with [`find_run`]'s mark.
+//!
+//! Beside the app's bridge and not in `sbm_parser`: only the app asks an agent
+//! like this, and the signed desk apps are built with that crate.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::script::shell_quote_unix;
-use crate::sudo::SudoEntry;
+use sbm_parser::script::shell_quote_unix;
+use sbm_parser::sudo::SudoEntry;
 
 const STARTED: &str = "sbm-run-started:";
 const STATE: &str = "sbm-run:";

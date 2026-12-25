@@ -11,7 +11,7 @@ import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry;
 ///
 /// The agent ends a command of its `/exec` after a minute and answers with
 /// nothing, so the script is started in the background and asked about
-/// (`sbm_parser::detached_run`). It goes on while the agent cannot be reached;
+/// (`sbm_ffi::detached_run`). It goes on while the agent cannot be reached;
 /// what it printed meanwhile comes with the next answer.
 class MonitorDetachedRun {
   /// Takes over [_holder], and releases it at the end.

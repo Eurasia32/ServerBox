@@ -56,7 +56,7 @@ final class WorkspacesProvider
   }
 }
 
-String _$workspacesHash() => r'8c2407191c1e85bc328efbf8b8672442c61445c5';
+String _$workspacesHash() => r'f0bebff649df24d89bc8c15e903e592c56bc5756';
 
 /// Every workspace, and which one is on screen.
 ///
