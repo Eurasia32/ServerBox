@@ -120,6 +120,15 @@ describe('a task read from its session', () => {
     expect(after.map((s) => [s.state, s.error])).toEqual([['done', null], ['failed', 'overloaded']])
     expect(currentStep(after)).toBe(1)
     expect(deriveSteps([...ran, user('again'), say('Done.')], 'done', null, null).steps).toHaveLength(1)
+
+    // User cancellation with stopReason 'aborted' must not render as a failed step.
+    const cancelled = [user('hi'), entry({ role: 'assistant', content: [], stopReason: 'aborted', errorMessage: 'Request was aborted' })]
+    expect(deriveSteps(cancelled, 'cancelled', null, null).steps).toEqual([])
+    expect(deriveSteps(cancelled, 'failed', null, null).steps.map((s) => [s.state, s.error])).toEqual([['failed', 'Request was aborted']])
+
+    // An error stopReason with no errorMessage still creates a failed step so Retry is offered.
+    const bareErr = [user('hi'), entry({ role: 'assistant', content: [], stopReason: 'error' })]
+    expect(deriveSteps(bareErr, 'failed', null, null).steps.map((s) => [s.state, s.error])).toEqual([['failed', '']])
   })
 })
 

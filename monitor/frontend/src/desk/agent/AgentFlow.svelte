@@ -3,7 +3,6 @@
   /// reply field, its output on the right.
 
   import { tick } from 'svelte'
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import { errorText } from '../../lib/errorText'
   import { LL } from '../../i18n/i18n-svelte'
   import { fmtDate } from '../../lib/format'
@@ -48,12 +47,8 @@
   const sel = $derived(Math.min(picked ?? currentStep(steps), Math.max(0, steps.length - 1)))
   const step = $derived(steps[sel] ?? null)
 
-  /// The tasks a reply is on its way to: another may be opened meanwhile.
-  const sendingTo = new SvelteSet<string>()
-  const sending = $derived(sendingTo.has(store.openId ?? ''))
-  /// Why the last reply to a task was not taken, by task.
-  const refused = new SvelteMap<string, string>()
-  const replyError = $derived(refused.get(store.openId ?? '') ?? null)
+  const sending = $derived(store.sendingTo.has(store.openId ?? ''))
+  const replyError = $derived(store.refused.get(store.openId ?? '') ?? null)
   let replyInput = $state<HTMLTextAreaElement | null>(null)
   let replyMulti = $state(false)
   let picker = $state<HTMLInputElement | null>(null)
@@ -98,19 +93,19 @@
 
   /// Replies to the open task with [what], which is told that task's id and
   /// draft: by the time anything is answered, another may be open.
-  async function reply(what: (id: string, draft: Draft) => Promise<void>) {
+  async function reply(what: (id: string, draft: Draft) => Promise<boolean>) {
     const id = flow?.id
-    if (!id || sendingTo.has(id) || offline) return
+    if (!id || store.sendingTo.has(id) || offline) return
     const mine = store.draft(id)
-    sendingTo.add(id)
-    refused.delete(id)
+    store.sendingTo.add(id)
+    store.refused.delete(id)
     try {
-      await what(id, mine)
-      if (store.openId === id) picked = null
+      const sent = await what(id, mine)
+      if (sent && store.openId === id) picked = null
     } catch (e) {
-      refused.set(id, errorText(e))
+      store.refused.set(id, errorText(e))
     } finally {
-      sendingTo.delete(id)
+      store.sendingTo.delete(id)
     }
   }
 
@@ -118,15 +113,19 @@
     if (!draft.text.trim() && !atts.length) return
     return reply(async (id, mine) => {
       const ids = await mine.atts.ids()
-      if (!ids) return
+      if (!ids) return false
       await store.reply(id, mine.text.trim(), ids, mine.choice())
       mine.clear(false)
+      return true
     })
   }
 
   /// Asks for the failed step again; what is being written stays.
   function retry() {
-    return reply((id, mine) => store.reply(id, $LL.deskAgentRetryPrompt(), [], mine.choice()))
+    return reply(async (id, mine) => {
+      await store.reply(id, $LL.deskAgentRetryPrompt(), [], mine.choice())
+      return true
+    })
   }
 
   // View → Previous / Next step, from the menubar.
@@ -445,7 +444,7 @@
     <div class="reply">
       <div class="reply__inner">
         <div class="field" class:field--multi={replyMulti} class:field--files={atts.length > 0} style:opacity={offline ? 0.5 : 1}>
-          {#if atts.length}<AttachmentChips {atts} />{/if}
+          {#if atts.length}<AttachmentChips {atts} disabled={busy} />{/if}
           <div class="field__row">
           <Icon name="auto_awesome" size={15} color="var(--text-tertiary)" />
           <textarea
@@ -465,14 +464,14 @@
                 replyInput?.blur()
               } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'u') {
                 e.preventDefault()
-                picker?.click()
+                if (!busy) picker?.click()
               }
             }}
             onpaste={(e) => {
               if (!busy && atts.paste(e)) e.preventDefault()
             }}
           ></textarea>
-          <ChoiceChips {store} {draft} {flow} small disabled={offline} />
+          <ChoiceChips {store} {draft} {flow} small disabled={busy} />
           <IconButton icon="attach_file" label={$LL.deskAgentAttach()} size="sm" disabled={busy} onmousedown={(e) => e.preventDefault()} onclick={() => picker?.click()} />
           <IconButton
             icon="arrow_upward"

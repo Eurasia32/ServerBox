@@ -77,7 +77,8 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !locked) {
+    if (locked || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       close()

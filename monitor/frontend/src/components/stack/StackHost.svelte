@@ -44,20 +44,25 @@
   const canChange = $derived(canAct(caps))
   const stack = $derived(app?.stack ?? null)
   const title = $derived(app ? pick(app.manifest.title, $locale) : '')
+  let seq = 0
 
   async function load(serverId = servers.currentId) {
+    const n = ++seq
     error = ''
     try {
       const found = (await api.listStacks()).apps.find((a) => a.manifest.id === stackId) ?? null
-      if (serverId !== servers.currentId) return
+      if (n !== seq || serverId !== servers.currentId) return
       app = found
       if (found?.job?.state === 'running') {
         job = found.job
+        src = ''
       } else if (found?.stack?.state === 'installed' && found.proxy) {
-        await enter()
+        await enter(n, serverId)
+      } else {
+        src = ''
       }
     } catch (e) {
-      error = errorText(e)
+      if (n === seq && serverId === servers.currentId) error = errorText(e)
     }
   }
 
@@ -71,8 +76,9 @@
     return { url: enterUrl(servers.current?.url ?? '', entry), tls: entry.url ? entry.url.startsWith('https:') : entry.tls }
   }
 
-  async function enter() {
+  async function enter(n: number, serverId: string) {
     const { url, tls } = await entryUrl()
+    if (n !== seq || serverId !== servers.currentId) return
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)
     mixed = window.location.protocol === 'https:' && !tls && !loopback
     src = url
@@ -80,11 +86,13 @@
 
   /// The app again, from its start page, with a session of its own.
   async function reload() {
+    const n = ++seq
+    const serverId = servers.currentId
     error = ''
     try {
-      await enter()
+      await enter(n, serverId)
     } catch (e) {
-      error = errorText(e)
+      if (n === seq && serverId === servers.currentId) error = errorText(e)
     }
   }
 
@@ -98,12 +106,18 @@
   }
 
   async function act(action: 'start' | 'stop' | 'restart' | 'update') {
+    const n = ++seq
+    const serverId = servers.currentId
     error = ''
     try {
-      job = await api.stackAction(stackId, action)
+      const started = await api.stackAction(stackId, action)
+      if (n !== seq || serverId !== servers.currentId) return
+      job = started
       src = ''
     } catch (e) {
-      error = app ? stackRefusal(e, app.manifest, stack?.settings, $LL, $locale).text : errorText(e)
+      if (n === seq && serverId === servers.currentId) {
+        error = app ? stackRefusal(e, app.manifest, stack?.settings, $LL, $locale).text : errorText(e)
+      }
     }
   }
 
@@ -198,7 +212,7 @@
   {:else}
     <div class="flex-1 overflow-auto">
       <main class="pane-form space-y-[13px] pb-[21px] pt-[5px]">
-        {#if error}{@render failure()}{/if}
+        {#if error}<div role="alert">{@render failure()}</div>{/if}
         {#if !app}
           {#if !error}<Card><Spinner size={20} /></Card>{/if}
         {:else if job}

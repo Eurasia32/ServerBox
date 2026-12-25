@@ -140,7 +140,7 @@ export function deriveSteps(
   let seenPrompt = false
   let replies = 0
   /// Why the model gave no answer, while nothing came after that.
-  let broke: string | null = null
+  let broke: { reason: 'error' | 'aborted'; message: string } | null = null
   const lastArea = (): Area => steps.at(-1)?.area ?? 'system'
   const conversation = (): Step => {
     const last = steps.at(-1)
@@ -203,7 +203,7 @@ export function deriveSteps(
       }
       if (!calls.length) {
         if (m.stopReason === 'error' || m.stopReason === 'aborted') {
-          broke = m.errorMessage ?? null
+          broke = { reason: m.stopReason, message: m.errorMessage ?? '' }
         } else if (text) {
           // The first words with no step yet are the reply; later ones are
           // the conversation in the step they follow.
@@ -258,10 +258,10 @@ export function deriveSteps(
       s.state = isActive(status) ? 'running' : 'cancelled'
     }
   }
-  if (broke !== null && !isActive(status)) {
+  if (broke !== null && !isActive(status) && (broke.reason === 'error' || status === 'failed')) {
     const s = blank(`reply:${replies++}`, 'reply', lastArea())
     s.state = 'failed'
-    s.error = broke
+    s.error = broke.message
     steps.push(s)
   }
   if (live) {

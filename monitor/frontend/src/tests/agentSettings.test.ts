@@ -67,7 +67,10 @@ describe('a page whose settings could not be read', () => {
       'a provider',
       agentApi.settings,
       () => render(AgentProviderPage, { provider: 'custom', onback: vi.fn(), onopen: vi.fn() } as never),
-      null,
+      () => {
+        agentApi.settings.mockResolvedValue({ model: null, thinkingLevel: 'medium', maxRunning: 3, credentials: [], providers: [] })
+        agentApi.models.mockResolvedValue([])
+      },
     ],
   ] as const
 
@@ -101,5 +104,34 @@ describe('a sign-in to an MCP server', () => {
     unmount()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(agentApi.mcp).toHaveBeenCalledTimes(2)
+  })
+
+  it('closes the blank popup if unmounted before mcpSignIn resolves', async () => {
+    const close = vi.fn()
+    vi.spyOn(window, 'open').mockReturnValue({ opener: {}, closed: false, location: { href: '' }, close } as unknown as Window)
+    let resolveSignIn!: (v: { authorizeUrl: string }) => void
+    agentApi.mcp.mockResolvedValue(mcp('needsSignIn'))
+    agentApi.mcpSignIn.mockReturnValue(new Promise((r) => (resolveSignIn = r)))
+    const { unmount } = render(AgentMcpPage, { onback: vi.fn() })
+    await fireEvent.click(await screen.findByRole('button', { name: ll.settingsAgentMcpSignIn() }))
+    unmount()
+    resolveSignIn({ authorizeUrl: 'https://auth/authorize' })
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('concurrent loads across prop changes', () => {
+  it('ignores a slow read for a previous memory file when the new file fails', async () => {
+    let resolveOld!: (v: { path: string; content: string }) => void
+    agentApi.memoryFile
+      .mockReturnValueOnce(new Promise((r) => (resolveOld = r)))
+      .mockRejectedValueOnce(new Error('not readable'))
+    const { rerender } = render(AgentMemoryPage, { file: 'a.md', onback: vi.fn(), onopen: vi.fn() })
+    await rerender({ file: 'b.md', onback: vi.fn(), onopen: vi.fn() })
+    expect(await screen.findByText(/not readable/)).toBeInTheDocument()
+    resolveOld({ path: 'a.md', content: 'from a' })
+    await Promise.resolve()
+    expect(screen.queryByRole('button', { name: ll.save() })).toBeNull()
+    expect(screen.getByText(/not readable/)).toBeInTheDocument()
   })
 })

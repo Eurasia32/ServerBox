@@ -22,12 +22,13 @@
   }
 
   const { onback }: Props = $props()
-  const { stale } = useScope()
+  const { stale, signal } = useScope()
 
   let loading = $state(true)
   let saving = $state(false)
   let error = $state<string | null>(null)
   let view = $state<McpView | null>(null)
+  let loadSeq = 0
   /// The server whose tools are listed.
   let open = $state<string | null>(null)
   /// A server being added.
@@ -44,14 +45,19 @@
   async function load() {
     const entry = servers.current
     if (!entry) return
+    const seq = ++loadSeq
     loading = true
     error = null
+    view = null
+    signingIn = null
     try {
-      view = await agentApi.mcp(entry)
+      const next = await agentApi.mcp(entry)
+      if (seq !== loadSeq || stale(entry.id)) return
+      view = next
     } catch (e) {
-      error = reason(e)
+      if (seq === loadSeq && !stale(entry.id)) error = reason(e)
     } finally {
-      loading = false
+      if (seq === loadSeq && !stale(entry.id)) loading = false
     }
   }
 
@@ -70,13 +76,15 @@
     saving = true
     error = null
     try {
-      view = await agentApi.saveMcp(entry, next)
+      const saved = await agentApi.saveMcp(entry, next)
+      if (stale(entry.id)) return false
+      view = saved
       return true
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
       return false
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -93,15 +101,17 @@
 
   async function saveApp(a: AppMcpServer, w: AppMcpWrite) {
     const entry = servers.current
-    if (!entry || saving) return
+    if (!entry || saving || !view) return
     saving = true
     error = null
     try {
-      view = await agentApi.saveAppMcp(entry, a.stack, a.index, w)
+      const saved = await agentApi.saveAppMcp(entry, a.stack, a.index, w)
+      if (stale(entry.id)) return
+      view = saved
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -126,9 +136,14 @@
     if (tab) tab.opener = null
     error = null
     signingIn = id
+    let navigated = false
     try {
       const origin = new URL(entry.url || window.location.origin).origin
       const { authorizeUrl } = await agentApi.mcpSignIn(entry, url, origin)
+      if (stale(entry.id)) {
+        tab?.close()
+        return
+      }
       const parsed = new URL(authorizeUrl)
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error(`Refusing non-HTTP(S) OAuth URL scheme: ${parsed.protocol}`)
@@ -139,8 +154,19 @@
       } else {
         window.open(parsed.href, '_blank', 'noopener,noreferrer')
       }
+      navigated = true
       for (let waited = 0; waited < 180 && signingIn === id; waited += 3) {
-        await new Promise((r) => setTimeout(r, 3000))
+        await new Promise<void>((resolve) => {
+          const onAbort = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort)
+            resolve()
+          }, 3000)
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
         if (stale(entry.id)) return
         const next = await agentApi.mcp(entry)
         if (stale(entry.id)) return
@@ -148,10 +174,10 @@
         if (next.status.find((s) => s.id === id)?.connected) break
       }
     } catch (e) {
-      tab?.close()
-      error = reason(e)
+      if (!navigated) tab?.close()
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      if (signingIn === id) signingIn = null
+      if (!stale(entry.id) && signingIn === id) signingIn = null
     }
   }
 
@@ -161,11 +187,13 @@
     saving = true
     error = null
     try {
-      view = await agentApi.mcpSignOut(entry, url)
+      const saved = await agentApi.mcpSignOut(entry, url)
+      if (stale(entry.id)) return
+      view = saved
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
