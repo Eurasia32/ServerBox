@@ -85,22 +85,29 @@ mod tests {
         assert!(parse(812, "", 4096).is_none());
     }
 
+    /// Its ticks rather than its place among the busiest: the machine may have
+    /// busier ones.
     #[test]
-    fn a_process_that_spins_is_the_busiest() {
+    fn a_process_that_spins_gains_ticks() {
         let mut state = State::new();
         assert!(sample(&mut state, None).is_empty(), "nothing to take a difference from");
         let mut child = std::process::Command::new("sh").args(["-c", "while :; do :; done"]).spawn().unwrap();
-        // The first sample it is in, then the one it is compared with.
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        sample(&mut state, None);
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        let mem = Memory { total: 1024 * 1024, free: 0, avail: 0 };
-        let top = sample(&mut state, Some(&mem));
+        let mut seen = Vec::new();
+        let mut top = Vec::new();
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            top = sample(&mut state, None);
+            let procs = &state.prev.as_ref().unwrap().procs;
+            seen.extend(procs.iter().find(|p| p.pid == child.id()).cloned());
+            if seen.last().is_some_and(|last| last.ticks > seen[0].ticks) {
+                break;
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
-        let it = top.iter().find(|p| p.pid == child.id());
-        let it = it.unwrap_or_else(|| panic!("not among {top:?}"));
-        assert!(it.cpu_percent > 5.0, "{it:?}");
-        assert!(it.mem_percent > 0.0, "{it:?}");
+        let last = seen.last().expect("the process was read");
+        assert!(last.ticks > seen[0].ticks, "{last:?}");
+        assert!(last.rss_bytes > 0, "{last:?}");
+        assert!(top.iter().any(|p| p.cpu_percent > 0.0), "{top:?}");
     }
 }

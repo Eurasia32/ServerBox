@@ -482,6 +482,14 @@ pub fn sample(block_devices: &str, device_tree: &[BlockDevice]) -> ServerStatus 
 mod tests {
     use super::*;
 
+    /// Held by the tests that run commands: together they would take every slot
+    /// of the one [`ChildReaper`], and the next command would not be started.
+    static COMMANDS: Mutex<()> = Mutex::new(());
+
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        COMMANDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// A throwaway directory tree with fake sysfs entries, removed on drop.
     struct FakeSys(PathBuf);
 
@@ -568,6 +576,7 @@ mod tests {
     // produces plausible data end to end on a real Linux machine.
     #[test]
     fn sample_produces_plausible_data() {
+        let _alone = alone();
         let status = sample(&block_devices(), &[]);
         assert!(
             !status.cpu.is_empty(),
@@ -585,6 +594,7 @@ mod tests {
     /// filesystem is there, with its type — from either source — and numbers.
     #[test]
     fn disks_merge_the_device_tree_with_df() {
+        let _alone = alone();
         fn find<'a>(disks: &'a [Disk], mount: &str) -> Option<&'a Disk> {
             disks
                 .iter()
@@ -610,6 +620,7 @@ mod tests {
 
     #[test]
     fn a_stuck_native_command_is_terminated() {
+        let _alone = alone();
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 2"]);
         let started = Instant::now();
@@ -619,6 +630,7 @@ mod tests {
 
     #[test]
     fn over_limit_native_output_terminates_the_command_group() {
+        let _alone = alone();
         let mut command = Command::new("sh");
         let script = format!(
             "head -c {} /dev/zero; sleep 2",
@@ -635,6 +647,7 @@ mod tests {
     /// could not: that output is kept, where a strict command's is not.
     #[test]
     fn a_partial_failure_keeps_its_output_only_when_asked() {
+        let _alone = alone();
         let failing = || {
             let mut command = Command::new("sh");
             command.args(["-c", "echo kept; exit 1"]);
