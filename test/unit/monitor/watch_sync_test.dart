@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -359,6 +360,30 @@ void main() {
       );
 
       expect(result, isEmpty);
+    });
+
+    test('or keeps it for a caller that asks for the replacement itself', () {
+      Map<ScopedEndpointSlotKey, ScopedToken> kept(int days, {bool due = true}) {
+        final spi = monitorSpi(id: 'a', name: 'A');
+        final nodeId = SpiRouteQuery.directMonitorEndpointsOf(spi).single.nodeId;
+        return reusableEndpointTokens(
+          serverIds: ['a'],
+          lookup: (_) => spi,
+          existing: {
+            ('a', nodeId): ScopedToken(
+              token: 't',
+              endpoint: addr,
+              expiresAt: inDays(days),
+            ),
+          },
+          now: now,
+          due: due,
+        );
+      }
+
+      expect(kept(13), hasLength(1));
+      expect(kept(13, due: false), isEmpty);
+      expect(kept(-1), isEmpty);
     });
 
     test('keeps one still comfortably in date', () {
@@ -1411,7 +1436,7 @@ void main() {
       );
     });
 
-    test('due-for-renewal legacy token is not republished yet still revoked after replacement delivery', () async {
+    test('a legacy token due for renewal is served until its replacement is delivered, then revoked', () async {
       Stores.credential.put(
         const route.MonitorCredential(id: 'mc-exp', name: 'mc-exp', pwd: 'secret'),
       );
@@ -1430,8 +1455,8 @@ void main() {
       );
       Stores.server.put(spi);
 
-      // Inside the 14-day renewal window: must NOT be republished, yet still
-      // active on the agent and must be revoked once replacement is delivered.
+      // Inside the 14-day renewal window: still active on the agent, so it is
+      // served meanwhile and revoked once the replacement is delivered.
       final legacyContext = <String, dynamic>{
         'v': 3,
         'ts': 1,
@@ -1480,7 +1505,10 @@ void main() {
 
       await sync.push();
       await mintStarted.future.timeout(const Duration(seconds: 2));
-      expect(payloads.first['servers'], isEmpty);
+      expect(
+        (payloads.first['servers'] as List).single['token'],
+        'expiring-legacy-tok',
+      );
       expect(legacyRevoked.isCompleted, isFalse);
 
       releaseMint.complete();
@@ -1499,6 +1527,83 @@ void main() {
         await legacyRevoked.future.timeout(const Duration(seconds: 2)),
         'watch:srv-exp',
       );
+    });
+
+    // The phone away from the network the agent is on, for days.
+    test('a token due for renewal is served while the agent is out of reach', () async {
+      Stores.credential.put(
+        const route.MonitorCredential(id: 'mc-due', name: 'mc-due', pwd: 'secret'),
+      );
+      Stores.node.put(
+        MonitorNode(
+          id: 'mn-due',
+          name: 'mn-due',
+          url: Uri.parse('https://10.0.0.12:3770'),
+          credentialId: 'mc-due',
+        ),
+      );
+      Stores.server.put(
+        const Spi(
+          id: 'srv-due',
+          name: 'Home',
+          routes: [ServerRoute(nodeId: 'mn-due')],
+        ),
+      );
+      Map<String, dynamic> held(int expiresAt) => {
+        'v': 3,
+        'ts': 1,
+        'servers': [
+          {
+            'id': 'srv-due',
+            'name': 'Home',
+            'endpoints': [
+              {
+                'nodeId': 'mn-due',
+                'addr': 'https://10.0.0.12:3770',
+                'token': 'due-tok',
+                'expiresAt': expiresAt,
+              },
+            ],
+          },
+        ],
+      };
+
+      for (final (days, served) in [(5, true), (-1, false)]) {
+        final payloads = <Map<String, dynamic>>[];
+        var asked = 0;
+        var reachable = false;
+        final sync = WatchSync.forTest(
+          now: () => now,
+          readContext: () async => held(inDays(days)),
+          writeContext: (p) async => payloads.add(p),
+          issueEndpointToken: (s, ep, clientId) async {
+            asked++;
+            if (!reachable) throw const SocketException('no route to host');
+            return tok('fresh-tok', endpoint: ep.endpoint);
+          },
+          revokeEndpointToken: (s, ep, clientId, _) async {},
+        );
+        await sync.push();
+        await pumpEventQueue();
+        await sync.push();
+        await pumpEventQueue();
+
+        expect(asked, greaterThan(0));
+        for (final payload in payloads) {
+          final servers = payload['servers'] as List;
+          expect(servers.map((e) => e['token']), served ? ['due-tok'] : isEmpty);
+        }
+
+        // Back in reach, the replacement takes its place.
+        reachable = true;
+        await sync.push();
+        await pumpEventQueue();
+        expect(
+          (payloads.last['servers'] as List).single['token'],
+          'fresh-tok',
+        );
+        sync.dispose();
+      }
     });
 
     test('revokeEndpoint before seeding revokes legacy token only when issuing endpoint matches', () async {
