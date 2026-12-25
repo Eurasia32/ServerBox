@@ -14,7 +14,7 @@ use sbm_redfish::model::{
     PowerIntent, PowerState, RedfishChassis, RedfishRoot, RedfishSystem, ResetRequest, SensorModel,
     collection_members, resolve_reset_type,
 };
-use sbm_redfish::{Failure, discover};
+use sbm_redfish::{Failure, discover, summary};
 use serde_json::json;
 
 const DELL_SYSTEM: &str = "/redfish/v1/Systems/System.Embedded.1";
@@ -78,6 +78,30 @@ async fn an_empty_systems_collection_is_reported_not_crashed_on() {
     resources.insert("/redfish/v1/Systems".into(), json!({"Members": []}));
     let err = discover(&FakeTransport::new(resources)).await.unwrap_err();
     assert_eq!(err.failure, Failure::NoSystem);
+}
+
+#[tokio::test]
+async fn a_systems_collection_that_cannot_be_read_says_why() {
+    // Not "no system": that is an answer, and nothing to try again.
+    let t = FakeTransport::new(vendor("dell_idrac9")).forbidding("/redfish/v1/Systems");
+    assert_eq!(discover(&t).await.unwrap_err().failure, Failure::Forbidden);
+}
+
+#[tokio::test]
+async fn a_chassis_and_manager_whose_lists_could_not_be_read_come_back() {
+    let t = FakeTransport::new(vendor("dmtf_rackmount1"))
+        .forbidding("/redfish/v1/Chassis")
+        .forbidding("/redfish/v1/Managers");
+    let topology = discover(&t).await.unwrap();
+    assert!(topology.chassis_path.is_none() && topology.manager_path.is_none());
+
+    let whole = discover(&FakeTransport::new(vendor("dmtf_rackmount1"))).await.unwrap();
+    assert!(whole.chassis.is_some() && whole.manager.is_some());
+    let read = summary(&FakeTransport::new(vendor("dmtf_rackmount1")), Some(&topology)).await.unwrap();
+    assert_eq!(read.topology.chassis_path, whole.chassis_path);
+    assert_eq!(read.topology.chassis, whole.chassis);
+    assert_eq!(read.topology.manager_path, whole.manager_path);
+    assert_eq!(read.topology.manager, whole.manager);
 }
 
 #[tokio::test]
