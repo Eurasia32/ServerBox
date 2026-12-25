@@ -1887,6 +1887,7 @@ const uk = {
 	weekdaySat: 'суботи',
 	weekdaySun: 'неділі',
 	agentUnreachable: 'Не вдалося зв’язатися з Monitor.',
+	changedElsewhere: 'Після завантаження це змінили в іншому вікні або на іншому пристрої. Оновіть, щоб побачити зміни, і внесіть свої правки знову.',
 	agentAnswered: 'Monitor відповів {status}.',
 	agentSessionExpired: 'Сеанс завершився. Увійдіть знову.',
 	agentHttpsRequired: 'Для віддаленого Monitor потрібен HTTPS; HTTP дозволено лише для loopback.',

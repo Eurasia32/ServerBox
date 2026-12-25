@@ -1887,6 +1887,7 @@ const fr = {
 	weekdaySat: 'samedi',
 	weekdaySun: 'dimanche',
 	agentUnreachable: 'Impossible de joindre le Monitor.',
+	changedElsewhere: 'Ce contenu a été modifié dans une autre fenêtre ou sur un autre appareil après son chargement. Actualisez pour le voir, puis refaites vos modifications.',
 	agentAnswered: 'Le Monitor a répondu {status}.',
 	agentSessionExpired: 'Session expirée. Reconnectez-vous.',
 	agentHttpsRequired: 'Les connexions aux Monitors distants exigent HTTPS ; HTTP n’est autorisé qu’en loopback.',

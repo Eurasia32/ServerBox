@@ -168,6 +168,10 @@ MCP 通道不接收 `sudo` 密码：需要 root 的操作会返回 `sudo_rejecte
 
 `PUT /fs/write`（query）和 `POST /fs/rename`（body）接受 `no_replace`：写入或重命名落地时目标已存在，则返回 `409 exists`，不替换（feature `fs_no_replace`）。
 
+### 整体保存的列表
+
+`/snippets`、`/desktops`、`/bmc`、`/custom-cmds`、`/push`、`/settings`、`/agent/settings`、`/agent/mcp` 和 `/agent/permissions` 整体读取、整体替换。`GET` 返回 `revision`，标识所读到的内容。`PUT …?revision=<revision>` 在已存储的列表与之不同时返回 `409 changed_elsewhere`；此时应重新读取，并在新的内容上修改。不带 `revision` 的 `PUT` 会直接替换已存储的内容。
+
 ### Terminal endpoint
 
 App 和网页面板的终端都是以 Monitor 进程用户身份在 PTY 上运行的本地 shell。Monitor 不登录 sshd：携带 SSH 凭据的 `open` 会被拒绝。

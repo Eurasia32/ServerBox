@@ -1887,6 +1887,7 @@ const id = {
 	weekdaySat: 'Sabtu',
 	weekdaySun: 'Minggu',
 	agentUnreachable: 'Tidak dapat menjangkau Monitor.',
+	changedElsewhere: 'Ini diubah di jendela atau perangkat lain setelah dimuat. Segarkan untuk melihatnya, lalu buat perubahan Anda lagi.',
 	agentAnswered: 'Monitor menjawab {status}.',
 	agentSessionExpired: 'Sesi berakhir. Masuk lagi.',
 	agentHttpsRequired: 'Monitor jarak jauh memerlukan HTTPS; HTTP hanya diizinkan pada loopback.',

@@ -44,6 +44,7 @@
 
 <script lang="ts" generics="R extends Record<string, unknown>">
   import Icon from './Icon.svelte'
+  import More from './More.svelte'
 
   /// A window's list: a sticky glass header (sorting by a column), compact
   /// rows, the selection in solid accent with white text. Its header sticks
@@ -91,6 +92,15 @@
     label,
     class: className = '',
   }: Props = $props()
+
+  /// Drawn at first; the rest as they are scrolled to (`More`).
+  const ROWS = 200
+  let limit = $state(ROWS)
+  $effect(() => {
+    // Another list by now: a short one, after which a long one starts over.
+    if (rows.length <= ROWS) limit = ROWS
+  })
+  const drawn = $derived(rows.length > limit ? rows.slice(0, limit) : rows)
 
   const ZERO = new Set<unknown>([0, '0', '0 B/s', '0.0%', '0%', '0 B'])
   const template = $derived(columns.map((c) => c.width ?? 'minmax(0,1fr)').join(' '))
@@ -158,13 +168,14 @@
     {/each}
   </div>
   <div class="lk-table__body" role="rowgroup">
-    {#each rows as row, i (row[rowKey] ?? i)}
+    {#each drawn as row, i (row[rowKey] ?? i)}
       {@const sel = selected != null && selected === row[rowKey]}
       <div
         class="lk-table__row"
         class:lk-table__row--sel={sel}
         style:grid-template-columns={template}
         role="row"
+        aria-rowindex={i + 1}
         aria-selected={sel}
         tabindex={sel || (selected == null && i === 0) ? 0 : -1}
         onpointerdown={(e) => (touched = e.pointerType === 'touch')}
@@ -221,6 +232,7 @@
         {/each}
       </div>
     {/each}
+    {#if drawn.length < rows.length}<More total={rows.length} shown={drawn.length} ongrow={(n) => (limit = n)} />{/if}
     {#if rows.length === 0 && empty}
       <div class="lk-table__empty">
         <Icon name={emptyIcon} size={44} weight={300} />

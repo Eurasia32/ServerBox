@@ -165,6 +165,25 @@ describe('settings app', () => {
     expect(mocked.updateSettings).toHaveBeenCalledTimes(1)
   })
 
+  it('does not save over settings another browser changed, and offers those', async () => {
+    mocked.getSettings.mockResolvedValue({ ...settingsView(), revision: 'r1' })
+    mocked.updateSettings.mockRejectedValueOnce(Object.assign(new Error(ll.changedElsewhere()), { code: 'changed_elsewhere' }))
+    const { desk, id } = deskWith({ section: 'server' })
+    render(SettingsWindowHarness, { desk, id })
+    await fireEvent.input(await screen.findByDisplayValue('5'), { target: { value: '7' } })
+    const save = () => screen.getAllByRole('button', { name: ll.save() })[0]
+    await fireEvent.click(save())
+    expect(await screen.findByText(ll.changedElsewhere())).toBeInTheDocument()
+    expect(mocked.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ interval_seconds: 7 }), 'r1')
+
+    mocked.getSettings.mockResolvedValue({ ...settingsView(), interval_seconds: 9, revision: 'r2' })
+    await fireEvent.click(screen.getByRole('button', { name: ll.refresh() }))
+    expect(await screen.findByDisplayValue('9')).toBeInTheDocument()
+    expect(screen.queryByText(ll.changedElsewhere())).toBeNull()
+    await fireEvent.click(save())
+    await waitFor(() => expect(mocked.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ interval_seconds: 9 }), 'r2'))
+  })
+
   it('keeps a push channel being added when the settings around it are saved', async () => {
     mocked.updateSettings.mockResolvedValue(undefined as never)
     const { desk, id } = deskWith({ section: 'server' })

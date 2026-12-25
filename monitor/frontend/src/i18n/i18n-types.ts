@@ -7826,6 +7826,10 @@ type RootTranslation = {
 	 */
 	agentUnreachable: string
 	/**
+	 * T​h​i​s​ ​c​h​a​n​g​e​d​ ​i​n​ ​a​n​o​t​h​e​r​ ​w​i​n​d​o​w​ ​o​r​ ​o​n​ ​a​n​o​t​h​e​r​ ​d​e​v​i​c​e​ ​a​f​t​e​r​ ​i​t​ ​w​a​s​ ​l​o​a​d​e​d​.​ ​R​e​f​r​e​s​h​ ​t​o​ ​s​e​e​ ​i​t​,​ ​t​h​e​n​ ​m​a​k​e​ ​y​o​u​r​ ​c​h​a​n​g​e​s​ ​a​g​a​i​n​.
+	 */
+	changedElsewhere: string
+	/**
 	 * T​h​e​ ​M​o​n​i​t​o​r​ ​a​n​s​w​e​r​e​d​ ​{​s​t​a​t​u​s​}​.
 	 * @param {number} status
 	 */
@@ -16034,6 +16038,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Could not reach the Monitor.
 	 */
 	agentUnreachable: () => LocalizedString
+	/**
+	 * This changed in another window or on another device after it was loaded. Refresh to see it, then make your changes again.
+	 */
+	changedElsewhere: () => LocalizedString
 	/**
 	 * The Monitor answered {status}.
 	 */

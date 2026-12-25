@@ -1887,6 +1887,7 @@ const zh_TW = {
 	weekdaySat: '週六',
 	weekdaySun: '週日',
 	agentUnreachable: '無法連線到 Monitor。',
+	changedElsewhere: '此內容在載入後已在其他視窗或裝置上變更。請重新整理查看後再次修改。',
 	agentAnswered: 'Monitor 回應了 {status}。',
 	agentSessionExpired: '工作階段已過期，請重新登入。',
 	agentHttpsRequired: '遠端 Monitor 需要 HTTPS；僅本機回送位址允許 HTTP。',

@@ -8,6 +8,7 @@
   import { onDestroy } from 'svelte'
   import { Group, Row, SegmentedControl, Select, Spinner, Switch } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { rewrite } from '../../../lib/rewrite'
   import { useScope } from '../../../lib/scope.svelte'
   import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
@@ -94,7 +95,11 @@
     saved = false
     error = null
     try {
-      const next = await agentApi.saveSettings(entry, change(writeOf(settings)))
+      const next = await rewrite(
+        settings,
+        () => agentApi.settings(entry),
+        (now) => agentApi.saveSettings(entry, change(writeOf(now)), now.revision),
+      )
       if (stale(entry.id)) return
       settings = next
       saved = true

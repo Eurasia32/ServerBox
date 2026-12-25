@@ -1887,6 +1887,7 @@ const ko = {
 	weekdaySat: '토요일',
 	weekdaySun: '일요일',
 	agentUnreachable: 'Monitor에 연결할 수 없습니다.',
+	changedElsewhere: '불러온 후 다른 창이나 기기에서 변경되었습니다. 새로 고쳐 확인한 다음 다시 변경하세요.',
 	agentAnswered: 'Monitor가 {status}을(를) 반환했습니다.',
 	agentSessionExpired: '세션이 만료되었습니다. 다시 로그인하세요.',
 	agentHttpsRequired: '원격으로 Monitor에 연결할 때는 HTTPS가 필요합니다. HTTP는 루프백에서만 허용됩니다.',

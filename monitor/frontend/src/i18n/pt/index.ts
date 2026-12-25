@@ -1887,6 +1887,7 @@ const pt = {
 	weekdaySat: 'sábados',
 	weekdaySun: 'domingos',
 	agentUnreachable: 'Não foi possível contactar o Monitor.',
+	changedElsewhere: 'Isto foi alterado noutra janela ou noutro dispositivo depois de carregado. Atualize para ver e volte a fazer as suas alterações.',
 	agentAnswered: 'O Monitor respondeu {status}.',
 	agentSessionExpired: 'A sessão expirou. Inicie sessão novamente.',
 	agentHttpsRequired: 'O acesso remoto ao Monitor exige HTTPS; HTTP só é permitido em loopback.',

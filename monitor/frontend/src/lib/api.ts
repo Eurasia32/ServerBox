@@ -97,6 +97,7 @@ import type {
 } from '../types'
 import { isSecureAgentUrl } from './agentUrl'
 import { CLIENT_TOO_OLD, protocolHeaders } from './protocol'
+import { CHANGED_ELSEWHERE, madeFrom } from './rewrite'
 import { servers, type ServerEntry } from './servers.svelte'
 
 const TIMEOUT_MS = 10_000
@@ -108,7 +109,7 @@ const TIMEOUT_MS = 10_000
 const MACHINE_TIMEOUT_MS = 120_000
 
 /// For what the agent waits for that can run long: a PVE task (a backup, a
-/// restore; `sbm_virt`'s client waits ten minutes for one), and a WebDAV
+/// restore, a copy; `sbm_virt`'s client waits ten minutes for one), and a WebDAV
 /// folder (`monitor_backup::webdav` waits two minutes for each answer, longer
 /// for an upload). This only has to outlast that.
 const TASK_TIMEOUT_MS = 660_000
@@ -152,6 +153,7 @@ export type ErrorBody = { error?: string; message?: string } & Record<string, un
 /// own (a proxy's page, an empty body) is said by its status.
 export function errorFromBody(status: number, body: ErrorBody | null): ApiError {
   if (status === CLIENT_TOO_OLD) return clientTooOld()
+  if (body?.error === CHANGED_ELSEWHERE) return new ApiError(get(LL).changedElsewhere(), status, CHANGED_ELSEWHERE, body)
   if (body?.message) return new ApiError(body.message, status, body.error, body)
   if (body?.error) return new ApiError(body.error, status, undefined, body)
   return new ApiError(get(LL).agentAnswered({ status }), status)
@@ -574,9 +576,9 @@ export const api = {
   getSnippets: () => request<SnippetsView>('/snippets', {}),
   /// Replaces the whole library, in the order given. A refusal arrives with
   /// its code as `ApiError.message` and the row as `body.index`.
-  updateSnippets: (snippets: Snippet[]) =>
+  updateSnippets: (snippets: Snippet[], revision?: string) =>
     request<SnippetsView>(
-      '/snippets',
+      `/snippets${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify({ snippets }) },
     ),
   /// What a script types, expanded by the agent. Runs nothing. The panel has
@@ -591,8 +593,8 @@ export const api = {
   getBmc: () => request<BmcList>('/bmc', {}),
   /// Replaces the whole set. A refusal arrives with its code as
   /// `ApiError.message` and the row as `body.index`.
-  updateBmc: (targets: BmcTargetInput[]) =>
-    request<BmcList>('/bmc', { method: 'PUT', body: JSON.stringify({ targets }) }),
+  updateBmc: (targets: BmcTargetInput[], revision?: string) =>
+    request<BmcList>(`/bmc${madeFrom(revision)}`, { method: 'PUT', body: JSON.stringify({ targets }) }),
   probeBmc: (url: string) =>
     request<BmcCertInfo>(
       '/bmc/probe',
@@ -626,7 +628,7 @@ export const api = {
       '/virt/power',
       { method: 'POST', body: JSON.stringify({ guest, action, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   virtDetail: (guest: string, password?: string) =>
     request<{ detail: VirtGuestDetail | null; error: VirtError | null }>(
@@ -664,7 +666,7 @@ export const api = {
       '/virt/snapshot',
       { method: 'POST', body: JSON.stringify({ guest, ...op, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   virtSnapshotDiff: (guest: string, name: string, password?: string) =>
     request<{ diff: VirtSnapDiff[] | null; error: VirtError | null }>(
@@ -701,7 +703,7 @@ export const api = {
       '/virt/manage',
       { method: 'POST', body: JSON.stringify({ change, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   /// What a new guest of `kind` can be made of; PVE needs the `node`.
   createForm: (kind: VirtGuestKind, node?: string, password?: string) =>
@@ -718,7 +720,7 @@ export const api = {
       '/virt/create',
       { method: 'POST', body: JSON.stringify({ spec, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   /// `removeDisks` is libvirt's choice; PVE deletes a guest's disks with it.
   deleteGuest: (guest: string, removeDisks: boolean, password?: string) =>
@@ -726,7 +728,7 @@ export const api = {
       '/virt/delete',
       { method: 'POST', body: JSON.stringify({ guest, remove_disks: removeDisks, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   /// Where a copy's disks can go.
   cloneForm: (guest: string, password?: string) =>
@@ -742,7 +744,7 @@ export const api = {
       '/virt/clone',
       { method: 'POST', body: JSON.stringify({ guest, request: cloneRequest, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   /// The guest's hardware as its next start gets it, with the `revision` an
   /// edit is sent back with.
@@ -760,7 +762,7 @@ export const api = {
       '/virt/hardware/change',
       { method: 'POST', body: JSON.stringify({ guest, revision, change, password: password ?? null }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   /// Every pending change dropped.
   virtHardwareRevert: (guest: string, revision: string | null, password?: string) =>
@@ -799,7 +801,7 @@ export const api = {
       '/virt/template',
       { method: 'POST', body: JSON.stringify({ guest }) },
       undefined,
-      MACHINE_TIMEOUT_MS,
+      TASK_TIMEOUT_MS,
     ),
   /// A guest's backups, the jobs that take it and its node's backup
   /// storages. PVE only; libvirt answers `backup_refused`.
@@ -895,9 +897,9 @@ export const api = {
   getDesktops: () => request<DesktopsView>('/desktops', {}),
   /// Replaces the whole set, in order. A refusal arrives with its code as
   /// `ApiError.message` and the row as `body.index`.
-  updateDesktops: (desktops: Desktop[]) =>
+  updateDesktops: (desktops: Desktop[], revision?: string) =>
     request<DesktopsView>(
-      '/desktops',
+      `/desktops${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify({ desktops }) },
     ),
   /// Shuts the machine down, reboots or suspends it. The password is for
@@ -910,9 +912,9 @@ export const api = {
       MACHINE_TIMEOUT_MS,
     ),
   getSettings: () => request<SettingsView>('/settings', {}),
-  updateSettings: (payload: SettingsPayload) =>
+  updateSettings: (payload: SettingsPayload, revision?: string) =>
     request<{ status: string }>(
-      '/settings',
+      `/settings${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify(payload) },
     ),
   /// Exchanges the session token for a single-use ticket authorising one
@@ -997,28 +999,32 @@ export const api = {
       '/fs/chmod',
       { method: 'POST', body: JSON.stringify({ path, mode }) },
     ),
+  /// A folder takes as long as what is in it, and is removed to the end
+  /// whether or not anyone waits.
   fsRemove: (path: string, recursive: boolean) =>
     request<unknown>(
       '/fs/remove',
       { method: 'DELETE', body: JSON.stringify({ path, recursive }) },
+      undefined,
+      recursive ? TASK_TIMEOUT_MS : TIMEOUT_MS,
     ),
   getCustomCmds: () =>
     request<CustomCmdsView>('/custom-cmds', {}),
   /// The whole set, in the order it should run in. A replace rather than a
   /// per-command edit: the order is part of what is stored, so a move has no
   /// smaller expression than the new list.
-  updateCustomCmds: (commands: CustomCmd[]) =>
+  updateCustomCmds: (commands: CustomCmd[], revision?: string) =>
     request<CustomCmdsView>(
-      '/custom-cmds',
+      `/custom-cmds${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify({ commands }) },
     ),
   getPush: () => request<PushListView>('/push', {}),
   /// The whole set, in order, like the custom commands. Each entry carries the
   /// `from_index` it was loaded at, which is the only thing a withheld
   /// credential (a `null` value) can be resolved against — see `PushEntry`.
-  updatePush: (payload: PushPayload) =>
+  updatePush: (payload: PushPayload, revision?: string) =>
     request<PushListView>(
-      '/push',
+      `/push${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify(payload) },
     ),
   /// Sends one notification now, through the channel as currently edited. A

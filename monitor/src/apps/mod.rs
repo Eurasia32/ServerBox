@@ -175,7 +175,18 @@ impl EpochState {
     }
 }
 
+/// The folder of an agent whose database is in memory: it is of no use to the
+/// next one, and goes with this. The tests start thousands.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub struct Apps {
+    _scratch: Option<Scratch>,
     /// `<database dir>/apps/cache`: compiled components (a protected tree).
     cache: PathBuf,
     /// `<database dir>/apps/data/<app id>`: each app's own folder.
@@ -271,6 +282,7 @@ impl Apps {
             }
         };
         Self {
+            _scratch: db_file.is_none().then(|| Scratch(dir.clone())),
             cache: dir.join("cache"),
             data: dir.join("data"),
             backends: Mutex::default(),

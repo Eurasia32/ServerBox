@@ -92,7 +92,7 @@
     // Empty is the built-in list.
     for (const k of AUTO) if (lines(auto[k]).length) autoMode[k] = lines(auto[k])
     try {
-      const next = await agentApi.savePermissions(entry, { defaultMode: mode, disableBypass, rules: { allow: lines(allow), ask: lines(ask), deny: lines(deny) }, autoMode })
+      const next = await agentApi.savePermissions(entry, { defaultMode: mode, disableBypass, rules: { allow: lines(allow), ask: lines(ask), deny: lines(deny) }, autoMode }, view.revision)
       if (stale(entry.id)) return
       fill(next)
       saved = true

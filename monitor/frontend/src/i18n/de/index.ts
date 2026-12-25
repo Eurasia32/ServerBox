@@ -1887,6 +1887,7 @@ const de = {
 	weekdaySat: 'Samstag',
 	weekdaySun: 'Sonntag',
 	agentUnreachable: 'Der Monitor ist nicht erreichbar.',
+	changedElsewhere: 'Dies wurde nach dem Laden in einem anderen Fenster oder auf einem anderen Gerät geändert. Aktualisieren Sie die Ansicht und nehmen Sie Ihre Änderungen erneut vor.',
 	agentAnswered: 'Der Monitor antwortete mit {status}.',
 	agentSessionExpired: 'Sitzung abgelaufen. Bitte erneut anmelden.',
 	agentHttpsRequired: 'Für entfernte Monitors ist HTTPS erforderlich; HTTP ist nur auf Loopback erlaubt.',

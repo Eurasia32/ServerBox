@@ -325,6 +325,15 @@ directories cannot be renamed, removed, or chmod-ed.
 destination that exists when the write or rename lands is refused with
 `409 exists` instead of replaced (feature `fs_no_replace`).
 
+### Lists saved whole
+
+`/snippets`, `/desktops`, `/bmc`, `/custom-cmds`, `/push`, `/settings`,
+`/agent/settings`, `/agent/mcp` and `/agent/permissions` are read whole and
+replaced whole. Their `GET` answers a `revision` naming what was read. A
+`PUT …?revision=<revision>` is refused with `409 changed_elsewhere` when the
+stored list is another by then; read it again and make the change in that. A
+`PUT` without one replaces whatever is stored.
+
 ### Terminal endpoint
 
 The terminal of the App and of the web panel is a local shell running as the

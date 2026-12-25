@@ -1887,6 +1887,7 @@ const tr = {
 	weekdaySat: 'cumartesi',
 	weekdaySun: 'pazar',
 	agentUnreachable: 'Ajana ulaşılamadı.',
+	changedElsewhere: 'Bu içerik yüklendikten sonra başka bir pencerede veya cihazda değiştirildi. Görmek için yenileyin, ardından değişikliklerinizi yeniden yapın.',
 	agentAnswered: 'Monitor {status} yanıtı verdi.',
 	agentSessionExpired: 'Oturumun süresi doldu. Yeniden oturum açın.',
 	agentHttpsRequired: 'Uzak Monitor bağlantıları için HTTPS gerekir; HTTP’ye yalnızca loopback üzerinde izin verilir.',

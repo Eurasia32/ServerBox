@@ -3,6 +3,7 @@
   import { AppToolbar, SplitView, useLifecycle } from '../../sys'
   import BmcForm from './BmcForm.svelte'
   import { api } from '../../../lib/api'
+  import { rewrite } from '../../../lib/rewrite'
   import { bmcErrorText, intentText, keepPasswords, powerStateText } from '../../../lib/bmc'
   import { servers } from '../../../lib/servers.svelte'
   import { useScope } from '../../../lib/scope.svelte'
@@ -109,12 +110,14 @@
     }
   }
 
-  async function save(targets: BmcTargetInput[], done: string) {
+  async function save(change: (now: BmcTargetInput[]) => BmcTargetInput[], done: string) {
+    // Not read yet: what would be sent is a set of the change alone.
+    if (!list) return false
     busy = true
     error = ''
     notice = ''
     try {
-      list = await api.updateBmc(targets)
+      list = await rewrite(list, api.getBmc, (now) => api.updateBmc(change(keepPasswords(now.targets)), now.revision))
       notice = done
       return true
     } catch (e) {
@@ -126,21 +129,18 @@
   }
 
   async function submit(target: BmcTargetInput) {
-    const current = keepPasswords(list?.targets ?? [])
-    const next = current.some((t) => t.id === target.id)
-      ? current.map((t) => (t.id === target.id ? target : t))
-      : [...current, target]
-    if (await save(next, $LL.bmcSaved({ name: target.name }))) {
+    const put = (now: BmcTargetInput[]) =>
+      now.some((t) => t.id === target.id) ? now.map((t) => (t.id === target.id ? target : t)) : [...now, target]
+    if (await save(put, $LL.bmcSaved({ name: target.name }))) {
       editing = undefined
       select(target.id)
     }
   }
 
   async function remove(target: BmcTarget) {
-    const next = keepPasswords(list?.targets ?? []).filter((t) => t.id !== target.id)
-    if (await save(next, $LL.bmcRemoved({ name: target.name }))) {
+    if (await save((now) => now.filter((t) => t.id !== target.id), $LL.bmcRemoved({ name: target.name }))) {
       removing = null
-      if (selected === target.id) select(next[0]?.id ?? null)
+      if (selected === target.id) select(list?.targets[0]?.id ?? null)
     }
   }
 

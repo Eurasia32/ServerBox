@@ -73,6 +73,8 @@ export interface CustomCmdsView {
   /// for code to run as the agent's user. A hint for the UI; the agent
   /// re-checks it on the write.
   editable: boolean;
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string;
 }
 
 export type FieldSupport = 'supported' | 'not_implemented' | 'hardware_dependent'
@@ -443,6 +445,8 @@ export interface PushListView extends PushPayload {
   push_types: string[];
   /// Whether a saved channel only reaches the rule engine on the next restart.
   applies_on_restart: boolean;
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string;
 }
 
 export interface PushTestResult {
@@ -475,6 +479,8 @@ export interface SettingsView extends SettingsPayload {
   /// values have to come from somewhere — and from the agent rather than from
   /// a copy in each editor.
   data_retention_defaults: DataRetentionConfig;
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string;
 }
 
 /// Home-grid card order — kept out of SettingsPayload; see the dedicated
@@ -740,6 +746,8 @@ export interface Snippet {
 
 export interface SnippetsView {
   snippets: Snippet[]
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
 }
 
 /// One thing a terminal is fed, in order: `sbm_parser::snippet::Step`'s wire
@@ -783,6 +791,8 @@ export interface DesktopProtocolView {
 export interface DesktopsView {
   desktops: Desktop[]
   protocols: DesktopProtocolView[]
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
 }
 
 /// A BMC target the agent reaches (`api::bmc::TargetView`). The password is
@@ -811,6 +821,8 @@ export interface BmcList {
   targets: BmcTarget[]
   /// Whether this caller may change the set (`access.ok`).
   editable: boolean
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
 }
 
 /// `sbm_redfish::model::PowerState`.

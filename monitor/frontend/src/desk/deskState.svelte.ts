@@ -240,7 +240,8 @@ export class Desk {
 
   /// Loads what this desk keeps, then listens for what changes it.
   async start() {
-    await capabilitiesStore.ensure(this.entry.id)
+    // Which storage this desk keeps itself in, for as long as it is open.
+    await capabilitiesStore.settle(this.entry.id, this.#abort.signal)
     if (this.#abort.signal.aborted) return
     const storage: DeskStorage = this.caps?.features?.includes('desk')
       ? new AgentStorage(this.entry)

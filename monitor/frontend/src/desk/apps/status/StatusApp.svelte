@@ -8,6 +8,7 @@
   import { api } from '../../../lib/api'
   import { capabilitiesStore } from '../../../lib/capabilities.svelte'
   import { health } from '../../../lib/health.svelte'
+  import { readMetrics } from '../../../lib/metrics'
   import { historyEvery } from '../../../lib/historyPace'
   import { displayName, servers } from '../../../lib/servers.svelte'
   import { DATE_TIME, fmtBytes, fmtBytesPerSec, fmtDate, fmtPercent } from '../../../lib/format'
@@ -17,7 +18,7 @@
   import { tick } from 'svelte'
   import type { CustomCmdOutput, HistoryPoint } from '../../../types'
 
-  const metrics = new Poller(api.getMetrics, systemPrefs.refreshMs)
+  const metrics = new Poller(readMetrics, systemPrefs.refreshMs)
   const win = useWindow()
   const life = useLifecycle()
   /// Paused by the user (or by the system setting): the figures stay as they

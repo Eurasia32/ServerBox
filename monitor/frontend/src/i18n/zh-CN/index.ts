@@ -1886,6 +1886,7 @@ const zh_CN = {
 	weekdaySat: '周六',
 	weekdaySun: '周日',
 	agentUnreachable: '无法连接到 Monitor。',
+	changedElsewhere: '此内容在加载后已在其他窗口或设备上更改。请刷新查看后重新修改。',
 	agentAnswered: 'Monitor 返回了 {status}。',
 	agentSessionExpired: '会话已过期，请重新登录。',
 	agentHttpsRequired: '远程 Monitor 需要 HTTPS；仅本机回环地址允许 HTTP。',

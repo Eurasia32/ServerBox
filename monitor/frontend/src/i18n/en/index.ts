@@ -1886,6 +1886,7 @@ const en = {
 	weekdaySat: 'Saturday',
 	weekdaySun: 'Sunday',
 	agentUnreachable: 'Could not reach the Monitor.',
+	changedElsewhere: 'This changed in another window or on another device after it was loaded. Refresh to see it, then make your changes again.',
 	agentAnswered: 'The Monitor answered {status:number}.',
 	agentSessionExpired: 'Session expired. Sign in again.',
 	agentHttpsRequired: 'Remote Monitors require HTTPS; HTTP is allowed only on loopback.',

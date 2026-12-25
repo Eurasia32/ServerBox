@@ -35,6 +35,7 @@ pub mod tmux;
 pub mod update;
 pub mod push;
 pub mod respond;
+pub mod revision;
 pub mod cors;
 pub mod json;
 pub mod unread_body;

@@ -1887,6 +1887,7 @@ const ja = {
 	weekdaySat: '土曜日',
 	weekdaySun: '日曜日',
 	agentUnreachable: 'Monitorに接続できません。',
+	changedElsewhere: '読み込み後に、別のウィンドウまたはデバイスで変更されました。更新して内容を確認し、もう一度変更してください。',
 	agentAnswered: 'Monitorが {status} を返しました。',
 	agentSessionExpired: 'セッションの有効期限が切れました。もう一度サインインしてください。',
 	agentHttpsRequired: 'リモートの Monitor には HTTPS が必要です。HTTP はループバックでのみ使用できます。',
