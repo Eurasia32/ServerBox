@@ -86,6 +86,9 @@ pub const FEATURES: &[&str] = &[
     // Admin-managed third-party plugin catalog sources (`/apps/catalog/sources`,
     // `api::apps`).
     "catalog_sources",
+    // An idle connection is kept past the 5 seconds of earlier agents
+    // (`api::server::KEEP_ALIVE`), so a client may send its next request on it.
+    "keep_alive",
 ];
 
 /// [`FEATURES`], as `/capabilities` lists them: `lkc` only while it is on

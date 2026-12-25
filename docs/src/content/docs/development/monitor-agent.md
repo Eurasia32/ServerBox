@@ -32,6 +32,14 @@ New features do not change the protocol version; they are listed in `features`.
   is 5 and those clients are told to update. The App reads no Monitor below
   protocol 2, and prompts you to update it.
 
+## Connections
+
+- JSON answers of 1 KiB and more are compressed for a client that sends
+  `Accept-Encoding: gzip`. Files and event streams are sent as they are.
+- An idle connection is kept for 75 seconds, and for 5 seconds by a Monitor
+  without the feature `keep_alive`. A client that reuses connections must stop
+  before that: a request sent as the Monitor closes the connection fails.
+
 ## Capability discovery
 
 The App calls `GET /api/v1/capabilities` to learn which features a Monitor

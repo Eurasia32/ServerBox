@@ -7,8 +7,11 @@ use crate::{
     utils::error::Result,
 };
 use chrono::{DateTime, Utc};
+use futures::TryStreamExt;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Serialize;
+use sqlx::{Row, sqlite::SqliteRow};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use super::*;
@@ -342,24 +345,63 @@ pub(super) async fn get_metrics_history(
     // `i64::div_ceil` is still unstable; both operands are positive here.
     let bucket_secs = ((span_secs + max_points - 1) / max_points).max(1);
 
-    use sqlx::Row;
-    let rows = sqlx::query(
-        "SELECT cast(strftime('%s', timestamp) as integer) / ?1 AS bucket,                 min(timestamp) AS ts,                 max(timestamp) AS last,                 avg(cpu_usage) AS cpu,                 avg(CASE WHEN memory_total > 0 THEN memory_used * 100.0 / memory_total END) AS mem,                 avg(CASE WHEN swap_total > 0 THEN swap_used * 100.0 / swap_total END) AS swap,                 avg(CASE WHEN disk_total > 0 THEN disk_used * 100.0 / disk_total END) AS disk,                 avg(network_rx_bytes) AS rx,                 avg(network_tx_bytes) AS tx,                 avg(temperature) AS temp,                 avg(diskio_read_bytes) AS dio_r,                 avg(diskio_write_bytes) AS dio_w,                 avg(battery_percent) AS battery          FROM system_metrics          WHERE timestamp >= ?2 AND (?3 IS NULL OR timestamp <= ?3)          GROUP BY bucket ORDER BY bucket",
-    )
-    .bind(bucket_secs)
-    .bind(cutoff)
-    .bind(until)
-    .fetch_all(&app_state.db)
-    .await?;
+    // A bucket at a time, each a range of the timestamp index. Grouped by one
+    // query, every sample of the window goes through a sort first: a week of
+    // them held 15 MiB for each connection that had answered one.
+    macro_rules! bucket_sql {
+        ($op:literal) => {
+            concat!(
+                "SELECT min(timestamp) AS ts,
+                    max(timestamp) AS last,
+                    avg(cpu_usage) AS cpu,
+                    avg(CASE WHEN memory_total > 0 THEN memory_used * 100.0 / memory_total END) AS mem,
+                    avg(CASE WHEN swap_total > 0 THEN swap_used * 100.0 / swap_total END) AS swap,
+                    avg(CASE WHEN disk_total > 0 THEN disk_used * 100.0 / disk_total END) AS disk,
+                    avg(network_rx_bytes) AS rx,
+                    avg(network_tx_bytes) AS tx,
+                    avg(temperature) AS temp,
+                    avg(diskio_read_bytes) AS dio_r,
+                    avg(diskio_write_bytes) AS dio_w,
+                    avg(battery_percent) AS battery
+             FROM system_metrics
+             WHERE timestamp >= ?1 AND timestamp ",
+                $op,
+                " ?2",
+            )
+        };
+    }
+    let mut rows = Vec::new();
+    // One snapshot: a cleanup between two buckets would leave a gap no moment had.
+    let mut db = app_state.db.begin().await?;
+    let last = until.unwrap_or(now);
+    for bucket in cutoff.timestamp().div_euclid(bucket_secs)..=last.timestamp().div_euclid(bucket_secs) {
+        let at = |b: i64| b.checked_mul(bucket_secs).and_then(|s| DateTime::from_timestamp(s, 0));
+        let lower = at(bucket).map_or(cutoff, |s| s.max(cutoff));
+        // Clamp any bucket end beyond `last` (including year > 9999 where RFC
+        // 3339 `+YYYYY-...` would sort below 4-digit years in SQLite text
+        // order) to `<= last`, keeping samples right at `to` included.
+        let (sql, upper) = match at(bucket + 1) {
+            Some(end) if end <= last => (bucket_sql!("<"), end),
+            _ => (bucket_sql!("<="), last),
+        };
+        let row = sqlx::query(sql)
+            .bind(lower)
+            .bind(upper)
+            .fetch_one(&mut *db)
+            .await?;
+        // An average over no samples is a row too.
+        if row.get::<Option<String>, _>("ts").is_some() {
+            rows.push((bucket, row));
+        }
+    }
 
     let mut points = Vec::with_capacity(rows.len());
     let mut buckets = Vec::with_capacity(rows.len());
     // When the last sample of all was taken.
-    let mut last: Option<DateTime<Utc>> = None;
+    let mut last_sample = last;
     // (bucket, rx, tx, diskio_read, diskio_write)
     let mut prev: Option<(i64, f64, f64, f64, f64)> = None;
-    for row in rows {
-        let bucket: i64 = row.get("bucket");
+    for (bucket, row) in rows {
         let rx: f64 = row.try_get("rx").unwrap_or(0.0);
         let tx: f64 = row.try_get("tx").unwrap_or(0.0);
         let dio_r: f64 = row.try_get("dio_r").unwrap_or(0.0);
@@ -378,7 +420,7 @@ pub(super) async fn get_metrics_history(
         };
         prev = Some((bucket, rx, tx, dio_r, dio_w));
         buckets.push(bucket);
-        last = row.get("last");
+        last_sample = row.get("last");
         points.push(HistoryPoint {
             timestamp: row.get("ts"),
             cpu: row.try_get("cpu").unwrap_or(0.0),
@@ -399,17 +441,11 @@ pub(super) async fn get_metrics_history(
     }
 
     // How many are dropped below, over what was asked for.
-    let max_points = max_points as usize;
-    let extra = points.len().saturating_sub(max_points);
-    attach_history_detail(
-        &app_state.db,
-        bucket_secs,
-        cutoff,
-        until,
-        Buckets { ids: &buckets, last: last.unwrap_or(cutoff), kept_from: extra },
-        &mut points,
-    )
-    .await?;
+    let extra = points.len().saturating_sub(max_points as usize);
+    let window = Window::new(bucket_secs, cutoff, last, &buckets);
+    attach_history_detail(&mut db, &window, &mut points).await?;
+    attach_ifaces(&mut db, &window, last_sample, extra, &mut points).await?;
+    db.commit().await?;
 
     // A bucket boundary is an absolute multiple of `bucket_secs` while the
     // window's start is wherever "now minus N minutes" falls, so the first
@@ -448,6 +484,13 @@ impl<T> BucketMerge<T> {
             self.list.push((key.to_string(), init()));
             &mut self.list[idx].1
         }
+    }
+
+    /// Every key with what was merged under it, by name: the rows come in no
+    /// order.
+    fn by_name(mut self) -> impl Iterator<Item = (String, T)> {
+        self.list.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        self.list.into_iter()
     }
 }
 
@@ -493,101 +536,13 @@ struct MountAccum {
 #[derive(Default)]
 struct GpuAccum {
     name: String,
+    last_name_at: Option<(DateTime<Utc>, DateTime<Utc>)>,
     usage: MetricAccum,
     has_usage: bool,
     mem_used: MetricAccum,
     has_mem_used: bool,
     mem_total: Option<i64>,
-}
-
-struct IfaceStretch {
-    name: String,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    rx: f64,
-    tx: f64,
-}
-
-/// Each interface's rate at each point: what it moved since the bucket of the
-/// point before ended, over all of that time, as the totals beside it are.
-/// Times a point's distance to the one before, it is the bytes that were moved.
-///
-/// A stretch is kept only while an interface is busy, and its rate is that of
-/// the busy time: averaged over the stretches alone, a minute's transfer read
-/// as one of the whole bucket. The time in between counts as none moved, from
-/// [since] on.
-///
-/// An idle interface is said to be at zero only where a line needs it: at the
-/// first and the last point, and on both sides of where it was busy. In
-/// between it is left out, or a host with a hundred containers would answer
-/// with a hundred zeros a point.
-fn attach_ifaces(
-    stretches: impl Iterator<Item = IfaceStretch>,
-    since: DateTime<Utc>,
-    bucket_secs: i64,
-    buckets: &Buckets<'_>,
-    points: &mut [HistoryPoint],
-) {
-    #[derive(Default)]
-    struct Moved {
-        rx: f64,
-        tx: f64,
-    }
-    // When each point's time ends, which is where the next one's starts.
-    let ends: Vec<DateTime<Utc>> = buckets
-        .ids
-        .iter()
-        .map(|id| DateTime::from_timestamp((id + 1).saturating_mul(bucket_secs), 0).unwrap_or(buckets.last).min(buckets.last))
-        .collect();
-    // The first point some of whose time is known about, and is answered with.
-    let first = ends.partition_point(|end| *end <= since).max(buckets.kept_from);
-    let Some(last) = ends.len().checked_sub(1).filter(|last| first <= *last) else { return };
-    let from = |i: usize| if i == 0 { since } else { ends[i - 1].max(since) };
-
-    // In the order they come, each with the points it moved something in.
-    let mut ifaces: Vec<(String, BTreeMap<usize, Moved>)> = Vec::new();
-    let mut by_name: HashMap<String, usize> = HashMap::new();
-    for s in stretches {
-        for i in ends.partition_point(|end| *end <= s.start).max(first)..=last {
-            let ms = (s.end.min(ends[i]) - s.start.max(from(i))).num_milliseconds();
-            if ms <= 0 {
-                break;
-            }
-            let at = *by_name.entry(s.name.clone()).or_insert_with(|| {
-                ifaces.push((s.name.clone(), BTreeMap::new()));
-                ifaces.len() - 1
-            });
-            let moved = ifaces[at].1.entry(i).or_default();
-            moved.rx += s.rx * ms as f64;
-            moved.tx += s.tx * ms as f64;
-        }
-    }
-
-    for (name, mut busy) in ifaces {
-        let beside: Vec<usize> = busy.keys().flat_map(|&i| [i.saturating_sub(1).max(first), (i + 1).min(last)]).chain([first, last]).collect();
-        for i in beside {
-            busy.entry(i).or_default();
-        }
-        for (i, moved) in busy {
-            let ms = (ends[i] - from(i)).num_milliseconds().max(1) as f64;
-            points[i].ifaces.push(HistoryIface {
-                name: name.clone(),
-                rx_bytes_per_sec: moved.rx / ms,
-                tx_bytes_per_sec: moved.tx / ms,
-            });
-        }
-    }
-}
-
-/// The buckets the points are of, index-aligned with them.
-struct Buckets<'a> {
-    ids: &'a [i64],
-    /// When the last sample of the last one was taken: it may still be going
-    /// on.
-    last: DateTime<Utc>,
-    /// The first point that is answered with: those before it are only there
-    /// for the rates of the ones after.
-    kept_from: usize,
+    last_mem_total_at: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 /// The per-device stretches that overlap each bucket, attached to the point
@@ -603,87 +558,288 @@ struct Buckets<'a> {
 /// bucket, they are merged into a single duration-weighted entry per device so
 /// wide buckets remain bounded and each point lists each device at most once.
 async fn attach_history_detail(
-    db: &sqlx::SqlitePool,
-    bucket_secs: i64,
-    cutoff: DateTime<Utc>,
-    until: Option<DateTime<Utc>>,
-    buckets: Buckets<'_>,
+    db: &mut sqlx::SqliteConnection,
+    window: &Window<'_>,
     points: &mut [HistoryPoint],
 ) -> Result<()> {
-    use sqlx::Row;
     if points.is_empty() {
         return Ok(());
     }
-    let upper = until.unwrap_or_else(Utc::now);
-
-    let bucket_of = |instant: DateTime<Utc>| instant.timestamp().div_euclid(bucket_secs);
-    let index: HashMap<i64, usize> = buckets.ids.iter().enumerate().map(|(i, &b)| (b, i)).collect();
 
     // One query a table: every stretch overlapping the window, which is the
     // stretches that started before its end and ended after its start.
-    let mounts = sqlx::query(
-        "SELECT mount, start, end, used, total FROM metrics_disk_usage
-         WHERE start <= ?1 AND end >= ?2 ORDER BY start",
-    )
-    .bind(upper)
-    .bind(cutoff)
-    .fetch_all(db)
-    .await?;
-    let ifaces = sqlx::query(
-        "SELECT name, start, end, rx_bytes_per_sec, tx_bytes_per_sec FROM metrics_iface
-         WHERE start <= ?1 AND end >= ?2 ORDER BY start",
-    )
-    .bind(upper)
-    .bind(cutoff)
-    .fetch_all(db)
-    .await?;
-    let gpus = sqlx::query(
-        "SELECT id, name, start, end, usage_percent, memory_used, memory_total FROM metrics_gpu
-         WHERE start <= ?1 AND end >= ?2 ORDER BY start",
-    )
-    .bind(upper)
-    .bind(cutoff)
-    .fetch_all(db)
-    .await?;
-    let temps = sqlx::query(
-        "SELECT device, start, end, celsius FROM metrics_temp
-         WHERE start <= ?1 AND end >= ?2 ORDER BY start",
-    )
-    .bind(upper)
-    .bind(cutoff)
-    .fetch_all(db)
-    .await?;
-
-    // Detail was kept from here on: of a moment before it, nothing is known.
-    let since = [&mounts, &ifaces, &gpus, &temps].into_iter().flatten().map(|row| row.get::<DateTime<Utc>, _>("start")).min();
-    if let Some(since) = since {
-        let traffic = ifaces.iter().map(|row| IfaceStretch {
-            name: row.get("name"),
-            start: row.get("start"),
-            end: row.get("end"),
-            rx: row.get("rx_bytes_per_sec"),
-            tx: row.get("tx_bytes_per_sec"),
-        });
-        attach_ifaces(traffic, since.max(cutoff), bucket_secs, &buckets, points);
+    let mounts = window
+        .merged(
+            db,
+            "SELECT mount AS key, start, end, used, total FROM metrics_disk_usage
+             WHERE start <= ?1 AND end >= ?2",
+            |row| (row.get::<i64, _>("used"), row.get::<i64, _>("total")),
+            |acc: &mut MountAccum, &(used, total), overlap_ms| {
+                // Same weights for both, so the merged pair is a ratio some
+                // stretch could have held.
+                acc.used.add(used as f64, overlap_ms);
+                acc.total.add(total as f64, overlap_ms);
+            },
+        )
+        .await?;
+    for (point, merge) in points.iter_mut().zip(mounts) {
+        point.mounts = merge
+            .by_name()
+            .map(|(mount, acc)| HistoryMount {
+                mount,
+                used: acc.used.finish().round() as i64,
+                total: acc.total.finish().round() as i64,
+            })
+            .collect();
     }
 
-    // Returns every `(point_index, overlap_ms)` covered by `[start, end]`.
-    // A contiguous previous stretch whose `end` sits exactly at a later bucket's
-    // start produces `overlap_ms = 0.0`, while the new stretch starting there
-    // carries positive overlap, preventing boundary spillover when merging.
-    let each_bucket = |start: DateTime<Utc>, end: DateTime<Utc>, f: &mut dyn FnMut(usize, f64)| {
-        let clamped_start = start.max(cutoff);
-        let clamped_end = end.min(upper);
-        let first = bucket_of(clamped_start);
-        let last = bucket_of(clamped_end);
-        for bucket in first..=last {
-            if let Some(&i) = index.get(&bucket) {
-                let b_start = DateTime::from_timestamp(bucket.saturating_mul(bucket_secs), 0)
-                    .unwrap_or(cutoff)
-                    .max(cutoff);
-                let b_end = DateTime::from_timestamp((bucket + 1).saturating_mul(bucket_secs), 0)
-                    .unwrap_or(upper)
-                    .min(upper);
+    let gpus = window
+        .merged(
+            db,
+            // No `ORDER BY start` (no `(start)` index on `metrics_gpu`): track
+            // the latest `(start, end)` per bucket in memory so rows stream
+            // without a temporary SQLite B-tree sort.
+            "SELECT id AS key, name, start, end, usage_percent, memory_used, memory_total FROM metrics_gpu
+             WHERE start <= ?1 AND end >= ?2",
+            |row| {
+                (
+                    row.get::<DateTime<Utc>, _>("start"),
+                    row.get::<DateTime<Utc>, _>("end"),
+                    row.get::<String, _>("name"),
+                    row.get::<Option<f64>, _>("usage_percent"),
+                    row.get::<Option<i64>, _>("memory_used"),
+                    row.get::<Option<i64>, _>("memory_total"),
+                )
+            },
+            |acc: &mut GpuAccum, (start, end, name, usage, mem_used, mem_total), overlap_ms| {
+                let at = (*start, *end);
+                if acc.last_name_at.is_none_or(|prev| at >= prev) {
+                    acc.last_name_at = Some(at);
+                    acc.name.clone_from(name);
+                }
+                if let Some(usage) = usage {
+                    acc.has_usage = true;
+                    acc.usage.add(*usage, overlap_ms);
+                }
+                if let Some(mem_used) = mem_used {
+                    acc.has_mem_used = true;
+                    acc.mem_used.add(*mem_used as f64, overlap_ms);
+                }
+                if mem_total.is_some() && acc.last_mem_total_at.is_none_or(|prev| at >= prev) {
+                    acc.last_mem_total_at = Some(at);
+                    acc.mem_total = *mem_total;
+                }
+            },
+        )
+        .await?;
+    for (point, merge) in points.iter_mut().zip(gpus) {
+        point.gpus = merge
+            .by_name()
+            .map(|(id, acc)| HistoryGpu {
+                id,
+                name: acc.name,
+                usage_percent: acc.has_usage.then(|| acc.usage.finish()),
+                memory_used: acc.has_mem_used.then(|| acc.mem_used.finish().round() as i64),
+                memory_total: acc.mem_total,
+            })
+            .collect();
+    }
+
+    let temps = window
+        .merged(
+            db,
+            "SELECT device AS key, start, end, celsius FROM metrics_temp
+             WHERE start <= ?1 AND end >= ?2",
+            |row| row.get::<f64, _>("celsius"),
+            |acc: &mut MetricAccum, &celsius, overlap_ms| acc.add(celsius, overlap_ms),
+        )
+        .await?;
+    for (point, merge) in points.iter_mut().zip(temps) {
+        point.temps =
+            merge.by_name().map(|(device, acc)| HistoryTemp { device, celsius: acc.finish() }).collect();
+    }
+
+    Ok(())
+}
+
+/// Each interface's rate at each point: what it moved since the bucket of the
+/// point before ended, over all of that time, as the totals beside it are.
+/// Times a point's distance to the one before, it is the bytes that were moved.
+///
+/// A stretch is kept only while an interface is busy, and its rate is that of
+/// the busy time: averaged over the stretches alone, a minute's transfer read
+/// as one of the whole bucket. The time in between counts as none moved, from
+/// the first stretch of any device on ([`Window::since`], so this is read last).
+///
+/// An idle interface is said to be at zero only where a line needs it: at the
+/// first and the last point, and on both sides of where it was busy. In
+/// between it is left out, or a host with a hundred containers would answer
+/// with a hundred zeros a point.
+///
+/// [last_sample] is where the last bucket ends, which may still be going on, and
+/// [kept_from] the first point that is answered with.
+async fn attach_ifaces(
+    db: &mut sqlx::SqliteConnection,
+    window: &Window<'_>,
+    last_sample: DateTime<Utc>,
+    kept_from: usize,
+    points: &mut [HistoryPoint],
+) -> Result<()> {
+    #[derive(Default)]
+    struct Moved {
+        rx: f64,
+        tx: f64,
+    }
+    let Some(last) = points.len().checked_sub(1) else { return Ok(()) };
+    // When each point's time ends, which is where the next one's starts.
+    let ends: Vec<DateTime<Utc>> = window.buckets.iter().map(|&b| window.end_of(b).min(last_sample)).collect();
+    let from = |i: usize| if i == 0 { window.cutoff } else { ends[i - 1] };
+
+    let mut ifaces: BTreeMap<String, BTreeMap<usize, Moved>> = BTreeMap::new();
+    window
+        .each_stretch(
+            db,
+            "SELECT name AS key, start, end, rx_bytes_per_sec, tx_bytes_per_sec FROM metrics_iface
+             WHERE start <= ?1 AND end >= ?2",
+            |row, start, end| {
+                let (name, rx, tx): (&str, f64, f64) = (row.get("key"), row.get("rx_bytes_per_sec"), row.get("tx_bytes_per_sec"));
+                for i in ends.partition_point(|e| *e <= start).max(kept_from)..=last {
+                    let ms = (end.min(ends[i]) - start.max(from(i))).num_milliseconds();
+                    if ms <= 0 {
+                        break;
+                    }
+                    if !ifaces.contains_key(name) {
+                        ifaces.insert(name.to_owned(), BTreeMap::new());
+                    }
+                    let moved = ifaces.get_mut(name).expect("just put there").entry(i).or_default();
+                    moved.rx += rx * ms as f64;
+                    moved.tx += tx * ms as f64;
+                }
+            },
+        )
+        .await?;
+
+    let Some(since) = window.since.get() else { return Ok(()) };
+    // The first point some of whose time is known about.
+    let first = ends.partition_point(|end| *end <= since).max(kept_from);
+    for (name, mut busy) in ifaces {
+        let beside: Vec<usize> =
+            busy.keys().flat_map(|&i| [i.saturating_sub(1).max(first), (i + 1).min(last)]).chain([first, last]).collect();
+        for i in beside {
+            busy.entry(i).or_default();
+        }
+        for (i, moved) in busy {
+            let ms = (ends[i] - from(i).max(since)).num_milliseconds().max(1) as f64;
+            points[i].ifaces.push(HistoryIface {
+                name: name.clone(),
+                rx_bytes_per_sec: moved.rx / ms,
+                tx_bytes_per_sec: moved.tx / ms,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// How many stretches are taken from the database before they are merged: one at
+/// a time costs a switch between its thread and this one for each.
+const CHUNK: usize = 4096;
+
+/// What a history request covers, cut into the buckets its points stand for.
+struct Window<'a> {
+    bucket_secs: i64,
+    cutoff: DateTime<Utc>,
+    upper: DateTime<Utc>,
+    /// The buckets with a sample, which are the points'.
+    buckets: &'a [i64],
+    /// Each one's place among the points.
+    index: HashMap<i64, usize>,
+    /// The start of the first stretch read: of a moment before it, nothing is
+    /// known.
+    since: Cell<Option<DateTime<Utc>>>,
+}
+
+impl<'a> Window<'a> {
+    fn new(bucket_secs: i64, cutoff: DateTime<Utc>, upper: DateTime<Utc>, buckets: &'a [i64]) -> Self {
+        Self {
+            bucket_secs,
+            cutoff,
+            upper,
+            buckets,
+            index: buckets.iter().enumerate().map(|(i, &b)| (b, i)).collect(),
+            since: Cell::new(None),
+        }
+    }
+
+    /// When [bucket] ends; [upper](Self::upper) past the last date there is.
+    fn end_of(&self, bucket: i64) -> DateTime<Utc> {
+        bucket
+            .checked_add(1)
+            .and_then(|b| b.checked_mul(self.bucket_secs))
+            .and_then(|s| DateTime::from_timestamp(s, 0))
+            .unwrap_or(self.upper)
+    }
+
+    /// Hands [f] each stretch [sql] selects (`start`, `end` and its own columns).
+    ///
+    /// [`CHUNK`] rows at a time: a week of a host with many busy interfaces is
+    /// hundreds of thousands of them, and held together they took over 300 MiB
+    /// that the process did not give back.
+    async fn each_stretch(
+        &self,
+        db: &mut sqlx::SqliteConnection,
+        sql: &'static str,
+        mut f: impl FnMut(&SqliteRow, DateTime<Utc>, DateTime<Utc>),
+    ) -> Result<()> {
+        let mut rows = sqlx::query(sql).bind(self.upper).bind(self.cutoff).fetch(&mut *db).try_chunks(CHUNK);
+        while let Some(rows) = rows.try_next().await.map_err(|e| e.1)? {
+            for row in &rows {
+                let (start, end) = (row.get("start"), row.get("end"));
+                self.since.set(Some(self.since.get().map_or(start, |s| s.min(start))));
+                f(row, start, end);
+            }
+        }
+        Ok(())
+    }
+
+    /// The stretches [sql] selects (`key`, `start`, `end` and what [read]
+    /// takes), merged by key into the points they overlap.
+    async fn merged<V, T: Default>(
+        &self,
+        db: &mut sqlx::SqliteConnection,
+        sql: &'static str,
+        read: impl Fn(&SqliteRow) -> V,
+        add: impl Fn(&mut T, &V, f64),
+    ) -> Result<Vec<BucketMerge<T>>> {
+        let mut merged: Vec<BucketMerge<T>> = (0..self.index.len()).map(|_| BucketMerge::default()).collect();
+        self.each_stretch(db, sql, |row, start, end| {
+            let key: &str = row.get("key");
+            let value = read(row);
+            self.each_bucket(start, end, |i, overlap_ms| {
+                add(merged[i].entry_or_insert(key, T::default), &value, overlap_ms);
+            });
+        })
+        .await?;
+        Ok(merged)
+    }
+
+    fn bucket_of(&self, instant: DateTime<Utc>) -> i64 {
+        instant.timestamp().div_euclid(self.bucket_secs)
+    }
+
+    /// Every `(point_index, overlap_ms)` covered by `[start, end]`.
+    /// A contiguous previous stretch whose `end` sits exactly at a later bucket's
+    /// start produces `overlap_ms = 0.0`, while the new stretch starting there
+    /// carries positive overlap, preventing boundary spillover when merging.
+    fn each_bucket(&self, start: DateTime<Utc>, end: DateTime<Utc>, mut f: impl FnMut(usize, f64)) {
+        let clamped_start = start.max(self.cutoff);
+        let clamped_end = end.min(self.upper);
+        let at = |bucket: i64, or: DateTime<Utc>| {
+            DateTime::from_timestamp(bucket.saturating_mul(self.bucket_secs), 0).unwrap_or(or)
+        };
+        for bucket in self.bucket_of(clamped_start)..=self.bucket_of(clamped_end) {
+            if let Some(&i) = self.index.get(&bucket) {
+                let b_start = at(bucket, self.cutoff).max(self.cutoff);
+                let b_end = at(bucket + 1, self.upper).min(self.upper);
                 let overlap_ms = (clamped_end.min(b_end) - clamped_start.max(b_start))
                     .num_milliseconds()
                     .max(0) as f64;
@@ -697,98 +853,7 @@ async fn attach_history_detail(
                 f(i, overlap_ms);
             }
         }
-    };
-
-    let mut mount_acc: Vec<BucketMerge<MountAccum>> = (0..points.len()).map(|_| BucketMerge::default()).collect();
-    for row in mounts {
-        let start: DateTime<Utc> = row.get("start");
-        let end: DateTime<Utc> = row.get("end");
-        let mount: String = row.get("mount");
-        let used: i64 = row.get("used");
-        let total: i64 = row.get("total");
-        each_bucket(start, end, &mut |i, overlap_ms| {
-            let acc = mount_acc[i].entry_or_insert(&mount, MountAccum::default);
-            // Same weights for both, so the merged pair is a ratio some
-            // stretch could have held.
-            acc.used.add(used as f64, overlap_ms);
-            acc.total.add(total as f64, overlap_ms);
-        });
     }
-    for (i, merge) in mount_acc.into_iter().enumerate() {
-        points[i].mounts = merge
-            .list
-            .into_iter()
-            .map(|(mount, acc)| HistoryMount {
-                mount,
-                used: acc.used.finish().round() as i64,
-                total: acc.total.finish().round() as i64,
-            })
-            .collect();
-    }
-
-    let mut gpu_acc: Vec<BucketMerge<GpuAccum>> = (0..points.len()).map(|_| BucketMerge::default()).collect();
-    for row in gpus {
-        let start: DateTime<Utc> = row.get("start");
-        let end: DateTime<Utc> = row.get("end");
-        let id: String = row.get("id");
-        let name: String = row.get("name");
-        let usage: Option<f64> = row.get("usage_percent");
-        let mem_used: Option<i64> = row.get("memory_used");
-        let mem_total: Option<i64> = row.get("memory_total");
-        each_bucket(start, end, &mut |i, overlap_ms| {
-            let acc = gpu_acc[i].entry_or_insert(&id, GpuAccum::default);
-            acc.name = name.clone();
-            if let Some(u) = usage {
-                acc.has_usage = true;
-                acc.usage.add(u, overlap_ms);
-            }
-            if let Some(mu) = mem_used {
-                acc.has_mem_used = true;
-                acc.mem_used.add(mu as f64, overlap_ms);
-            }
-            if mem_total.is_some() {
-                acc.mem_total = mem_total;
-            }
-        });
-    }
-    for (i, merge) in gpu_acc.into_iter().enumerate() {
-        points[i].gpus = merge
-            .list
-            .into_iter()
-            .map(|(id, acc)| HistoryGpu {
-                id,
-                name: acc.name,
-                usage_percent: acc.has_usage.then(|| acc.usage.finish()),
-                memory_used: acc.has_mem_used.then(|| acc.mem_used.finish().round() as i64),
-                memory_total: acc.mem_total,
-            })
-            .collect();
-    }
-
-    let mut temp_acc: Vec<BucketMerge<MetricAccum>> = (0..points.len()).map(|_| BucketMerge::default()).collect();
-    for row in temps {
-        let start: DateTime<Utc> = row.get("start");
-        let end: DateTime<Utc> = row.get("end");
-        let device: String = row.get("device");
-        let celsius: f64 = row.get("celsius");
-        each_bucket(start, end, &mut |i, overlap_ms| {
-            temp_acc[i]
-                .entry_or_insert(&device, MetricAccum::default)
-                .add(celsius, overlap_ms);
-        });
-    }
-    for (i, merge) in temp_acc.into_iter().enumerate() {
-        points[i].temps = merge
-            .list
-            .into_iter()
-            .map(|(device, acc)| HistoryTemp {
-                device,
-                celsius: acc.finish(),
-            })
-            .collect();
-    }
-
-    Ok(())
 }
 
 pub(super) async fn get_velocity(
