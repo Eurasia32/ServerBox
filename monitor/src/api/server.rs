@@ -1,4 +1,5 @@
 use crate::{
+    api::access_log::RedactedAccessLog,
     api::authz::{self, Caller, Reader},
     api::cors::Cors,
     api::ws::{
@@ -15,7 +16,7 @@ use ntex::http::header::RETRY_AFTER;
 use ntex::SharedCfg;
 use ntex::http::HttpServiceConfig;
 use ntex::time::Seconds;
-use ntex::web::{self, App, HttpRequest, HttpResponse, middleware::Logger};
+use ntex::web::{self, App, HttpRequest, HttpResponse};
 use ntex_files::Files;
 use sbm_parser::{SystemType, capabilities::Capabilities};
 use serde::Serialize;
@@ -521,7 +522,7 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
             // before it is logged.
             App::<Agent>::new()
                 .middleware(cors)
-                .middleware(Logger::default())
+                .middleware(RedactedAccessLog)
                 .configure(configure_api)
                 // Built assets: hashed, precompressed, cached for good.
                 .service(web::resource("/assets/{name}").route(web::get().to(crate::api::assets::asset)))

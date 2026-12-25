@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:collection/collection.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/data/model/route/node.dart';
 
@@ -52,11 +55,14 @@ abstract final class SshAlgorithms {
       for (final t in base.hostkey)
         if (!t.requiresMlDsa44 || hasMlDsa) t,
     ];
+    final cipher = _hasNativeGcm()
+        ? [...base.cipher.where(_isGcm), ...base.cipher.whereNot(_isGcm)]
+        : base.cipher;
     SSHAlgorithms proposing(List<SSHHostkeyType> hostkey) => SSHAlgorithms(
       kex: base.kex,
       hostkey: hostkey,
       pubkey: base.pubkey,
-      cipher: base.cipher,
+      cipher: cipher,
       mac: base.mac,
     );
     if (hostkey.isEmpty || pinnedKeyTypes.contains(hostkey.first.keyType.name)) {
@@ -71,6 +77,20 @@ abstract final class SshAlgorithms {
       ...hostkey.where((t) => !relied(t)),
     ]);
   }
+
+  static bool _isGcm(SSHCipherType cipher) =>
+      cipher == SSHCipherType.aes256gcm || cipher == SSHCipherType.aes128gcm;
+
+  /// Whether AES-GCM is computed natively, where it goes first: a packet takes
+  /// one pass and one crossing into Rust, against a cipher's and a MAC's for
+  /// AES-CTR. dartssh2 puts it last, since without the library it is
+  /// pointycastle's, a hundredth as fast. A server without it takes AES-CTR.
+  static bool _hasNativeGcm() =>
+      sshCryptoBackend?.createAead(
+        SSHCipherType.aes256gcm.name,
+        Uint8List(SSHCipherType.aes256gcm.keySize),
+      ) !=
+      null;
 
   /// The defaults with the algorithms SSH has retired appended.
   ///
