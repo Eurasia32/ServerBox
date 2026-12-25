@@ -210,8 +210,17 @@ class Workspaces extends _$Workspaces {
     if (identical(state.all[at], before)) return;
     if (at != state.index) {
       // Nor does one that ended out of sight; it only does not come back with
-      // what is reopened.
-      _editClosed((ws) => ws.id == before.id ? f(ws) : ws);
+      // what is reopened. By its id: it may have been in another pane then.
+      final kept = {for (final t in state.all[at].tabs) t.id};
+      final gone = {
+        for (final t in before.tabs)
+          if (!kept.contains(t.id)) t.id,
+      };
+      _editClosed(
+        (ws) => ws.id == before.id
+            ? ws.retainTabs((t) => !gone.contains(t.id))
+            : ws,
+      );
       return;
     }
     state = state.copyWith(
@@ -384,9 +393,11 @@ class Workspaces extends _$Workspaces {
   /// A deleted server's tabs close, and so does any pane left empty. What was
   /// closed before can no longer be put back: it may hold the server too.
   void removeServer(String serverId) {
-    if (_editAll((ws) => ws.removeServer(serverId))) {
-      state = state.copyWith(closed: () => null);
-    }
+    final changed = _editAll((ws) => ws.removeServer(serverId));
+    // The closed tab may have been the server's only one.
+    final held =
+        state.closed?.before.tabs.any((t) => t.serverId == serverId) ?? false;
+    if (changed || held) state = state.copyWith(closed: () => null);
   }
 
   /// Every workspace through [f]; whether any changed.

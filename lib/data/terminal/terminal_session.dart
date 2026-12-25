@@ -1083,7 +1083,9 @@ class TerminalSession {
       // What the terminal answers on its own while output is being written —
       // a cursor position, a device attribute — is not typing, and sent to
       // another shell it would arrive there as input nobody gave.
-      if (!_writingOutput) {
+      // Nor is it when a program that asked for it is told that the window
+      // gained or lost the focus.
+      if (!_writingOutput && !_focusReports.contains(data)) {
         // A copy: a listener may add or remove one while being told.
         for (final listener in [..._typedListeners.entries]) {
           final keysOnly = listener.value;
@@ -1420,6 +1422,9 @@ class TerminalSession {
   /// Whether [terminal] is being given the shell's output, during which what
   /// it sends back is a reply rather than typing — see [addTypedListener].
   bool _writingOutput = false;
+
+  /// What the terminal sends as it gains and loses the focus (`?1004`).
+  static const _focusReports = {'\x1b[I', '\x1b[O'};
 
   /// Whether [typeAsApp] is typing.
   bool _typingAsApp = false;

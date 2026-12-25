@@ -123,6 +123,39 @@ void main() {
     expect(state().current.tabs.map((t) => t.id), contains(gone.id));
   });
 
+  test('one that ended out of sight stays gone, wherever its tab was moved', () {
+    ops().addTab(null, WorkspaceView.term, 's1');
+    final ended = ops().addTab(null, WorkspaceView.term, 's1');
+    final left = state().current.focusId!;
+    ops().split(left, WsAxis.row);
+    final right = state().current.focusId!;
+    final closed = state().current.panes[right]!.active;
+    ops().closePane(right);
+    // Into a pane of its own, which the layout before the close has not.
+    ops().dropTab(left, ended.id, left, WsDropZone.bottom);
+    final own = state().current.order.firstWhere(
+      (id) => state().current.panes[id]!.tabs.any((t) => t.id == ended.id),
+    );
+    expect(own, isNot(left));
+    ops().create();
+    ops().closeTab(own, ended.id);
+
+    expect(ops().reopen(), isTrue);
+    final ids = state().current.tabs.map((t) => t.id);
+    expect(ids, contains(closed.id));
+    expect(ids, isNot(contains(ended.id)));
+  });
+
+  test('a deleted server has nothing to reopen, its only tab closed before', () {
+    seedSshServer(id: 's2', name: 'db', host: 'h2', user: 'u');
+    ops().addTab(null, WorkspaceView.term, 's1');
+    final only = ops().addTab(null, WorkspaceView.term, 's2');
+    ops().closeTab(state().current.focusId!, only.id);
+    ops().removeServer('s2');
+    expect(ops().reopen(), isFalse);
+    expect(state().current.tabs.map((t) => t.serverId), ['s1']);
+  });
+
   group('reopening', () {
     test('keeps what was opened since, and sync as it is now', () {
       final a = ops().addTab(null, WorkspaceView.term, 's1');

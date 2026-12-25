@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kMiddleMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -357,6 +359,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(saved().single.maxId, 'p1');
     // The toasts' timers.
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('a middle click closes its tab, and two only their tabs', (
+    tester,
+  ) async {
+    var ws = _three();
+    for (final id in ['x', 'y', 'z']) {
+      ws = ws.addTab(
+        'p1',
+        WsTab(id: id, view: WorkspaceView.status, serverId: 'srv-1'),
+        newPaneId: 'n',
+      );
+    }
+    save([ws]);
+    await pump(tester, const Size(2800, 800));
+
+    final at = tester.getCenter(find.byIcon(Icons.close).at(1)) - const Offset(40, 0);
+    for (var i = 0; i < 2; i++) {
+      final gesture = await tester.startGesture(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kMiddleMouseButton,
+      );
+      // The tab is gone before the button comes up.
+      await tester.pump(const Duration(milliseconds: 20));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(tester.takeException(), isNull);
+    }
+    expect(saved().single.panes['p1']!.tabs, hasLength(2));
+    expect(saved().single.maxId, isNull);
     await tester.pump(const Duration(seconds: 6));
   });
 

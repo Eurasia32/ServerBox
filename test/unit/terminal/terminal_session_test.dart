@@ -252,6 +252,25 @@ void main() {
       session.dispose();
     });
 
+    test('a focus report is the terminal\'s, not typing', () async {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _FakeShell();
+      session.bindForeground(shell);
+      final typed = <String>[];
+      session.addTypedListener(typed.add);
+      // What vim and tmux ask for.
+      shell.emit('\x1b[?1004h');
+      await flushed();
+
+      session.terminal.focusInput(true);
+      session.terminal.focusInput(false);
+      session.terminal.textInput('x');
+
+      expect(utf8.decode(shell.written), '\x1b[I\x1b[Ox');
+      expect(typed, ['x']);
+      session.dispose();
+    });
+
     test('what it prints reaches the terminal', () async {
       final session = TerminalSession(source: ServerSource(ssh));
       final shell = _FakeShell();

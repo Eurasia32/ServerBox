@@ -467,16 +467,25 @@ class _DoubleClick extends StatefulWidget {
 class _DoubleClickState extends State<_DoubleClick> {
   ({Duration at, Offset where, Object? on})? _last;
 
-  /// What the click being told of landed on, from the innermost
-  /// [_ClickedOn], which hears of it first.
+  /// What the press going on landed on, from the innermost [_ClickedOn],
+  /// which hears of it first; null on the empty strip. Noted as it goes down:
+  /// a middle click closes its tab then, and nothing of the tab is left to
+  /// ask when it comes up.
   ({Object? id})? _hit;
+
+  /// Whether that press can be half of a double click.
+  bool _counts = false;
+
+  void _onDown(PointerDownEvent e) {
+    final hit = _hit;
+    _counts = e.buttons == kPrimaryButton && (hit == null || hit.id != null);
+  }
 
   void _onUp(PointerUpEvent e) {
     final last = _last;
     final on = _hit?.id;
-    final counts = _hit == null || on != null;
     _hit = null;
-    if (!counts) {
+    if (!_counts) {
       _last = null;
       return;
     }
@@ -492,8 +501,12 @@ class _DoubleClickState extends State<_DoubleClick> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Listener(onPointerUp: _onUp, child: widget.child);
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _onDown,
+    onPointerUp: _onUp,
+    onPointerCancel: (_) => _hit = null,
+    child: widget.child,
+  );
 }
 
 /// Tells the [_DoubleClick] above what a click landed on, so that two quick
@@ -507,7 +520,7 @@ class _ClickedOn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Listener(
-    onPointerUp: (_) => context
+    onPointerDown: (_) => context
         .findAncestorStateOfType<_DoubleClickState>()
         ?._hit ??= (id: id),
     child: child,

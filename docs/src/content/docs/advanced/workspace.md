@@ -52,8 +52,9 @@ that has been deleted is removed.
 workspace, like tmux `synchronize-panes`. A bar above each terminal shows when
 it is enabled. Terminal-generated replies, such as cursor-position reports,
 are not copied. Neither is what ServerBox types for one server: a saved sudo
-password, a snippet that runs on connect, or a snippet with a placeholder of
-that server, such as `${host}` or `${pwd}`. Sync input is off after a restart.
+password, a snippet that runs on connect, a snippet with a placeholder of that
+server, such as `${host}` or `${pwd}`, or a command inserted from the Agent.
+Sync input is off after a restart.
 
 ## Templates
 
