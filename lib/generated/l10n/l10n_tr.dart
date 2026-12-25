@@ -6755,6 +6755,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pluginReload => 'Yeniden yükle';
 
   @override
+  String pluginRollback(String version) {
+    return 'v$version sürümüne dön';
+  }
+
+  @override
   String get pluginPermissions => 'İzinler';
 
   @override
@@ -6786,6 +6791,10 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get pluginPermBackground =>
       'Arka plan görevlerini ve zamanlamalarını çalıştır';
+
+  @override
+  String get pluginPermEvents =>
+      'Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)';
 
   @override
   String get pluginPermProviders =>
@@ -7041,6 +7050,16 @@ class AppLocalizationsTr extends AppLocalizations {
       'İmzalı eklenti farklı bir yayıncıyla değiştirilemez';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '$publisher yayıncısının yüklü eklentilerinin anahtarıyla imzalanmamış. $publisher anahtarını gerçekten değiştirdiyse önce o yüklü eklentileri kaldırın.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Yayıncı anahtarı $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Bildirim kimliği `$actual`, `$expected` ile eşleşmiyor';
   }
@@ -7063,6 +7082,11 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return 'Art arda hatalardan sonra kapatıldı: $reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox tarafından engellendi: $reason';
   }
 
   @override

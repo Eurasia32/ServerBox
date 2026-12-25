@@ -40,7 +40,7 @@ class _RecordingSessions extends RemoteDesktopSessions {
   _RecordingSessions({this.connected = false, this.framed = false});
 
   /// Connected with a desktop on screen, which is what the walkthrough waits
-  /// for. Off by default so the resize test never reaches the settings store.
+  /// for.
   final bool connected;
 
   /// With a frame to draw, on a desktop small enough to decode quickly. The
@@ -62,6 +62,16 @@ class _RecordingSessions extends RemoteDesktopSessions {
     this.buttons.add(buttons);
     points.add(Offset(x.toDouble(), y.toDouble()));
   }
+
+  /// The keys and the text sent, in order: `+` for one going down.
+  final typed = <String>[];
+
+  @override
+  void sendKey(String id, int code, bool down, {bool extended = false}) =>
+      typed.add('${down ? '+' : '-'}${code.toRadixString(16)}');
+
+  @override
+  void sendUnicodeText(String id, String text) => typed.add(text);
 
   @override
   RemoteDesktopSessionsState build() => const RemoteDesktopSessionsState()
@@ -216,6 +226,8 @@ int? _drawnWidth(WidgetTester tester) {
 }
 
 void main() {
+  _useSettings();
+
   testWidgets('a soft keyboard does not resize the session', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1;
@@ -250,9 +262,32 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  group('reconnect', () {
-    _useSettings();
+  testWidgets('a soft keyboard types, deletes and enters', (tester) async {
+    Stores.setting.remoteDesktopGuided.put(true);
+    final sessions = _RecordingSessions(connected: true);
+    await _pumpViewer(tester, sessions);
+    await tester.pump(const Duration(milliseconds: 400));
 
+    final field = tester.widget<TextField>(find.byType(TextField));
+    field.focusNode!.requestFocus();
+    await tester.pump();
+    final idle = field.controller!.text;
+    void edit(String text) => tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
+    );
+    edit('${idle}ls');
+    edit(idle.substring(1));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    // RDP scan codes: Backspace, then Enter.
+    expect(sessions.typed, ['ls', '+e', '-e', '+1c', '-1c']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  group('reconnect', () {
     setUp(() {
       // The walkthrough would cover the canvas; this is about the picture.
       Stores.setting.remoteDesktopGuided.put(true);
@@ -333,8 +368,6 @@ void main() {
   });
 
   group('walkthrough', () {
-    _useSettings();
-
     testWidgets('shows once a desktop is up, and is remembered', (
       tester,
     ) async {
@@ -417,8 +450,6 @@ void main() {
   });
 
   group('touchpad', () {
-    _useSettings();
-
     setUp(() {
       // Out of the way: the guide's scrim would take the touches.
       Stores.setting.remoteDesktopGuided.put(true);
@@ -736,8 +767,6 @@ void main() {
   });
 
   group('pointer', () {
-    _useSettings();
-
     setUp(() {
       Stores.setting.remoteDesktopGuided.put(true);
     });

@@ -5824,6 +5824,7 @@ dependencies = [
  "hex",
  "libc",
  "roxmltree",
+ "sbm_app_runtime",
  "sbm_plugin_sdk",
  "serde",
  "serde_json",
@@ -5835,6 +5836,7 @@ dependencies = [
  "url",
  "wasmtime",
  "wasmtime-wasi",
+ "wit-parser",
 ]
 
 [[package]]

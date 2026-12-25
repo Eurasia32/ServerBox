@@ -6853,6 +6853,11 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pluginReload => 'Recharger';
 
   @override
+  String pluginRollback(String version) {
+    return 'Revenir à la v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Autorisations';
 
   @override
@@ -6885,6 +6890,10 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get pluginPermBackground =>
       'Exécuter des tâches et planifications en arrière-plan';
+
+  @override
+  String get pluginPermEvents =>
+      'Savoir quand des terminaux s’ouvrent et se ferment, quand leurs commandes et les transferts de fichiers se terminent et quand des conteneurs changent, sans leur contenu';
 
   @override
   String get pluginPermProviders =>
@@ -7142,6 +7151,16 @@ class AppLocalizationsFr extends AppLocalizations {
       'Un greffon signé ne peut pas être remplacé par un autre éditeur';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Ce plugin n’est pas signé avec la clé des plugins installés de $publisher. Si $publisher a vraiment changé de clé, supprimez d’abord ces plugins installés.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Clé de l’éditeur $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'L’ID du manifeste `$actual` ne correspond pas à `$expected`';
   }
@@ -7164,6 +7183,11 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return 'Désactivé après des échecs répétés : $reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return 'Bloqué par ServerBox : $reason';
   }
 
   @override

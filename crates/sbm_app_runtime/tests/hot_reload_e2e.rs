@@ -180,8 +180,8 @@ async fn atomic_hot_reload_permission_guard_and_id_hijack_defense() {
     assert!(!snap3.is_dev);
 
     // Disable is idempotent and blocks invocation; remove cleans up.
-    mgr.set_enabled("example.uptime", true).unwrap();
-    mgr.set_enabled("example.uptime", false).unwrap();
+    mgr.set_enabled("example.uptime", true, "en").unwrap();
+    mgr.set_enabled("example.uptime", false, "en").unwrap();
     assert!(mgr.invoke("example.uptime", ExportKind::Api, "who", &json!({}), host).await.is_err());
     mgr.remove("example.uptime").unwrap();
     assert!(mgr.list("en").is_empty());
@@ -266,7 +266,19 @@ async fn native_ui_component_render_and_event_roundtrip() {
     let hydrated = mgr.list("en");
     assert_eq!(
         hydrated[0].subscribed_hooks,
-        HookKind::ALL.into_iter().filter(|k| *k != HookKind::ServerStatus).collect::<Vec<_>>()
+        [
+            HookKind::ServerConnected,
+            HookKind::ServerDisconnected,
+            HookKind::ServerError,
+            HookKind::ServerAdded,
+            HookKind::ServerRemoved,
+            HookKind::SessionOpened,
+            HookKind::AppForeground,
+            HookKind::AppBackground,
+            HookKind::PluginEnabled,
+            HookKind::PluginUpdated,
+            HookKind::PluginDisabling,
+        ]
     );
 
     // Reactive `ui.spec` + `ui.action` roundtrip validated against DAG & patch bounds.
@@ -456,7 +468,7 @@ async fn checked_permissions_guard_and_unresolved_registry_preservation() {
 
     let mgr2 = PluginManager::with_engine(root.path().to_path_buf(), engine).unwrap();
     assert_eq!(mgr2.list("en").len(), 1);
-    mgr2.set_enabled("example.native_demo", false).unwrap();
+    mgr2.set_enabled("example.native_demo", false, "en").unwrap();
 
     let after_disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&reg_path).unwrap()).unwrap();
@@ -2165,6 +2177,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
         .install_fsba_with_grants(&v1, "en", true, None, None, None, None, None, None)
         .unwrap();
     let expected_v1 = ExpectedInstallState {
+        reg_id: None,
         generation: snap1.generation,
         version: snap1.version.clone(),
         wasm_digest: snap1.wasm_digest.clone(),
@@ -2204,6 +2217,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
 
     // Same generation and version with a different wasm_digest is also rejected.
     let expected_wrong_digest = ExpectedInstallState {
+        reg_id: None,
         generation: snap3.generation,
         version: snap3.version.clone(),
         wasm_digest: "f".repeat(64),

@@ -18,6 +18,7 @@ import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_diagnostics.dart';
+import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
@@ -31,6 +32,7 @@ import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/all.dart';
@@ -211,6 +213,12 @@ abstract interface class PluginFfiAdapter {
     List<String>? reviewedHttpAllow,
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  });
+  Future<List<String>> setRevocations(String raw);
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
@@ -218,7 +226,7 @@ abstract interface class PluginFfiAdapter {
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
   });
-  Future<void> setEnabled(String id, bool enabled);
+  Future<void> setEnabled(String id, bool enabled, String locale);
   Future<void> remove(String id);
   Future<List<ffi.PluginInfo>> list(String locale);
   Future<bool> hasKnownId(String id);
@@ -237,6 +245,7 @@ abstract interface class PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -341,6 +350,21 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
       ffi.pluginReload(id: id, locale: locale);
 
   @override
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  }) => ffi.pluginRollback(
+    id: id,
+    locale: locale,
+    expectedVersion: expectedVersion,
+  );
+
+  @override
+  Future<List<String>> setRevocations(String raw) =>
+      ffi.pluginSetRevocations(raw: raw);
+
+  @override
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
@@ -356,8 +380,8 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   );
 
   @override
-  Future<void> setEnabled(String id, bool enabled) =>
-      ffi.pluginSetEnabled(id: id, enabled: enabled);
+  Future<void> setEnabled(String id, bool enabled, String locale) =>
+      ffi.pluginSetEnabled(id: id, enabled: enabled, locale: locale);
 
   @override
   Future<void> remove(String id) => ffi.pluginRemove(id: id);
@@ -409,11 +433,13 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
   }) => ffi.pluginDispatchHook(
     event: event,
+    only: only,
     targetId: targetId,
     excludedPlugins: excludedPlugins,
     locale: locale,
@@ -776,6 +802,7 @@ final class PluginService {
             dismissed: dismissed,
             installedVersion: cur?.version,
             installedIsDev: cur?.isDev ?? false,
+            rolledBackFrom: cur?.rolledBackFrom,
           )) {
         continue;
       }
@@ -825,6 +852,7 @@ final class PluginService {
           dismissed: latestDismissed,
           installedVersion: latestCur?.version,
           installedIsDev: latestCur?.isDev ?? false,
+          rolledBackFrom: latestCur?.rolledBackFrom,
           installedSigner: installedSigner,
           bundledSigner: bundledSigner,
         )) {
@@ -919,6 +947,33 @@ final class PluginService {
   Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) =>
       _ffi.reload(id, locale);
 
+  /// Takes in the official catalog's list of withdrawn plugins ([raw], its
+  /// JSON), which Rust checks: one that does not hold changes nothing.
+  Future<void> applyRevocations(String raw) async {
+    try {
+      await init();
+      final off = await _ffi.setRevocations(raw);
+      if (off.isNotEmpty) _log.warning('Withdrawn, turned off: $off');
+    } on ffi.PluginBridgeError catch (e) {
+      _log.warning('Catalog revocations refused: $e');
+    }
+  }
+
+  /// Puts back the version the last update of [id] replaced.
+  Future<ffi.PluginInfo> rollback(
+    String id, {
+    String locale = 'en',
+    String? expectedVersion,
+  }) async {
+    final info = await _ffi.rollback(
+      id,
+      locale,
+      expectedVersion: expectedVersion,
+    );
+    PluginBackup.touchUpdatedAt();
+    return info;
+  }
+
   Future<ffi.PluginInfo> approvePermissions(
     String id, {
     String locale = 'en',
@@ -936,9 +991,10 @@ final class PluginService {
   Future<void> setEnabled(
     String id, {
     required bool enabled,
+    String locale = 'en',
     bool touchBackup = true,
   }) async {
-    await _ffi.setEnabled(id, enabled);
+    await _ffi.setEnabled(id, enabled, locale);
     if (touchBackup) {
       PluginBackup.touchUpdatedAt();
     }
@@ -1214,32 +1270,49 @@ final class PluginService {
       _deniedPluginsFor(serverId);
 
   /// Dispatches a typed lifecycle [event] to all enabled plugins subscribed to
-  /// its kind.
+  /// its kind and allowed on every server it names, or to [only] when it is
+  /// that plugin's own affair.
   Future<List<String>> dispatchHook({
     required ProviderContainer container,
     required ffi.PluginHookEvent event,
-    String? serverId,
+    String? only,
     List<String>? excludedPlugins,
     String? locale,
   }) async {
-    final denied = excludedPlugins ?? _deniedPluginsFor(serverId);
+    final Iterable<String> denied =
+        excludedPlugins ??
+        {for (final id in event.servers) ..._deniedPluginsFor(id)};
+    final serverId = event.servers.lastOrNull;
     // A removed server has no store or metrics left to write to.
     final targetId = event is ffi.PluginHookEvent_ServerRemoved ? null : serverId;
-    final connected = switch (event) {
+    // A command would dial: the server someone just disconnected, or one that
+    // keeps failing, past its retry limit.
+    final mayRun = switch (event) {
       ffi.PluginHookEvent_ServerConnected() ||
-      ffi.PluginHookEvent_ServerStatus() => true,
+      ffi.PluginHookEvent_ServerStatus() => () => true,
       ffi.PluginHookEvent_ServerDisconnected() ||
       ffi.PluginHookEvent_ServerError() ||
       ffi.PluginHookEvent_ServerAdded() ||
-      ffi.PluginHookEvent_ServerRemoved() => false,
+      ffi.PluginHookEvent_ServerRemoved() ||
+      ffi.PluginHookEvent_AppForeground() ||
+      ffi.PluginHookEvent_AppBackground() ||
+      ffi.PluginHookEvent_PluginEnabled() ||
+      ffi.PluginHookEvent_PluginUpdated() ||
+      ffi.PluginHookEvent_PluginDisabling() => () => false,
+      // A terminal or a transfer has a connection of its own, which says
+      // nothing of the one commands go over.
+      ffi.PluginHookEvent_SessionOpened() ||
+      ffi.PluginHookEvent_SessionClosed() ||
+      ffi.PluginHookEvent_CommandFinished() ||
+      ffi.PluginHookEvent_TransferFinished() ||
+      ffi.PluginHookEvent_ContainerChanged() => () =>
+        targetId != null && _isConnected(container, targetId),
     };
     try {
       return await _ffi.dispatchHook(
         event,
         (pluginId, call) async {
-          // A command would dial: the server someone just disconnected, or
-          // one that keeps failing, past its retry limit.
-          if (!connected && _runsCommand(call)) {
+          if (_runsCommand(call) && !mayRun()) {
             return const ffi.PluginHostReply.unavailable(
               detail: 'serverNotConnected',
             );
@@ -1251,12 +1324,24 @@ final class PluginService {
             call: call,
           );
         },
+        only: only,
         targetId: targetId,
-        excludedPlugins: denied.isEmpty ? null : denied,
+        excludedPlugins: denied.isEmpty ? null : (denied.toList()..sort()),
         locale: _resolveHostLocale(locale),
       );
     } finally {
       _syncMetricRevision(container, targetId);
+    }
+  }
+
+  static bool _isConnected(ProviderContainer container, String serverId) {
+    try {
+      if (serverId == LocalDevice.id) return LocalDevice.isOffered;
+      return container.read(serversProvider).servers.containsKey(serverId) &&
+          !(container.read(serverProvider(serverId)).conn <
+              ServerConn.connected);
+    } on StateError {
+      return false;
     }
   }
 

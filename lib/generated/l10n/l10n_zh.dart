@@ -6413,6 +6413,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginReload => '热重载';
 
   @override
+  String pluginRollback(String version) {
+    return '退回到 v$version';
+  }
+
+  @override
   String get pluginPermissions => '权限';
 
   @override
@@ -6441,6 +6446,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginPermBackground => '运行后台任务和定时计划';
+
+  @override
+  String get pluginPermEvents => '得知终端的打开与关闭、其中命令和文件传输的结束，以及容器的变更（不含内容）';
 
   @override
   String get pluginPermProviders => '访问 AI 模型提供商及其密钥';
@@ -6681,6 +6689,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginErrPublisherChanged => '已签名插件不能被不同发布者替换';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '签名密钥与 $publisher 已安装的插件不一致。如果 $publisher 确实更换了密钥，请先移除该发布者已安装的插件。';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return '发布者密钥 $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return '清单 ID `$actual` 与 `$expected` 不匹配';
   }
@@ -6703,6 +6721,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return '因连续失败已自动停用：$reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return '已被 ServerBox 封禁：$reason';
   }
 
   @override
@@ -13681,6 +13704,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get pluginReload => '熱重載';
 
   @override
+  String pluginRollback(String version) {
+    return '退回到 v$version';
+  }
+
+  @override
   String get pluginPermissions => '權限';
 
   @override
@@ -13709,6 +13737,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginPermBackground => '執行背景工作與排程';
+
+  @override
+  String get pluginPermEvents => '得知終端機的開啟與關閉、其中指令與檔案傳輸的結束，以及容器的變更（不含內容）';
 
   @override
   String get pluginPermProviders => '存取 AI 模型供應商及其金鑰';
@@ -13949,6 +13980,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get pluginErrPublisherChanged => '已簽章外掛不可由不同發佈者取代';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '簽章金鑰與 $publisher 已安裝的外掛不一致。如果 $publisher 確實更換了金鑰，請先移除該發佈者已安裝的外掛。';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return '發佈者金鑰 $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return '資訊清單 ID `$actual` 與 `$expected` 不符';
   }
@@ -13971,6 +14012,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String pluginTripped(String reason) {
     return '因連續失敗已自動停用：$reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return '已被 ServerBox 封鎖：$reason';
   }
 
   @override

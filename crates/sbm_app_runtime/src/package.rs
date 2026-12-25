@@ -34,6 +34,7 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "providers",
     "network",
     "metrics",
+    "events",
 ];
 
 const MAX_EXEC_ALLOW_ENTRIES: usize = 64;
@@ -491,7 +492,7 @@ fn valid_segment(s: &str, min_len: usize, max_len: usize) -> bool {
     bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
-fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
+pub fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
     if let Some(s) = v.as_str() {
         return (!s.is_empty()).then(|| s.to_string());
     }
@@ -588,6 +589,9 @@ pub struct LoadedPackage {
     pub content_digest: String,
     /// Verified first-party ML-DSA-87 signing key id, if present.
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package
+    /// (`sign::Signer::Publisher`).
+    pub publisher_key: Option<String>,
     /// Whether the package also ships a static web bundle (`ui/index.html`).
     pub has_web_ui: bool,
     /// Validated packaged icon bytes (from `manifest.icon`), if declared.
@@ -1022,7 +1026,7 @@ pub fn unpack_fsba_files(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Pack
 pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
     let mut files = unpack_fsba_files(bytes)?;
 
-    let signer_id = sign::signer(&files).map_err(|_| PackageError::BadSignature)?;
+    let (signer_id, publisher_key) = signed_by(&files)?;
     let manifest_raw = files.get("manifest.json").ok_or(PackageError::MissingFile("manifest.json"))?.clone();
     if manifest_raw.len() > MAX_MANIFEST_BYTES {
         return Err(PackageError::InvalidManifest("manifest too large".into()));
@@ -1060,6 +1064,7 @@ pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
         wasm_digest,
         content_digest,
         signer: signer_id.map(str::to_string),
+        publisher_key,
         has_web_ui,
         icon_bytes,
         icon_mime,
@@ -1182,9 +1187,20 @@ pub fn load_dev_dir(dir: &Path) -> Result<LoadedPackage, PackageError> {
         wasm_digest,
         content_digest,
         signer: None,
+        publisher_key: None,
         has_web_ui,
         icon_bytes,
         icon_mime,
+    })
+}
+
+/// The first-party key, or the fingerprint of its publisher's own, that signed a
+/// package of [files].
+fn signed_by(files: &BTreeMap<String, Vec<u8>>) -> Result<(Option<&'static str>, Option<String>), PackageError> {
+    Ok(match sign::verify(files).map_err(|_| PackageError::BadSignature)? {
+        sign::Signer::Unknown => (None, None),
+        sign::Signer::FirstParty(id) => (Some(id), None),
+        sign::Signer::Publisher(key) => (None, Some(key)),
     })
 }
 
@@ -1193,12 +1209,13 @@ pub fn read_fsba_image_asset(
     archive_bytes: &[u8],
     rel_path: &str,
     expected_signer: Option<&str>,
+    expected_publisher_key: Option<&str>,
     max_bytes: usize,
 ) -> Result<(Vec<u8>, String), PackageError> {
     let norm = validate_asset_rel_path(rel_path).map_err(PackageError::UnsafePath)?;
     let files = unpack_fsba_files(archive_bytes)?;
-    let signer_id = sign::signer(&files).map_err(|_| PackageError::BadSignature)?;
-    if signer_id != expected_signer {
+    let (signer_id, publisher_key) = signed_by(&files)?;
+    if signer_id != expected_signer || publisher_key.as_deref() != expected_publisher_key {
         return Err(PackageError::BadSignature);
     }
     let data = files
@@ -1531,7 +1548,7 @@ mod tests {
         assert_eq!(loaded.icon_mime.as_deref(), Some("image/png"));
 
         let (asset_bytes, asset_mime) =
-            read_fsba_image_asset(&pkg, "assets/banner.svg", None, MAX_PLUGIN_ASSET_BYTES).unwrap();
+            read_fsba_image_asset(&pkg, "assets/banner.svg", None, None, MAX_PLUGIN_ASSET_BYTES).unwrap();
         assert_eq!(asset_mime, "image/svg+xml");
         assert!(asset_bytes.starts_with(b"<svg"));
 

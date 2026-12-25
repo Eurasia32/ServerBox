@@ -6813,6 +6813,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pluginReload => 'Перезагрузить';
 
   @override
+  String pluginRollback(String version) {
+    return 'Вернуться к v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Разрешения';
 
   @override
@@ -6844,6 +6849,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pluginPermBackground => 'Выполнять фоновые задачи и расписания';
+
+  @override
+  String get pluginPermEvents =>
+      'Узнавать, когда открываются и закрываются терминалы, завершаются их команды и передачи файлов и меняются контейнеры, без содержимого';
 
   @override
   String get pluginPermProviders =>
@@ -7101,6 +7110,16 @@ class AppLocalizationsRu extends AppLocalizations {
       'Подписанный плагин нельзя заменить пакетом другого издателя';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Подписано не тем ключом, что установленные плагины $publisher. Если $publisher действительно сменил ключ, сначала удалите эти установленные плагины.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Ключ издателя $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'ID манифеста `$actual` не совпадает с `$expected`';
   }
@@ -7123,6 +7142,11 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return 'Отключён после повторных сбоев: $reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return 'Заблокировано ServerBox: $reason';
   }
 
   @override

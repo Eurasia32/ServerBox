@@ -301,6 +301,17 @@ pub struct AppMcpResponse {
     /// The JSON body; `None` for an empty one.
     pub body: Option<String>,
     pub call: Option<AppMcpCall>,
+    /// The container it changed, for the app to tell its plugins of.
+    pub container: Option<AppMcpContainerChange>,
+}
+
+/// What a call did to a container of [host].
+pub struct AppMcpContainerChange {
+    /// As the app names it.
+    pub host: String,
+    pub target: String,
+    pub action: String,
+    pub ok: bool,
 }
 
 /// What `run` is asked to do on one server.
@@ -365,6 +376,7 @@ pub async fn app_mcp_serve(
         status,
         body: Some(json!({ "error": error }).to_string()),
         call: None,
+        container: None,
     };
     let registry = match Registry::parse(&request.registry) {
         Ok(registry) => registry,
@@ -398,6 +410,7 @@ pub async fn app_mcp_serve(
         settings_schema: serde_json::from_str(&request.settings_schema).unwrap_or_else(|_| json!({})),
         run: &run,
         settings: &settings,
+        changed: Mutex::new(None),
     };
     // Logged, so only what this server itself names: a tool of its catalog
     // and a host of its list, never the caller's text.
@@ -412,9 +425,11 @@ pub async fn app_mcp_serve(
             host: host_key.and_then(|k| host.hosts.get_key_value(k)).map(|(k, _)| k.clone()),
         }
     });
-    match sbm_mcp::serve(&host, &message).await {
-        Answer::Json(value) => AppMcpResponse { status: 200, body: Some(value.to_string()), call },
-        Answer::Accepted => AppMcpResponse { status: 202, body: None, call: None },
+    let answer = sbm_mcp::serve(&host, &message).await;
+    let container = host.changed.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match answer {
+        Answer::Json(value) => AppMcpResponse { status: 200, body: Some(value.to_string()), call, container },
+        Answer::Accepted => AppMcpResponse { status: 202, body: None, call: None, container },
     }
 }
 
@@ -436,6 +451,8 @@ struct AppHost<'a> {
     settings_schema: Value,
     run: &'a RunFn,
     settings: &'a SettingsFn,
+    /// The container a call changed.
+    changed: Mutex<Option<AppMcpContainerChange>>,
 }
 
 fn app_tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
@@ -483,6 +500,7 @@ impl AppHost<'_> {
             host,
             system: SystemType::Linux,
             run: self.run,
+            changed: &self.changed,
             failure: Mutex::new(None),
             started: AtomicBool::new(false),
             acted: AtomicBool::new(false),
@@ -570,6 +588,7 @@ struct AppMachine<'a> {
     host: &'a AppMcpHost,
     system: SystemType,
     run: &'a RunFn,
+    changed: &'a Mutex<Option<AppMcpContainerChange>>,
     /// The first time `run` did not reach the server.
     failure: Mutex<Option<AppMcpFailure>>,
     /// A change is about to run ([`Audit::Change`] at [`Stage::Started`]).
@@ -663,6 +682,19 @@ impl Machine for AppMachine<'_> {
         if let Audit::Change { stage: Stage::Started, .. } = audit {
             self.started.store(true, Ordering::Relaxed);
         }
+    }
+
+    async fn container_changed(&self, target: &str, action: &str, ok: bool) {
+        // A command that never reached the server changed nothing on it.
+        if !self.acted.load(Ordering::Relaxed) {
+            return;
+        }
+        *self.changed.lock().unwrap_or_else(|e| e.into_inner()) = Some(AppMcpContainerChange {
+            host: self.host.id.clone(),
+            target: target.to_owned(),
+            action: action.to_owned(),
+            ok,
+        });
     }
 }
 
@@ -848,6 +880,8 @@ mod tests {
             no_settings,
         )
         .await;
+        let changed = response.container.expect("the container it stopped");
+        assert_eq!((&*changed.host, &*changed.target, &*changed.action, changed.ok), ("spi-1", "web", "stop", true));
         let body: Value = serde_json::from_str(&response.body.unwrap()).unwrap();
         assert_eq!(body["result"]["isError"], false, "{body}");
         assert_eq!(body["result"]["structuredContent"]["exit_code"], 0);
@@ -887,10 +921,12 @@ mod tests {
                 ran("")
             })
         };
+        let changed = Mutex::new(None);
         let machine = AppMachine {
             host: &req.hosts[0],
             system: SystemType::Linux,
             run: run_fn,
+            changed: &changed,
             failure: Mutex::new(None),
             started: AtomicBool::new(false),
             acted: AtomicBool::new(false),

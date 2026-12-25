@@ -123,6 +123,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   bool _calling = false;
   bool _openingWebUi = false;
   bool _openingPermissionSheet = false;
+  bool _rollingBack = false;
   String? _usageRecordedPluginId;
 
   @override
@@ -490,7 +491,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     if (_openingPermissionSheet) return;
     _openingPermissionSheet = true;
     try {
-      final hasPending = plugin.pendingPermissions.isNotEmpty;
+      final hasPending =
+          plugin.pendingPermissions.isNotEmpty && plugin.revoked == null;
       final isBuiltIn =
           plugin.signer == null &&
           await ref.read(pluginServiceProvider).isVerifiedBundled(plugin);
@@ -508,6 +510,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         pluginGeneration: plugin.generation,
         iconPath: plugin.icon,
         signer: plugin.signer,
+        publisherKey: plugin.publisherKey,
         isBuiltIn: isBuiltIn,
         readOnly: !hasPending,
       );
@@ -771,6 +774,23 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     );
   }
 
+  Future<void> _rollback(String id, {String? expectedVersion}) async {
+    if (_rollingBack) return;
+    setState(() => _rollingBack = true);
+    try {
+      final info = await ref
+          .read(pluginsProvider.notifier)
+          .rollback(id, expectedVersion: expectedVersion);
+      if (mounted) Toast.success('v${info.version}');
+    } on ffi.PluginBridgeError catch (e) {
+      Toast.error(formatPluginBridgeError(e));
+    } catch (e) {
+      Toast.error(e.toString());
+    } finally {
+      if (mounted) setState(() => _rollingBack = false);
+    }
+  }
+
   Future<void> _showPluginActionsSheet(
     ffi.PluginInfo plugin, {
     List<PluginUiHeaderAction> overflowHeaderActions = const [],
@@ -851,6 +871,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           ),
           onTap: () => sheetCtx.popSheet('reload'),
         ),
+        if (plugin.previousVersion case final version?)
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: Text(l10n.pluginRollback(version)),
+            onTap: () => sheetCtx.popSheet('rollback'),
+          ),
         if (apiCount > 0)
           ListTile(
             leading: const Icon(Icons.terminal_rounded),
@@ -925,6 +951,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         } catch (e) {
           Toast.error(e.toString());
         }
+      case 'rollback':
+        await _rollback(plugin.id, expectedVersion: plugin.previousVersion);
       case 'api':
         await _showApiConsoleSheet(plugin);
       case 'jobs':
@@ -1293,7 +1321,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final currentSpec = hasCurrentUi ? _uiSpec : null;
     final hPad = wide ? 20.0 : 13.0;
     final pagePadding = EdgeInsets.fromLTRB(hPad, 12, hPad, 24);
-    final pendingPermsCard = plugin.pendingPermissions.isEmpty
+    final pendingPermsCard =
+        plugin.pendingPermissions.isEmpty || plugin.revoked != null
         ? null
         : CardX(
             radius: kSurfaceCardRadius,
@@ -1428,26 +1457,35 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             child: Column(
               spacing: 16,
               children: [
-                if (plugin.tripped case final tripped?)
+                if (pluginOffReason(plugin) case final reason?)
                   Text(
-                    formatPluginTripped(tripped),
+                    reason,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Theme.of(context).colorScheme.error),
                   ),
-                FilledButton.tonal(
-                  onPressed: () async {
-                    try {
-                      await ref
-                          .read(pluginsProvider.notifier)
-                          .setEnabled(plugin.id, enabled: true);
-                    } on ffi.PluginBridgeError catch (e) {
-                      Toast.error(formatPluginBridgeError(e));
-                    } catch (e) {
-                      Toast.error(e.toString());
-                    }
-                  },
-                  child: Text(l10n.enable),
-                ),
+                if (plugin.revoked == null)
+                  FilledButton.tonal(
+                    onPressed: () async {
+                      try {
+                        await ref
+                            .read(pluginsProvider.notifier)
+                            .setEnabled(plugin.id, enabled: true);
+                      } on ffi.PluginBridgeError catch (e) {
+                        Toast.error(formatPluginBridgeError(e));
+                      } catch (e) {
+                        Toast.error(e.toString());
+                      }
+                    },
+                    child: Text(l10n.enable),
+                  ),
+                if (plugin.previousVersion case final version?
+                    when plugin.tripped != null || plugin.revoked != null)
+                  Btn.text(
+                    text: l10n.pluginRollback(version),
+                    onTap: _rollingBack
+                        ? null
+                        : () => _rollback(plugin.id, expectedVersion: version),
+                  ),
               ],
             ),
           )

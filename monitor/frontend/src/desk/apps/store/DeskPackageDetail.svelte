@@ -10,11 +10,15 @@
   import type { IconTone } from '../../lk'
   import { useWindow } from '../../sys'
   import ReauthDialog from '../../../components/ReauthDialog.svelte'
+  import { pick } from '../../../components/stack/text'
   import { LL, locale } from '../../../i18n/i18n-svelte'
+  import { accessProblem } from '../../../lib/access'
   import { api } from '../../../lib/api'
+  import { appRefusalText } from '../../../lib/appFault'
   import { permissionText } from '../../../lib/appPermissions'
   import { errorText } from '../../../lib/errorText'
   import { DATE_TIME, fmtBytes, fmtDate } from '../../../lib/format'
+  import { publisherKeyText } from '../../../lib/publisherKey'
   import type { InstalledApp, OfferedApp } from '../../../types'
   import { standing, textOf } from './deskPackage'
 
@@ -54,6 +58,16 @@
   const title = $derived(manifest ? textOf(manifest.title, $locale) : id)
   const description = $derived(manifest?.description ? textOf(manifest.description, $locale) : '')
   const s = $derived(offered ? standing(offered, installed ? [installed] : []) : installed ? 'current' : 'none')
+  const sameInstalledOffered = $derived(
+    installed !== null && offered !== null && installed.sha256 === offered.sha256,
+  )
+  const revokedReason = $derived(
+    installed?.revoked !== undefined
+      ? (typeof installed.revoked === 'string' ? installed.revoked : pick(installed.revoked, $locale))
+      : null,
+  )
+
+  const publisherKey = $derived(offered ? offered.publisherKey : installed?.publisher_key)
 
   const message = $derived.by(() => {
     if (asking === 'remove') return $LL.storeDeskUninstallMessage({ name: title })
@@ -65,18 +79,24 @@
         : label
     })
     const what = asks.length ? $LL.settingsAppApproveMessage({ name: title, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name: title })
+    const signed = offered.publisherKey ? ` (${publisherKeyText(offered.publisherKey, $LL)})` : ''
     const who = offered.signedBy ? '' : ` ${$LL.storeUnknownPublisherNote()}`
-    return `${what} ${$LL.settingsAppApproveRisk()}${who}`
+    return `${what}${signed} ${$LL.settingsAppApproveRisk()}${who}`
   })
 
   async function confirm(password: string) {
-    if (asking === 'remove') {
-      await api.removeApp(id, password)
-    } else if (offered) {
-      // The same package waiting: approved. Another (or none): installed and
-      // approved at once, so the one installed stays as it is until then.
-      if (installed && installed.sha256 === offered.sha256) await api.approveApp(id, installed.sha256, installed.manifest.permissions, password)
-      else await api.installOffered(id, offered.sha256, offered.manifest.permissions, password)
+    try {
+      if (asking === 'remove') {
+        await api.removeApp(id, password)
+      } else if (offered) {
+        // The same package waiting: approved. Another (or none): installed and
+        // approved at once, so the one installed stays as it is until then.
+        if (installed && installed.sha256 === offered.sha256) await api.approveApp(id, installed.sha256, installed.manifest.permissions, password)
+        else await api.installOffered(id, offered.sha256, offered.manifest.permissions, password)
+      }
+    } catch (e) {
+      if (accessProblem(e) !== null) throw e
+      throw new Error(appRefusalText(e, $LL), { cause: e })
     }
     await load()
     await win.reloadApps()
@@ -97,24 +117,31 @@
       <div class="flex min-w-0 flex-1 flex-col gap-[3px]">
         <span class="flex items-center gap-[9px]">
           <span class="truncate text-[27px] font-bold tracking-[-0.01em]">{title}</span>
-          {#if s === 'current'}<Badge tone="success">{$LL.stackInstalled()}</Badge>{/if}
-          {#if s === 'waiting'}<Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>{/if}
+          {#if revokedReason !== null}<Badge tone="danger" dot>{$LL.settingsAppRevoked()}</Badge>{/if}
+          {#if revokedReason === null && s === 'current'}<Badge tone="success">{$LL.stackInstalled()}</Badge>{/if}
+          {#if revokedReason === null && s === 'waiting'}<Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>{/if}
         </span>
         <span class="text-[13px] text-(--text-secondary)">
           {offered?.signedBy || installed?.signed_by ? $LL.storeFirstParty() : $LL.storeUnknownPublisher()} · {offered?.version ?? installed?.version}
         </span>
       </div>
       <div class="flex flex-wrap items-center gap-[9px]">
-        {#if s === 'current' || s === 'update'}
+        {#if revokedReason === null && (s === 'current' || s === 'update')}
           <Button icon="open_in_new" variant={s === 'update' ? 'secondary' : 'primary'} onclick={() => win.open(id)}>{$LL.stackOpen()}</Button>
         {/if}
-        {#if canChange && offered && s !== 'current'}
+        {#if canChange && offered && s !== 'current' && !(revokedReason !== null && sameInstalledOffered)}
           <Button icon={s === 'none' ? 'download' : 'upgrade'} onclick={() => (asking = 'install')}>
-            {s === 'update' ? $LL.stackUpdate({ version: offered.version }) : s === 'waiting' ? $LL.settingsAppApprove() : $LL.storeInstall()}
+            {s === 'update' || (s === 'waiting' && !sameInstalledOffered) ? $LL.stackUpdate({ version: offered.version }) : s === 'waiting' ? $LL.settingsAppApprove() : $LL.storeInstall()}
           </Button>
         {/if}
       </div>
     </div>
+
+    {#if revokedReason !== null}
+      <p class="flex items-start gap-[7px] text-[12px] text-(--color-danger)">
+        <Icon name="error" size={15} />{$LL.settingsAppRevokedReason({ reason: revokedReason })}
+      </p>
+    {/if}
 
     {#if description}<p class="text-[13px] leading-relaxed text-(--text-secondary)">{description}</p>{/if}
     {#if offered?.signedBy && offered.source === 'bundled'}
@@ -136,7 +163,7 @@
     </Group>
 
     <Group>
-      <Row label={$LL.stackDeveloper()} value={offered?.signedBy || installed?.signed_by ? $LL.storeFirstParty() : manifest.publisher} />
+      <Row label={$LL.stackDeveloper()} value={offered?.signedBy || installed?.signed_by ? $LL.storeFirstParty() : manifest.publisher} sub={publisherKey && publisherKeyText(publisherKey, $LL)} />
       {#if offered}<Row label={$LL.stackVersion()} value={offered.version} mono />{/if}
       {#if installed}
         <Row label={$LL.settingsAppInstalled()} value={`${installed.version} · ${fmtDate(new Date(installed.installed_at), DATE_TIME)}`} />

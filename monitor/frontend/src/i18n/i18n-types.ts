@@ -5264,9 +5264,44 @@ type RootTranslation = {
 	 */
 	settingsAppStopped: string
 	/**
+	 * B​l​o​c​k​e​d
+	 */
+	settingsAppRevoked: string
+	/**
+	 * B​l​o​c​k​e​d​ ​b​y​ ​S​e​r​v​e​r​B​o​x​:​ ​{​r​e​a​s​o​n​}
+	 * @param {string} reason
+	 */
+	settingsAppRevokedReason: RequiredParams<'reason'>
+	/**
+	 * {​a​p​p​}​ ​w​a​s​ ​b​l​o​c​k​e​d
+	 * @param {string} app
+	 */
+	noticeAppRevoked: RequiredParams<'app'>
+	/**
 	 * R​e​s​u​m​e
 	 */
 	settingsAppResume: string
+	/**
+	 * G​o​ ​b​a​c​k​ ​t​o​ ​{​v​e​r​s​i​o​n​}
+	 * @param {string} version
+	 */
+	settingsAppRollback: RequiredParams<'version'>
+	/**
+	 * R​e​p​l​a​c​e​ ​{​n​a​m​e​}​ ​{​c​u​r​r​e​n​t​}​ ​w​i​t​h​ ​{​v​e​r​s​i​o​n​}​,​ ​w​i​t​h​ ​t​h​e​ ​p​e​r​m​i​s​s​i​o​n​s​ ​a​p​p​r​o​v​e​d​ ​f​o​r​ ​i​t​ ​t​h​e​n​?
+	 * @param {string} current
+	 * @param {string} name
+	 * @param {string} version
+	 */
+	settingsAppRollbackMessage: RequiredParams<'current' | 'name' | 'version'>
+	/**
+	 * p​u​b​l​i​s​h​e​r​ ​k​e​y​ ​{​k​e​y​}
+	 * @param {string} key
+	 */
+	settingsAppPublisherKey: RequiredParams<'key'>
+	/**
+	 * N​o​t​ ​s​i​g​n​e​d​ ​w​i​t​h​ ​t​h​e​ ​k​e​y​ ​o​f​ ​t​h​e​ ​o​t​h​e​r​ ​a​p​p​s​ ​f​r​o​m​ ​t​h​i​s​ ​p​u​b​l​i​s​h​e​r​.​ ​I​f​ ​i​t​ ​r​e​a​l​l​y​ ​c​h​a​n​g​e​d​ ​i​t​s​ ​k​e​y​,​ ​r​e​m​o​v​e​ ​t​h​o​s​e​ ​a​p​p​s​ ​f​i​r​s​t​.
+	 */
+	settingsAppKeyChanged: string
 	/**
 	 * I​t​ ​c​r​a​s​h​e​d​ ​s​e​v​e​r​a​l​ ​t​i​m​e​s​ ​i​n​ ​a​ ​r​o​w​.
 	 */
@@ -5344,6 +5379,10 @@ type RootTranslation = {
 	 * m​a​k​e​ ​w​e​b​ ​r​e​q​u​e​s​t​s​ ​f​r​o​m​ ​t​h​i​s​ ​s​e​r​v​e​r​ ​a​n​d​ ​d​o​w​n​l​o​a​d​ ​f​i​l​e​s​ ​i​n​t​o​ ​i​t​s​ ​o​w​n​ ​f​o​l​d​e​r
 	 */
 	settingsPermNetwork: string
+	/**
+	 * b​e​ ​t​o​l​d​ ​w​h​e​n​ ​c​o​n​t​a​i​n​e​r​s​ ​a​n​d​ ​w​e​b​ ​a​p​p​s​ ​o​n​ ​t​h​i​s​ ​s​e​r​v​e​r​ ​c​h​a​n​g​e​,​ ​a​n​d​ ​w​h​e​n​ ​a​l​e​r​t​ ​r​u​l​e​s​ ​f​i​r​e
+	 */
+	settingsPermEvents: string
 	/**
 	 * N​o​ ​p​e​r​m​i​s​s​i​o​n​s
 	 */
@@ -13560,9 +13599,37 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	settingsAppStopped: () => LocalizedString
 	/**
+	 * Blocked
+	 */
+	settingsAppRevoked: () => LocalizedString
+	/**
+	 * Blocked by ServerBox: {reason}
+	 */
+	settingsAppRevokedReason: (arg: { reason: string }) => LocalizedString
+	/**
+	 * {app} was blocked
+	 */
+	noticeAppRevoked: (arg: { app: string }) => LocalizedString
+	/**
 	 * Resume
 	 */
 	settingsAppResume: () => LocalizedString
+	/**
+	 * Go back to {version}
+	 */
+	settingsAppRollback: (arg: { version: string }) => LocalizedString
+	/**
+	 * Replace {name} {current} with {version}, with the permissions approved for it then?
+	 */
+	settingsAppRollbackMessage: (arg: { current: string, name: string, version: string }) => LocalizedString
+	/**
+	 * publisher key {key}
+	 */
+	settingsAppPublisherKey: (arg: { key: string }) => LocalizedString
+	/**
+	 * Not signed with the key of the other apps from this publisher. If it really changed its key, remove those apps first.
+	 */
+	settingsAppKeyChanged: () => LocalizedString
 	/**
 	 * It crashed several times in a row.
 	 */
@@ -13635,6 +13702,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * make web requests from this server and download files into its own folder
 	 */
 	settingsPermNetwork: () => LocalizedString
+	/**
+	 * be told when containers and web apps on this server change, and when alert rules fire
+	 */
+	settingsPermEvents: () => LocalizedString
 	/**
 	 * No permissions
 	 */

@@ -115,6 +115,16 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
       throw UnimplementedError();
 
   @override
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<List<String>> setRevocations(String raw) async => const [];
+
+  @override
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
@@ -124,7 +134,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }) => throw UnimplementedError();
 
   @override
-  Future<void> setEnabled(String id, bool enabled) async {}
+  Future<void> setEnabled(String id, bool enabled, String locale) async {}
 
   @override
   Future<void> remove(String id) async {}
@@ -183,6 +193,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -737,7 +748,6 @@ void main() {
           serverId: 'srv-1',
           transport: 'ssh',
         ),
-        serverId: 'srv-1',
       );
       expect(fired, ['example.uptime']);
       expect(

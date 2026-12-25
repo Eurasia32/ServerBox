@@ -1829,11 +1829,18 @@ export interface InstalledApp {
   /// The first-party key that signed the package; null for an unknown
   /// publisher.
   signed_by?: string | null
+  /// Fingerprint of the publisher's own key (`mldsa87:<hex>`), when it signed
+  /// the package.
+  publisher_key?: string
   /// True when the app renders via declarative native UI (`POST /apps/{id}/ui`).
   native_ui?: boolean
   /// Why nothing of it runs, when it kept failing: until it is resumed,
   /// replaced or approved.
   stopped?: { entry: string; fault: AppFault }
+  /// Why ServerBox withdrew this version, when it did.
+  revoked?: string | LocalizedText
+  /// The version its last update replaced, to go back to.
+  previous_version?: string
 }
 
 /// How an app's calls kept ending (`breaker::FaultKind`).
@@ -1847,6 +1854,8 @@ export interface OfferedApp {
   size: number
   manifest: PackageManifest
   signedBy: string | null
+  /// As [InstalledApp.publisher_key].
+  publisherKey?: string
   source: 'bundled' | 'store'
   repo: string | null
 }

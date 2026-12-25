@@ -339,6 +339,7 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
             .service(web::resource("/apps/catalog/{id}/install").route(web::post().to(crate::api::apps::install_offered)))
             .service(web::resource("/apps/{id}").route(web::delete().to(crate::api::apps::remove)))
             .service(web::resource("/apps/{id}/approval").route(web::put().to(crate::api::apps::approve)))
+            .service(web::resource("/apps/{id}/rollback").route(web::post().to(crate::api::apps::rollback)))
             .service(web::resource("/apps/{id}/resume").route(web::post().to(crate::api::apps::resume)))
             .service(web::resource("/apps/{id}/launch").route(web::get().to(crate::api::apps::launch)))
             .service(

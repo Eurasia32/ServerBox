@@ -10,7 +10,9 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
-use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent};
+use sbm_app_runtime::hooks::{
+    DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
+};
 use sbm_app_runtime::manager::{
     ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
@@ -22,6 +24,7 @@ use sbm_app_runtime::probes::{
     ProbePlan, ProbeSource, compile_ssh_batch, monotonic_ms, parse_ssh_batch_output,
     read_files_local,
 };
+use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::runtime::{
     wit, AppError, AppHost, ExecOutput, ExportKind, ExportedMethod, InvokeError, StoreEntry,
     StoreUsage,
@@ -81,6 +84,10 @@ pub enum PluginBridgeError {
     BadSignature,
     ReservedPublisher,
     PublisherChanged,
+    /// Not signed with the key [publisher]'s installed plugins are.
+    PublisherKeyChanged { publisher: String },
+    /// ServerBox withdrew this version.
+    Revoked { reason: String },
     IdMismatch { expected: String, actual: String },
     CompileFailed { detail: String },
     NotFound { id: String },
@@ -133,6 +140,8 @@ impl From<ManagerError> for PluginBridgeError {
             ManagerError::Disabled(id) => Self::Disabled { id },
             ManagerError::IdMismatch { expected, actual } => Self::IdMismatch { expected, actual },
             ManagerError::PublisherChanged => Self::PublisherChanged,
+            ManagerError::PublisherKeyChanged { publisher } => Self::PublisherKeyChanged { publisher },
+            ManagerError::Revoked { reason } => Self::Revoked { reason },
             ManagerError::PermissionsChanged => Self::PermissionsChanged,
             ManagerError::Superseded(id) => Self::Superseded { id },
             ManagerError::Io(e) => Self::Io { detail: e.to_string() },
@@ -230,6 +239,8 @@ pub struct PluginPreview {
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package.
+    pub publisher_key: Option<String>,
     pub has_web_ui: bool,
 }
 
@@ -251,6 +262,7 @@ impl From<PackagePreview> for PluginPreview {
             os: p.os,
             card_slot: p.card_slot,
             signer: p.signer,
+            publisher_key: p.publisher_key,
             has_web_ui: p.has_web_ui,
         }
     }
@@ -264,6 +276,19 @@ pub enum PluginHookKind {
     ServerError,
     ServerAdded,
     ServerRemoved,
+    SessionOpened,
+    SessionClosed,
+    CommandFinished,
+    TransferFinished,
+    ContainerChanged,
+    StackChanged,
+    AlertFiring,
+    AlertResolved,
+    AppForeground,
+    AppBackground,
+    PluginEnabled,
+    PluginUpdated,
+    PluginDisabling,
 }
 
 impl From<HookKind> for PluginHookKind {
@@ -275,6 +300,19 @@ impl From<HookKind> for PluginHookKind {
             HookKind::ServerError => Self::ServerError,
             HookKind::ServerAdded => Self::ServerAdded,
             HookKind::ServerRemoved => Self::ServerRemoved,
+            HookKind::SessionOpened => Self::SessionOpened,
+            HookKind::SessionClosed => Self::SessionClosed,
+            HookKind::CommandFinished => Self::CommandFinished,
+            HookKind::TransferFinished => Self::TransferFinished,
+            HookKind::ContainerChanged => Self::ContainerChanged,
+            HookKind::StackChanged => Self::StackChanged,
+            HookKind::AlertFiring => Self::AlertFiring,
+            HookKind::AlertResolved => Self::AlertResolved,
+            HookKind::AppForeground => Self::AppForeground,
+            HookKind::AppBackground => Self::AppBackground,
+            HookKind::PluginEnabled => Self::PluginEnabled,
+            HookKind::PluginUpdated => Self::PluginUpdated,
+            HookKind::PluginDisabling => Self::PluginDisabling,
         }
     }
 }
@@ -332,6 +370,17 @@ pub enum PluginHookEvent {
     ServerError { server_id: String, error: PluginServerErrorKind },
     ServerAdded { server_id: String },
     ServerRemoved { server_id: String },
+    /// No [server_id] for a shell on this device.
+    SessionOpened { server_id: Option<String> },
+    SessionClosed { server_id: Option<String> },
+    CommandFinished { server_id: Option<String>, exit_code: Option<i32>, duration_ms: Option<u32> },
+    TransferFinished { from_server: Option<String>, to_server: Option<String>, directory: bool, ok: bool },
+    ContainerChanged { server_id: String, target: String, action: String, ok: bool },
+    AppForeground,
+    AppBackground,
+    PluginEnabled { version: String },
+    PluginUpdated { previous: String, version: String },
+    PluginDisabling { version: String },
 }
 
 impl From<PluginHookEvent> for HookEvent {
@@ -351,6 +400,28 @@ impl From<PluginHookEvent> for HookEvent {
             }
             PluginHookEvent::ServerAdded { server_id } => Self::ServerAdded { server_id },
             PluginHookEvent::ServerRemoved { server_id } => Self::ServerRemoved { server_id },
+            PluginHookEvent::SessionOpened { server_id } => Self::SessionOpened { server_id },
+            PluginHookEvent::SessionClosed { server_id } => Self::SessionClosed { server_id },
+            PluginHookEvent::CommandFinished { server_id, exit_code, duration_ms } => {
+                Self::CommandFinished { server_id, exit_code, duration_ms: duration_ms.map(u64::from) }
+            }
+            PluginHookEvent::TransferFinished { from_server, to_server, directory, ok } => {
+                Self::TransferFinished { from_server, to_server, directory, ok }
+            }
+            PluginHookEvent::ContainerChanged { server_id, target, action, ok } => {
+                Self::ContainerChanged(TargetChange { server_id, target, action, ok })
+            }
+            PluginHookEvent::AppForeground => Self::AppForeground,
+            PluginHookEvent::AppBackground => Self::AppBackground,
+            PluginHookEvent::PluginEnabled { version } => {
+                Self::PluginEnabled(VersionChange { previous: None, version })
+            }
+            PluginHookEvent::PluginUpdated { previous, version } => {
+                Self::PluginUpdated(VersionChange { previous: Some(previous), version })
+            }
+            PluginHookEvent::PluginDisabling { version } => {
+                Self::PluginDisabling(VersionChange { previous: None, version })
+            }
         }
     }
 }
@@ -419,10 +490,18 @@ pub struct PluginInfo {
     pub approved_permissions: Vec<String>,
     pub pending_permissions: Vec<String>,
     pub signer: Option<String>,
+    /// Fingerprint of the publisher's own key, when it signed the package.
+    pub publisher_key: Option<String>,
     pub wasm_digest: String,
     pub generation: u64,
     pub enabled: bool,
     pub tripped: Option<PluginTripped>,
+    /// Why ServerBox withdrew this version, when it did: it cannot be turned on.
+    pub revoked: Option<String>,
+    /// The version the last update replaced, which [`plugin_rollback`] puts back.
+    pub previous_version: Option<String>,
+    /// The version it was rolled back from: not installed again unless asked.
+    pub rolled_back_from: Option<String>,
     pub is_dev: bool,
     pub has_native_ui: bool,
     pub has_server_card: bool,
@@ -452,10 +531,14 @@ impl From<PluginSnapshot> for PluginInfo {
             approved_permissions: s.approved_permissions,
             pending_permissions: s.pending_permissions,
             signer: s.signer,
+            publisher_key: s.publisher_key,
             wasm_digest: s.wasm_digest,
             generation: s.generation,
             enabled: s.enabled,
             tripped: s.tripped.map(Into::into),
+            revoked: s.revoked,
+            previous_version: s.previous_version,
+            rolled_back_from: s.rolled_back_from,
             is_dev: s.is_dev,
             has_native_ui: s.has_native_ui,
             has_server_card: s.has_server_card,
@@ -1207,6 +1290,7 @@ pub struct PluginExpectedInstall {
 impl From<PluginExpectedInstall> for ExpectedInstallState {
     fn from(v: PluginExpectedInstall) -> Self {
         Self {
+            reg_id: None,
             generation: v.generation,
             version: v.version,
             wasm_digest: v.wasm_digest,
@@ -1292,10 +1376,51 @@ pub async fn plugin_mount_dev_dir(
 /// Atomically reloads [id] from disk; keeps the previous generation active if
 /// compilation or validation fails and never silently grants new permissions.
 pub async fn plugin_reload(id: String, locale: String) -> Result<PluginInfo, PluginBridgeError> {
+    replace_with(locale, move |mgr, locale| mgr.reload(&id, locale)).await
+}
+
+/// Takes in the official catalog's `revocations` ([raw], its JSON): turns off
+/// what it withdraws, whose ids are answered. One that is not signed by
+/// ServerBox, or no newer than the one in force, changes nothing.
+pub async fn plugin_set_revocations(raw: String) -> Result<Vec<String>, PluginBridgeError> {
     let mgr = get_manager().await?;
-    let mgr_reload = mgr.clone();
+    tokio::task::spawn_blocking(move || {
+        let list = Revocations::read(&raw).map_err(|e| match e {
+            "tooLarge" => PluginBridgeError::PackageTooLarge,
+            "malformed" => PluginBridgeError::InvalidArguments {
+                detail: "malformed revocations".to_string(),
+            },
+            _ => PluginBridgeError::BadSignature,
+        })?;
+        Ok(mgr.set_revocations(list)?)
+    })
+    .await
+    .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })?
+}
+
+/// Puts back the version the last update replaced, with what was approved for it.
+/// When [expected_version] is given, refuses with `Superseded` if the retained
+/// version changed in the meantime.
+pub async fn plugin_rollback(
+    id: String,
+    locale: String,
+    expected_version: Option<String>,
+) -> Result<PluginInfo, PluginBridgeError> {
+    replace_with(locale, move |mgr, locale| {
+        mgr.rollback_version(&id, expected_version.as_deref(), locale)
+    })
+    .await
+}
+
+/// Runs [replace] off the executor and answers the plugin, its hooks known.
+async fn replace_with(
+    locale: String,
+    replace: impl FnOnce(&PluginManager, &str) -> Result<PluginSnapshot, ManagerError> + Send + 'static,
+) -> Result<PluginInfo, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let mgr_replace = mgr.clone();
     let loc = locale.clone();
-    let snap = tokio::task::spawn_blocking(move || mgr_reload.reload(&id, &loc))
+    let snap = tokio::task::spawn_blocking(move || replace(&mgr_replace, &loc))
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
     if snap.has_hooks {
@@ -1331,9 +1456,9 @@ pub async fn plugin_approve_permissions(
     Ok(snap.into())
 }
 
-pub async fn plugin_set_enabled(id: String, enabled: bool) -> Result<(), PluginBridgeError> {
+pub async fn plugin_set_enabled(id: String, enabled: bool, locale: String) -> Result<(), PluginBridgeError> {
     let mgr = get_manager().await?;
-    tokio::task::spawn_blocking(move || mgr.set_enabled(&id, enabled))
+    tokio::task::spawn_blocking(move || mgr.set_enabled(&id, enabled, &locale))
         .await
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
     Ok(())
@@ -1486,9 +1611,11 @@ pub async fn plugin_invoke_cancellable(
 }
 
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
-/// to `event`'s kind. Returns the list of plugin IDs that succeeded.
+/// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
+/// the list of plugin IDs that succeeded.
 pub async fn plugin_dispatch_hook(
     event: PluginHookEvent,
+    only: Option<String>,
     target_id: Option<String>,
     excluded_plugins: Option<Vec<String>>,
     locale: Option<String>,
@@ -1503,6 +1630,7 @@ pub async fn plugin_dispatch_hook(
     let results = mgr
         .dispatch_hook_filtered_with_policy(
             &hook_event,
+            only.as_deref(),
             excluded_set.as_ref(),
             |plugin_id, policy, scope_cancel| {
                 let pid = plugin_id.to_string();

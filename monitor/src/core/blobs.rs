@@ -26,7 +26,8 @@ use tokio::sync::{RwLock, RwLockReadGuard};
 /// listed here, or [`Blobs::collect`] removes its files.
 const NAMED: &str = "SELECT sha256 FROM desk_wallpaper \
      UNION SELECT sha256 FROM desk_theme_background \
-     UNION SELECT sha256 FROM desk_app_file";
+     UNION SELECT sha256 FROM desk_app_file \
+     UNION SELECT sha256 FROM desk_app_previous_file";
 
 pub struct Blobs {
     dir: PathBuf,
@@ -184,7 +185,7 @@ mod tests {
 
     async fn db() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        for table in ["desk_wallpaper", "desk_theme_background", "desk_app_file"] {
+        for table in ["desk_wallpaper", "desk_theme_background", "desk_app_file", "desk_app_previous_file"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {table} (sha256 TEXT)"))).execute(&pool).await.unwrap();
         }
         pool
@@ -214,12 +215,15 @@ mod tests {
     async fn collecting_keeps_what_a_row_names() {
         let (pool, blobs) = (db().await, Blobs::temporary());
         let kept = blobs.put(b"kept").await.unwrap();
+        let previous = blobs.put(b"previous").await.unwrap();
         let gone = blobs.put(b"gone").await.unwrap();
+        sqlx::query("INSERT INTO desk_app_previous_file VALUES (?)").bind(&previous).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO desk_app_file VALUES (?)").bind(&kept).execute(&pool).await.unwrap();
         let tmp = blobs.dir().join("tmp").join("left.over");
         std::fs::write(&tmp, b"x").unwrap();
         assert_eq!(blobs.collect(&pool).await.unwrap(), 2);
         assert!(blobs.read(&kept).await.unwrap().is_some());
+        assert!(blobs.read(&previous).await.unwrap().is_some());
         assert!(blobs.read(&gone).await.unwrap().is_none());
         assert!(!tmp.exists());
     }

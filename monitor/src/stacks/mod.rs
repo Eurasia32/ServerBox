@@ -36,11 +36,13 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use serde_json::Value;
+use sbm_app_runtime::hooks::HookEvent;
 use sbm_parser::container::ContainerType;
 use sbm_parser::stack::Stack;
 
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
+use crate::apps::hooks::{changed, spawn_tell};
 use job::{Job, JobKind, JobState};
 use manifest::{Machine, MovedPort, Package};
 use store::StackRow;
@@ -590,6 +592,9 @@ pub async fn start_proxy(state: &Arc<AppState>, row: &StackRow) {
 /// apps starts, steps a stopped agent left unfinished fail, and every
 /// deployed app gets its proxy back.
 pub async fn resume(state: &Arc<AppState>) {
+    // Waited for, before anything of an installed app can run: the list of
+    // withdrawn packages this agent already has.
+    crate::api::apps::check_revoked(state).await;
     let st = state.clone();
     tokio::spawn(async move {
         if let Err(e) = crate::api::apps::reconcile_extra_catalog_sources(&st).await {
@@ -599,6 +604,17 @@ pub async fn resume(state: &Arc<AppState>) {
         crate::api::apps::keep_first_party(&st).await;
         st.stacks.catalog.refresh(true).await;
         crate::api::apps::keep_first_party(&st).await;
+        // Periodically refresh official catalog and revocations so headless
+        // agents receive kill-switch updates even without UI visits.
+        const CATALOG_POLL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+        let mut tick = tokio::time::interval(CATALOG_POLL);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if st.stacks.catalog.refresh(false).await {
+                crate::api::apps::keep_first_party(&st).await;
+            }
+        }
     });
     tokio::spawn(health::watch(state.clone()));
     let apps = state.apps.clone();
@@ -775,6 +791,7 @@ pub async fn install(
 }
 
 async fn conclude(state: &Arc<AppState>, job: &Job, id: &str, verb: &str, result: Result<(), String>) {
+    let ok = result.is_ok();
     // A model server came, changed or went: Agent mode's providers follow.
     if state.stacks.package(id).is_some_and(|p| p.manifest.llm.is_some()) {
         crate::inference::refresh_providers(state);
@@ -791,6 +808,7 @@ async fn conclude(state: &Arc<AppState>, job: &Job, id: &str, verb: &str, result
             audit(state, Action::Close, Outcome::Error, format!("{verb} {id} failed: {e}")).await;
         }
     }
+    spawn_tell(state.clone(), HookEvent::StackChanged(changed(id, verb, ok)));
 }
 
 /// What can be done to a deployed stack with the settings it has.

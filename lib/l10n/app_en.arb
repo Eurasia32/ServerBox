@@ -8157,6 +8157,14 @@
   "pluginInstallPackage": "Install .fsba",
   "pluginMountDevDir": "Mount Dev Folder",
   "pluginReload": "Reload",
+  "pluginRollback": "Go back to v{version}",
+  "@pluginRollback": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "pluginPermissions": "Permissions",
   "pluginPermissionsPending": "Permissions required",
   "pluginGrant": "Grant",
@@ -8167,6 +8175,7 @@
   "pluginPermNetwork": "Make outbound network requests",
   "pluginPermNotifications": "Send notifications",
   "pluginPermBackground": "Run background tasks and schedules",
+  "pluginPermEvents": "Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents",
   "pluginPermProviders": "Access AI model providers and their keys",
   "pluginPermExecArgv": "Run allowlisted commands directly without a shell",
   "@pluginPermExecArgv": {
@@ -8373,6 +8382,22 @@
   "pluginErrBadSignature": "Invalid package signature",
   "pluginErrReservedPublisher": "Reserved publisher requires first-party signature",
   "pluginErrPublisherChanged": "Signed plugin cannot be replaced by a different publisher",
+  "pluginErrPublisherKeyChanged": "Not signed with the key of the installed plugins from {publisher}. If {publisher} really changed its key, remove those installed plugins first.",
+  "@pluginErrPublisherKeyChanged": {
+    "placeholders": {
+      "publisher": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginPublisherKey": "Publisher key {key}",
+  "@pluginPublisherKey": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
   "pluginErrIdMismatch": "Manifest ID `{actual}` does not match `{expected}`",
   "@pluginErrIdMismatch": {
     "placeholders": {
@@ -8410,6 +8435,14 @@
   },
   "pluginTripped": "Turned off after failing over and over: {reason}",
   "@pluginTripped": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginRevoked": "Blocked by ServerBox: {reason}",
+  "@pluginRevoked": {
     "placeholders": {
       "reason": {
         "type": "String"

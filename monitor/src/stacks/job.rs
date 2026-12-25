@@ -58,6 +58,30 @@ pub enum JobState {
     Cancelled,
 }
 
+/// Typed outcome of running one or more [`Job`] steps so callers branch on
+/// cancellation structurally instead of matching error text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepError {
+    /// Cancelled before the first command was spawned (zero side effects).
+    CancelledBeforeStart,
+    /// Cancelled after at least one command was spawned.
+    Cancelled,
+    Failed(String),
+}
+
+impl StepError {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::CancelledBeforeStart | Self::Cancelled)
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::CancelledBeforeStart | Self::Cancelled => "cancelled".into(),
+            Self::Failed(msg) => msg.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Line {
     pub seq: u64,
@@ -139,6 +163,10 @@ impl Job {
 
     pub fn cancel(&self) {
         self.cancel.cancel();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
     }
 
     /// What a step the job runs watches to stop.
@@ -233,30 +261,63 @@ impl Job {
     /// Runs [steps] in order, each a shell command; stops at the first that
     /// fails. `Err` carries the summary kept as the stack's `last_error`.
     pub async fn run_steps(&self, steps: &[String]) -> Result<(), String> {
+        self.run_steps_typed(steps).await.map_err(|e| e.message())
+    }
+
+    /// Runs [steps] in order, returning a typed [`StepError`] so callers can
+    /// distinguish pre-start cancellation, mid-run cancellation, and command
+    /// failure without matching text.
+    pub async fn run_steps_typed(&self, steps: &[String]) -> Result<(), StepError> {
+        self.run_steps_typed_with_hook(steps, |_| {}).await
+    }
+
+    async fn run_steps_typed_with_hook(&self, steps: &[String], mut after_step: impl FnMut(usize)) -> Result<(), StepError> {
+        if self.cancel.is_cancelled() {
+            return Err(StepError::CancelledBeforeStart);
+        }
         for (i, step) in steps.iter().enumerate() {
-            if self.cancel.is_cancelled() {
-                return Err("cancelled".into());
+            if let Err(err) = self.run_one(step, STEP_TIMEOUT, &self.cancel).await {
+                return Err(match err {
+                    StepError::CancelledBeforeStart if i == 0 => StepError::CancelledBeforeStart,
+                    StepError::CancelledBeforeStart | StepError::Cancelled => StepError::Cancelled,
+                    StepError::Failed(msg) => StepError::Failed(format!("step {} {msg}", i + 1)),
+                });
             }
-            self.push(format!("$ {step}"));
-            let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
-            let run = command::run(Spec { command: step, sudo_password: None, stdin: None, timeout: STEP_TIMEOUT }, tx, &self.cancel);
-            let drain = async {
-                while let Some((_, line)) = rx.recv().await {
-                    self.push(line);
-                }
-            };
-            let (finished, ()) = tokio::join!(run, drain);
-            match finished {
-                Err(e) => return Err(format!("step {}: {e}", i + 1)),
-                Ok(f) if f.cancelled => return Err("cancelled".into()),
-                Ok(f) if f.timed_out => return Err(format!("step {} timed out", i + 1)),
-                Ok(f) if f.exit_code != Some(0) => {
-                    return Err(format!("step {} exited with {}", i + 1, f.exit_code.map_or("a signal".into(), |c| c.to_string())));
-                }
-                Ok(_) => {}
-            }
+            after_step(i);
         }
         Ok(())
+    }
+
+    /// Runs a single command that must finish even when the job is cancelled
+    /// (such as stopping or restarting containers around a backup), bounded by
+    /// an explicit [timeout] instead of the multi-hour [`STEP_TIMEOUT`].
+    pub async fn run_after_step_typed(&self, step: &str, timeout: Duration) -> Result<(), StepError> {
+        self.run_one(step, timeout, &Cancel::new()).await
+    }
+
+    async fn run_one(&self, step: &str, timeout: Duration, cancel: &Cancel) -> Result<(), StepError> {
+        if cancel.is_cancelled() {
+            return Err(StepError::CancelledBeforeStart);
+        }
+        self.push(format!("$ {step}"));
+        let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
+        let run = command::run(Spec { command: step, sudo_password: None, stdin: None, timeout }, tx, cancel);
+        let drain = async {
+            while let Some((_, line)) = rx.recv().await {
+                self.push(line);
+            }
+        };
+        let (finished, ()) = tokio::join!(run, drain);
+        match finished {
+            Err(e) => Err(StepError::Failed(format!("failed: {e}"))),
+            Ok(f) if f.cancelled => Err(StepError::Cancelled),
+            Ok(f) if f.timed_out => Err(StepError::Failed("timed out".into())),
+            Ok(f) if f.exit_code != Some(0) => Err(StepError::Failed(format!(
+                "exited with {}",
+                f.exit_code.map_or("a signal".into(), |c| c.to_string())
+            ))),
+            Ok(_) => Ok(()),
+        }
     }
 }
 
@@ -321,6 +382,41 @@ mod tests {
         job.cancel();
         let r = tokio::time::timeout(Duration::from_secs(10), handle).await.expect("ended").expect("joined");
         assert_eq!(r.unwrap_err(), "cancelled");
+    }
+
+    #[tokio::test]
+    async fn typed_steps_distinguish_pre_start_from_mid_run_cancel() {
+        // Pre-cancelled before step 0 spawns -> CancelledBeforeStart (zero side effects).
+        let job = Job::new(JobKind::Restore);
+        job.cancel();
+        let err = job.run_steps_typed(&["echo never".into()]).await.unwrap_err();
+        assert_eq!(err, StepError::CancelledBeforeStart);
+        assert!(job.view(0).lines.is_empty());
+
+        // Cancelled deterministically after step 0 completes and before step 1 spawns -> Cancelled.
+        let job = std::sync::Arc::new(Job::new(JobKind::Restore));
+        let j = job.clone();
+        let err = job
+            .run_steps_typed_with_hook(&["echo first".into(), "echo second".into()], move |i| {
+                if i == 0 {
+                    j.cancel();
+                }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, StepError::Cancelled);
+        let texts: Vec<String> = job.view(0).lines.into_iter().map(|l| l.text).collect();
+        assert!(texts.contains(&"first".to_string()), "{texts:?}");
+        assert!(!texts.contains(&"second".to_string()), "{texts:?}");
+
+        // Cancelled while step 0 is running -> Cancelled.
+        let job = std::sync::Arc::new(Job::new(JobKind::Restore));
+        let running = job.clone();
+        let handle = tokio::spawn(async move { running.run_steps_typed(&["sleep 30".into()]).await });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        job.cancel();
+        let err = tokio::time::timeout(Duration::from_secs(10), handle).await.unwrap().unwrap().unwrap_err();
+        assert_eq!(err, StepError::Cancelled);
     }
 
     #[tokio::test]

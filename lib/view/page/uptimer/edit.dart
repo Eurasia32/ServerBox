@@ -1397,12 +1397,6 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
     _notifier.setHeaders(sanitizeUptimerHeaders(res));
   }
 
-  Future<void> _showPushUrl(String name, String? token) async {
-    if (token == null) return;
-    final api = ref.read(uptimerApiProvider);
-    await showUptimerPushUrlSheet(context, name: name, url: api.pushUrl(token));
-  }
-
   Future<void> _onRotatePushUrl() async {
     final id = _editingId;
     final s = _editState;
@@ -1415,16 +1409,19 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
     );
     if (confirmed != true || !mounted || _editState.saving) return;
 
+    final showPushUrl = uptimerPushUrlSheet(
+      context,
+      ref.read(uptimerApiProvider),
+    );
     _notifier.setSaving(true);
     try {
       final mutation = await ref
           .read(uptimerProvider.notifier)
           .rotatePushToken(id);
-      if (!mounted) return;
-      _notifier.setSaving(false);
-      await _showPushUrl(name, mutation.pushToken);
+      if (mounted) _notifier.setSaving(false);
+      await showPushUrl(name, mutation.pushToken);
     } catch (e) {
-      if (mounted) Toast.show(uptimerErrorMessage(e));
+      Toast.show(uptimerErrorMessage(e));
     } finally {
       if (mounted && _editState.saving) _notifier.setSaving(false);
     }
@@ -1508,41 +1505,42 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
         final committedGroup = (activePayload['group_name'] as String?) ?? '';
         final notifier = ref.read(uptimerProvider.notifier);
         if (_editingId case final id?) {
+          final initialWasPaused = _editState.initialWasPaused;
           final updated = await notifier.updateMonitor(id, activePayload);
-          if (!mounted) return;
-          _notifier.reconcileActiveBaseline(updated);
-          if (submittedActive && _editState.initialWasPaused) {
+          if (mounted) _notifier.reconcileActiveBaseline(updated);
+          if (submittedActive && initialWasPaused) {
             final resumed = await notifier.resumeMonitor(id);
-            if (!mounted) return;
-            _notifier.reconcileActiveBaseline(resumed);
-          } else if (!submittedActive && !_editState.initialWasPaused) {
+            if (mounted) _notifier.reconcileActiveBaseline(resumed);
+          } else if (!submittedActive && !initialWasPaused) {
             final paused = await notifier.pauseMonitor(id);
-            if (!mounted) return;
-            _notifier.reconcileActiveBaseline(paused);
+            if (mounted) _notifier.reconcileActiveBaseline(paused);
           }
-          if (!mounted) return;
           if (committedGroup.isNotEmpty) {
             tagRegistryNotifier.ensureRegistered([committedGroup]);
           }
-          Navigator.of(context).pop(UptimerEditResult.saved);
+          if (mounted) Navigator.of(context).pop(UptimerEditResult.saved);
         } else {
+          final showPushUrl = uptimerPushUrlSheet(
+            context,
+            ref.read(uptimerApiProvider),
+          );
           final mutation = await notifier.createMonitor(activePayload);
-          if (!mounted) return;
           if (committedGroup.isNotEmpty) {
             tagRegistryNotifier.ensureRegistered([committedGroup]);
           }
-          _notifier.setSaving(false);
-          await _showPushUrl(mutation.monitor.name, mutation.pushToken);
+          if (mounted) _notifier.setSaving(false);
+          await showPushUrl(mutation.monitor.name, mutation.pushToken);
           if (mounted) Navigator.of(context).pop(UptimerEditResult.saved);
         }
       });
     } catch (e) {
+      // Said even when the page was left: it was not saved.
+      Toast.show(uptimerErrorMessage(e));
       if (!mounted) return;
       if (_editingId case final id?) {
         final latest = ref.read(uptimerProvider).configs[id];
         if (latest != null) _notifier.reconcileActiveBaseline(latest);
       }
-      Toast.show(uptimerErrorMessage(e));
     } finally {
       if (mounted && _editState.saving) _notifier.setSaving(false);
     }
@@ -1565,7 +1563,7 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
       await ref.read(uptimerProvider.notifier).deleteMonitor(id);
       if (mounted) Navigator.of(context).pop(UptimerEditResult.deleted);
     } catch (e) {
-      if (mounted) Toast.show(uptimerErrorMessage(e));
+      Toast.show(uptimerErrorMessage(e));
     } finally {
       if (mounted && _editState.saving) _notifier.setSaving(false);
     }

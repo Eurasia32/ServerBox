@@ -1,6 +1,7 @@
 //! Typed host lifecycle hooks for `sbm:app/hooks@0.1.0`.
 
-use std::time::Duration;
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use wasmtime::component::Val;
@@ -22,16 +23,45 @@ pub enum HookKind {
     ServerError,
     ServerAdded,
     ServerRemoved,
+    SessionOpened,
+    SessionClosed,
+    CommandFinished,
+    TransferFinished,
+    ContainerChanged,
+    StackChanged,
+    AlertFiring,
+    AlertResolved,
+    AppForeground,
+    AppBackground,
+    PluginEnabled,
+    PluginUpdated,
+    PluginDisabling,
 }
 
+/// The permission a plugin needs to hear what people do on their servers.
+pub const EVENTS_PERMISSION: &str = "events";
+
 impl HookKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 19] = [
         Self::ServerConnected,
         Self::ServerStatus,
         Self::ServerDisconnected,
         Self::ServerError,
         Self::ServerAdded,
         Self::ServerRemoved,
+        Self::SessionOpened,
+        Self::SessionClosed,
+        Self::CommandFinished,
+        Self::TransferFinished,
+        Self::ContainerChanged,
+        Self::StackChanged,
+        Self::AlertFiring,
+        Self::AlertResolved,
+        Self::AppForeground,
+        Self::AppBackground,
+        Self::PluginEnabled,
+        Self::PluginUpdated,
+        Self::PluginDisabling,
     ];
 
     /// The case both `hook-kind` and `hook-event` give it.
@@ -43,12 +73,61 @@ impl HookKind {
             Self::ServerError => "server-error",
             Self::ServerAdded => "server-added",
             Self::ServerRemoved => "server-removed",
+            Self::SessionOpened => "session-opened",
+            Self::SessionClosed => "session-closed",
+            Self::CommandFinished => "command-finished",
+            Self::TransferFinished => "transfer-finished",
+            Self::ContainerChanged => "container-changed",
+            Self::StackChanged => "stack-changed",
+            Self::AlertFiring => "alert-firing",
+            Self::AlertResolved => "alert-resolved",
+            Self::AppForeground => "app-foreground",
+            Self::AppBackground => "app-background",
+            Self::PluginEnabled => "plugin-enabled",
+            Self::PluginUpdated => "plugin-updated",
+            Self::PluginDisabling => "plugin-disabling",
         }
     }
 
     /// The kind [name] stands for, or `None` for one this host does not know.
     pub fn from_wit_enum(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.wit_name() == name)
+    }
+
+    /// What a plugin has to be approved for to be told of it.
+    pub const fn permission(self) -> Option<&'static str> {
+        match self {
+            Self::SessionOpened
+            | Self::SessionClosed
+            | Self::CommandFinished
+            | Self::TransferFinished
+            | Self::ContainerChanged
+            | Self::StackChanged
+            | Self::AlertFiring
+            | Self::AlertResolved => Some(EVENTS_PERMISSION),
+            Self::ServerConnected
+            | Self::ServerStatus
+            | Self::ServerDisconnected
+            | Self::ServerError
+            | Self::ServerAdded
+            | Self::ServerRemoved
+            | Self::AppForeground
+            | Self::AppBackground
+            | Self::PluginEnabled
+            | Self::PluginUpdated
+            | Self::PluginDisabling => None,
+        }
+    }
+
+    /// Whether a plugin approved for [permissions] may be told of it.
+    pub fn allowed(self, permissions: &[String]) -> bool {
+        self.permission().is_none_or(|needed| permissions.iter().any(|p| p == needed))
+    }
+
+    /// Whether this event belongs to a single plugin's own lifecycle and must
+    /// never be broadcast without an explicit target plugin ID.
+    pub const fn is_plugin_own(self) -> bool {
+        matches!(self, Self::PluginEnabled | Self::PluginUpdated | Self::PluginDisabling)
     }
 }
 
@@ -105,6 +184,34 @@ impl ServerErrorKind {
     }
 }
 
+/// What was done to a container or a web app, or became of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetChange {
+    pub server_id: String,
+    pub target: String,
+    pub action: String,
+    pub ok: bool,
+}
+
+/// An alert rule and the reading it fired on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertEvent {
+    pub server_id: String,
+    pub rule: String,
+    pub metric: String,
+    pub value: String,
+    pub threshold: String,
+}
+
+/// The version of the plugin an event is of, and the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionChange {
+    pub previous: Option<String>,
+    pub version: String,
+}
+
 /// Typed lifecycle event delivered to `sbm:app/hooks.on-event`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
@@ -115,6 +222,19 @@ pub enum HookEvent {
     ServerError { server_id: String, error: ServerErrorKind },
     ServerAdded { server_id: String },
     ServerRemoved { server_id: String },
+    SessionOpened { server_id: Option<String> },
+    SessionClosed { server_id: Option<String> },
+    CommandFinished { server_id: Option<String>, exit_code: Option<i32>, duration_ms: Option<u64> },
+    TransferFinished { from_server: Option<String>, to_server: Option<String>, directory: bool, ok: bool },
+    ContainerChanged(TargetChange),
+    StackChanged(TargetChange),
+    AlertFiring(AlertEvent),
+    AlertResolved(AlertEvent),
+    AppForeground,
+    AppBackground,
+    PluginEnabled(VersionChange),
+    PluginUpdated(VersionChange),
+    PluginDisabling(VersionChange),
 }
 
 impl HookEvent {
@@ -126,7 +246,55 @@ impl HookEvent {
             Self::ServerError { .. } => HookKind::ServerError,
             Self::ServerAdded { .. } => HookKind::ServerAdded,
             Self::ServerRemoved { .. } => HookKind::ServerRemoved,
+            Self::SessionOpened { .. } => HookKind::SessionOpened,
+            Self::SessionClosed { .. } => HookKind::SessionClosed,
+            Self::CommandFinished { .. } => HookKind::CommandFinished,
+            Self::TransferFinished { .. } => HookKind::TransferFinished,
+            Self::ContainerChanged { .. } => HookKind::ContainerChanged,
+            Self::StackChanged { .. } => HookKind::StackChanged,
+            Self::AlertFiring { .. } => HookKind::AlertFiring,
+            Self::AlertResolved { .. } => HookKind::AlertResolved,
+            Self::AppForeground => HookKind::AppForeground,
+            Self::AppBackground => HookKind::AppBackground,
+            Self::PluginEnabled(_) => HookKind::PluginEnabled,
+            Self::PluginUpdated(_) => HookKind::PluginUpdated,
+            Self::PluginDisabling(_) => HookKind::PluginDisabling,
         }
+    }
+}
+
+/// Events of one kind a plugin is told of in [`RATE_WINDOW`]: what people do
+/// comes slower, and what a script does in a loop is not worth an instance each.
+pub const RATE_MAX: usize = 30;
+pub const RATE_WINDOW: Duration = Duration::from_secs(60);
+
+/// Holds the kinds that need a permission to [`RATE_MAX`], by plugin and kind.
+#[derive(Debug, Default)]
+pub struct HookRate(HashMap<String, HashMap<HookKind, VecDeque<Instant>>>);
+
+impl HookRate {
+    /// Whether [plugin] may be told of another [kind] at [now], counted when so.
+    pub fn allow(&mut self, plugin: &str, kind: HookKind, now: Instant) -> bool {
+        if kind.permission().is_none() {
+            return true;
+        }
+        let per_kind = match self.0.get_mut(plugin) {
+            Some(map) => map,
+            None => self.0.entry(plugin.to_string()).or_default(),
+        };
+        let told = per_kind.entry(kind).or_default();
+        while told.front().is_some_and(|at| now.saturating_duration_since(*at) >= RATE_WINDOW) {
+            told.pop_front();
+        }
+        let allowed = told.len() < RATE_MAX;
+        if allowed {
+            told.push_back(now);
+        }
+        allowed
+    }
+
+    pub fn forget(&mut self, plugin: &str) {
+        self.0.remove(plugin);
     }
 }
 
@@ -179,20 +347,57 @@ pub fn discovery_backoff(failures: u32) -> Duration {
 
 /// Encodes a [`HookEvent`] into the WIT `Val` expected by `sbm:app/hooks.on-event`.
 pub fn encode_hook_event_val(event: &HookEvent) -> Val {
-    let (server_id, detail) = match event {
+    let text = |s: &str| Val::String(s.to_string());
+    let maybe = |s: &Option<String>| Val::Option(s.as_deref().map(|s| Box::new(text(s))));
+    let target = |c: &TargetChange| {
+        vec![("server-id", text(&c.server_id)), ("target", text(&c.target)), ("action", text(&c.action)), ("ok", Val::Bool(c.ok))]
+    };
+    let alert = |a: &AlertEvent| {
+        vec![
+            ("server-id", text(&a.server_id)),
+            ("rule", text(&a.rule)),
+            ("metric", text(&a.metric)),
+            ("value", text(&a.value)),
+            ("threshold", text(&a.threshold)),
+        ]
+    };
+    let version = |v: &VersionChange| vec![("previous", maybe(&v.previous)), ("version", text(&v.version))];
+    // In the records' own order.
+    let fields = match event {
         HookEvent::ServerConnected(ev) | HookEvent::ServerStatus(ev) => {
-            (&ev.server_id, Some(("transport", Val::String(ev.transport.clone()))))
+            vec![("server-id", text(&ev.server_id)), ("transport", text(&ev.transport))]
         }
         HookEvent::ServerDisconnected { server_id, reason } => {
-            (server_id, Some(("reason", Val::Enum(reason.wit_name().into()))))
+            vec![("server-id", text(server_id)), ("reason", Val::Enum(reason.wit_name().into()))]
         }
         HookEvent::ServerError { server_id, error } => {
-            (server_id, Some(("kind", Val::Enum(error.wit_name().into()))))
+            vec![("server-id", text(server_id)), ("kind", Val::Enum(error.wit_name().into()))]
         }
-        HookEvent::ServerAdded { server_id } | HookEvent::ServerRemoved { server_id } => (server_id, None),
+        HookEvent::ServerAdded { server_id } | HookEvent::ServerRemoved { server_id } => {
+            vec![("server-id", text(server_id))]
+        }
+        HookEvent::SessionOpened { server_id } | HookEvent::SessionClosed { server_id } => {
+            vec![("server-id", maybe(server_id))]
+        }
+        HookEvent::CommandFinished { server_id, exit_code, duration_ms } => vec![
+            ("server-id", maybe(server_id)),
+            ("exit-code", Val::Option(exit_code.map(|c| Box::new(Val::S32(c))))),
+            ("duration-ms", Val::Option(duration_ms.map(|d| Box::new(Val::U64(d))))),
+        ],
+        HookEvent::TransferFinished { from_server, to_server, directory, ok } => vec![
+            ("from-server", maybe(from_server)),
+            ("to-server", maybe(to_server)),
+            ("directory", Val::Bool(*directory)),
+            ("ok", Val::Bool(*ok)),
+        ],
+        HookEvent::ContainerChanged(c) | HookEvent::StackChanged(c) => target(c),
+        HookEvent::AlertFiring(a) | HookEvent::AlertResolved(a) => alert(a),
+        HookEvent::AppForeground | HookEvent::AppBackground => {
+            return Val::Variant(event.kind().wit_name().into(), None);
+        }
+        HookEvent::PluginEnabled(v) | HookEvent::PluginUpdated(v) | HookEvent::PluginDisabling(v) => version(v),
     };
-    let mut fields = vec![("server-id".to_string(), Val::String(server_id.clone()))];
-    fields.extend(detail.map(|(name, val)| (name.to_string(), val)));
+    let fields = fields.into_iter().map(|(name, val)| (name.to_string(), val)).collect();
     Val::Variant(event.kind().wit_name().into(), Some(Box::new(Val::Record(fields))))
 }
 
@@ -240,6 +445,25 @@ mod tests {
         assert_eq!(discovery_backoff(1), DISCOVERY_BASE_BACKOFF);
         assert_eq!(discovery_backoff(2), DISCOVERY_BASE_BACKOFF * 2);
         assert_eq!(discovery_backoff(u32::MAX), DISCOVERY_MAX_BACKOFF);
+    }
+
+    #[test]
+    fn what_people_do_needs_the_permission_and_comes_at_a_bounded_rate() {
+        let granted = vec![EVENTS_PERMISSION.to_string()];
+        assert!(HookKind::ServerStatus.allowed(&[]) && HookKind::PluginEnabled.allowed(&[]));
+        assert!(!HookKind::CommandFinished.allowed(&[]) && HookKind::CommandFinished.allowed(&granted));
+
+        let mut rate = HookRate::default();
+        let t0 = Instant::now();
+        for _ in 0..RATE_MAX {
+            assert!(rate.allow("a.b", HookKind::CommandFinished, t0));
+        }
+        assert!(!rate.allow("a.b", HookKind::CommandFinished, t0));
+        // Another kind, another plugin and a kind of the host's own go on.
+        assert!(rate.allow("a.b", HookKind::SessionOpened, t0));
+        assert!(rate.allow("c.d", HookKind::CommandFinished, t0));
+        assert!((0..RATE_MAX * 2).all(|_| rate.allow("a.b", HookKind::ServerStatus, t0)));
+        assert!(rate.allow("a.b", HookKind::CommandFinished, t0 + RATE_WINDOW));
     }
 
     #[test]

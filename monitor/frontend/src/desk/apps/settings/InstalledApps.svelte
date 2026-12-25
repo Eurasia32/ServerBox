@@ -7,10 +7,12 @@
   import { AppIcon, Badge, Button, Group, Input, Row } from '../../lk'
   import { accessProblem } from '../../../lib/access'
   import { errorText } from '../../../lib/errorText'
-  import { LL } from '../../../i18n/i18n-svelte'
+  import { LL, locale } from '../../../i18n/i18n-svelte'
+  import { pick } from '../../../components/stack/text'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
   import { api, ApiError } from '../../../lib/api'
-  import { appFaultText } from '../../../lib/appFault'
+  import { appFaultText, appRefusalText } from '../../../lib/appFault'
+  import { publisherKeyText } from '../../../lib/publisherKey'
   import type { InstalledApp } from '../../../types'
   import type { IconTone } from '../../lk/AppIcon.svelte'
   import { capabilitiesStore } from '../../../lib/capabilities.svelte'
@@ -42,6 +44,7 @@
   let asking = $state<
     | { kind: 'approve'; app: InstalledApp }
     | { kind: 'remove'; app: InstalledApp }
+    | { kind: 'rollback'; app: InstalledApp }
     | { kind: 'addSource'; url: string }
     | { kind: 'removeSource'; url: string }
     | null
@@ -91,6 +94,15 @@
     if (canCatalogSources) void loadSources()
   })
 
+  /// Why nothing of [app] runs, when it does not.
+  function offText(app: InstalledApp): string | undefined {
+    if (app.revoked !== undefined) {
+      const reason = typeof app.revoked === 'string' ? app.revoked : pick(app.revoked, $locale)
+      return $LL.settingsAppRevokedReason({ reason })
+    }
+    return app.stopped && appFaultText(app.stopped.fault, $LL)
+  }
+
   function titleOf(app: InstalledApp): string {
     const t = app.manifest.title
     return typeof t === 'string' ? t : (t.en ?? app.id)
@@ -104,12 +116,7 @@
   }
 
   function refusal(e: unknown): string {
-    if (e instanceof ApiError) {
-      const body = e.body as { error?: string; path?: string } | undefined
-      const reason = [body?.error ?? e.message, body?.path].filter(Boolean).join(' ')
-      return $LL.settingsAppRefused({ reason })
-    }
-    return errorText(e)
+    return appRefusalText(e, $LL)
   }
 
   async function install(event: Event) {
@@ -185,8 +192,21 @@
       return
     }
     const { kind, app } = current
-    if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
-    else await api.removeApp(app.id, password)
+    try {
+      if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
+      else if (kind === 'rollback') await api.rollbackApp(app.id, password, app.previous_version)
+      else await api.removeApp(app.id, password)
+    } catch (e) {
+      if (accessProblem(e) !== null) throw e
+      if (
+        e instanceof ApiError &&
+        (e.status === 409 || e.status === 404 || e.status === 403) &&
+        servers.currentId === serverId
+      ) {
+        void loadApps()
+      }
+      throw new Error(refusal(e), { cause: e })
+    }
     if (servers.currentId !== serverId) return
     await loadApps()
     await onchange()
@@ -206,24 +226,33 @@
     const { app } = current
     const name = titleOf(app)
     if (current.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
+    if (current.kind === 'rollback') {
+      return $LL.settingsAppRollbackMessage({ name, current: app.version, version: app.previous_version ?? '' })
+    }
     const asks = app.manifest.permissions.map((p) => permissionText(app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
-    return `${what} ${$LL.settingsAppApproveRisk()}`
+    const signed = app.publisher_key ? ` (${publisherKeyText(app.publisher_key, $LL)})` : ''
+    return `${what}${signed} ${$LL.settingsAppApproveRisk()}`
   })
 </script>
 
 <Group title={$LL.settingsInstalledApps()}>
   {#each apps as app (app.id)}
     {@const title = titleOf(app)}
-    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}`}
-    <Row label={title} sub={app.stopped ? appFaultText(app.stopped.fault, $LL) : about}>
+    {@const about = `${app.version} · ${app.sha256.slice(0, 12)} · ${app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}${app.publisher_key ? ` · ${publisherKeyText(app.publisher_key, $LL)}` : ''}`}
+    <Row label={title} sub={offText(app) ?? about}>
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
-      {#if !app.approved_permissions}
+      {#if app.revoked !== undefined}
+        <Badge tone="danger" dot>{$LL.settingsAppRevoked()}</Badge>
+      {:else if !app.approved_permissions}
         <Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>
         <Button size="sm" variant="tinted" onclick={() => (asking = { kind: 'approve', app })}>{$LL.settingsAppApprove()}</Button>
       {:else if app.stopped}
         <Badge tone="danger" dot>{$LL.settingsAppStopped()}</Badge>
         <Button size="sm" variant="tinted" disabled={busy} onclick={() => resume(app)}>{$LL.settingsAppResume()}</Button>
+      {/if}
+      {#if app.previous_version}
+        <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'rollback', app })}>{$LL.settingsAppRollback({ version: app.previous_version })}</Button>
       {/if}
       <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'remove', app })}>{$LL.settingsAppRemove()}</Button>
     </Row>

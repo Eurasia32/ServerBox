@@ -167,7 +167,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final cur = installedById[entry.id];
     if (cur == null) return true;
     return !cur.isDev &&
-        cur.pendingPermissions.isEmpty &&
+        (cur.pendingPermissions.isEmpty || cur.revoked != null) &&
         entry.updates(cur.version);
   }
 
@@ -495,6 +495,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               iconUrl: entry.iconUrl,
               iconSha256: entry.iconSha256,
               signer: preview.signer,
+              publisherKey: preview.publisherKey,
             );
             if (!ok || !mounted) {
               failed.add(entry.id);
@@ -566,6 +567,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       iconBytes: preview.iconBytes,
       iconMime: preview.iconMime,
       signer: preview.signer,
+      publisherKey: preview.publisherKey,
     );
     if (!confirmed || !context.mounted) return;
     final info = await notifier.installFsba(
@@ -659,6 +661,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         iconBytes: preview.iconBytes,
         iconMime: preview.iconMime,
         signer: preview.signer,
+        publisherKey: preview.publisherKey,
       );
       if (!confirmed || !context.mounted) return;
       final info = await notifier.mountDevDir(
@@ -887,6 +890,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         pluginGeneration: plugin.generation,
         iconPath: plugin.icon,
         signer: plugin.signer,
+        publisherKey: plugin.publisherKey,
         isBuiltIn: isBuiltIn,
       );
       if (!ok || !context.mounted) return;
@@ -1632,7 +1636,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       final updatableEntries = [
         for (final p in selectedPlugins)
           if (!p.isDev &&
-              p.pendingPermissions.isEmpty &&
+              (p.pendingPermissions.isEmpty || p.revoked != null) &&
               (catalogById[p.id]?.updates(p.version) ?? false))
             catalogById[p.id]!,
       ];
@@ -1856,7 +1860,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             final hasUpdate =
                 cur != null &&
                 !cur.isDev &&
-                cur.pendingPermissions.isEmpty &&
+                (cur.pendingPermissions.isEmpty || cur.revoked != null) &&
                 entry.updates(cur.version);
             final upToDate = cur != null && !hasUpdate;
             final actionable = !upToDate;
@@ -1974,7 +1978,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final hasPending = plugin.pendingPermissions.isNotEmpty;
     final hasUpdate =
         !plugin.isDev &&
-        !hasPending &&
+        (!hasPending || plugin.revoked != null) &&
         catalogEntry != null &&
         catalogEntry.updates(plugin.version);
     final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
@@ -2052,7 +2056,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     ? _SelectionCheck(selected: isSelected)
                     : SwitchX(
                         value: plugin.enabled,
-                        onChanged: _togglingIds.contains(plugin.id) || _opBusy
+                        onChanged:
+                            _togglingIds.contains(plugin.id) ||
+                                _opBusy ||
+                                plugin.revoked != null
                             ? null
                             : (v) async {
                                 if (!_togglingIds.add(plugin.id)) return;
@@ -2082,7 +2089,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     : () => _enterSelectMode(plugin.id),
               ),
               ),
-              if (plugin.tripped case final tripped?)
+              if (pluginOffReason(plugin) case final reason?)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -2099,7 +2106,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                       ),
                       Expanded(
                         child: Text(
-                          formatPluginTripped(tripped),
+                          reason,
                           style: TextStyle(
                             fontSize: 12,
                             color: scheme.onErrorContainer,
@@ -2109,7 +2116,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     ],
                   ),
                 ),
-              if (!_selectMode && hasPending)
+              if (!_selectMode && hasPending && plugin.revoked == null)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,

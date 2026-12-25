@@ -122,7 +122,8 @@ pub async fn run_monitoring_loop(app_state: Arc<AppState>) -> Result<()> {
                 {
                     Ok(firing) => {
                         push_firing(&app_state, &firing);
-                        app_state.desk.rules_checked(&app_state.db, firing).await
+                        let (started, ended) = app_state.desk.rules_checked(&app_state.db, firing).await;
+                        crate::apps::hooks::spawn_alerts(&app_state, started, ended);
                     }
                     Err(e) => error!("Failed to check enhanced rules: {}", e),
                 }

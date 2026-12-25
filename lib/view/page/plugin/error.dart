@@ -2,7 +2,15 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
-/// Why the app turned a plugin off.
+/// Why the app, and not the person, turned [plugin] off.
+String? pluginOffReason(ffi.PluginInfo plugin) =>
+    switch ((plugin.revoked, plugin.tripped)) {
+      (final reason?, _) => l10n.pluginRevoked(reason),
+      (_, final tripped?) => formatPluginTripped(tripped),
+      _ => null,
+    };
+
+/// How the plugin kept failing.
 String formatPluginTripped(ffi.PluginTripped tripped) =>
     l10n.pluginTripped(switch (tripped.fault) {
       ffi.PluginFaultKind.trap => l10n.pluginFaultTrap,
@@ -35,6 +43,9 @@ String formatPluginBridgeError(ffi.PluginBridgeError error) => switch (error) {
   ffi.PluginBridgeError_BadSignature() => l10n.pluginErrBadSignature,
   ffi.PluginBridgeError_ReservedPublisher() => l10n.pluginErrReservedPublisher,
   ffi.PluginBridgeError_PublisherChanged() => l10n.pluginErrPublisherChanged,
+  ffi.PluginBridgeError_PublisherKeyChanged(:final publisher) =>
+    l10n.pluginErrPublisherKeyChanged(publisher),
+  ffi.PluginBridgeError_Revoked(:final reason) => l10n.pluginRevoked(reason),
   ffi.PluginBridgeError_IdMismatch(:final expected, :final actual) =>
     l10n.pluginErrIdMismatch(actual, expected),
   ffi.PluginBridgeError_CompileFailed(:final detail) =>

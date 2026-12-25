@@ -410,6 +410,9 @@ def _normalize_tarinfo(ti: tarfile.TarInfo) -> tarfile.TarInfo:
 
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}\.[a-z][a-z0-9_]{0,23}$")
+# As `sign.rs` writes one: what a package's `SIGNATURE` names, and its fingerprint.
+PUBLISHER_KEY_PREFIX = "mldsa87:"
+PUBLISHER_KEY_RE = re.compile(re.escape(PUBLISHER_KEY_PREFIX) + r"[0-9a-f]{64}")
 MLDSA87_SPKI_PREFIX = bytes.fromhex(
     "30820a32300b060960864801650304031303820a2100"
 )
@@ -469,16 +472,6 @@ def _load_signing_key_der() -> bytes:
     if not (0 < len(key_der) <= 8192):
         raise RuntimeError(f"unexpected signing key DER size: {len(key_der)} bytes")
     return key_der
-
-
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    written = 0
-    while written < len(data):
-        n = os.write(fd, view[written:])
-        if n <= 0:
-            raise RuntimeError("short write to pipe")
-        written += n
 
 
 def _first_party_public_key_der(key_id: str) -> bytes | None:
@@ -623,6 +616,159 @@ def _canonical_listing_digest(files: dict[str, bytes]) -> bytes:
     return hashlib.sha256(listing.encode("utf-8")).digest()
 
 
+def _publisher_public_key_der(key_der: bytes) -> bytes:
+    """The SPKI public key of a publisher's own private key."""
+    res = subprocess.run(
+        ["openssl", "pkey", "-inform", "DER", "-in", "/dev/stdin", "-pubout", "-outform", "DER"],
+        input=key_der,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"openssl could not read the signing key: {res.stderr.decode('utf-8', errors='replace').strip()}")
+    if not res.stdout.startswith(MLDSA87_SPKI_PREFIX) or len(res.stdout) != len(MLDSA87_SPKI_PREFIX) + MLDSA87_RAW_PUBKEY_LEN:
+        raise RuntimeError("the signing key is not an ML-DSA-87 key")
+    return res.stdout
+
+
+def _revocation_error(entry: object) -> str | None:
+    """What is wrong with one entry of a list of withdrawn packages. A host drops
+    the whole list for a field it cannot read, and withdraws nothing for a key it
+    does not name that way, neither with a word to whoever signed it."""
+    if not isinstance(entry, dict):
+        return "an entry is an object"
+    if unknown := set(entry) - {"id", "publisherKey", "versions", "reason"}:
+        return f"unknown fields {sorted(unknown)}"
+    if "id" not in entry and "publisherKey" not in entry:
+        return "an entry needs `id` or `publisherKey`"
+    if "id" in entry and not (isinstance(entry["id"], str) and PLUGIN_ID_RE.fullmatch(entry["id"])):
+        return "`id` is `publisher.name`"
+    key = entry.get("publisherKey", "")
+    if "publisherKey" in entry and not (isinstance(key, str) and PUBLISHER_KEY_RE.fullmatch(key)):
+        return f"`publisherKey` is what `keygen` prints, `{PUBLISHER_KEY_PREFIX}` and 64 lowercase hex digits"
+    versions = entry.get("versions", [])
+    if not isinstance(versions, list) or not all(isinstance(v, str) and v for v in versions):
+        return "`versions` is a list of version strings"
+    reason = entry.get("reason")
+    if isinstance(reason, dict):
+        if not reason or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v
+            for k, v in reason.items()
+        ):
+            return "`reason` is a text, or one by locale"
+    elif not (isinstance(reason, str) and reason):
+        return "`reason` is a text, or one by locale"
+    return None
+
+
+MAX_REVOCATION_LIST_BYTES = 256 << 10
+
+
+def _validate_revocations_envelope(doc: object) -> None:
+    if not isinstance(doc, dict):
+        raise RuntimeError("revocations.json must be a JSON object")
+    expected_keys = {"list", "key", "signature"}
+    if set(doc.keys()) != expected_keys:
+        raise RuntimeError("revocations.json must contain only `list`, `key`, and `signature`")
+    for field in ("list", "key", "signature"):
+        val = doc.get(field)
+        if not isinstance(val, str) or not val:
+            raise RuntimeError(f"revocations.json missing non-empty string `{field}`")
+    if len(json.dumps(doc, ensure_ascii=False).encode("utf-8")) > 2 * MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations.json envelope exceeds {2 * MAX_REVOCATION_LIST_BYTES} bytes")
+    raw_list = doc["list"]
+    if len(raw_list.encode("utf-8")) > MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations.json `list` exceeds {MAX_REVOCATION_LIST_BYTES} bytes")
+    parsed = json.loads(raw_list)
+    issued = parsed.get("issued") if isinstance(parsed, dict) else None
+    if (
+        not isinstance(parsed, dict)
+        or not isinstance(issued, int)
+        or isinstance(issued, bool)
+        or not (0 <= issued < (1 << 64))
+    ):
+        raise RuntimeError("revocations.json `list` must have uint64 `issued`")
+    entries = parsed.get("entries")
+    if not isinstance(entries, list):
+        raise RuntimeError("revocations.json `list` must have array `entries`")
+    for entry in entries:
+        if why := _revocation_error(entry):
+            raise RuntimeError(f"revocations.json entry invalid: {why}: {entry!r}")
+
+
+def cmd_sign_revocations(args: argparse.Namespace) -> int:
+    """Signs the list of withdrawn packages the catalog carries
+    (`crates/sbm_app_runtime/src/revocation.rs`)."""
+    entries = json.loads(args.entries.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise RuntimeError(f"{args.entries}: a list of entries")
+    for entry in entries:
+        if why := _revocation_error(entry):
+            raise RuntimeError(f"{args.entries}: {why}: {entry!r}")
+    text = json.dumps({"issued": int(time.time()), "entries": entries}, ensure_ascii=False)
+    if len(text.encode("utf-8")) > MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations list exceeds {MAX_REVOCATION_LIST_BYTES} bytes")
+    digest = hashlib.sha256(b"serverbox-revocations\n" + text.encode("utf-8")).digest()
+    signed = json.loads(_sign_digest(digest, _load_signing_key_der(), key_id=args.key_id))
+    envelope = {"list": text, **signed}
+    _validate_revocations_envelope(envelope)
+    serialized = json.dumps(envelope, ensure_ascii=False) + "\n"
+    if len(serialized.encode("utf-8")) > 2 * MAX_REVOCATION_LIST_BYTES:
+        raise RuntimeError(f"revocations envelope exceeds {2 * MAX_REVOCATION_LIST_BYTES} bytes")
+    args.output.write_text(serialized, encoding="utf-8")
+    print(f"wrote {args.output} ({len(entries)} entries)")
+    return 0
+
+
+def _load_publisher_key(path: Path) -> bytes:
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise RuntimeError(f"{path} can be read by others: chmod 600 {path}")
+    return base64.b64decode(path.read_text(encoding="ascii").strip(), validate=True)
+
+
+def _sign_as_publisher(files: dict[str, bytes], key_der: bytes) -> bytes:
+    """Signs with a publisher's own key, spelled out in `key` (`sign.rs`)."""
+    pub_spki = _publisher_public_key_der(key_der)
+    key_id = PUBLISHER_KEY_PREFIX + base64.b64encode(pub_spki[len(MLDSA87_SPKI_PREFIX):]).decode("ascii")
+    raw = _sign_package_files(files, key_der, key_id=key_id, verify_repo_key=False)
+    signature = base64.b64decode(json.loads(raw)["signature"], validate=True)
+    _verify_signature_with_pubkey(_canonical_listing_digest(files), signature, pub_spki)
+    return raw
+
+
+def _publisher_fingerprint(pub_spki: bytes) -> str:
+    """How a host names a publisher's own key (`sign.rs`), and a list of withdrawn
+    packages does; the App and Monitor show the start of the digits."""
+    return PUBLISHER_KEY_PREFIX + hashlib.sha256(pub_spki[len(MLDSA87_SPKI_PREFIX):]).hexdigest()
+
+
+def cmd_keygen(args: argparse.Namespace) -> int:
+    """Makes a publisher's own ML-DSA-87 key, in a file only its owner reads."""
+    if not _openssl_supports_mldsa87():
+        raise RuntimeError("OpenSSL >= 3.5 with FIPS 204 ML-DSA-87 support is required")
+    res = subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ML-DSA-87", "-outform", "DER"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"openssl genpkey failed: {res.stderr.decode('utf-8', errors='replace').strip()}")
+    fingerprint = _publisher_fingerprint(_publisher_public_key_der(res.stdout))
+    try:
+        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as exc:
+        raise RuntimeError(f"{args.output} already exists") from exc
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(base64.b64encode(res.stdout) + b"\n")
+    except Exception:
+        Path(args.output).unlink(missing_ok=True)
+        raise
+    print(f"wrote {args.output}: keep it, every later version has to be signed with it")
+    print(f"publisher key {fingerprint}")
+    return 0
+
+
 def _sign_digest(
     digest: bytes,
     key_der: bytes,
@@ -634,43 +780,34 @@ def _sign_digest(
         raise RuntimeError(
             "OpenSSL >= 3.5 with FIPS 204 ML-DSA-87 support is required for signing"
         )
-    r_fd, w_fd = os.pipe()
-    try:
-        _write_all(w_fd, key_der)
-        os.close(w_fd)
-        w_fd = -1
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dig_path = Path(tmpdir) / "digest.bin"
-            dig_path.write_bytes(digest)
-            try:
-                res = subprocess.run(
-                    [
-                        "openssl",
-                        "pkeyutl",
-                        "-sign",
-                        "-rawin",
-                        "-keyform",
-                        "DER",
-                        "-inkey",
-                        f"/dev/fd/{r_fd}",
-                        "-in",
-                        str(dig_path),
-                    ],
-                    pass_fds=(r_fd,),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-            except FileNotFoundError as exc:
-                raise RuntimeError("`openssl` binary not found in PATH") from exc
-            if res.returncode != 0:
-                raise RuntimeError(
-                    f"openssl ML-DSA-87 sign failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
-                )
-            sig = res.stdout
-    finally:
-        if w_fd != -1:
-            os.close(w_fd)
-        os.close(r_fd)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        dig_path = Path(tmpdir) / "digest.bin"
+        dig_path.write_bytes(digest)
+        try:
+            res = subprocess.run(
+                [
+                    "openssl",
+                    "pkeyutl",
+                    "-sign",
+                    "-rawin",
+                    "-keyform",
+                    "DER",
+                    "-inkey",
+                    "/dev/stdin",
+                    "-in",
+                    str(dig_path),
+                ],
+                input=key_der,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError("`openssl` binary not found in PATH") from exc
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"openssl ML-DSA-87 sign failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
+            )
+        sig = res.stdout
     if len(sig) != MLDSA87_SIG_LEN:
         raise RuntimeError(
             f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(sig)} bytes"
@@ -1501,6 +1638,7 @@ def pack_fsba(
     *,
     signing_key_der: bytes | None = None,
     key_id: str = DEFAULT_SIGNING_KEY_ID,
+    publisher_key_der: bytes | None = None,
     files: dict[str, bytes] | None = None,
 ) -> bytes:
     if files is None:
@@ -1514,6 +1652,8 @@ def pack_fsba(
 
     if signing_key_der is not None:
         files["SIGNATURE"] = _sign_package_files(files, signing_key_der, key_id=key_id)
+    elif publisher_key_der is not None:
+        files["SIGNATURE"] = _sign_as_publisher(files, publisher_key_der)
 
     buf = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=9, mtime=0) as gz:
@@ -1760,6 +1900,15 @@ def main() -> int:
     p_pack.add_argument("--build", action="store_true", help="Run cargo build first")
     p_pack.add_argument("--sign", action="store_true", help="Sign with first-party ML-DSA-87 key")
     p_pack.add_argument("--key-id", default=DEFAULT_SIGNING_KEY_ID, help="Signing key id")
+    p_pack.add_argument("--publisher-key", type=Path, help="Sign with a publisher's own key (see `keygen`)")
+
+    p_revoke = sub.add_parser("sign-revocations", help="Sign the catalog's list of withdrawn packages (first-party key)")
+    p_revoke.add_argument("entries", type=Path, help="JSON list of {id?, publisherKey?, versions?, reason}")
+    p_revoke.add_argument("-o", "--output", type=Path, required=True, help="e.g. plugins/revocations.json")
+    p_revoke.add_argument("--key-id", default=DEFAULT_SIGNING_KEY_ID, help="Signing key id")
+
+    p_keygen = sub.add_parser("keygen", help="Make a publisher's own ML-DSA-87 signing key")
+    p_keygen.add_argument("-o", "--output", type=Path, required=True)
 
     repo_root = Path(__file__).resolve().parent.parent
     for sub_name, sub_help, default_plugins, default_out in (
@@ -1877,6 +2026,12 @@ def main() -> int:
             sp.add_argument("--no-logs", action="store_true", help="Do not stream WebSocket logs")
 
     args = parser.parse_args()
+
+    if args.cmd == "sign-revocations":
+        return cmd_sign_revocations(args)
+
+    if args.cmd == "keygen":
+        return cmd_keygen(args)
 
     if args.cmd == "init":
         publisher = args.publisher.strip()
@@ -2390,6 +2545,11 @@ jobs:
                 "generatedAt": generated_at,
                 "plugins": sorted(store_entries, key=lambda e: e["id"]),
             }
+            revocations = args.plugins_dir / "revocations.json"
+            if revocations.is_file():
+                rev_doc = json.loads(revocations.read_text(encoding="utf-8"))
+                _validate_revocations_envelope(rev_doc)
+                index_doc["revocations"] = rev_doc
             index_path = out_dir / "index.json"
             index_path.write_text(
                 json.dumps(index_doc, ensure_ascii=False, indent=2) + "\n",
@@ -2408,8 +2568,16 @@ jobs:
     if args.cmd == "pack":
         if args.build:
             build_wasm(plugin_dir)
+        if args.sign and args.publisher_key:
+            parser.error("--sign and --publisher-key are two different signers")
         signing_key_der = _load_signing_key_der() if args.sign else None
-        data = pack_fsba(plugin_dir, signing_key_der=signing_key_der, key_id=args.key_id)
+        publisher_key_der = _load_publisher_key(args.publisher_key) if args.publisher_key else None
+        data = pack_fsba(
+            plugin_dir,
+            signing_key_der=signing_key_der,
+            key_id=args.key_id,
+            publisher_key_der=publisher_key_der,
+        )
         args.output.write_bytes(data)
         print(f"wrote {args.output} ({len(data)} bytes)")
         return 0
