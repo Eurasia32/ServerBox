@@ -6,7 +6,7 @@ import type { WindowHandle } from '../desk/sys/window.svelte'
 
 /// The SDK in a frame and the desk's bridge, joined by a real port pair,
 /// handed over the way the frame window would be.
-function joined(permissions: string[], stylesheet: string | null = null) {
+function joined(permissions: string[], stylesheet: string | null = null, lost: string[] = []) {
   let reads = 0
   const backend: BackendHost = {
     call: async (fn, args) => {
@@ -15,10 +15,12 @@ function joined(permissions: string[], stylesheet: string | null = null) {
     },
     job: async (fn) => ({ id: 1, function: fn, state: 'running', lines: [], next: 0 }),
     // Running, then done with the line it printed.
-    view: async (since) =>
-      ++reads < 2
+    view: async (since) => {
+      if (reads === 1 && lost.length) throw new BridgeError(lost.shift()!)
+      return ++reads < 2
         ? { id: 1, function: 'scan', state: 'running', lines: [], next: since }
-        : { id: 1, function: 'scan', state: 'succeeded', lines: [{ seq: 0, text: 'found 3' }], next: 1, value: 3 },
+        : { id: 1, function: 'scan', state: 'succeeded', lines: [{ seq: 0, text: 'found 3' }], next: 1, value: 3 }
+    },
     cancel: async () => {},
     sudo: (_ask, run) => run({ password: 'pw', remember: false }),
   }
@@ -72,6 +74,14 @@ describe('the desk SDK against the bridge', () => {
     desk.on('action', ({ id }) => actions.push(id))
     bridge.action('refresh')
     await vi.waitFor(() => expect(actions).toEqual(['refresh']))
+  })
+
+  it('follows a job through lost requests, and to an answer about it', async () => {
+    const through = await joined([], null, ['unreachable', 'signedOut', 'unreachable']).connecting
+    expect(await through.job('scan', {}, { every: 1 })).toBe(3)
+
+    const refused = await joined([], null, ['unreachable', 'forbidden']).connecting
+    await expect(refused.job('scan', {}, { every: 1 })).rejects.toThrow('forbidden')
   })
 
   it('throws the desk’s refusal', async () => {

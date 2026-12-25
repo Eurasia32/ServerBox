@@ -50,6 +50,8 @@
   // MLX.
   let mlxModel = $state('')
   let mlxPort = $state('8585')
+  /// The port last read: one typed over it stays when the page reads again.
+  let readPort = '8585'
   let mlxBusy = $state(false)
 
   // Ollama.
@@ -73,7 +75,10 @@
       view = v
       error = ''
       if (v.mlx?.service.model && !mlxModel) mlxModel = v.mlx.service.model
-      if (v.mlx?.service.port) mlxPort = String(v.mlx.service.port)
+      if (v.mlx?.service.port) {
+        if (mlxPort === readPort) mlxPort = String(v.mlx.service.port)
+        readPort = String(v.mlx.service.port)
+      }
       for (const o of v.ollama) void loadOllama(o.id)
     } catch (e) {
       error = said(e)
@@ -103,15 +108,29 @@
     }
   }
 
+  let lifecycle = $state(desk.info.lifecycle)
+  desk.on('lifecycle', (l) => (lifecycle = l))
+
   // A starting server, or an engine being set up, is followed while the
-  // page is open.
+  // page is looked at, one read at a time.
   $effect(() => {
     const busy =
       (view?.mlx?.service.model && !view.mlx.service.running) ||
       view?.engines.some((f) => f.deployed && (f.deployed.state === 'installing' || f.deployed.health === 'starting'))
-    if (!busy) return
-    const timer = setInterval(() => void load(), 3000)
-    return () => clearInterval(timer)
+    if (!busy || lifecycle === 'background') return
+    let timer: ReturnType<typeof setTimeout>
+    let done = false
+    const next = () => {
+      timer = setTimeout(async () => {
+        await load()
+        if (!done) next()
+      }, 3000)
+    }
+    next()
+    return () => {
+      done = true
+      clearTimeout(timer)
+    }
   })
 
   $effect(() => {

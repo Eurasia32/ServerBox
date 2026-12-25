@@ -167,6 +167,11 @@ export interface ConnectOptions {
 
 /// Connects to the desk this frame runs in; by default the page is in the
 /// desk's design system once this resolves (`ui.ts`).
+/// What a call ends with that never got to the agent: it cannot be reached, the
+/// session is over until the next sign-in, or too much is asked at once.
+const UNANSWERED = new Set(['unreachable', 'signedOut', 'busy'])
+const MAX_WAIT_MS = 15_000
+
 export async function connect(options: ConnectOptions = {}): Promise<Desk> {
   const port = await portFrom(options.channel ?? { parent: window.parent, self: window as unknown as Channel['self'] })
   let next = 1
@@ -206,14 +211,27 @@ export async function connect(options: ConnectOptions = {}): Promise<Desk> {
   let keep = 0
 
   async function follow<T>(options: Omit<JobOptions, 'sudo'> = {}, since = 0): Promise<T> {
+    const every = options.every ?? 1000
+    let wait = every
     for (;;) {
-      const view = await call<JobView | null>('backend.jobView', { since })
+      let view: JobView | null
+      try {
+        view = await call<JobView | null>('backend.jobView', { since })
+      } catch (e) {
+        // Nobody answered for the job, and it goes on: asked again, a little
+        // later each time, until somebody does.
+        if (!(e instanceof DeskError && UNANSWERED.has(e.message))) throw e
+        await new Promise((r) => setTimeout(r, wait))
+        wait = Math.min(Math.max(every, MAX_WAIT_MS), wait * 2)
+        continue
+      }
+      wait = every
       if (!view) throw new DeskError('notFound')
       for (const l of view.lines) options.onLine?.(l.text)
       since = view.next
       if (view.state === 'succeeded') return view.value as T
       if (view.state !== 'running') throw new DeskError(view.error?.error ?? view.state, view.error?.message)
-      await new Promise((r) => setTimeout(r, options.every ?? 1000))
+      await new Promise((r) => setTimeout(r, every))
     }
   }
 
