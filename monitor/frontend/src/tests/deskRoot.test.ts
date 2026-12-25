@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import '@testing-library/jest-dom/vitest'
 import DeskRoot from '../desk/DeskRoot.svelte'
+import Dialog from '../desk/lk/Dialog.svelte'
 import { LL } from '../i18n/i18n-svelte'
 import { api, renewSession } from '../lib/api'
 import { capabilitiesStore } from '../lib/capabilities.svelte'
@@ -220,5 +221,20 @@ describe('a session', () => {
     } finally {
       servers.setMountedDesk(null)
     }
+  })
+
+  it('keeps LockScreen Escape and focusin from dismissing an underlying Dialog', async () => {
+    const { good } = agent()
+    const onclose = vi.fn()
+    render(Dialog, { props: { open: true, title: 'Confirm', onclose } })
+    render(DeskRoot)
+    await api.getSettings()
+    good.clear()
+    await expect(api.getSettings()).rejects.toMatchObject({ status: 401 })
+    const pwInput = await screen.findByPlaceholderText(ll.password())
+    pwInput.focus()
+    await fireEvent.keyDown(pwInput, { key: 'Escape' })
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onclose).not.toHaveBeenCalled()
   })
 })
