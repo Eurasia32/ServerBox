@@ -21,6 +21,7 @@ SERVICE="server_box_monitor.service"
 RC_SERVICE="server-box-monitor"
 TMP_DIR=""
 TEMP_SCRIPT=""
+STAGE_DIR=""
 # TODO(migration residue; remove once no legacy users remain): bare binary location of legacy installs
 LEGACY_BIN="/usr/local/bin/server_box_monitor"
 INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/monitor/install.sh"
@@ -134,7 +135,10 @@ if [ "$INIT" = "systemd" ]; then
         # looked for in the default place, the agent was not found and a second
         # one was installed there, with an empty database.
         if [ -f "$UNIT" ]; then
-            installed_dir=$(sed -n 's/^WorkingDirectory=//p' "$UNIT" | head -n 1)
+            installed_dir=$(sed -n 's/^WorkingDirectory=//p' "$UNIT" | head -n 1 | tr -d '\r')
+            case "$installed_dir" in
+                \"*\") installed_dir=${installed_dir#\"}; installed_dir=${installed_dir%\"} ;;
+            esac
             [ -n "$installed_dir" ] && APP_DIR="$installed_dir"
         fi
         if [ "$(id -u)" -eq 0 ]; then
@@ -287,7 +291,7 @@ download() {
         cleanup
         ensure_tmp_dir
         if [ -d "$SBM_INSTALL_PKG" ]; then
-            cp -r "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor" || refuse "Copying the package failed."
+            cp -R "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor" || refuse "Copying the package failed."
         elif [ -f "$SBM_INSTALL_PKG" ]; then
             tar -xzf "$SBM_INSTALL_PKG" -C "$TMP_DIR" || refuse "Unpacking the package failed."
         else
@@ -360,7 +364,30 @@ ensure_tmp_dir() {
     TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/server-box-monitor-install.XXXXXX") || exit 1
 }
 
+needs_drop_priv() {
+    [ "$(id -u)" -eq 0 ] && [ "${RUN_USER:-root}" != "root" ]
+}
+
+sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# Runs a POSIX shell command as $RUN_USER when this script is root for an
+# ordinary account (OpenRC --user), so root never creates, modifies, or deletes
+# paths inside a directory controlled by an unprivileged user.
+run_as_owner_cmd() {
+    if needs_drop_priv; then
+        su -s /bin/sh "$RUN_USER" -c "$1"
+    else
+        sh -c "$1"
+    fi
+}
+
 cleanup() {
+    if [ -n "$STAGE_DIR" ]; then
+        run_as_owner_cmd "rm -rf $(sh_quote "$STAGE_DIR")" 2>/dev/null || true
+        STAGE_DIR=""
+    fi
     if [ -n "$TMP_DIR" ]; then
         rm -rf "$TMP_DIR"
         TMP_DIR=""
@@ -380,20 +407,11 @@ trap 'exit 143' TERM
 refuse() {
     echo "$1"
     echo "Nothing was changed."
-    [ -n "${APP_DIR:-}" ] && rm -rf "$APP_DIR/.new"
+    if [ -n "${APP_DIR:-}" ]; then
+        run_as_owner_cmd "rm -rf $(sh_quote "$APP_DIR/.new")" 2>/dev/null || true
+        STAGE_DIR=""
+    fi
     exit 1
-}
-
-# Whether the new version runs on this machine, by the account the agent runs
-# as. Under OpenRC this script is root while that account owns the folder: run
-# by root, what it put there in the meantime would be.
-new_version_runs() {
-    if [ "$(id -u)" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
-        chown -R "$RUN_USER" "$new" &&
-            su -s /bin/sh "$RUN_USER" -c '"$0" --version' "$new/server_box_monitor"
-    else
-        "$new/server_box_monitor" --version
-    fi >/dev/null 2>&1
 }
 
 # Overwrite program files, keep .env and the database.
@@ -404,53 +422,102 @@ new_version_runs() {
 # its own until the restart: copying onto a running binary fails ("Text file
 # busy"), and stopping the agent first would end an upgrade run from a terminal
 # the agent itself opened, before anything started it again.
+#
+# Under OpenRC --user (root running on behalf of an ordinary account), the
+# entire staging, verification, .env generation, and swap runs as $RUN_USER so
+# root never touches symlinks or files inside an unprivileged user's directory.
 install_files() {
     pkg="$TMP_DIR/server-box-monitor"
-    new="$APP_DIR/.new"
-    mkdir -p "$APP_DIR" && rm -rf "$new" || refuse "$APP_DIR cannot be written."
-    if ! cp -r "$pkg" "$new" || ! chmod 755 "$new" "$new/server_box_monitor"; then
-        refuse "Copying the new version to $APP_DIR failed. Is the disk full?"
-    fi
-    new_version_runs || refuse "The new version does not run on this machine."
+    STAGE_DIR="$APP_DIR/.new"
 
-    if [ ! -f "$APP_DIR/.env" ]; then
-        # Generate a random JWT_SECRET to avoid deploying a weak default
-        secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-        [ ${#secret} -eq 64 ] || refuse "No random secret could be made."
-        if ! (umask 077 && sed "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$new/.env.example" > "$new/.env") ||
-            ! mv "$new/.env" "$APP_DIR/.env"; then
-            refuse "Writing $APP_DIR/.env failed. Is the disk full?"
-        fi
+    if needs_drop_priv; then
+        # Let $RUN_USER read (never write) the extracted release files.
+        chmod 755 "$TMP_DIR" || refuse "Preparing temporary directory failed."
+        chmod -R a+rX "$pkg" || refuse "Preparing package permissions failed."
     fi
 
-    for dir in frontend migrations plugins; do
-        [ -d "$new/$dir" ] || continue
-        rm -rf "$APP_DIR/.$dir.old"
-        [ -e "$APP_DIR/$dir" ] && mv "$APP_DIR/$dir" "$APP_DIR/.$dir.old"
-        mv "$new/$dir" "$APP_DIR/$dir" || exit 1
-        rm -rf "$APP_DIR/.$dir.old"
-    done
-    for file in server_box_monitor config.example.toml .env.example; do
-        mv -f "$new/$file" "$APP_DIR/$file" || exit 1
-    done
+    {
+        printf 'APP_DIR=%s\nPKG=%s\nINIT=%s\n' \
+            "$(sh_quote "$APP_DIR")" \
+            "$(sh_quote "$pkg")" \
+            "$(sh_quote "$INIT")"
+        cat <<'SBM_STAGE_EOF'
+set -u
+new="$APP_DIR/.new"
+refuse_inner() {
+    echo "$1"
+    echo "Nothing was changed."
     rm -rf "$new"
+    exit 1
+}
+
+mkdir -p "$APP_DIR" && rm -rf "$new" || refuse_inner "$APP_DIR cannot be written."
+if ! cp -R "$PKG" "$new" || ! chmod 755 "$new" "$new/server_box_monitor"; then
+    refuse_inner "Copying the new version to $APP_DIR failed. Is the disk full?"
+fi
+
+for req in server_box_monitor config.example.toml .env.example; do
+    if [ ! -f "$new/$req" ]; then
+        refuse_inner "Package is missing required file: $req"
+    fi
+done
+
+ver_err=$("$new/server_box_monitor" --version 2>&1 >/dev/null)
+if [ $? -ne 0 ]; then
+    if [ -n "$ver_err" ]; then
+        printf '%s\n' "$ver_err" | tail -n 5 >&2
+    fi
+    refuse_inner "The new version does not run on this machine."
+fi
+
+if [ ! -f "$APP_DIR/.env" ]; then
+    # Generate a random JWT_SECRET to avoid deploying a weak default
+    secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    [ ${#secret} -eq 64 ] || refuse_inner "No random secret could be made."
+    if ! (umask 077 && sed "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$new/.env.example" > "$new/.env") ||
+        ! mv "$new/.env" "$APP_DIR/.env"; then
+        refuse_inner "Writing $APP_DIR/.env failed. Is the disk full?"
+    fi
+fi
+
+for dir in frontend migrations plugins; do
+    [ -d "$new/$dir" ] || continue
+    rm -rf "$APP_DIR/.$dir.old"
+    had_old=0
+    if [ -e "$APP_DIR/$dir" ] || [ -L "$APP_DIR/$dir" ]; then
+        had_old=1
+        mv "$APP_DIR/$dir" "$APP_DIR/.$dir.old" || exit 1
+    fi
+    if ! mv "$new/$dir" "$APP_DIR/$dir"; then
+        [ "$had_old" -eq 1 ] && mv "$APP_DIR/.$dir.old" "$APP_DIR/$dir" 2>/dev/null
+        exit 1
+    fi
+    rm -rf "$APP_DIR/.$dir.old"
+done
+
+for file in server_box_monitor config.example.toml .env.example; do
+    mv -f "$new/$file" "$APP_DIR/$file" || exit 1
+done
+rm -rf "$new"
+
+# OpenRC has no journal, so the agent's own log is the only record there
+# is; the run user has to be able to write it.
+if [ "$INIT" = "openrc" ]; then
+    mkdir -p "$APP_DIR/log" || exit 1
+fi
+SBM_STAGE_EOF
+    } | if needs_drop_priv; then
+        su -s /bin/sh "$RUN_USER" -c 'sh'
+    else
+        sh
+    fi || exit 1
+
+    STAGE_DIR=""
 
     # Clean up the bare binary of legacy installs
     if [ "$MODE" = "system" ] && [ -f "$LEGACY_BIN" ]; then
         echo "Removing legacy binary $LEGACY_BIN"
         rm -f "$LEGACY_BIN"
-    fi
-
-    # OpenRC has no journal, so the agent's own log is the only record there
-    # is; the run user has to be able to write it.
-    [ "$INIT" = "openrc" ] && mkdir -p "$APP_DIR/log"
-
-    # Only ever true where this script is root and the agent is not — which is
-    # the OpenRC default. Under systemd's user mode these files are written by
-    # their owner already. Here rather than beside the service script, because
-    # `upgrade` replaces files without touching the service.
-    if [ "$(id -u)" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
-        chown -R "$RUN_USER" "$APP_DIR"
     fi
 
     cleanup
@@ -489,7 +556,16 @@ svc_stayed_up() {
     if [ "$INIT" = "systemd" ]; then
         $SYSTEMCTL is-active --quiet "$SERVICE"
     else
-        rc-service "$RC_SERVICE" status >/dev/null 2>&1
+        rc-service "$RC_SERVICE" status >/dev/null 2>&1 || return 1
+        # `supervise-daemon` stays alive during `respawn_delay=3` even when the
+        # agent exited at once; verify the supervised child process is alive too.
+        if [ -r "/run/supervise-${RC_SERVICE}.pid" ]; then
+            sup_pid=$(cat "/run/supervise-${RC_SERVICE}.pid" 2>/dev/null)
+            if [ -n "$sup_pid" ] && command -v pgrep >/dev/null 2>&1; then
+                pgrep -P "$sup_pid" >/dev/null 2>&1 || return 1
+            fi
+        fi
+        return 0
     fi
 }
 
@@ -563,10 +639,7 @@ write_openrc_script() {
     } > "$UNIT"
     chmod 755 "$UNIT"
 
-    mkdir -p "$APP_DIR/log"
-    if [ "$RUN_USER" != "root" ]; then
-        chown -R "$RUN_USER" "$APP_DIR"
-    fi
+    run_as_owner_cmd "mkdir -p $(sh_quote "$APP_DIR/log")" || exit 1
 }
 
 install_service() {
@@ -574,8 +647,8 @@ install_service() {
         write_openrc_script
         svc_enable || { echo "Enable service failed"; exit 1; }
         svc_restart || { echo "Start service failed"; exit 1; }
-        svc_status
         require_up
+        svc_status
         return
     fi
 
@@ -636,8 +709,8 @@ install_service() {
         fi
     fi
 
-    svc_status
     require_up
+    svc_status
 }
 
 installed() {
@@ -759,7 +832,7 @@ uninstall() {
             ans=""
         fi
         case "$ans" in
-            y|Y) rm -rf "$APP_DIR" ;;
+            y|Y) run_as_owner_cmd "rm -rf $(sh_quote "$APP_DIR")" ;;
             *) echo "Kept $APP_DIR (remove it by hand to drop the database and .env)" ;;
         esac
     fi

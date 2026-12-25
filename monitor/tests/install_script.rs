@@ -43,6 +43,7 @@ impl Machine {
         for (file, content) in [
             ("frontend/dist/index.html", version),
             ("migrations/1.sql", version),
+            ("plugins/demo.fsba", version),
             ("config.example.toml", version),
             (".env.example", "JWT_SECRET=change-me\nHOST=0.0.0.0\n"),
         ] {
@@ -76,6 +77,16 @@ fn executable(path: &Path, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn find_in_path(tool: &str) -> PathBuf {
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        let candidate = dir.join(tool);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    panic!("could not locate `{tool}` on PATH");
 }
 
 /// Every file of an install, and what is in it.
@@ -117,12 +128,13 @@ fn an_upgrade_replaces_the_program_and_keeps_the_rest() {
     assert_eq!(fs::read_to_string(dir.join("frontend/dist/index.html")).unwrap(), "two");
     assert_eq!(fs::read_to_string(dir.join("monitor.db")).unwrap(), "history");
     assert_eq!(fs::read_to_string(dir.join(".env")).unwrap(), env);
+    assert_eq!(fs::read_to_string(dir.join("plugins/demo.fsba")).unwrap(), "two");
     let mut left: Vec<_> =
         fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();
     assert_eq!(
         left,
-        [".env", ".env.example", "config.example.toml", "frontend", "migrations", "monitor.db", "server_box_monitor"]
+        [".env", ".env.example", "config.example.toml", "frontend", "migrations", "monitor.db", "plugins", "server_box_monitor"]
     );
 }
 
@@ -135,9 +147,11 @@ fn an_upgrade_that_cannot_be_completed_changes_nothing() {
 
     // A disk that fills up part of the way.
     m.package("two", None);
+    let real_cp = find_in_path("cp");
     m.stand_in(
         "cp",
-        r#"for to; do :; done
+        &format!(
+            r#"for to; do :; done
 case "$to" in
     */.new)
         mkdir -p "$to"
@@ -145,7 +159,9 @@ case "$to" in
         echo "cp: error writing '$to/server_box_monitor': No space left on device" >&2
         exit 1 ;;
 esac
-exec /bin/cp "$@""#,
+exec '{}' "$@""#,
+            real_cp.display()
+        ),
     );
     let output = m.run("upgrade", &[]);
     assert_eq!(output.status.code(), Some(1), "{}", said(&output));
@@ -156,6 +172,13 @@ exec /bin/cp "$@""#,
     // One for another machine.
     m.package("two", Some("exit 126"));
     let output = m.run("upgrade", &[]);
+    assert_eq!(output.status.code(), Some(1), "{}", said(&output));
+    assert_eq!(files(&m.installed()), before);
+
+    // Corrupt tarball package leaves the existing installation untouched.
+    let bad_tar = m.path("bad.tar.gz");
+    fs::write(&bad_tar, b"not a valid gzip tarball").unwrap();
+    let output = m.run("upgrade", &[("SBM_INSTALL_PKG", bad_tar.to_str().unwrap())]);
     assert_eq!(output.status.code(), Some(1), "{}", said(&output));
     assert_eq!(files(&m.installed()), before);
 }
