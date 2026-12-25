@@ -9,8 +9,9 @@ class NetSpeedPart extends TimeSeqIface<NetSpeedPart> {
   final BigInt bytesIn;
   final BigInt bytesOut;
 
-  /// Seconds since epoch of the sample these counters came from
-  final int time;
+  /// When these counters were read, in seconds on the source's own clock: since
+  /// the epoch, or since the machine started
+  final num time;
 
   NetSpeedPart(this.device, this.bytesIn, this.bytesOut, this.time);
 
