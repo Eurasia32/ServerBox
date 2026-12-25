@@ -658,7 +658,12 @@ pub mod ufw {
 
     impl UfwEndpoint {
         fn same_as(&self, other: &Self) -> bool {
-            let network = |e: &Self| e.address.as_deref().map(canonical_network);
+            let network = |e: &Self| {
+                e.address
+                    .as_deref()
+                    .map(canonical_network)
+                    .filter(|n| n != ANY4 && n != ANY6)
+            };
             let ports = |e: &Self| {
                 let mut ports: Vec<String> =
                     e.port.iter().flat_map(|p| p.split(',')).map(str::to_owned).collect();
@@ -674,7 +679,11 @@ pub mod ufw {
         /// and the comment is the same. Added again with another of those, a rule
         /// is changed where it is.
         pub(super) fn same_place(&self, other: &Self) -> bool {
-            self.routed == other.routed
+            let family = self.ip_version == UfwIpVersion::Both
+                || other.ip_version == UfwIpVersion::Both
+                || self.ip_version == other.ip_version;
+            family
+                && self.routed == other.routed
                 && self.direction == other.direction
                 && self.protocol == other.protocol
                 && self.interface_in == other.interface_in
@@ -852,10 +861,19 @@ pub mod ufw {
             }
             let mut rules = base.to_vec();
             for rule in added {
-                match rules.iter_mut().find(|r| r.same_place(rule)) {
-                    // Not at the end: ahead of the rules after it, as it was.
-                    Some(there) => *there = rule.clone(),
-                    None => rules.push(rule.clone()),
+                let mut replaced = false;
+                for existing in &mut rules {
+                    if existing.same_place(rule) {
+                        // Not at the end: ahead of the rules after it, as it was.
+                        *existing = rule.clone();
+                        replaced = true;
+                        if rule.ip_version != UfwIpVersion::Both {
+                            break;
+                        }
+                    }
+                }
+                if !replaced {
+                    rules.push(rule.clone());
                 }
             }
             rules
@@ -1336,7 +1354,7 @@ pub mod ufw {
     /// the file named another rule. One that is not there is refused.
     fn delete_command(tuple: &str) -> Option<String> {
         let rule = parse_tuple(&[tuple], UfwIpVersion::V4)?;
-        let fields: Vec<&str> = tuple.strip_prefix(TUPLE_PREFIX)?.split(' ').collect();
+        let fields: Vec<&str> = tuple.strip_prefix(TUPLE_PREFIX)?.trim().split(' ').collect();
         let (to, from) = (fields.get(3)?, fields.get(5)?);
         let mut words: Vec<String> = vec!["ufw --force".into()];
         if rule.routed {
@@ -1375,9 +1393,16 @@ pub mod ufw {
     }
 
     pub fn delete_commands(rule: &UfwRule) -> Vec<String> {
-        rule.tuples
+        let Some(pairs): Option<Vec<(&String, String)>> = rule
+            .tuples
             .iter()
-            .filter_map(|tuple| Some((tuple, delete_command(tuple)?)))
+            .map(|tuple| Some((tuple, delete_command(tuple)?)))
+            .collect()
+        else {
+            return Vec::new();
+        };
+        pairs
+            .into_iter()
             .flat_map(|(tuple, command)| {
                 [
                     format!("t={}", quote(tuple)),
@@ -1405,6 +1430,7 @@ pub mod ufw {
             .filter(|r| r.same_place(&open))
             .flat_map(|r| &r.tuples)
             .filter_map(|t| delete_command(t))
+            .map(|c| format!("{c} || true"))
             .chain([allow_tcp_command(port)])
             .collect()
     }
@@ -2957,9 +2983,13 @@ pub mod change {
             if keep_open && self.keep_open_last {
                 // However far the change gets.
                 commands.push("keep_open() {".into());
-                commands.extend(self.keep_open.iter().cloned());
+                commands.push("krc=0".into());
+                for c in &self.keep_open {
+                    commands.push(format!("{{ {c}; }} || krc=$?"));
+                }
+                commands.push("return $krc".into());
                 commands.push("}".into());
-                commands.push("trap 'rc=$?; keep_open; exit $rc' EXIT".into());
+                commands.push("trap 'trap - EXIT; keep_open || exit $?' EXIT".into());
             } else if keep_open {
                 commands.extend(self.keep_open.iter().cloned());
             }
@@ -3149,7 +3179,11 @@ pub mod change {
                     },
                     false,
                 );
-                let mut p = plan(ufw::delete_commands(rule), e, vec![], true, true, ufw_keep_open);
+                let commands = ufw::delete_commands(rule);
+                if commands.is_empty() {
+                    return Err(ChangeError::NoSuchRule);
+                }
+                let mut p = plan(commands, e, vec![], true, true, ufw_keep_open);
                 p.keep_open_last = keeps_open(rule);
                 p
             }
@@ -3633,8 +3667,8 @@ Ports:
         assert_eq!(
             plan.keep_open,
             vec![
-                "ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22",
-                "ufw --force delete allow in proto tcp from ::/0 to ::/0 port 22",
+                "ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22 || true",
+                "ufw --force delete allow in proto tcp from ::/0 to ::/0 port 22 || true",
                 "ufw prepend allow in proto tcp from any to any port 22 \
                  || ufw insert 1 allow in proto tcp from any to any port 22 \
                  || ufw allow in proto tcp from any to any port 22",
@@ -3783,6 +3817,101 @@ Ports:
         let narrow = ufw_rules(&["allow tcp 22,80 0.0.0.0/0 any 10.0.0.0/8 in"], &[]);
         assert!(ufw_plan(&narrow, &deny("80,22", "10.1.2.3/8"), &[over_ssh()]).unwrap().countdown);
         assert!(!ufw_plan(&narrow, &deny("80,22", "10.1.2.3"), &[over_ssh()]).unwrap().countdown);
+    }
+
+    #[test]
+    fn same_place_distinguishes_v4_and_v6_rules() {
+        let v4 = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in"], &[]);
+        let v6 = ufw_rules(&[], &["allow tcp 22 ::/0 any ::/0 in"]);
+        assert!(!v4.rules[0].same_place(&v6.rules[0]));
+        assert!(!v6.rules[0].same_place(&v4.rules[0]));
+        assert!(v4.rules[0].same_place(&UfwRule::allow_tcp(22)));
+        assert!(v6.rules[0].same_place(&UfwRule::allow_tcp(22)));
+    }
+
+    #[test]
+    fn explicit_zero_cidr_matches_any_for_lockout_and_keep_open() {
+        let mut deny_v4_any = UfwRuleDraft::new(UfwAction::Deny, UfwDirection::Incoming);
+        deny_v4_any.protocol = Some("tcp".into());
+        deny_v4_any.port = "22".into();
+        deny_v4_any.from = "0.0.0.0/0".into();
+
+        // Replaces existing allow-22 in-place instead of appending after it.
+        let snap = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in"], &[]);
+        let p = ufw_plan(&snap, &UfwChange::AddRule { draft: deny_v4_any.clone() }, &[over_ssh()]).unwrap();
+        assert!(p.confirm && p.countdown);
+        assert!(p.keep_open.is_empty() && !p.keep_open_default);
+
+        // With empty rules + allow policy, deny from 0.0.0.0/0 would overwrite keep-open.
+        let mut empty_allow = snap.clone();
+        empty_allow.rules.clear();
+        empty_allow.v6_rules.clear();
+        empty_allow.policies.insert(UfwChain::Incoming, UfwPolicy::Allow);
+        let p_empty =
+            ufw_plan(&empty_allow, &UfwChange::AddRule { draft: deny_v4_any }, &[over_ssh()]).unwrap();
+        assert!(p_empty.confirm && p_empty.countdown);
+        assert!(p_empty.keep_open.is_empty() && !p_empty.keep_open_default);
+
+        // IPv6 ::/0 does not falsely match an IPv4-only rule.
+        let mut deny_v6_any = UfwRuleDraft::new(UfwAction::Deny, UfwDirection::Incoming);
+        deny_v6_any.protocol = Some("tcp".into());
+        deny_v6_any.port = "22".into();
+        deny_v6_any.from = "::/0".into();
+        let p_v6 = ufw_plan(&snap, &UfwChange::AddRule { draft: deny_v6_any }, &[over_ssh()]).unwrap();
+        assert!(!p_v6.countdown);
+    }
+
+    #[test]
+    fn delete_rule_rejects_unparseable_or_empty_tuples() {
+        let mut snap = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in"], &[]);
+        snap.rules[0].tuples = vec!["### tuple ### malformed".into()];
+        assert_eq!(
+            ufw_plan(
+                &snap,
+                &UfwChange::DeleteRule { tuples: snap.rules[0].tuples.clone() },
+                &[],
+            ),
+            Err(ChangeError::NoSuchRule)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keep_open_trap_still_runs_allow_when_cleanup_fails_and_propagates_allow_failure() {
+        let rescue_plan = Plan {
+            commands: vec!["true".into()],
+            effects: Vec::new(),
+            notes: Vec::new(),
+            destructive: true,
+            confirm: true,
+            keep_open: vec!["false || true".into(), "echo RESCUED".into()],
+            keep_open_default: true,
+            keep_open_last: true,
+            countdown: true,
+        };
+        let s = script(&rescue_plan.script_commands(true));
+        let out = std::process::Command::new("sh").args(["-c", &s]).output().unwrap();
+        assert!(out.status.success(), "{s}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "RESCUED");
+
+        let failing_rescue = Plan {
+            keep_open: vec!["false".into(), "echo SECOND".into()],
+            ..rescue_plan.clone()
+        };
+        let s2 = script(&failing_rescue.script_commands(true));
+        let out2 = std::process::Command::new("sh").args(["-c", &s2]).output().unwrap();
+        assert!(!out2.status.success(), "{s2}: {out2:?}");
+        assert_eq!(String::from_utf8_lossy(&out2.stdout).trim(), "SECOND");
+
+        // Explicit exit 3 after an output command must survive the EXIT trap.
+        let failing_main = Plan {
+            commands: vec![r#"{ echo "missing" >&2; exit 3; }"#.into()],
+            ..rescue_plan
+        };
+        let s3 = script(&failing_main.script_commands(true));
+        let out3 = std::process::Command::new("sh").args(["-c", &s3]).output().unwrap();
+        assert_eq!(out3.status.code(), Some(3), "{s3}: {out3:?}");
+        assert_eq!(String::from_utf8_lossy(&out3.stdout).trim(), "RESCUED");
     }
 
     #[test]

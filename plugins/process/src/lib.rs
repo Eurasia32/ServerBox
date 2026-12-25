@@ -453,12 +453,15 @@ fn proc_row(p: &Proc, lang: Lang) -> Value {
 /// threads are left out first: idle they tie with an idle service, and a machine
 /// with many cores has more of them than fit.
 fn shown_rows(table: &ProcessTable, lang: Lang) -> Vec<Value> {
-    let (services, kernel): (Vec<_>, Vec<_>) =
-        table.procs.iter().enumerate().partition(|(_, p)| !p.is_kernel_thread);
+    let (priority, idle_kernel): (Vec<_>, Vec<_>) = table
+        .procs
+        .iter()
+        .enumerate()
+        .partition(|(_, p)| !p.is_kernel_thread || p.cpu.unwrap_or(0.0) > 0.0);
     let mut bytes = 0;
-    let mut rows: Vec<(usize, Value)> = services
+    let mut rows: Vec<(usize, Value)> = priority
         .into_iter()
-        .chain(kernel)
+        .chain(idle_kernel)
         .take(MAX_ITEMS_IN_UI)
         .map(|(at, p)| (at, proc_row(p, lang)))
         .take_while(|(_, row)| {
@@ -883,6 +886,21 @@ mod tests {
         let patch = build_table_patch(&table, Lang::En).patch;
         assert!(patch["runningDeltaText"].as_str().unwrap().ends_with("1002 not listed"));
         assert_eq!(patch["totalCountText"], "2002");
+    }
+
+    #[test]
+    fn active_kernel_threads_are_kept_when_user_processes_exceed_limit() {
+        let mut raw = String::from(
+            "SrvBoxProc.Os Linux\nSrvBoxProc.Now 100\nPID PPID USER %CPU %MEM VSZ RSS TTY STAT NI NLWP TIME ELAPSED START_ID READ_BYTES WRITE_BYTES COMMAND\n",
+        );
+        raw.push_str("12 2 root 42.5 0.0 0 0 ? R 0 1 0 1 12 - - [kswapd0]\n");
+        for pid in 100..(100 + MAX_ITEMS_IN_UI + 50) {
+            raw.push_str(&format!("{pid} 1 root 0.0 0.0 1 1 ? S 0 1 0 1 {pid} - - /usr/bin/worker\n"));
+        }
+        let table = model::parse_probe(&raw, None);
+        let rows = shown_rows(&table, Lang::En);
+        assert_eq!(rows.len(), MAX_ITEMS_IN_UI);
+        assert_eq!(rows[0]["pid"].as_i64(), Some(12));
     }
 
     #[test]

@@ -1207,7 +1207,7 @@ async fn bundled_lk_firewall_plugin_runs_end_to_end_in_wasmtime() {
         let scripts = host.root_scripts.lock().unwrap();
         assert_eq!(scripts.len(), 1);
         let (keep_open, delete) = scripts[0]
-            .split_once("trap 'rc=$?; keep_open; exit $rc' EXIT\n")
+            .split_once("trap 'trap - EXIT; keep_open || exit $?' EXIT\n")
             .expect("keep-open runs at the end");
         assert!(keep_open.contains("ufw prepend allow in proto tcp from any to any port 22"));
         assert!(delete.contains("ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22"));

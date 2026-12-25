@@ -246,7 +246,12 @@ impl CrontabDoc {
                 env.push((name, value));
             }
         }
-        let of = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+        let of = |name: &str| {
+            env.iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+                .filter(|v| !v.is_empty())
+        };
         let command = render_crontab_command(&task.command, of("SHELL"));
         let mut script: String = env
             .iter()
@@ -702,7 +707,7 @@ fn render_crontab_command(raw: &str, shell: Option<&str>) -> String {
     });
     let cmd = match shell {
         Some(shell) => format!("{} -c {}", quote_unix(shell), quote_unix(&cmd)),
-        None if stdin.is_some() => format!("({cmd})"),
+        None if stdin.is_some() => format!("({cmd}\n)"),
         None => cmd,
     };
     let Some(input) = stdin else {
@@ -1155,7 +1160,7 @@ MAILTO=ops@example.com
         // `%` in command preserves literal `\%` and converts unescaped `%` to heredoc stdin.
         assert_eq!(render_crontab_command("date +\\%Y-\\%m", None), "date +%Y-%m");
         let with_stdin = render_crontab_command("cat%line1%line2", None);
-        assert!(with_stdin.contains("(cat) <<'SBM_CRON_EOF'\nline1\nline2\nSBM_CRON_EOF"));
+        assert!(with_stdin.contains("(cat\n) <<'SBM_CRON_EOF'\nline1\nline2\nSBM_CRON_EOF"));
 
         // `#` after `%` is stdin, not stripped as comment.
         let doc = CrontabDoc::parse("0 1 * * * mail -s test user%hello # not a comment\n");
@@ -1171,7 +1176,7 @@ MAILTO=ops@example.com
         assert!(!has_unescaped_percent("echo foo\\\\\\%bar"));
         assert_eq!(
             render_crontab_command("echo foo\\\\%bar", None),
-            "(echo foo\\\\) <<'SBM_CRON_EOF'\nbar\nSBM_CRON_EOF"
+            "(echo foo\\\\\n) <<'SBM_CRON_EOF'\nbar\nSBM_CRON_EOF"
         );
         assert_eq!(
             render_crontab_command("echo foo\\\\\\%bar", None),
@@ -1224,6 +1229,23 @@ MAILTO=ops@example.com
         // Without any, the command alone.
         let plain = CrontabDoc::parse("MAILTO\n@daily /bin/echo hi\n");
         assert_eq!(plain.script_of(&plain.tasks()[0]), "/bin/echo hi");
+
+        // Empty SHELL/HOME must not emit `'' -c` or `cd "$HOME"`, and trailing `#`
+        // before `%` stdin must not comment out the closing `)`.
+        let edge = CrontabDoc::parse(
+            "SHELL=\n\
+             HOME=\n\
+             0 4 * * * cat # note%stdin-body\n",
+        );
+        let edge_script = edge.script_of(&edge.tasks()[0]);
+        assert!(!edge_script.contains("'' -c"), "{edge_script}");
+        assert!(!edge_script.contains("cd \"$HOME\""), "{edge_script}");
+        let out = std::process::Command::new("sh")
+            .args(["-c", &edge_script])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{edge_script}: {out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "stdin-body\n");
     }
 
     #[test]

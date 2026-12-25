@@ -22,7 +22,7 @@ pub const ZPOOL_STATUS_COMMAND: &str = "zpool status -P";
 /// The device each path in the pools is a link to, tab separated: a pool made of
 /// `/dev/disk/by-id/…`, as Proxmox VE makes them, names no path lsblk has. One of
 /// the device mapper (LUKS) goes by its name there.
-const ZPOOL_LINKS_COMMAND: &str = "zpool status -P 2>/dev/null | awk '$1 ~ /^\\// { print $1 }' | while read -r p; do d=$(readlink -f \"$p\"); case $d in /dev/dm-*) n=$(cat \"/sys/block/${d#/dev/}/dm/name\" 2>/dev/null) && d=/dev/mapper/$n ;; esac; printf '%s\\t%s\\n' \"$p\" \"$d\"; done";
+const ZPOOL_LINKS_COMMAND: &str = "zpool status -P 2>/dev/null | awk '$1 ~ /^\\// { print $1 }' | while read -r p; do d=$(readlink -f \"$p\" 2>/dev/null); case $d in /dev/dm-*) n=$(cat \"/sys/block/${d#/dev/}/dm/name\" 2>/dev/null) && [ -n \"$n\" ] && [ -e \"/dev/mapper/$n\" ] && d=/dev/mapper/$n ;; esac; printf '%s\\t%s\\n' \"$p\" \"$d\"; done";
 pub const TOOLS_COMMAND: &str = "for t in mdadm zpool smartctl mkfs.ext4 mkfs.xfs mkfs.btrfs sfdisk wipefs cryptsetup; do command -v $t >/dev/null 2>&1 && echo $t; done; true";
 
 /// Non-root SMART probe across all non-zram physical disks. Emits
