@@ -154,12 +154,20 @@ enum _RemoteKind {
   poll,
 }
 
+/// The place of the action a follow-up belongs to: see `_runRemote`.
+typedef _RemoteOwner = ({int seq, int turn});
+
 class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     with WidgetsBindingObserver {
   static const _maxTriggerDepth = 3;
 
   Timer? _pollTimer;
+  /// Counts every remote action started, and those the user started.
   int _actionSeq = 0;
+  int _userTurn = 0;
+
+  /// The latest of the user's whose answer was applied.
+  int _userAnswered = 0;
   int _initSeq = 0;
   int _inFlightUser = 0;
   bool _pollInFlight = false;
@@ -438,29 +446,32 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     }
   }
 
-  /// Runs [actionId] and applies what it answers.
+  /// Runs [actionId] and applies what it answers, if that is still wanted.
   ///
-  /// Two can overlap — a refresh pulled while a restart runs — and only the
-  /// latest to start patches the state: the earlier one read it before. What
-  /// the user asked for ([_RemoteKind.user]) still reports how it went; a
-  /// refresh or a poll that was overtaken has nothing left to say.
+  /// Two can overlap: a refresh pulled while a restart runs. A refresh or a
+  /// poll is outdated once anything started after it. What the user asked for
+  /// ([_RemoteKind.user]) is outdated only once something they asked for later
+  /// has answered; a refresh in between does not take it back. An outdated
+  /// answer is dropped whole: its effects show what its patch brought, and a
+  /// confirmation opened without it would show the action before. Why a user
+  /// action failed is always said.
   Future<void> _runRemote(
     String actionId,
     Map<String, Object?> payload,
     _RemoteKind kind, {
     required int depth,
-    int? ownerSeq,
+    _RemoteOwner? owner,
   }) async {
     final targetSession = widget.sessionId;
     final isPoll = kind == _RemoteKind.poll;
-    // A follow-up keeps its owner's place, unless that one was overtaken: what
-    // it reads now is newer than what overtook it.
-    final seq = ownerSeq != null && ownerSeq == _actionSeq
-        ? ownerSeq
-        : ++_actionSeq;
+    final byUser = kind == _RemoteKind.user;
+    // A follow-up of the user's reads the state again, so a refresh already on
+    // its way is the older one. It keeps its owner's turn.
+    final seq = byUser || owner == null ? ++_actionSeq : owner.seq;
+    final turn = byUser ? owner?.turn ?? ++_userTurn : 0;
     bool current() => mounted && widget.sessionId == targetSession;
-    bool reports() =>
-        current() && (kind == _RemoteKind.user || seq == _actionSeq);
+    bool wanted() =>
+        current() && (byUser ? turn >= _userAnswered : seq == _actionSeq);
     if (isPoll) {
       _pollInFlight = true;
     } else {
@@ -476,17 +487,24 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         payload,
         isPoll: isPoll,
       );
-      if (current() && seq == _actionSeq) {
-        ref
-            .read(pluginStoreProvider(targetSession).notifier)
-            .applyPatch(result.patch);
-      }
+      if (!wanted()) return;
+      if (byUser) _userAnswered = turn;
+      ref
+          .read(pluginStoreProvider(targetSession).notifier)
+          .applyPatch(result.patch);
       for (final eff in result.effects) {
-        if (!reports()) break;
-        await _applyEffect(eff, kind, depth: depth, ownerSeq: seq);
+        if (!wanted()) break;
+        await _applyEffect(
+          eff,
+          kind,
+          depth: depth,
+          owner: (seq: seq, turn: turn),
+        );
       }
     } catch (e) {
-      if (!isPoll && reports()) Toast.error(e.toString());
+      if (!isPoll && (byUser ? current() : wanted())) {
+        Toast.error(e.toString());
+      }
     } finally {
       if (widget.sessionId == targetSession) {
         if (isPoll) {
@@ -506,7 +524,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     PluginUiEffect effect,
     _RemoteKind kind, {
     required int depth,
-    required int ownerSeq,
+    required _RemoteOwner owner,
   }) async {
     final sid = widget.sessionId;
     switch (effect) {
@@ -541,7 +559,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
             // A poll's follow-up is busy like a refresh, as it always was.
             kind == _RemoteKind.poll ? _RemoteKind.load : kind,
             depth: depth + 1,
-            ownerSeq: ownerSeq,
+            owner: owner,
           );
         }
       case PluginUiEffectRunJob(:final method, :final args, :final title):

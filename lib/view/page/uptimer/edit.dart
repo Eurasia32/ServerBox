@@ -1537,12 +1537,13 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
         }
       });
     } catch (e) {
+      // Said even when the page was left: it was not saved.
+      Toast.show(uptimerErrorMessage(e));
       if (!mounted) return;
       if (_editingId case final id?) {
         final latest = ref.read(uptimerProvider).configs[id];
         if (latest != null) _notifier.reconcileActiveBaseline(latest);
       }
-      Toast.show(uptimerErrorMessage(e));
     } finally {
       if (mounted && _editState.saving) _notifier.setSaving(false);
     }

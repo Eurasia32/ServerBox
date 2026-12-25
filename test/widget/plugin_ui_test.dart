@@ -3155,7 +3155,7 @@ void main() {
     await restartOvertaken();
     answers['restart']!.removeAt(0).complete(
       const PluginUiActionResult(
-        patch: {'state': 'read before the refresh'},
+        patch: {'state': 'restarting'},
         effects: [
           PluginUiEffectToast(
             message: 'Restarted',
@@ -3168,7 +3168,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Restarted'), findsOneWidget);
-    expect(find.text('fresh'), findsOneWidget);
+    expect(find.text('restarting'), findsOneWidget);
     // What it asked for next is the newest reading there is.
     answers['refresh']!.removeAt(0).complete(
       const PluginUiActionResult(patch: {'state': 'after the restart'}),
@@ -3177,6 +3177,94 @@ void main() {
     expect(find.text('after the restart'), findsOneWidget);
     Toast.dismissAll();
     await tester.pumpAndSettle();
+  });
+
+  // The sheet draws what the answer brought, so the two go together: a
+  // confirmation with the plan of the row before it would delete that one.
+  testWidgets('a confirmation opens with its own action in it, or not at all', (
+    tester,
+  ) async {
+    final answers = <String, Completer<PluginUiActionResult>>{};
+    final controller = PluginReactiveController();
+    final spec = PluginUiSpec(
+      refreshAction: 'refresh',
+      initialState: const {
+        'plan': 'delete the rule before',
+        'rows': [
+          {'id': 'a', 'rule': 'rule A'},
+          {'id': 'b', 'rule': 'rule B'},
+        ],
+      },
+      root: const PluginUiDataTable(
+        id: 'rules',
+        itemsKey: 'rows',
+        itemKey: 'id',
+        columns: [PluginUiDataColumn(key: 'rule', label: 'Rule')],
+        rowAction: PluginUiActionRemote(
+          action: 'plan',
+          fromRow: {'id': 'id'},
+        ),
+      ),
+      sheets: const {
+        'confirm': PluginUiSheetSpec(
+          title: 'Delete rule',
+          body: PluginUiText(text: '', textKey: 'plan'),
+        ),
+      },
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => ToastHost(child: child!),
+          home: Scaffold(
+            body: PluginReactiveView(
+              sessionId: 'own-plan',
+              spec: spec,
+              controller: controller,
+              onRemoteAction: (action, payload, {required isPoll}) =>
+                  (answers['$action ${payload['id'] ?? ''}'.trim()] =
+                          Completer<PluginUiActionResult>())
+                      .future,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    PluginUiActionResult plan(String rule) => PluginUiActionResult(
+      patch: {'plan': 'delete $rule'},
+      effects: const [PluginUiEffectOpenSheet(sheet: 'confirm')],
+    );
+
+    // Overtaken by a refresh only.
+    await tester.tap(find.text('rule B'));
+    await tester.pump();
+    unawaited(controller.refresh());
+    await tester.pump();
+    answers['refresh']!.complete(const PluginUiActionResult());
+    await tester.pump();
+    answers['plan b']!.complete(plan('B'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete rule'), findsOneWidget);
+    expect(find.text('delete B'), findsOneWidget);
+    await tester.tap(find.text(libL10n.cancel));
+    await tester.pumpAndSettle();
+
+    // Overtaken by the next row: that one's confirmation stays the only one.
+    await tester.tap(find.text('rule A'));
+    await tester.pump();
+    final first = answers['plan a']!;
+    await tester.tap(find.text('rule B'));
+    await tester.pump();
+    answers['plan b']!.complete(plan('B'));
+    await tester.pumpAndSettle();
+    first.complete(plan('A'));
+    await tester.pumpAndSettle();
+    expect(find.text('delete B'), findsOneWidget);
+    expect(find.text('delete A'), findsNothing);
+    expect(find.text('Delete rule'), findsOneWidget);
   });
 
   testWidgets(

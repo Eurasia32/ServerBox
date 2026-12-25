@@ -191,18 +191,10 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
       remoteDesktopSessionsProvider.select(
         (value) => value.active?.certificate,
       ),
-      (_, certificate) {
-        if (certificate == null) {
-          _shownCertificate = null;
-        } else if (_shownCertificate != certificate.sha256) {
-          _shownCertificate = certificate.sha256;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) unawaited(_confirmCertificate(certificate));
-          });
-        }
-      },
+      (_, _) => _askCertificate(),
       fireImmediately: true,
     );
+    ref.listenManual(currentHomeTabProvider, (_, _) => _askCertificate());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _sessions.setSurfaceVisible(
@@ -756,6 +748,29 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
+  /// Asks about the certificate the active session waits with, once.
+  ///
+  /// Only as the tab on screen: switching between the tabs on either side
+  /// builds this page for the few frames it slides past, and the question
+  /// would stand over the tab behind it.
+  void _askCertificate() {
+    final certificate = ref
+        .read(remoteDesktopSessionsProvider)
+        .active
+        ?.certificate;
+    if (certificate == null) {
+      _shownCertificate = null;
+      return;
+    }
+    final home = ref.read(currentHomeTabProvider);
+    if (home != null && home != AppTab.remoteDesktop) return;
+    if (_shownCertificate == certificate.sha256) return;
+    _shownCertificate = certificate.sha256;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_confirmCertificate(certificate));
+    });
+  }
+
   Future<void> _confirmCertificate(
     RemoteDesktopCertificatePrompt certificate,
   ) async {
@@ -802,7 +817,7 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
         ),
       ),
       actions: [
-        Btn.cancel(),
+        Btn.cancel(onTap: () => context.popSheet(false)),
         Btn.text(
           onTap: () => context.popSheet(true),
           text: replacing
@@ -811,13 +826,14 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
         ),
       ],
     );
-    if (!mounted) return;
+    // The page and the sheet taken down together: no answer, and the question
+    // comes again with the page.
+    if (!mounted && accepted == null) return;
+    // Through the kept notifier: an answer counts after the page is gone.
     if (accepted == true) {
-      await ref
-          .read(remoteDesktopSessionsProvider.notifier)
-          .trustCertificate(session.id);
+      await _sessions.trustCertificate(session.id);
     } else {
-      await ref.read(remoteDesktopSessionsProvider.notifier).close(session.id);
+      await _sessions.close(session.id);
     }
   }
 }

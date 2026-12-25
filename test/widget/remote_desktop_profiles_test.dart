@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/route.dart';
+import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
@@ -116,6 +117,7 @@ void main() {
     Widget? home,
     Locale locale = const Locale('en'),
     RemoteDesktopSessionsState? sessions,
+    AppTab? homeTab,
   }) async {
     // The view, not `setSurfaceSize` — that changes layout without changing
     // what `MediaQuery` reports.
@@ -126,6 +128,8 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          if (homeTab != null)
+            currentHomeTabProvider.overrideWithBuild((_, _) => homeTab),
           if (sessions != null)
             remoteDesktopSessionsProvider.overrideWith(
               () => _FixedRemoteDesktopSessions(sessions),
@@ -304,6 +308,39 @@ void main() {
       ).read(remoteDesktopSessionsProvider).sessions,
       isEmpty,
     );
+  });
+
+  testWidgets('a certificate is not asked about over another tab', (tester) async {
+    final profile = Stores.remoteDesktop.forServer(sid).single;
+    await pumpPage(
+      tester,
+      width: 834,
+      home: const RemoteDesktopTabPage(),
+      homeTab: AppTab.server,
+      sessions: RemoteDesktopSessionsState(
+        sessions: {
+          profile.id: RemoteDesktopSessionView(
+            profile: profile,
+            certificate: const RemoteDesktopCertificatePrompt(
+              sha256: 'ab12',
+              subject: 'CN=web',
+              issuer: 'CN=web',
+              validFrom: '2026-01-01',
+              validTo: '2027-01-01',
+            ),
+          ),
+        },
+        activeId: profile.id,
+      ),
+    );
+    expect(find.text(en.remoteDesktopTrustCertificate), findsNothing);
+
+    ProviderScope.containerOf(tester.element(find.byType(RemoteDesktopTabPage)))
+        .read(currentHomeTabProvider.notifier)
+        .update(AppTab.remoteDesktop);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
   });
 
   testWidgets('closing the active session keeps the server editor open', (
