@@ -14,13 +14,14 @@
   import IconButton from '../lk/IconButton.svelte'
   import Spinner from '../lk/Spinner.svelte'
   import AppToolbar from '../sys/AppToolbar.svelte'
-  import { useWindow } from '../sys/window.svelte'
+  import { useLifecycle, useWindow } from '../sys/window.svelte'
   import AppSudoDialog from './AppSudoDialog.svelte'
   import type { SudoGiven } from './bridge.svelte'
   import ReactivePluginView from './ReactivePluginView.svelte'
   import { createNullRecord, getOwn, isSafeKey, type UiActionResult, type UiSpec } from './uiNode'
 
   const win = useWindow()
+  const life = useLifecycle()
   const desk = useDesk()
 
   let spec = $state<UiSpec | null>(null)
@@ -468,6 +469,7 @@
       bind:this={reactiveView}
       {spec}
       {allowNetwork}
+      visible={life.state === 'active' || life.state === 'visible'}
       resolveAsset={resolvePluginAsset}
       onaction={handleReactiveAction}
       onrunjob={handleRunJob}

@@ -253,6 +253,30 @@ describe('the virtualization page', () => {
     await waitFor(() => expect(loadVirt).toHaveBeenCalledTimes(2))
   })
 
+  it('acts on the guest it asked about, also when the list lost it meanwhile', async () => {
+    const other = guest({ id: 'qemu/200', name: 'other', vmid: 200 })
+    loadVirt.mockResolvedValueOnce(loaded([other, guest({})]))
+    virtPower.mockResolvedValue({ error: null })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(Virt)
+      await fireEvent.click(await screen.findByText('web'))
+      await fireEvent.click(await screen.findByRole('button', { name: ll.virtActForceStop() }))
+      expect(screen.getByText(ll.virtConfirmForce({ name: 'web' }))).toBeInTheDocument()
+
+      // The next reading: `web` has moved to another node, `other` is picked.
+      loadVirt.mockResolvedValue(loaded([other]))
+      await vi.advanceTimersByTimeAsync(10_000)
+      await waitFor(() => expect(loadVirt.mock.calls.length).toBeGreaterThan(1))
+      expect(screen.getByText(ll.virtConfirmForce({ name: 'web' }))).toBeInTheDocument()
+      const buttons = screen.getAllByRole('button', { name: ll.virtActForceStop() })
+      await fireEvent.click(buttons[buttons.length - 1])
+      await waitFor(() => expect(virtPower).toHaveBeenCalledWith('qemu/100', 'force_stop', undefined))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows an unconfirmed certificate and lets the account trust it', async () => {
     loadVirt.mockResolvedValueOnce(
       failed({
@@ -489,6 +513,29 @@ describe('the virtualization page: storage and networks', () => {
       editable: true,
     })
     loadVirt.mockResolvedValue(withResources())
+  })
+
+  it('offers to delete what a pool is on only where that is an empty directory', async () => {
+    const view = withResources()
+    view.host = 'libvirt'
+    Object.assign(view.view!.host, { kind: 'libvirt' })
+    Object.assign(view.view!.capabilities, { pool_delete_storage: true })
+    loadVirt.mockResolvedValue(view)
+    virtVolumes.mockResolvedValue({ volumes: [], error: null })
+    const rule = (directory: boolean) => ({ formats: ['raw'], resizable: false, directory })
+    for (const [type, directory, volume_count, offered] of [
+      ['dir', true, 0, true],
+      ['dir', true, 2, false],
+      ['logical', false, 0, false],
+    ] as const) {
+      virtStorage.mockResolvedValue({ pools: [pool({ id: 'p', name: 'p', node: null, type, volume_count })], rules: { p: rule(directory) }, error: null })
+      const { unmount } = render(Virt)
+      await fireEvent.click(await screen.findByRole('button', { name: (name) => name.startsWith(ll.virtSectionStorage()) }))
+      await fireEvent.click(await screen.findByRole('button', { name: ll.virtPoolDelete() }))
+      const dialog = await screen.findByRole('dialog', { name: ll.virtPoolDelete() })
+      expect(within(dialog).queryByRole('checkbox') !== null, `${type} ${volume_count}`).toBe(offered)
+      unmount()
+    }
   })
 
   it('lists the pools and a pool\'s volumes with who uses them, and says why a delete is refused', async () => {

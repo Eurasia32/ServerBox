@@ -93,6 +93,7 @@ pub async fn storage(
                     let rule = serde_json::json!({
                         "formats": sbm_virt::resource::volume_formats(p),
                         "resizable": host == HostKind::Libvirt && sbm_virt::resource::volume_resizable(p, host),
+                        "directory": host == HostKind::Libvirt && sbm_virt::resource::pool_is_directory(p),
                     });
                     (p.id.clone(), rule)
                 })
@@ -257,13 +258,23 @@ pub(crate) async fn libvirt_volumes(state: &AppState, password: Option<&str>, po
     libvirt_volumes_with_policy(state, password, pool, false).await
 }
 
-async fn libvirt_volumes_with_policy(
+pub(crate) async fn libvirt_volumes_with_policy(
     state: &AppState,
     password: Option<&str>,
     pool: &str,
     strict_peers: bool,
 ) -> Result<Vec<Volume>, VirtError> {
-    let mut storage = libvirt_storage(state, password).await?;
+    let storage = libvirt_storage(state, password).await?;
+    libvirt_volumes_with_storage(state, password, storage, pool, strict_peers).await
+}
+
+pub(crate) async fn libvirt_volumes_with_storage(
+    state: &AppState,
+    password: Option<&str>,
+    mut storage: libvirt::VirtStorage,
+    pool: &str,
+    strict_peers: bool,
+) -> Result<Vec<Volume>, VirtError> {
     let Some(active) = storage.pools.iter().find(|p| p.name == pool).map(|p| p.active) else {
         return Err(not_found(pool));
     };

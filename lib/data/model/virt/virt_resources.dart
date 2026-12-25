@@ -511,6 +511,11 @@ bool virtVolumeResizable(VirtStoragePool pool, VirtHostKind host) =>
       pve: host == VirtHostKind.pve,
     );
 
+/// Whether [pool] (libvirt) is a directory, which can be deleted with it once
+/// empty (`sbm_virt::resource::pool_is_directory`).
+bool virtPoolIsDirectory(VirtStoragePool pool) =>
+    res.virtPoolIsDirectory(pool: pool.ffi);
+
 /// An active pool of files: where an overlay can go
 /// (`sbm_virt::libvirt::host::pool_holds_files`).
 bool virtPoolHoldsFiles(VirtStoragePool pool) =>

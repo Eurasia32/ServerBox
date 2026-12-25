@@ -337,7 +337,9 @@ final class _Mirror {
           }
         }
 
-        s.addTypedListener(forward);
+        // Not what the app types by itself — a saved sudo password, a
+        // snippet that runs on connect — which is for the one server.
+        s.addTypedListener(forward, keysOnly: true);
         return forward;
       });
     }

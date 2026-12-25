@@ -903,14 +903,8 @@ sealed class VirtHwChange with _$VirtHwChange {
   }) = VirtHwChange_RemoveNic;
   const factory VirtHwChange.updateNic({
     required String mac,
-    required String kind,
-    required String source,
-    String? model,
-    required bool linkUp,
-    int? bootOrder,
-    int? liveBootOrder,
-    required bool config,
-    required bool live,
+    String? config,
+    String? live,
   }) = VirtHwChange_UpdateNic;
   const factory VirtHwChange.boot({required List<String> order}) =
       VirtHwChange_Boot;

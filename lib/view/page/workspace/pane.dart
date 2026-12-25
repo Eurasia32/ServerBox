@@ -51,8 +51,10 @@ class _Pane extends ConsumerWidget {
     final runtimes = [for (final t in pane.tabs) host._runtimeOf(t)];
     for (var i = 0; i < pane.tabs.length; i++) {
       final on = pane.tabs[i].id == active.id;
-      // Built the first time it is shown; kept from then on.
-      if (on && shown) runtimes[i].built = true;
+      // Built the first time it is on screen, not when a workspace nobody has
+      // opened lays it out: a terminal connects and runs its snippets from
+      // the moment it is built. Kept from then on.
+      if (on && visible) runtimes[i].built = true;
     }
     // After the frame: a notifier written while building tells its
     // listeners — the pages under this — to rebuild in the middle of it.
@@ -463,23 +465,87 @@ class _DoubleClick extends StatefulWidget {
 }
 
 class _DoubleClickState extends State<_DoubleClick> {
-  ({Duration at, Offset where})? _last;
+  ({Duration at, Offset where, Object? on})? _last;
+
+  /// What the press going on landed on, from the innermost [_ClickedOn],
+  /// which hears of it first; null on the empty strip. Consumed synchronously
+  /// in [_onDown] so an unmatched pointer sequence can never leave stale state.
+  ({Object? id})? _hit;
+
+  /// The active pointer tracked for double-click detection, and what it hit.
+  int? _downPointer;
+  Object? _downOn;
+
+  /// Whether that press can be half of a double click.
+  bool _counts = false;
+
+  void _onDown(PointerDownEvent e) {
+    final hit = _hit;
+    _hit = null;
+    _downPointer = e.pointer;
+    _downOn = hit?.id;
+    _counts = e.buttons == kPrimaryButton && (hit == null || hit.id != null);
+    if (!_counts) _last = null;
+  }
 
   void _onUp(PointerUpEvent e) {
+    if (e.pointer != _downPointer) return;
     final last = _last;
+    final on = _downOn;
+    final counts = _counts;
+    _downPointer = null;
+    _downOn = null;
+    _counts = false;
+    if (!counts) {
+      _last = null;
+      return;
+    }
     if (last != null &&
+        last.on == on &&
         e.timeStamp - last.at <= kDoubleTapTimeout &&
         (e.position - last.where).distance <= kDoubleTapSlop) {
       _last = null;
       widget.onDoubleClick();
       return;
     }
-    _last = (at: e.timeStamp, where: e.position);
+    _last = (at: e.timeStamp, where: e.position, on: on);
+  }
+
+  void _onCancel(PointerCancelEvent e) {
+    _hit = null;
+    if (e.pointer == _downPointer) {
+      _downPointer = null;
+      _downOn = null;
+      _counts = false;
+      _last = null;
+    }
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Listener(onPointerUp: _onUp, child: widget.child);
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _onDown,
+    onPointerUp: _onUp,
+    onPointerCancel: _onCancel,
+    child: widget.child,
+  );
+}
+
+/// Tells the [_DoubleClick] above what a click landed on, so that two quick
+/// clicks on two tabs are not one double click. A null [id] is never part of
+/// one: a tab's close button, under which the next tab moves.
+class _ClickedOn extends StatelessWidget {
+  const _ClickedOn({super.key, required this.id, required this.child});
+
+  final String? id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (_) => context
+        .findAncestorStateOfType<_DoubleClickState>()
+        ?._hit ??= (id: id),
+    child: child,
+  );
 }
 
 /// A pane's bar where there is room: every tab in a strip.
@@ -681,11 +747,14 @@ class _TabStrip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
             children: [
               for (final t in p.tabs)
-                _StripTab(
+                _ClickedOn(
                   key: ValueKey(t.id),
-                  pane: pane,
-                  tab: t,
-                  spi: servers[t.serverId],
+                  id: t.id,
+                  child: _StripTab(
+                    pane: pane,
+                    tab: t,
+                    spi: servers[t.serverId],
+                  ),
                 ),
             ],
           ),
@@ -732,7 +801,6 @@ final class _WsDropZoneHoverNotifier extends Notifier<WsDropZone?> {
 
 class _StripTab extends ConsumerStatefulWidget {
   const _StripTab({
-    super.key,
     required this.pane,
     required this.tab,
     required this.spi,
@@ -863,15 +931,18 @@ class _StripTabState extends ConsumerState<_StripTab> {
           const SizedBox(width: 3),
           Opacity(
             opacity: on || hover ? 1 : 0,
-            child: SizedBox.square(
-              dimension: 22,
-              child: Material(
-                type: MaterialType.transparency,
-                child: Btn.icon(
-                  padding: EdgeInsets.zero,
-                  text: kb.tip(libL10n.close, KbCommand.wsCloseTab),
-                  onTap: close,
-                  icon: Icon(Icons.close, size: 15, color: fg),
+            child: _ClickedOn(
+              id: null,
+              child: SizedBox.square(
+                dimension: 22,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Btn.icon(
+                    padding: EdgeInsets.zero,
+                    text: kb.tip(libL10n.close, KbCommand.wsCloseTab),
+                    onTap: close,
+                    icon: Icon(Icons.close, size: 15, color: fg),
+                  ),
                 ),
               ),
             ),

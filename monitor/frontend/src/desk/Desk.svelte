@@ -279,7 +279,7 @@
         label: $LL.deskCleanUpIcons(),
         icon: 'grid_view',
         action: () =>
-          desk.prefs?.update({ icons: desk.prefs.value.icons.map((i) => ({ ...i, col: null, row: null })) }),
+          desk.prefs?.update((now) => ({ icons: now.icons.map((i) => ({ ...i, col: null, row: null })) })),
       },
       { separator: true },
       { label: $LL.deskChangeWallpaper(), icon: 'wallpaper', action: () => desk.open('serverbox.settings', { appState: { section: 'appearance' } }) },

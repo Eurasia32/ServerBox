@@ -72,6 +72,13 @@ pub fn virt_volume_resizable(pool: ResourcePool, pve: bool) -> bool {
     resource::volume_resizable(&pool, kind(pve))
 }
 
+/// Whether the libvirt pool is a directory, which can be deleted with it once
+/// empty.
+#[frb(sync)]
+pub fn virt_pool_is_directory(pool: ResourcePool) -> bool {
+    resource::pool_is_directory(&pool)
+}
+
 /// The VMID a PVE volume name belongs to (`vm-105-disk-0`).
 #[frb(sync)]
 pub fn virt_pve_volume_vmid(name: String) -> Option<u32> {

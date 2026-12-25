@@ -90,6 +90,36 @@ void _stopsWhenReplaced() {
     });
   });
 
+  test('every piece it types goes through what it is given', () {
+    fakeAsync((async) {
+      final typed = StringBuffer();
+      var through = false;
+      final terminal = Terminal()
+        ..onOutput = (data) {
+          expect(through, isTrue, reason: data);
+          typed.write(data);
+        };
+      unawaited(
+        const Snippet(
+          id: 's',
+          name: 's',
+          script: r'first${sleep 1}${ctrl+c}${enter}second',
+        ).runInTerm(
+          terminal,
+          null,
+          autoEnter: true,
+          typeWith: (type) {
+            through = true;
+            type();
+            through = false;
+          },
+        ),
+      );
+      async.elapse(const Duration(seconds: 2));
+      expect(typed.toString(), 'first\x03\rsecond\r');
+    });
+  });
+
   test('nothing at all when the shell went before it began', () async {
     final typed = StringBuffer();
     final terminal = Terminal()..onOutput = typed.write;

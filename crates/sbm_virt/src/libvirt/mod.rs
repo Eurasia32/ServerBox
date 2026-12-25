@@ -1716,7 +1716,13 @@ pub fn storage_script() -> String {
     s.push_str(&each(
         "list --all --uuid",
         "d",
-        &item_section(KEY_BLKLIST, "d", "domblklist --details --domain \"$d\""),
+        &format!(
+            "{}{}",
+            item_section(KEY_BLKLIST, "d", "domblklist --details --domain \"$d\""),
+            // Also read persistent definitions of running domains so pending
+            // `--config` attachments are counted as volume users.
+            item_section(KEY_BLKLIST, "d", "domblklist --inactive --details --domain \"$d\""),
+        ),
     ));
     s
 }
@@ -1934,10 +1940,15 @@ pub fn parse_storage(raw: &str) -> Result<VirtStorage, VirtError> {
         .collect();
 
     let mut disks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for sec in all_items(&secs, KEY_BLKLIST) {
         let (domain, _) = split_item(&sec.body);
         if let Ok(body) = sec.ok() {
-            disks.extend(parse_blklist(&domain.to_ascii_lowercase(), split_item(body).1));
+            for disk in parse_blklist(&domain.to_ascii_lowercase(), split_item(body).1) {
+                if seen.insert((disk.domain.clone(), disk.target.clone(), disk.source.clone())) {
+                    disks.push(disk);
+                }
+            }
         }
     }
     Ok(VirtStorage { pools, disks })
@@ -4478,14 +4489,10 @@ pub enum VirtHwChange {
     /// model, and the boot order each definition has for it
     UpdateNic {
         mac: String,
-        kind: String,
-        source: String,
-        model: Option<String>,
-        link_up: bool,
-        boot_order: Option<u32>,
-        live_boot_order: Option<u32>,
-        config: bool,
-        live: bool,
+        /// [`edit_nic_xml`] of the definition, where that has it
+        config: Option<String>,
+        /// The same of the running domain
+        live: Option<String>,
     },
     /// Boot devices in order, by disk target or NIC MAC; made from
     /// `base_xml`
@@ -4768,13 +4775,15 @@ impl VirtHwChange {
                     return bad("interface");
                 }
             }
-            VirtHwChange::UpdateNic { mac, kind, source, model, .. } => {
-                if !matches!(kind.as_str(), "network" | "bridge")
-                    || !is_mac(mac)
-                    || model.as_deref().is_some_and(|m| !is_token(m))
-                    || source.is_empty()
-                    || source.chars().any(char::is_control)
-                {
+            VirtHwChange::UpdateNic { mac, config, live } => {
+                let is_it = |xml: &String| {
+                    roxmltree::Document::parse(xml).is_ok_and(|doc| {
+                        let nic = doc.root_element();
+                        nic.has_tag_name("interface")
+                            && child(nic, "mac").and_then(|m| m.attribute("address")).is_some_and(|m| m.eq_ignore_ascii_case(mac))
+                    })
+                };
+                if !is_mac(mac) || (config.is_none() && live.is_none()) || !config.iter().chain(live).all(is_it) {
                     return bad("interface");
                 }
             }
@@ -5198,6 +5207,51 @@ pub fn edit_disk_xml(
     edited(xml, edits)
 }
 
+/// The interface with the MAC address `mac`.
+fn nic_node<'a, 'i>(devices: roxmltree::Node<'a, 'i>, mac: &str) -> Option<roxmltree::Node<'a, 'i>> {
+    devices.children().filter(|n| n.is_element() && n.tag_name().name() == "interface").find(|n| {
+        child(*n, "mac")
+            .and_then(|m| m.attribute("address"))
+            .is_some_and(|m| m.eq_ignore_ascii_case(mac))
+    })
+}
+
+/// The interface `mac` of `domain_xml` as it is written there, put on `network`
+/// (`None`: left where it is) with its link up or down. For `update-device`,
+/// which replaces the whole definition it matches by MAC: what is left out (a
+/// VLAN tag, a filter, a bandwidth limit, the PCI address) is reset.
+pub fn edit_nic_xml(domain_xml: &str, mac: &str, network: Option<&str>, link_up: bool) -> Result<String, VirtError> {
+    let (xml, doc) = domain_doc(domain_xml)?;
+    let nic = nic_node(devices_of(doc.root_element())?, mac).ok_or_else(|| not_found(&format!("interface {mac}")))?;
+    let after_mac = child(nic, "mac").ok_or_else(|| not_found("mac"))?.range().end;
+    let mut edits = Vec::new();
+    let mut added = String::new();
+    let mut put = |what: &str, element: String| match child(nic, what) {
+        Some(n) => edits.push((n.range(), element)),
+        None => added.push_str(&element),
+    };
+    put("link", format!("<link state='{}'/>", if link_up { "up" } else { "down" }));
+    // The network, where it is on one.
+    let on = child(nic, "source").filter(|_| nic.attribute("type") == Some("network"));
+    if let Some(network) = network.filter(|n| on.and_then(|s| s.attribute("network")) != Some(*n)) {
+        put("source", format!("<source network='{}'/>", xml_escape(network)));
+        edits.push((start_tag_range(nic), start_tag(nic, &["type"], &[("type", "network".into())])));
+        // How it was plugged into the switch it leaves.
+        if let Some(port) = child(nic, "virtualport") {
+            edits.push((port.range(), String::new()));
+        }
+    } else if let Some(source) = on {
+        // Where a running domain is plugged in now is libvirt's to say.
+        edits.push((start_tag_range(source), start_tag(source, &["portid", "bridge"], &[])));
+    }
+    if !added.is_empty() {
+        edits.push((after_mac..after_mac, added));
+    }
+    let nic = nic.range();
+    let edits = edits.into_iter().map(|(at, new)| (at.start - nic.start..at.end - nic.start, new)).collect();
+    edited(&xml[nic], edits)
+}
+
 /// `base_xml` with the interface `mac` given `new_mac` and `model`.
 pub fn edit_nic_hardware_xml(
     base_xml: &str,
@@ -5206,16 +5260,7 @@ pub fn edit_nic_hardware_xml(
     model: Option<&str>,
 ) -> Result<String, VirtError> {
     let (xml, doc) = domain_doc(base_xml)?;
-    let devices = devices_of(doc.root_element())?;
-    let nic = devices
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "interface")
-        .find(|n| {
-            child(*n, "mac")
-                .and_then(|m| m.attribute("address"))
-                .is_some_and(|m| m.eq_ignore_ascii_case(mac))
-        })
-        .ok_or_else(|| not_found(&format!("interface {mac}")))?;
+    let nic = nic_node(devices_of(doc.root_element())?, mac).ok_or_else(|| not_found(&format!("interface {mac}")))?;
     let mac_node = child(nic, "mac").ok_or_else(|| not_found("mac"))?;
     let mut edits = Vec::new();
     if let Some(new_mac) = new_mac {
@@ -5610,25 +5655,6 @@ pub fn remove_device_xml(base_xml: &str, key: &str) -> Result<(String, String), 
     Ok((edited(xml, vec![(node.range(), String::new())])?, element))
 }
 
-/// An interface's XML for `update-device`, which replaces the whole
-/// definition it matches by MAC: what is left out is reset, so the link
-/// state is always written, and the boot order the definition has.
-fn nic_xml(kind: &str, mac: &str, source: &str, model: Option<&str>, link_up: bool, boot_order: Option<u32>) -> String {
-    let e = xml_escape;
-    let mut x = format!("<interface type='{}'>", e(kind));
-    x.push_str(&format!("<mac address='{}'/>", e(mac)));
-    x.push_str(&format!("<source {}='{}'/>", if kind == "bridge" { "bridge" } else { "network" }, e(source)));
-    if let Some(m) = model {
-        x.push_str(&format!("<model type='{}'/>", e(m)));
-    }
-    x.push_str(&format!("<link state='{}'/>", if link_up { "up" } else { "down" }));
-    if let Some(o) = boot_order {
-        x.push_str(&format!("<boot order='{o}'/>"));
-    }
-    x.push_str("</interface>");
-    x
-}
-
 /// A step the change stands or falls by: its failure ends the script.
 fn hw_step(args: &str) -> String {
     format!(
@@ -5864,14 +5890,15 @@ pub fn hardware_change_script(
                 s.push_str(&hw_live_step(&format!("detach-interface {d} --type {} --mac {mac} --live", q(k))));
             }
         }
-        VirtHwChange::UpdateNic { mac, kind, source, model, link_up, boot_order, live_boot_order, config, live } => {
-            if *config {
-                let xml = nic_xml(kind, mac, source, model.as_deref(), *link_up, *boot_order);
-                s.push_str(&hw_step_with_file(&xml, &format!("update-device {d} --file \"$f\" --config"), false));
+        VirtHwChange::UpdateNic { config, live, .. } => {
+            if let Some(xml) = config {
+                if let Some(base) = base_xml {
+                    s.push_str(&hw_guard(domain, base));
+                }
+                s.push_str(&hw_step_with_file(xml, &format!("update-device {d} --file \"$f\" --config"), false));
             }
-            if *live && running {
-                let xml = nic_xml(kind, mac, source, model.as_deref(), *link_up, *live_boot_order);
-                s.push_str(&hw_step_with_file(&xml, &format!("update-device {d} --file \"$f\" --live"), true));
+            if let Some(xml) = live.as_ref().filter(|_| running) {
+                s.push_str(&hw_step_with_file(xml, &format!("update-device {d} --file \"$f\" --live"), true));
             }
         }
         VirtHwChange::Boot { order } => {
@@ -6238,6 +6265,38 @@ mod tests {
         let raw = format!("{}\n", script::cmd_marker(KEY_MISSING));
         assert_eq!(parse_overview(&raw), Err(VirtError::NotInstalled));
         assert_eq!(parse_action(&raw), Err(VirtError::NotInstalled));
+    }
+
+    #[test]
+    fn storage_script_and_parse_storage_merge_and_dedup_inactive_blklist() {
+        let s = storage_script();
+        assert!(s.contains("domblklist --details --domain \"$d\""));
+        assert!(s.contains("domblklist --inactive --details --domain \"$d\""));
+
+        let raw = format!(
+            "{}\ndefault\n{RC_PREFIX}0\n{}\ndefault\n{RC_PREFIX}0\n{}\n{RC_PREFIX}0\n{}\nuuid-1\n{RC_PREFIX}0\n{}\nuuid-1\n file   disk     vda      /var/lib/libvirt/images/a.qcow2\n{RC_PREFIX}0\n{}\nuuid-1\n file   disk     vda      /var/lib/libvirt/images/a.qcow2\n file   disk     vdb      /var/lib/libvirt/images/pending.qcow2\n{RC_PREFIX}0\n",
+            script::cmd_marker(KEY_POOLS),
+            script::cmd_marker(KEY_POOLS_ACTIVE),
+            script::cmd_marker(KEY_POOLS_AUTOSTART),
+            script::cmd_marker(KEY_DOMAINS),
+            script::cmd_marker(KEY_BLKLIST),
+            script::cmd_marker(KEY_BLKLIST),
+        );
+        let st = parse_storage(&raw).unwrap();
+        assert_eq!(st.disks.len(), 2);
+        assert_eq!(st.disks[0].target, "vda");
+        assert_eq!(st.disks[1].target, "vdb");
+        assert_eq!(st.disks[1].source.as_deref(), Some("/var/lib/libvirt/images/pending.qcow2"));
+    }
+
+    #[test]
+    fn update_nic_rejects_empty_config_and_live() {
+        let change = VirtHwChange::UpdateNic {
+            mac: "52:54:00:11:22:33".to_owned(),
+            config: None,
+            live: None,
+        };
+        assert!(hardware_change_script("vm1", true, None, &change).is_err());
     }
 
     #[test]
