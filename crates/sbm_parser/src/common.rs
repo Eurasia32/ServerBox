@@ -7,7 +7,8 @@ use crate::types::TopProcess;
 pub const UNAME_MARKER: &str = "__SBM_UNAME__";
 /// Marker separating CPU stats from trailing top-process `ps` output.
 pub const PROCS_MARKER: &str = "__SBM_PROCS__";
-/// Marker separating `/proc/net/snmp` from trailing `ss` TCP state counts.
+/// Separates `/proc/net/snmp` from the socket counts by state after it, out of
+/// `/proc/net/tcp` and `tcp6`.
 pub const TCP_STATES_MARKER: &str = "__SBM_TCP_STATES__";
 /// Marker separating CPU brand output from trailing frequency output.
 pub const FREQ_MARKER: &str = "__SBM_FREQ__";
