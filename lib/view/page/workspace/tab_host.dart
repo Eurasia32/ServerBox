@@ -232,7 +232,12 @@ class WsTabHost extends ConsumerWidget {
             if (!runtime.isDisposed) runtime.lifecycle.value = lifecycle;
           },
           notFromTab: false,
-          onSessionEnd: () => workspaces.closeTab(paneId, tab.id),
+          onSessionEnd: () async {
+            // A file may be open over the terminal, with edits.
+            final pages = runtime.navigator.currentState;
+            if (pages != null && !await PopGuard.confirmLeave(pages)) return;
+            workspaces.closeTab(paneId, tab.id);
+          },
           focusNode: runtime.focus,
           visibleListenable: runtime.visible,
           homeTab: AppTab.workspace,
