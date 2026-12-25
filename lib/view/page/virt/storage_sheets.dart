@@ -99,9 +99,8 @@ Future<({bool confirmed, bool deleteStorage})> showVirtPoolDeleteSheet(
   required bool pve,
 }) async {
   final stateKey = Object();
-  // `pool-delete` removes an empty directory and nothing else.
   final canDeleteStorage =
-      caps.poolDeleteStorage && vols.isEmpty && pool.type != 'logical';
+      caps.poolDeleteStorage && vols.isEmpty && virtPoolIsDirectory(pool);
   final res = await context.showSheet<({bool confirmed, bool deleteStorage})>(
     title: libL10n.attention,
     child: Consumer(

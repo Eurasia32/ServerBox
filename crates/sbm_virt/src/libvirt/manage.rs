@@ -78,7 +78,8 @@ pub enum VirtResourceOp {
     PoolAutostart { name: String, on: bool },
     PoolRefresh { name: String },
     /// Stops the pool when `active`, deletes what it is on when
-    /// `delete_storage` (`pool-delete`: an empty directory, the mount point),
+    /// `delete_storage` (`pool-delete`: an empty directory, the mount point;
+    /// only for a pool that is one, [`crate::resource::pool_is_directory`]),
     /// and undefines it
     PoolDelete {
         name: String,

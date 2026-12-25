@@ -180,7 +180,7 @@ return revertLive(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int sockets,  int cores,  int? current)?  cpu,TResult Function( BigInt memoryMib,  BigInt? currentMib)?  memory,TResult Function( String target,  BigInt bytes,  String? path,  bool live)?  growDisk,TResult Function( String pool,  String volume,  BigInt gib,  String format,  String target,  String bus)?  addDisk,TResult Function( String path,  String format,  String target,  String bus)?  attachVolume,TResult Function( String target,  String? deletePath,  bool config,  bool live)?  removeDisk,TResult Function( String target,  String bus,  String? source)?  addCdrom,TResult Function( String target,  String? source,  bool config,  bool live)?  setMedia,TResult Function( String kind,  String source,  String model,  String mac)?  addNic,TResult Function( String mac,  String? kind,  String? liveKind)?  removeNic,TResult Function( String mac,  String kind,  String source,  String? model,  bool linkUp,  int? bootOrder,  int? liveBootOrder,  bool config,  bool live)?  updateNic,TResult Function( List<String> order)?  boot,TResult Function( bool on_)?  autostart,TResult Function( String text)?  description,TResult Function( String name)?  rename,TResult Function( String target,  String? newTarget,  String? bus,  String? cache)?  updateDisk,TResult Function( String mac,  String? newMac,  String? model)?  updateNicHardware,TResult Function( bool efi,  bool secureBoot)?  firmware,TResult Function( String? graphics,  String? listen,  String? video)?  display,TResult Function( VirtHwNewDevice device)?  addDevice,TResult Function( String key)?  removeDevice,TResult Function( String liveXml)?  revertLive,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int sockets,  int cores,  int? current)?  cpu,TResult Function( BigInt memoryMib,  BigInt? currentMib)?  memory,TResult Function( String target,  BigInt bytes,  String? path,  bool live)?  growDisk,TResult Function( String pool,  String volume,  BigInt gib,  String format,  String target,  String bus)?  addDisk,TResult Function( String path,  String format,  String target,  String bus)?  attachVolume,TResult Function( String target,  String? deletePath,  bool config,  bool live)?  removeDisk,TResult Function( String target,  String bus,  String? source)?  addCdrom,TResult Function( String target,  String? source,  bool config,  bool live)?  setMedia,TResult Function( String kind,  String source,  String model,  String mac)?  addNic,TResult Function( String mac,  String? kind,  String? liveKind)?  removeNic,TResult Function( String mac,  String? config,  String? live)?  updateNic,TResult Function( List<String> order)?  boot,TResult Function( bool on_)?  autostart,TResult Function( String text)?  description,TResult Function( String name)?  rename,TResult Function( String target,  String? newTarget,  String? bus,  String? cache)?  updateDisk,TResult Function( String mac,  String? newMac,  String? model)?  updateNicHardware,TResult Function( bool efi,  bool secureBoot)?  firmware,TResult Function( String? graphics,  String? listen,  String? video)?  display,TResult Function( VirtHwNewDevice device)?  addDevice,TResult Function( String key)?  removeDevice,TResult Function( String liveXml)?  revertLive,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case VirtHwChange_Cpu() when cpu != null:
 return cpu(_that.sockets,_that.cores,_that.current);case VirtHwChange_Memory() when memory != null:
@@ -193,7 +193,7 @@ return addCdrom(_that.target,_that.bus,_that.source);case VirtHwChange_SetMedia(
 return setMedia(_that.target,_that.source,_that.config,_that.live);case VirtHwChange_AddNic() when addNic != null:
 return addNic(_that.kind,_that.source,_that.model,_that.mac);case VirtHwChange_RemoveNic() when removeNic != null:
 return removeNic(_that.mac,_that.kind,_that.liveKind);case VirtHwChange_UpdateNic() when updateNic != null:
-return updateNic(_that.mac,_that.kind,_that.source,_that.model,_that.linkUp,_that.bootOrder,_that.liveBootOrder,_that.config,_that.live);case VirtHwChange_Boot() when boot != null:
+return updateNic(_that.mac,_that.config,_that.live);case VirtHwChange_Boot() when boot != null:
 return boot(_that.order);case VirtHwChange_Autostart() when autostart != null:
 return autostart(_that.on_);case VirtHwChange_Description() when description != null:
 return description(_that.text);case VirtHwChange_Rename() when rename != null:
@@ -222,7 +222,7 @@ return revertLive(_that.liveXml);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int sockets,  int cores,  int? current)  cpu,required TResult Function( BigInt memoryMib,  BigInt? currentMib)  memory,required TResult Function( String target,  BigInt bytes,  String? path,  bool live)  growDisk,required TResult Function( String pool,  String volume,  BigInt gib,  String format,  String target,  String bus)  addDisk,required TResult Function( String path,  String format,  String target,  String bus)  attachVolume,required TResult Function( String target,  String? deletePath,  bool config,  bool live)  removeDisk,required TResult Function( String target,  String bus,  String? source)  addCdrom,required TResult Function( String target,  String? source,  bool config,  bool live)  setMedia,required TResult Function( String kind,  String source,  String model,  String mac)  addNic,required TResult Function( String mac,  String? kind,  String? liveKind)  removeNic,required TResult Function( String mac,  String kind,  String source,  String? model,  bool linkUp,  int? bootOrder,  int? liveBootOrder,  bool config,  bool live)  updateNic,required TResult Function( List<String> order)  boot,required TResult Function( bool on_)  autostart,required TResult Function( String text)  description,required TResult Function( String name)  rename,required TResult Function( String target,  String? newTarget,  String? bus,  String? cache)  updateDisk,required TResult Function( String mac,  String? newMac,  String? model)  updateNicHardware,required TResult Function( bool efi,  bool secureBoot)  firmware,required TResult Function( String? graphics,  String? listen,  String? video)  display,required TResult Function( VirtHwNewDevice device)  addDevice,required TResult Function( String key)  removeDevice,required TResult Function( String liveXml)  revertLive,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int sockets,  int cores,  int? current)  cpu,required TResult Function( BigInt memoryMib,  BigInt? currentMib)  memory,required TResult Function( String target,  BigInt bytes,  String? path,  bool live)  growDisk,required TResult Function( String pool,  String volume,  BigInt gib,  String format,  String target,  String bus)  addDisk,required TResult Function( String path,  String format,  String target,  String bus)  attachVolume,required TResult Function( String target,  String? deletePath,  bool config,  bool live)  removeDisk,required TResult Function( String target,  String bus,  String? source)  addCdrom,required TResult Function( String target,  String? source,  bool config,  bool live)  setMedia,required TResult Function( String kind,  String source,  String model,  String mac)  addNic,required TResult Function( String mac,  String? kind,  String? liveKind)  removeNic,required TResult Function( String mac,  String? config,  String? live)  updateNic,required TResult Function( List<String> order)  boot,required TResult Function( bool on_)  autostart,required TResult Function( String text)  description,required TResult Function( String name)  rename,required TResult Function( String target,  String? newTarget,  String? bus,  String? cache)  updateDisk,required TResult Function( String mac,  String? newMac,  String? model)  updateNicHardware,required TResult Function( bool efi,  bool secureBoot)  firmware,required TResult Function( String? graphics,  String? listen,  String? video)  display,required TResult Function( VirtHwNewDevice device)  addDevice,required TResult Function( String key)  removeDevice,required TResult Function( String liveXml)  revertLive,}) {final _that = this;
 switch (_that) {
 case VirtHwChange_Cpu():
 return cpu(_that.sockets,_that.cores,_that.current);case VirtHwChange_Memory():
@@ -235,7 +235,7 @@ return addCdrom(_that.target,_that.bus,_that.source);case VirtHwChange_SetMedia(
 return setMedia(_that.target,_that.source,_that.config,_that.live);case VirtHwChange_AddNic():
 return addNic(_that.kind,_that.source,_that.model,_that.mac);case VirtHwChange_RemoveNic():
 return removeNic(_that.mac,_that.kind,_that.liveKind);case VirtHwChange_UpdateNic():
-return updateNic(_that.mac,_that.kind,_that.source,_that.model,_that.linkUp,_that.bootOrder,_that.liveBootOrder,_that.config,_that.live);case VirtHwChange_Boot():
+return updateNic(_that.mac,_that.config,_that.live);case VirtHwChange_Boot():
 return boot(_that.order);case VirtHwChange_Autostart():
 return autostart(_that.on_);case VirtHwChange_Description():
 return description(_that.text);case VirtHwChange_Rename():
@@ -260,7 +260,7 @@ return revertLive(_that.liveXml);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int sockets,  int cores,  int? current)?  cpu,TResult? Function( BigInt memoryMib,  BigInt? currentMib)?  memory,TResult? Function( String target,  BigInt bytes,  String? path,  bool live)?  growDisk,TResult? Function( String pool,  String volume,  BigInt gib,  String format,  String target,  String bus)?  addDisk,TResult? Function( String path,  String format,  String target,  String bus)?  attachVolume,TResult? Function( String target,  String? deletePath,  bool config,  bool live)?  removeDisk,TResult? Function( String target,  String bus,  String? source)?  addCdrom,TResult? Function( String target,  String? source,  bool config,  bool live)?  setMedia,TResult? Function( String kind,  String source,  String model,  String mac)?  addNic,TResult? Function( String mac,  String? kind,  String? liveKind)?  removeNic,TResult? Function( String mac,  String kind,  String source,  String? model,  bool linkUp,  int? bootOrder,  int? liveBootOrder,  bool config,  bool live)?  updateNic,TResult? Function( List<String> order)?  boot,TResult? Function( bool on_)?  autostart,TResult? Function( String text)?  description,TResult? Function( String name)?  rename,TResult? Function( String target,  String? newTarget,  String? bus,  String? cache)?  updateDisk,TResult? Function( String mac,  String? newMac,  String? model)?  updateNicHardware,TResult? Function( bool efi,  bool secureBoot)?  firmware,TResult? Function( String? graphics,  String? listen,  String? video)?  display,TResult? Function( VirtHwNewDevice device)?  addDevice,TResult? Function( String key)?  removeDevice,TResult? Function( String liveXml)?  revertLive,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int sockets,  int cores,  int? current)?  cpu,TResult? Function( BigInt memoryMib,  BigInt? currentMib)?  memory,TResult? Function( String target,  BigInt bytes,  String? path,  bool live)?  growDisk,TResult? Function( String pool,  String volume,  BigInt gib,  String format,  String target,  String bus)?  addDisk,TResult? Function( String path,  String format,  String target,  String bus)?  attachVolume,TResult? Function( String target,  String? deletePath,  bool config,  bool live)?  removeDisk,TResult? Function( String target,  String bus,  String? source)?  addCdrom,TResult? Function( String target,  String? source,  bool config,  bool live)?  setMedia,TResult? Function( String kind,  String source,  String model,  String mac)?  addNic,TResult? Function( String mac,  String? kind,  String? liveKind)?  removeNic,TResult? Function( String mac,  String? config,  String? live)?  updateNic,TResult? Function( List<String> order)?  boot,TResult? Function( bool on_)?  autostart,TResult? Function( String text)?  description,TResult? Function( String name)?  rename,TResult? Function( String target,  String? newTarget,  String? bus,  String? cache)?  updateDisk,TResult? Function( String mac,  String? newMac,  String? model)?  updateNicHardware,TResult? Function( bool efi,  bool secureBoot)?  firmware,TResult? Function( String? graphics,  String? listen,  String? video)?  display,TResult? Function( VirtHwNewDevice device)?  addDevice,TResult? Function( String key)?  removeDevice,TResult? Function( String liveXml)?  revertLive,}) {final _that = this;
 switch (_that) {
 case VirtHwChange_Cpu() when cpu != null:
 return cpu(_that.sockets,_that.cores,_that.current);case VirtHwChange_Memory() when memory != null:
@@ -273,7 +273,7 @@ return addCdrom(_that.target,_that.bus,_that.source);case VirtHwChange_SetMedia(
 return setMedia(_that.target,_that.source,_that.config,_that.live);case VirtHwChange_AddNic() when addNic != null:
 return addNic(_that.kind,_that.source,_that.model,_that.mac);case VirtHwChange_RemoveNic() when removeNic != null:
 return removeNic(_that.mac,_that.kind,_that.liveKind);case VirtHwChange_UpdateNic() when updateNic != null:
-return updateNic(_that.mac,_that.kind,_that.source,_that.model,_that.linkUp,_that.bootOrder,_that.liveBootOrder,_that.config,_that.live);case VirtHwChange_Boot() when boot != null:
+return updateNic(_that.mac,_that.config,_that.live);case VirtHwChange_Boot() when boot != null:
 return boot(_that.order);case VirtHwChange_Autostart() when autostart != null:
 return autostart(_that.on_);case VirtHwChange_Description() when description != null:
 return description(_that.text);case VirtHwChange_Rename() when rename != null:
@@ -1030,18 +1030,12 @@ as String?,
 
 
 class VirtHwChange_UpdateNic extends VirtHwChange {
-  const VirtHwChange_UpdateNic({required this.mac, required this.kind, required this.source, this.model, required this.linkUp, this.bootOrder, this.liveBootOrder, required this.config, required this.live}): super._();
+  const VirtHwChange_UpdateNic({required this.mac, this.config, this.live}): super._();
   
 
  final  String mac;
- final  String kind;
- final  String source;
- final  String? model;
- final  bool linkUp;
- final  int? bootOrder;
- final  int? liveBootOrder;
- final  bool config;
- final  bool live;
+ final  String? config;
+ final  String? live;
 
 /// Create a copy of VirtHwChange
 /// with the given fields replaced by the non-null parameter values.
@@ -1053,18 +1047,18 @@ $VirtHwChange_UpdateNicCopyWith<VirtHwChange_UpdateNic> get copyWith => _$VirtHw
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is VirtHwChange_UpdateNic&&(identical(other.mac, mac) || other.mac == mac)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.source, source) || other.source == source)&&(identical(other.model, model) || other.model == model)&&(identical(other.linkUp, linkUp) || other.linkUp == linkUp)&&(identical(other.bootOrder, bootOrder) || other.bootOrder == bootOrder)&&(identical(other.liveBootOrder, liveBootOrder) || other.liveBootOrder == liveBootOrder)&&(identical(other.config, config) || other.config == config)&&(identical(other.live, live) || other.live == live));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is VirtHwChange_UpdateNic&&(identical(other.mac, mac) || other.mac == mac)&&(identical(other.config, config) || other.config == config)&&(identical(other.live, live) || other.live == live));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,mac,kind,source,model,linkUp,bootOrder,liveBootOrder,config,live);
+    return Object.hash(runtimeType,mac,config,live);
 }
 
 @override
 String toString() {
-    return 'VirtHwChange.updateNic(mac: $mac, kind: $kind, source: $source, model: $model, linkUp: $linkUp, bootOrder: $bootOrder, liveBootOrder: $liveBootOrder, config: $config, live: $live)';
+    return 'VirtHwChange.updateNic(mac: $mac, config: $config, live: $live)';
 }
 
 
@@ -1075,7 +1069,7 @@ abstract mixin class $VirtHwChange_UpdateNicCopyWith<$Res> implements $VirtHwCha
   factory $VirtHwChange_UpdateNicCopyWith(VirtHwChange_UpdateNic value, $Res Function(VirtHwChange_UpdateNic) _then) = _$VirtHwChange_UpdateNicCopyWithImpl;
 @useResult
 $Res call({
- String mac, String kind, String source, String? model, bool linkUp, int? bootOrder, int? liveBootOrder, bool config, bool live
+ String mac, String? config, String? live
 });
 
 
@@ -1092,18 +1086,12 @@ class _$VirtHwChange_UpdateNicCopyWithImpl<$Res>
 
 /// Create a copy of VirtHwChange
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? mac = null,Object? kind = null,Object? source = null,Object? model = freezed,Object? linkUp = null,Object? bootOrder = freezed,Object? liveBootOrder = freezed,Object? config = null,Object? live = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? mac = null,Object? config = freezed,Object? live = freezed,}) {
   return _then(VirtHwChange_UpdateNic(
 mac: null == mac ? _self.mac : mac // ignore: cast_nullable_to_non_nullable
-as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as String,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
-as String,model: freezed == model ? _self.model : model // ignore: cast_nullable_to_non_nullable
-as String?,linkUp: null == linkUp ? _self.linkUp : linkUp // ignore: cast_nullable_to_non_nullable
-as bool,bootOrder: freezed == bootOrder ? _self.bootOrder : bootOrder // ignore: cast_nullable_to_non_nullable
-as int?,liveBootOrder: freezed == liveBootOrder ? _self.liveBootOrder : liveBootOrder // ignore: cast_nullable_to_non_nullable
-as int?,config: null == config ? _self.config : config // ignore: cast_nullable_to_non_nullable
-as bool,live: null == live ? _self.live : live // ignore: cast_nullable_to_non_nullable
-as bool,
+as String,config: freezed == config ? _self.config : config // ignore: cast_nullable_to_non_nullable
+as String?,live: freezed == live ? _self.live : live // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

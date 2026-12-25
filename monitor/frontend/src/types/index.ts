@@ -1162,6 +1162,8 @@ export interface VirtPool {
 
 /// What a form offers for one pool, the agent's answer.
 export interface VirtPoolRule {
+  /// It is a directory, which can be deleted with it once empty.
+  directory?: boolean
   formats: string[]
   resizable: boolean
 }

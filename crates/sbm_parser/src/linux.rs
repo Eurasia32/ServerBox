@@ -550,14 +550,9 @@ pub fn parse_net(raw: &str) -> Vec<NetIface> {
 /// paired line by line, name is the last path segment, value divided by divisor
 /// (Linux reports millidegree Celsius → 1000)
 ///
-/// The two sides come from two independent `cat` globs, so the pairing is
-/// positional and only sound while both listed the same zones. A zone whose
-/// `temp` cannot be read contributes a line to one side and not the other,
-/// which shifts every later reading onto the preceding zone's name — a
-/// plausible-looking wrong answer. Counts that disagree are therefore reported
-/// as no temperatures at all. Pairing them at the source (one line per zone)
-/// is a change to the command manifest, which every installed status script
-/// would have to be reissued for.
+/// The pairing is positional, so counts that disagree (one of the two commands
+/// disabled) are reported as no temperatures at all: a line missing from one
+/// side would put every later reading under the preceding zone's name.
 pub fn parse_temps(types_raw: &str, values_raw: &str, divisor: f64) -> Temperatures {
     let mut temps = Temperatures::default();
     let types: Vec<&str> = types_raw.lines().filter(|l| !l.trim().is_empty()).collect();

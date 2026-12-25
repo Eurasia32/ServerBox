@@ -75,6 +75,11 @@ bool virtVolumeResizable({required ResourcePool pool, required bool pve}) =>
       pve: pve,
     );
 
+/// Whether the libvirt pool is a directory, which can be deleted with it once
+/// empty.
+bool virtPoolIsDirectory({required ResourcePool pool}) =>
+    RustLib.instance.api.crateApiResourceVirtPoolIsDirectory(pool: pool);
+
 /// The VMID a PVE volume name belongs to (`vm-105-disk-0`).
 int? virtPveVolumeVmid({required String name}) =>
     RustLib.instance.api.crateApiResourceVirtPveVolumeVmid(name: name);
