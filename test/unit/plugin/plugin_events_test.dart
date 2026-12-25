@@ -108,6 +108,37 @@ void main() {
         PluginHookEvent.sessionClosed(),
       ]);
     });
+
+    test('maps out-of-range OSC 133 exit codes to null instead of truncating', () async {
+      final session = TerminalSession(
+        source: const ServerSource(Spi(id: 'srv-1', name: 'web')),
+      );
+      session.bindForeground(_Shell());
+      session.status.shell.apply(const ShellMark(ShellMarkKind.commandExecuted));
+      session.status.shell.apply(
+        const ShellMark(ShellMarkKind.commandFinished, exitCode: 4294967296),
+      );
+      session.status.shell.apply(const ShellMark(ShellMarkKind.commandExecuted));
+      session.status.shell.apply(
+        const ShellMark(ShellMarkKind.commandFinished, exitCode: -2147483649),
+      );
+      session.close();
+      await pumpEventQueue();
+      final finished = hooks
+          .take()
+          .whereType<PluginHookEvent_CommandFinished>()
+          .toList();
+      expect(finished, hasLength(2));
+      expect(finished[0].exitCode, isNull);
+      expect(finished[1].exitCode, isNull);
+    });
+
+    test('dispose tolerates an already-disposed ProviderContainer', () {
+      final session = TerminalSession(source: LocalSource())
+        ..bindForeground(_Shell());
+      container.dispose();
+      expect(session.close, returnsNormally);
+    });
   });
 
   group('a transfer', () {
@@ -207,7 +238,7 @@ void main() {
     }
   });
 
-  test('the App is told as it comes and goes, once each', () async {
+  test('the App is told as it comes and goes, once each and in order', () async {
     Future<void> foreground(bool value) =>
         dispatcher().onForeground(container: container, foreground: value);
     // It started in front.
@@ -215,6 +246,21 @@ void main() {
     await foreground(false);
     await foreground(false);
     await foreground(true);
+    expect(hooks.take(), const [
+      PluginHookEvent.appBackground(),
+      PluginHookEvent.appForeground(),
+    ]);
+
+    // Rapid pause -> resume stays serialized even when background dispatch is slow.
+    final gate = Completer<void>();
+    hooks.hold = gate.future;
+    final bg = foreground(false);
+    final fg = foreground(true);
+    await pumpEventQueue();
+    expect(hooks.events, const [PluginHookEvent.appBackground()]);
+    hooks.hold = null;
+    gate.complete();
+    await Future.wait([bg, fg]);
     expect(hooks.take(), const [
       PluginHookEvent.appBackground(),
       PluginHookEvent.appForeground(),
@@ -231,8 +277,16 @@ void main() {
       return hooks.take();
     }
 
-    PluginInfo at(String version, {bool enabled = true}) =>
-        hookedPlugin(const [], version: version, enabled: enabled);
+    PluginInfo at(
+      String version, {
+      bool enabled = true,
+      List<String> pendingPermissions = const [],
+    }) => hookedPlugin(
+      const [],
+      version: version,
+      enabled: enabled,
+      pendingPermissions: pendingPermissions,
+    );
 
     test('hears of being turned on and of a version, and of no reload', () async {
       dispatcher().onPluginsLoaded([at('1.0.0')]);
@@ -261,21 +315,52 @@ void main() {
       ]);
     });
 
-    testWidgets('has a last call, and holds nothing up for longer', (
+    test('never-run disabled plugin upgraded then enabled gets pluginEnabled', () async {
+      dispatcher().onPluginsLoaded([at('1.0.0', enabled: false)]);
+      expect(await now([at('2.0.0', enabled: false)]), isEmpty);
+      expect(await now([at('2.0.0')]), const [
+        PluginHookEvent.pluginEnabled(version: '2.0.0'),
+      ]);
+    });
+
+    test('hears pluginEnabled when pending permissions are approved', () async {
+      dispatcher().onPluginsLoaded([
+        at('1.0.0', pendingPermissions: const ['events']),
+      ]);
+      expect(
+        await now([at('1.0.0', pendingPermissions: const ['events'])]),
+        isEmpty,
+      );
+      expect(await now([at('1.0.0')]), const [
+        PluginHookEvent.pluginEnabled(version: '1.0.0'),
+      ]);
+    });
+
+    testWidgets('has a last call, deduplicated and bounded', (
       tester,
     ) async {
       final gate = Completer<void>();
       hooks.hold = gate.future;
-      var done = false;
+      var doneFirst = false;
+      var doneSecond = false;
       unawaited(
         dispatcher()
             .onPluginDisabling(container: container, pluginId: 'example.hooked')
-            .then((_) => done = true),
+            .then((_) => doneFirst = true),
+      );
+      // Concurrent second disabling call shares the in-flight future so it
+      // waits for the hook instead of racing ahead to tear down the plugin.
+      unawaited(
+        dispatcher()
+            .onPluginDisabling(container: container, pluginId: 'example.hooked')
+            .then((_) => doneSecond = true),
       );
       await tester.pump(PluginHookDispatcher.lastCall ~/ 2);
-      expect(done, isFalse);
+      expect(doneFirst, isFalse);
+      expect(doneSecond, isFalse);
       await tester.pump(PluginHookDispatcher.lastCall);
-      expect(done, isTrue);
+      expect(doneFirst, isTrue);
+      expect(doneSecond, isTrue);
       expect(hooks.only, ['example.hooked']);
       expect(hooks.take(), const [
         PluginHookEvent.pluginDisabling(version: '1.0.0'),

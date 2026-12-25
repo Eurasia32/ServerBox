@@ -101,10 +101,10 @@ world sensors {
 | `stack-changed` * | Web 应用被安装、更新或移除，停止运行或恢复 | `target`、`action`、`ok` | 不触发 | 支持 |
 | `alert-firing`、`alert-resolved` * | 告警规则开始触发，以及停止触发 | `rule`、`metric`、`value`、`threshold` | 不触发 | 支持 |
 | `app-foreground`、`app-background` | App 进入前台，以及离开前台 | 无 `server-id` | 支持 | 不触发 |
-| `plugin-enabled` | 本插件被启用、安装或批准 | `version` | 支持 | 支持 |
-| `plugin-updated` | 本插件运行的版本发生变化，包括回退 | `previous`、`version` | 支持 | 支持 |
-| `plugin-disabling` | 本插件即将被停用或移除，宿主最多等待 3 秒 | `version` | 支持 | 仅移除时 |
-| `settings-changed` | 本插件的设置被保存且发生变化 | `keys` | 支持 | 支持 |
+| `plugin-enabled` | 本插件被启用、安装或批准 | `version`（无 `server-id`） | 支持 | 支持 |
+| `plugin-updated` | 本插件运行的版本发生变化，包括回退 | `previous`、`version`（无 `server-id`） | 支持 | 支持 |
+| `plugin-disabling` | 本插件即将被停用或移除，宿主最多等待 3 秒 | `version`（无 `server-id`） | 支持 | 仅移除时 |
+| `settings-changed` | 本插件的设置被保存且发生变化 | `keys`（无 `server-id`） | 支持 | 支持 |
 
 \* 需要 `events` 权限，且每种类型每分钟最多发送 30 个。终端或文件位于 App 所在设备时，`server-id` 为空。
 
