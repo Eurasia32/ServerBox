@@ -347,15 +347,10 @@ pub(super) async fn get_metrics_history(
     // A bucket at a time, each a range of the timestamp index. Grouped by one
     // query, every sample of the window goes through a sort first: a week of
     // them held 15 MiB for each connection that had answered one.
-    let mut rows = Vec::new();
-    // One snapshot: a cleanup between two buckets would leave a gap no moment had.
-    let mut db = app_state.db.begin().await?;
-    let last = until.unwrap_or(now);
-    for bucket in cutoff.timestamp().div_euclid(bucket_secs)..=last.timestamp().div_euclid(bucket_secs) {
-        let at = |bucket: i64| DateTime::from_timestamp(bucket.saturating_mul(bucket_secs), 0);
-        let (Some(start), Some(end)) = (at(bucket), at(bucket + 1)) else { continue };
-        let row = sqlx::query(
-            "SELECT min(timestamp) AS ts,
+    macro_rules! bucket_sql {
+        ($op:literal) => {
+            concat!(
+                "SELECT min(timestamp) AS ts,
                     avg(cpu_usage) AS cpu,
                     avg(CASE WHEN memory_total > 0 THEN memory_used * 100.0 / memory_total END) AS mem,
                     avg(CASE WHEN swap_total > 0 THEN swap_used * 100.0 / swap_total END) AS swap,
@@ -367,13 +362,31 @@ pub(super) async fn get_metrics_history(
                     avg(diskio_write_bytes) AS dio_w,
                     avg(battery_percent) AS battery
              FROM system_metrics
-             WHERE timestamp >= ?1 AND timestamp < ?2 AND timestamp <= ?3",
-        )
-        .bind(start.max(cutoff))
-        .bind(end)
-        .bind(last)
-        .fetch_one(&mut *db)
-        .await?;
+             WHERE timestamp >= ?1 AND timestamp ",
+                $op,
+                " ?2",
+            )
+        };
+    }
+    let mut rows = Vec::new();
+    // One snapshot: a cleanup between two buckets would leave a gap no moment had.
+    let mut db = app_state.db.begin().await?;
+    let last = until.unwrap_or(now);
+    for bucket in cutoff.timestamp().div_euclid(bucket_secs)..=last.timestamp().div_euclid(bucket_secs) {
+        let at = |b: i64| b.checked_mul(bucket_secs).and_then(|s| DateTime::from_timestamp(s, 0));
+        let lower = at(bucket).map_or(cutoff, |s| s.max(cutoff));
+        // Clamp any bucket end beyond `last` (including year > 9999 where RFC
+        // 3339 `+YYYYY-...` would sort below 4-digit years in SQLite text
+        // order) to `<= last`, keeping samples right at `to` included.
+        let (sql, upper) = match at(bucket + 1) {
+            Some(end) if end <= last => (bucket_sql!("<"), end),
+            _ => (bucket_sql!("<="), last),
+        };
+        let row = sqlx::query(sql)
+            .bind(lower)
+            .bind(upper)
+            .fetch_one(&mut *db)
+            .await?;
         // An average over no samples is a row too.
         if row.get::<Option<String>, _>("ts").is_some() {
             rows.push((bucket, row));

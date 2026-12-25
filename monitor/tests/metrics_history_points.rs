@@ -276,6 +276,17 @@ async fn gpu_stretches_pick_latest_name_and_memory_total_out_of_order() {
     assert_eq!(gpus[0]["memory_total"], 16384);
 }
 
+#[ntex::test]
+async fn wide_explicit_window_clamps_bucket_end_and_includes_to_sample() {
+    let to_ts = 1_700_000_000i64;
+    let to = DateTime::from_timestamp(to_ts, 0).unwrap();
+    let state = state_with(&[to]).await;
+    let srv = test_server(state).await;
+    let points = history(&srv, &format!("from=-1000000000000&to={to_ts}&max_points=2")).await;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0]["timestamp"], to.to_rfc3339());
+}
+
 /// Every stretch of the window was read into memory first: a week of a busy
 /// container host took the agent from 50 MiB to over 400, and more at each
 /// request.
