@@ -611,6 +611,11 @@ extension _Widgets on _FileBrowserPageState {
         final showPermCol =
             cons.maxWidth >= 540 && backend.traits.permissions;
         if (useTable) {
+          final labelOf = widget.args.labelOf;
+          // A label is a second line. Only a folder has one.
+          final twoLined =
+              labelOf != null &&
+              items.any((e) => e.isDir && labelOf(e, _fullPath(e)) != null);
           final hairline = Hairline.color(context);
           final headStyle = UIs.text11Grey.copyWith(
             fontWeight: FontWeight.w600,
@@ -687,6 +692,19 @@ extension _Widgets on _FileBrowserPageState {
                   child: ListView.builder(
                     itemCount: items.length + up,
                     padding: const EdgeInsets.only(bottom: 12),
+                    // Rows of one height, so that dragging the scrollbar goes
+                    // to where it is let go. Without it, every row on the way
+                    // is built to learn how tall it is: seconds of them in a
+                    // folder of some ten thousand files.
+                    prototypeItem: twoLined
+                        ? null
+                        : _buildEntry(
+                            const FileEntry(name: '', kind: FileKind.file),
+                            narrow: narrow,
+                            tableMode: true,
+                            showTimeCol: showTimeCol,
+                            showPermCol: showPermCol,
+                          ),
                     itemBuilder: (context, index) {
                       if (up == 1 && index == 0) {
                         return upTile(tableMode: true);
@@ -848,6 +866,12 @@ extension _Widgets on _FileBrowserPageState {
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
+                            ),
+                            // As tall in any script: the rows are all given
+                            // the height of one.
+                            strutStyle: const StrutStyle(
+                              fontSize: 13,
+                              forceStrutHeight: true,
                             ),
                           ),
                           if (label != null)

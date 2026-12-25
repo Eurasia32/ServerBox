@@ -165,6 +165,8 @@ final anySelected = find.textContaining(
     FileBackend backend, {
     String root = '/',
     FileRef Function(String path)? refOf,
+    String? Function(FileEntry entry, String fullPath)? labelOf,
+    double textScale = 1,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -173,14 +175,90 @@ final anySelected = find.textContaining(
         child: MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: textScale,
+            maxScaleFactor: textScale,
+            child: child!,
+          ),
           home: FileBrowserPage(
-            args: FileBrowserArgs(backend: backend, root: root, refOf: refOf),
+            args: FileBrowserArgs(
+              backend: backend,
+              root: root,
+              refOf: refOf,
+              labelOf: labelOf,
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a jump to the end of a large folder builds only what it shows', (
+    tester,
+  ) async {
+    var built = 0;
+    final names = [for (var i = 0; i < 5000; i++) 'f${'$i'.padLeft(4, '0')}'];
+    await pump(
+      tester,
+      _MapBackend({'/': names.map(_file).toList()}),
+      // Asked for every row that is built.
+      labelOf: (_, _) {
+        built++;
+        return null;
+      },
+    );
+    final list = find.byWidgetPredicate(
+      (w) => w is ListView && w.childrenDelegate.estimatedChildCount == 5000,
+    );
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(of: list, matching: find.byType(Scrollable)),
+    );
+
+    built = 0;
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text(names.last), findsOneWidget);
+    expect(built, lessThan(200));
+  });
+
+  testWidgets('rows are one height in any script and size, but for a label', (
+    tester,
+  ) async {
+    double heightOf(String name) => tester
+        .getSize(
+          find.ancestor(of: find.text(name), matching: find.byType(InkWell)).first,
+        )
+        .height;
+
+    const names = ['plain', '中文文件名', 'ไฟล์ภาษาไทย', 'पांडुलिपि', '😀.png'];
+    for (final scale in [1.0, 2.0]) {
+      await pump(
+        tester,
+        _MapBackend({
+          '/': [_dir('home')],
+          '/home': [...names.map(_file)],
+        }),
+        textScale: scale,
+      );
+      await tester.tap(find.text('home'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect({for (final n in ['..', ...names]) heightOf(n)}, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    await pump(
+      tester,
+      _MapBackend({
+        '/': [_dir('id-1'), _file('plain')],
+      }),
+      labelOf: (e, _) => e.isDir ? 'web' : null,
+    );
+    expect(tester.takeException(), isNull);
+    expect(heightOf('web'), greaterThan(heightOf('plain')));
+    expect(find.text('id-1'), findsOneWidget);
+  });
 
   testWidgets('an empty directory reads as empty; nothing on it is nameless', (
     tester,
