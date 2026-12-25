@@ -5292,6 +5292,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    return '$count 项未复制';
+  }
+
+  @override
   String get syncKeyRotate => '更换同步密钥';
 
   @override
@@ -12628,6 +12633,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String transfersActive(int count) {
     return '$count 個傳輸';
+  }
+
+  @override
+  String transferLeftOut(int count) {
+    return '$count 項未複製';
   }
 
   @override

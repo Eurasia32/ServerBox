@@ -5610,6 +5610,11 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    return '$count item tidak disalin';
+  }
+
+  @override
   String get syncKeyRotate => 'Ganti kunci sinkronisasi';
 
   @override
