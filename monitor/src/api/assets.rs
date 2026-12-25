@@ -125,17 +125,22 @@ fn content_type(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether `Accept-Encoding` [offered] takes [coding] (`q=0` refuses it; `*`
-/// speaks for what is not named).
+/// Whether `Accept-Encoding` [offered] takes [coding] (`q=0` or invalid `q`
+/// refuses it; `*` speaks for what is not named; `x-gzip` aliases `gzip`).
 pub(super) fn accepts(offered: &str, coding: &str) -> bool {
+    let matches_coding = |token: &str| {
+        token.eq_ignore_ascii_case(coding)
+            || (coding.eq_ignore_ascii_case("gzip") && token.eq_ignore_ascii_case("x-gzip"))
+    };
     let mut others = false;
     for item in offered.split(',') {
         let mut parts = item.split(';');
         let token = parts.next().unwrap_or("").trim();
         let refused = parts.filter_map(|p| p.split_once('=')).any(|(name, q)| {
-            name.trim().eq_ignore_ascii_case("q") && q.trim().parse::<f32>().is_ok_and(|q| q <= 0.0)
+            name.trim().eq_ignore_ascii_case("q")
+                && !q.trim().parse::<f32>().is_ok_and(|q| q.is_finite() && q > 0.0)
         });
-        if token.eq_ignore_ascii_case(coding) {
+        if matches_coding(token) {
             return !refused;
         }
         if token == "*" {
@@ -178,6 +183,11 @@ mod tests {
         assert!(!accepts("br;q=0, gzip", "br"));
         assert!(accepts("br;q=0.5", "br"));
         assert!(accepts("*", "gzip"));
+        assert!(accepts("x-gzip", "gzip"));
+        assert!(!accepts("gzip;q=NaN", "gzip"));
+        assert!(!accepts("gzip;q=abc", "gzip"));
+        assert!(!accepts("gzip;q=-0.5", "gzip"));
+        assert!(!accepts("gzip;q=inf", "gzip"));
         assert!(!accepts("", "gzip"));
         assert!(accepts("GZIP", "gzip"));
         assert!(!accepts("gzip;Q=0", "gzip"));

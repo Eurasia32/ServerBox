@@ -213,7 +213,7 @@ void main() {
     final before = MonitorHttpClient.idleTimeouts;
     addTearDown(() => MonitorHttpClient.idleTimeouts = before);
     expect(before.legacy, lessThan(const Duration(seconds: 5)));
-    expect(before.current, lessThan(const Duration(seconds: 75)));
+    expect(before.current, lessThan(const Duration(seconds: 60)));
     MonitorHttpClient.idleTimeouts = (
       legacy: const Duration(milliseconds: 100),
       current: const Duration(seconds: 30),
@@ -221,15 +221,31 @@ void main() {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     var features = const <String>[];
+    var activeToken = 't1';
+    var loginCount = 0;
     var ports = <int>{};
     server.listen((req) async {
       ports.add(req.connectionInfo!.remotePort);
       if (await answerAgentHealth(req)) return;
       await req.drain<void>();
       req.response.headers.contentType = ContentType.json;
+      if (req.uri.path == '/api/v1/login') {
+        activeToken = 't${++loginCount}';
+        req.response.write(jsonEncode({'token': activeToken}));
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path != '/api/v1/ws-ticket' &&
+          req.headers.value(HttpHeaders.authorizationHeader) !=
+              'Bearer $activeToken') {
+        req.response
+          ..statusCode = 401
+          ..write(jsonEncode({'error': 'unauthorized'}));
+        await req.response.close();
+        return;
+      }
       req.response.write(
         jsonEncode(switch (req.uri.path) {
-          '/api/v1/login' => {'token': 't1'},
           '/api/v1/capabilities' => {'features': features},
           '/api/v1/ws-ticket' => {'ticket': 'k1'},
           _ => {'roots': const ['/']},
@@ -245,10 +261,10 @@ void main() {
     addTearDown(c.dispose);
 
     /// The connections two requests take, a pause apart.
-    Future<int> connections() async {
+    Future<int> connections({bool readCapabilities = true}) async {
       // An upgrade has a client of its own, which is not the one that is told.
       await expectLater(c.openStream(), throwsA(isA<MonitorHttpErr>()));
-      await c.capabilities();
+      if (readCapabilities) await c.capabilities();
       ports = {};
       await c.fsRoots();
       await Future<void>.delayed(const Duration(milliseconds: 400));
@@ -259,6 +275,11 @@ void main() {
     expect(await connections(), 2);
     features = const ['keep_alive'];
     expect(await connections(), 1);
+    // A 401 re-login may follow an agent restart/downgrade, so keep-alive
+    // resets to the conservative legacy timeout until capabilities are re-read.
+    activeToken = 'expired';
+    expect(await connections(readCapabilities: false), 2);
+    expect(loginCount, 2);
     // Replaced by an earlier one.
     features = const [];
     expect(await connections(), 2);

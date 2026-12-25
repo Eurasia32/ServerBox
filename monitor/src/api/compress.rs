@@ -66,15 +66,26 @@ where
                 }
                 other => return other,
             };
-            head.headers_mut().append(header::VARY, HeaderValue::from_static("accept-encoding"));
+            super::cors::append_vary(head.headers_mut(), "accept-encoding");
             if !accepted {
                 return Body::Bytes(bytes).into();
             }
             match gzip(&bytes) {
-                Ok(packed) => {
-                    head.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                Ok(packed) if packed.len() < bytes.len() => {
+                    let headers = head.headers_mut();
+                    headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                    headers.remove(header::CONTENT_LENGTH);
+                    // RFC 9110 §8.8.3.3: a strong ETag cannot identify both
+                    // identity and gzip representations.
+                    if let Some(etag) = headers.get(header::ETAG).and_then(|v| v.to_str().ok())
+                        && !etag.starts_with("W/")
+                        && let Ok(weak) = HeaderValue::from_str(&format!("W/{etag}"))
+                    {
+                        headers.insert(header::ETAG, weak);
+                    }
                     Body::Bytes(Bytes::from(packed)).into()
                 }
+                Ok(_) => Body::Bytes(bytes).into(),
                 Err(e) => {
                     tracing::warn!("compressing an answer: {e}");
                     Body::Bytes(bytes).into()

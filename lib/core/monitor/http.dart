@@ -130,13 +130,13 @@ class MonitorHttpClient {
   final Duration connectTimeout;
 
   /// How long an idle connection is offered to the next request: less than the
-  /// agent keeps it, or a request can go out as the agent closes it, and fails.
-  /// An agent without [MonitorFeature.keepAlive] closes after 5 seconds, the
-  /// others after 75.
+  /// agent keeps it (75s; 5s without [MonitorFeature.keepAlive]) and below
+  /// common 60s reverse-proxy idle timeouts, or a request can go out as the
+  /// agent or proxy closes it, and fail.
   @visibleForTesting
   static ({Duration legacy, Duration current}) idleTimeouts = (
     legacy: const Duration(seconds: 4),
-    current: const Duration(minutes: 1),
+    current: const Duration(seconds: 50),
   );
 
   Duration get _idleTimeout =>
@@ -401,6 +401,11 @@ class MonitorHttpClient {
 
   Future<void> _loginImpl() async {
     if (_disposed) return;
+    // Re-authentication may follow an agent restart or version change; reset
+    // keep-alive before sending `/login` so its pooled connection uses the
+    // conservative timeout immediately.
+    _keepsAlive = false;
+    _http?.idleTimeout = _idleTimeout;
     final pwd = this.pwd ?? '';
     try {
       await _checkProtocol();

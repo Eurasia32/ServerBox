@@ -23,6 +23,7 @@ use ntex::service::map_state_factory;
 use ntex::web::App;
 use ntex::web::test::{self as web_test, TestServer};
 use server_box_monitor::api::auth::generate_token;
+use server_box_monitor::api::cors::Cors;
 use server_box_monitor::api::server::{Agent, AppState, configure_api};
 use server_box_monitor::core::config::Config;
 use server_box_monitor::utils::http::install_crypto;
@@ -193,6 +194,86 @@ async fn a_file_is_sent_as_it_is() {
     std::fs::write(&file, &text).unwrap();
     let path = format!("/api/v1/fs/read?path={}", file.display());
     assert_eq!(get_encoded(&srv, &path, "gzip").await, (None, text.into_bytes()));
+}
+
+#[ntex::test]
+async fn cors_and_compress_preserve_both_vary_tokens() {
+    let state = state_with_samples(60).await;
+    let srv = web_test::server(async move |_| {
+        let state = state.clone();
+        map_state_factory(
+            Agent(state),
+            App::<Agent>::new()
+                .middleware(Cors::new(vec!["https://panel.example".to_string()]))
+                .configure(configure_api),
+        )
+    });
+    let token = generate_token(SECRET).unwrap();
+    let resp = srv
+        .get("/api/v1/metrics/history?minutes=60")
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Origin", "https://panel.example")
+        .header("Accept-Encoding", "gzip")
+        .no_decompress()
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+    assert_eq!(
+        resp.headers().get("content-encoding").and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    assert_eq!(
+        resp.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()),
+        Some("https://panel.example")
+    );
+    let vary_tokens: Vec<String> = resp
+        .headers()
+        .get_all("vary")
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    assert!(vary_tokens.iter().any(|t| t == "accept-encoding"), "vary={vary_tokens:?}");
+    assert!(vary_tokens.iter().any(|t| t == "origin"), "vary={vary_tokens:?}");
+}
+
+#[ntex::test]
+async fn gpu_stretches_pick_latest_name_and_memory_total_out_of_order() {
+    let base_secs = 1_700_000_000i64 - (1_700_000_000i64 % 600) + 600;
+    let base = DateTime::from_timestamp(base_secs, 0).unwrap();
+    let state = state_with(&[base + Duration::seconds(60)]).await;
+    // Insert newest first, oldest second, middle third to ensure result does
+    // not depend on SQLite scan order.
+    for (start, end, name, mem_total) in [
+        (400, 500, "GPU v2", None),
+        (0, 200, "GPU v1", Some(8192i64)),
+        (200, 400, "GPU v1.5", Some(16384i64)),
+    ] {
+        sqlx::query(
+            "INSERT INTO metrics_gpu (id, start, end, name, usage_percent, memory_used, memory_total)
+             VALUES ('card0', ?1, ?2, ?3, 50.0, 1024, ?4)",
+        )
+        .bind(base + Duration::seconds(start))
+        .bind(base + Duration::seconds(end))
+        .bind(name)
+        .bind(mem_total)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    }
+    let srv = test_server(state).await;
+    let points = history(
+        &srv,
+        &format!("from={}&to={}&max_points=2", base.timestamp(), (base + Duration::seconds(1200)).timestamp()),
+    )
+    .await;
+    assert_eq!(points.len(), 1);
+    let gpus = points[0]["gpus"].as_array().unwrap();
+    assert_eq!(gpus.len(), 1);
+    assert_eq!(gpus[0]["name"], "GPU v2");
+    assert_eq!(gpus[0]["memory_total"], 16384);
 }
 
 /// Every stretch of the window was read into memory first: a week of a busy

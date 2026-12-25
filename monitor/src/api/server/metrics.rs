@@ -367,11 +367,11 @@ pub(super) async fn get_metrics_history(
                     avg(diskio_write_bytes) AS dio_w,
                     avg(battery_percent) AS battery
              FROM system_metrics
-             WHERE timestamp >= ?1 AND timestamp < ?2 AND (?3 IS NULL OR timestamp <= ?3)",
+             WHERE timestamp >= ?1 AND timestamp < ?2 AND timestamp <= ?3",
         )
         .bind(start.max(cutoff))
         .bind(end)
-        .bind(until)
+        .bind(last)
         .fetch_one(&mut *db)
         .await?;
         // An average over no samples is a row too.
@@ -379,7 +379,6 @@ pub(super) async fn get_metrics_history(
             rows.push((bucket, row));
         }
     }
-    db.commit().await?;
 
     let mut points = Vec::with_capacity(rows.len());
     let mut buckets = Vec::with_capacity(rows.len());
@@ -424,14 +423,15 @@ pub(super) async fn get_metrics_history(
     }
 
     attach_history_detail(
-        &app_state.db,
+        &mut db,
         bucket_secs,
         cutoff,
-        until,
+        last,
         &buckets,
         &mut points,
     )
     .await?;
+    db.commit().await?;
 
     // A bucket boundary is an absolute multiple of `bucket_secs` while the
     // window's start is wherever "now minus N minutes" falls, so the first
@@ -531,11 +531,13 @@ struct IfaceAccum {
 #[derive(Default)]
 struct GpuAccum {
     name: String,
+    last_name_at: Option<(DateTime<Utc>, DateTime<Utc>)>,
     usage: MetricAccum,
     has_usage: bool,
     mem_used: MetricAccum,
     has_mem_used: bool,
     mem_total: Option<i64>,
+    last_mem_total_at: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 /// The per-device stretches that overlap each bucket, attached to the point
@@ -551,10 +553,10 @@ struct GpuAccum {
 /// bucket, they are merged into a single duration-weighted entry per device so
 /// wide buckets remain bounded and each point lists each device at most once.
 async fn attach_history_detail(
-    db: &sqlx::SqlitePool,
+    db: &mut sqlx::SqliteConnection,
     bucket_secs: i64,
     cutoff: DateTime<Utc>,
-    until: Option<DateTime<Utc>>,
+    upper: DateTime<Utc>,
     buckets: &[i64],
     points: &mut [HistoryPoint],
 ) -> Result<()> {
@@ -564,7 +566,7 @@ async fn attach_history_detail(
     let window = Window {
         bucket_secs,
         cutoff,
-        upper: until.unwrap_or_else(Utc::now),
+        upper,
         index: buckets.iter().enumerate().map(|(i, &b)| (b, i)).collect(),
     };
 
@@ -621,19 +623,27 @@ async fn attach_history_detail(
     let gpus = window
         .merged(
             db,
-            // In order: a GPU goes by the last name and size it had.
+            // No `ORDER BY start` (no `(start)` index on `metrics_gpu`): track
+            // the latest `(start, end)` per bucket in memory so rows stream
+            // without a temporary SQLite B-tree sort.
             "SELECT id AS key, name, start, end, usage_percent, memory_used, memory_total FROM metrics_gpu
-             WHERE start <= ?1 AND end >= ?2 ORDER BY start",
+             WHERE start <= ?1 AND end >= ?2",
             |row| {
                 (
+                    row.get::<DateTime<Utc>, _>("start"),
+                    row.get::<DateTime<Utc>, _>("end"),
                     row.get::<String, _>("name"),
                     row.get::<Option<f64>, _>("usage_percent"),
                     row.get::<Option<i64>, _>("memory_used"),
                     row.get::<Option<i64>, _>("memory_total"),
                 )
             },
-            |acc: &mut GpuAccum, (name, usage, mem_used, mem_total), overlap_ms| {
-                acc.name.clone_from(name);
+            |acc: &mut GpuAccum, (start, end, name, usage, mem_used, mem_total), overlap_ms| {
+                let at = (*start, *end);
+                if acc.last_name_at.is_none_or(|prev| at >= prev) {
+                    acc.last_name_at = Some(at);
+                    acc.name.clone_from(name);
+                }
                 if let Some(usage) = usage {
                     acc.has_usage = true;
                     acc.usage.add(*usage, overlap_ms);
@@ -642,7 +652,8 @@ async fn attach_history_detail(
                     acc.has_mem_used = true;
                     acc.mem_used.add(*mem_used as f64, overlap_ms);
                 }
-                if mem_total.is_some() {
+                if mem_total.is_some() && acc.last_mem_total_at.is_none_or(|prev| at >= prev) {
+                    acc.last_mem_total_at = Some(at);
                     acc.mem_total = *mem_total;
                 }
             },
@@ -700,13 +711,13 @@ impl Window {
     /// that the process did not give back.
     async fn merged<V, T: Default>(
         &self,
-        db: &sqlx::SqlitePool,
+        db: &mut sqlx::SqliteConnection,
         sql: &'static str,
         read: impl Fn(&SqliteRow) -> V,
         add: impl Fn(&mut T, &V, f64),
     ) -> Result<Vec<BucketMerge<T>>> {
         let mut merged: Vec<BucketMerge<T>> = (0..self.index.len()).map(|_| BucketMerge::default()).collect();
-        let mut rows = sqlx::query(sql).bind(self.upper).bind(self.cutoff).fetch(db).try_chunks(CHUNK);
+        let mut rows = sqlx::query(sql).bind(self.upper).bind(self.cutoff).fetch(&mut *db).try_chunks(CHUNK);
         while let Some(rows) = rows.try_next().await.map_err(|e| e.1)? {
             for row in &rows {
                 let key: &str = row.get("key");
