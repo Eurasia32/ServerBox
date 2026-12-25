@@ -31,24 +31,41 @@ enum ComplicationRefresh {
     /// an hour for all the complications on the face.
     private static let interval: TimeInterval = 30 * 60
 
-    /// Asks for the next one, if there is a complication to refresh. One can be
-    /// pending at a time, and asking again replaces it.
-    static func schedule() {
-        WidgetCenter.shared.getCurrentConfigurations { result in
-            guard case .success(let placed) = result, !placed.isEmpty else { return }
-            Task { @MainActor in
-                WKApplication.shared().scheduleBackgroundRefresh(
-                    withPreferredDate: Date().addingTimeInterval(interval),
-                    userInfo: nil
-                ) { _ in }
-            }
-        }
+    /// With no complication there is nothing to read for, only one to notice
+    /// that was added since.
+    private static let idleInterval: TimeInterval = 2 * 60 * 60
+
+    /// Asks for the next one. One can be pending at a time, and asking again
+    /// replaces it.
+    @MainActor
+    static func schedule(after delay: TimeInterval = interval) {
+        WKApplication.shared().scheduleBackgroundRefresh(
+            withPreferredDate: Date().addingTimeInterval(delay),
+            userInfo: nil
+        ) { _ in }
     }
 
     static func run() async {
-        // First, so that a read the system cuts short does not end the chain.
-        schedule()
+        // First, so that a read that fails at once, or that the system cuts
+        // short, does not end the chain.
+        await schedule()
+        guard await hasComplication() else {
+            await schedule(after: idleInterval)
+            return
+        }
         guard let server = WatchStore.selectedServer() else { return }
         _ = try? await WatchReader.read(server)
+    }
+
+    /// True as well when the system does not say.
+    private static func hasComplication() async -> Bool {
+        await withCheckedContinuation { continuation in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                switch result {
+                case .success(let placed): continuation.resume(returning: !placed.isEmpty)
+                case .failure: continuation.resume(returning: true)
+                }
+            }
+        }
     }
 }

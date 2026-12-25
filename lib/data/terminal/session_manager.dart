@@ -377,8 +377,13 @@ abstract final class TermSessionManager {
   /// switch moving — and the wrong half of that is the one that matters:
   /// turning it off with a terminal open would otherwise leave the activity on
   /// the lock screen until the session ended.
+  ///
+  /// Also when the app comes to the front: iOS refuses to raise an activity
+  /// for an app behind another, and does not say so, so what was sent then
+  /// does not count.
   static void syncLiveActivity() {
     if (!isIOS) return;
+    _lastLiveActivity = null;
     _sync();
   }
 

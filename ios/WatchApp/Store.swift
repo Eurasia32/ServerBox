@@ -28,7 +28,7 @@ enum WatchStore {
     private static let legacyPasswordService = "tech.lolli.toolbox.watch.monitor"
 
     /// Serializes Keychain reads, writes, conditional rejection deletes, and
-    /// stale-account cleanup so a stale 401/403 can never race a token renewal.
+    /// stale-account cleanup so a stale 401 can never race a token renewal.
     private static let tokenLock = NSLock()
 
     private struct TokenEnvelope: Codable {
@@ -330,7 +330,7 @@ enum WatchStore {
     }
 
     /// Deletes the Keychain credential for [account] only if it still holds
-    /// [rejectedToken], so an in-flight 401/403 from an older request never
+    /// [rejectedToken], so an in-flight 401 from an older request never
     /// wipes a newly persisted token renewal.
     static func deleteTokenIfMatches(_ rejectedToken: String, for account: TokenAccount) {
         tokenLock.lock()

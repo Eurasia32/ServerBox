@@ -100,14 +100,21 @@ struct ServerPage: View {
     private enum LoadState: Equatable {
         case loading
         case loaded(WatchSnapshot)
+        /// Never read, and why. A read that fails later leaves the last
+        /// reading where it is, with `failure` beside it.
         case failed(String)
     }
 
     @State private var state: LoadState = .loading
     @State private var chart: WatchChart = .overview
     @State private var onScreen = false
+    /// Why the reading shown is not newer.
+    @State private var failure: String?
     /// The server being read, so that two reasons to read it make one request.
     @State private var reading: String?
+    /// Asked for again meanwhile: a request the watch was put to sleep in
+    /// fails once it is awake, and says nothing about the network it has now.
+    @State private var readAgain = false
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -166,6 +173,7 @@ struct ServerPage: View {
                 ForEach(WatchChart.allCases) { page in
                     ChartPage(
                         snapshot: snapshot,
+                        failure: failure,
                         chart: page,
                         reload: { await load() }
                     )
@@ -185,7 +193,10 @@ struct ServerPage: View {
     }
 
     private func load() async {
-        guard reading != server.id else { return }
+        guard reading != server.id else {
+            readAgain = true
+            return
+        }
         reading = server.id
         defer { reading = nil }
 
@@ -195,11 +206,19 @@ struct ServerPage: View {
             state = .loaded(cached)
         }
 
-        do {
-            state = .loaded(try await WatchReader.read(server))
-        } catch {
-            state = .failed(error.localizedDescription)
-        }
+        repeat {
+            readAgain = false
+            do {
+                state = .loaded(try await WatchReader.read(server))
+                failure = nil
+            } catch {
+                if Task.isCancelled { return }
+                failure = error.localizedDescription
+            }
+        } while readAgain && failure != nil
+
+        if case .loaded = state { return }
+        if let failure { state = .failed(failure) }
     }
 }
 
@@ -241,6 +260,7 @@ private extension Array where Element == HistoryPoint {
 
 private struct ChartPage: View {
     let snapshot: WatchSnapshot
+    let failure: String?
     let chart: WatchChart
     let reload: () async -> Void
 
@@ -287,12 +307,24 @@ private struct ChartPage: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Text(snapshot.updatedAt, style: .time)
+            Text(snapshot.updatedAt, format: updatedFormat)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
+            if let failure {
+                Text(failure)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.orange)
+                    .lineLimit(3)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
+    }
+
+    /// The time of the reading, and its day once that is not today.
+    private var updatedFormat: Date.FormatStyle {
+        let time = Date.FormatStyle.dateTime.hour().minute()
+        return Calendar.current.isDateInToday(snapshot.updatedAt) ? time : time.month().day()
     }
 
     /// One metric: what it is, what it reads, and where it has been.
@@ -313,6 +345,12 @@ private struct ChartPage: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                 Spacer(minLength: 4)
+                // That there is a reason; the overview has room to say it.
+                if failure != nil {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                }
                 RefreshButton(reload: reload)
             }
             if let secondary {
