@@ -185,6 +185,24 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
   void initState() {
     super.initState();
     _sessions = ref.read(remoteDesktopSessionsProvider.notifier);
+    // At once too: this page is gone while another tab is open, and a
+    // certificate that arrived then is still waiting for its answer.
+    ref.listenManual(
+      remoteDesktopSessionsProvider.select(
+        (value) => value.active?.certificate,
+      ),
+      (_, certificate) {
+        if (certificate == null) {
+          _shownCertificate = null;
+        } else if (_shownCertificate != certificate.sha256) {
+          _shownCertificate = certificate.sha256;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_confirmCertificate(certificate));
+          });
+        }
+      },
+      fireImmediately: true,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _sessions.setSurfaceVisible(
@@ -255,21 +273,6 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
         ref.read(currentHomeTabProvider) == AppTab.remoteDesktop,
       );
     });
-    ref.listen(
-      remoteDesktopSessionsProvider.select(
-        (value) => value.active?.certificate,
-      ),
-      (_, certificate) {
-        if (certificate == null) {
-          _shownCertificate = null;
-        } else if (_shownCertificate != certificate.sha256) {
-          _shownCertificate = certificate.sha256;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) unawaited(_confirmCertificate(certificate));
-          });
-        }
-      },
-    );
     final selectedMissing =
         ui.selectedServerId != null &&
         !servers.servers.containsKey(ui.selectedServerId);

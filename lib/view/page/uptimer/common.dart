@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/uptimer/uptimer.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
+import 'package:server_box/data/provider/uptimer/client.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/view/widget/status/shared_hero.dart';
 import 'package:server_box/view/widget/status/status_shell.dart';
@@ -308,6 +309,23 @@ final class UptimerSyncErrorBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What shows the push URL a request about to be sent will answer with; no
+/// token, nothing to show.
+///
+/// Taken from [context] before the request. The service tells the URL once,
+/// and the one it replaces is dead by then, so the answer is shown on the
+/// app's own navigator even when the page that asked has been left.
+Future<void> Function(String name, String? token) uptimerPushUrlSheet(
+  BuildContext context,
+  UptimerApi api,
+) {
+  final app = Navigator.of(context, rootNavigator: true).context;
+  return (name, token) async {
+    if (token == null || !app.mounted) return;
+    await showUptimerPushUrlSheet(app, name: name, url: api.pushUrl(token));
+  };
 }
 
 /// Presents a newly issued heartbeat push URL once with one-tap copy actions.

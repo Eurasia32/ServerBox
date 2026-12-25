@@ -168,21 +168,17 @@ final class UptimerDetailPage extends ConsumerWidget {
       actions: Btnx.cancelRedOk,
     );
     if (confirmed != true || !context.mounted) return;
+    final showPushUrl = uptimerPushUrlSheet(
+      context,
+      ref.read(uptimerApiProvider),
+    );
     try {
       final mutation = await ref
           .read(uptimerProvider.notifier)
           .rotatePushToken(_monitorId);
-      if (!context.mounted) return;
-      if (mutation.pushToken case final token?) {
-        final api = ref.read(uptimerApiProvider);
-        await showUptimerPushUrlSheet(
-          context,
-          name: monitor.name,
-          url: api.pushUrl(token),
-        );
-      }
+      await showPushUrl(monitor.name, mutation.pushToken);
     } catch (e) {
-      if (context.mounted) Toast.show(uptimerErrorMessage(e));
+      Toast.show(uptimerErrorMessage(e));
     }
   }
 

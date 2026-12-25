@@ -142,6 +142,18 @@ class PluginReactiveView extends ConsumerStatefulWidget {
   ConsumerState<PluginReactiveView> createState() => _PluginReactiveViewState();
 }
 
+/// Who asked for a remote action.
+enum _RemoteKind {
+  /// The person, by a button, a switch, a row.
+  user,
+
+  /// The page: its first load, a refresh.
+  load,
+
+  /// The timer.
+  poll,
+}
+
 class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     with WidgetsBindingObserver {
   static const _maxTriggerDepth = 3;
@@ -266,7 +278,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
   Future<void> _handleManualRefresh() {
     final action = widget.spec.refreshAction ?? widget.spec.initAction;
     if (action == null || action.isEmpty) return Future<void>.value();
-    return _runRemote(action, const {}, isPoll: false, depth: 0);
+    return _runRemote(action, const {}, _RemoteKind.load, depth: 0);
   }
 
   void _mountSpec({required bool preserve, required bool runInit}) {
@@ -315,7 +327,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     int initSeq,
   ) async {
     try {
-      await _runRemote(actionId, const {}, isPoll: false, depth: 0);
+      await _runRemote(actionId, const {}, _RemoteKind.load, depth: 0);
     } finally {
       if (mounted &&
           widget.sessionId == targetSession &&
@@ -345,7 +357,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
           _inFlightUser > 0) {
         return;
       }
-      unawaited(_runRemote(poll.action, const {}, isPoll: true, depth: 0));
+      unawaited(_runRemote(poll.action, const {}, _RemoteKind.poll, depth: 0));
     });
   }
 
@@ -422,19 +434,33 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
           if (row != null)
             for (final entry in fromRow.entries) entry.key: row[entry.value],
         };
-        await _runRemote(action, payload, isPoll: false, depth: depth);
+        await _runRemote(action, payload, _RemoteKind.user, depth: depth);
     }
   }
 
+  /// Runs [actionId] and applies what it answers.
+  ///
+  /// Two can overlap — a refresh pulled while a restart runs — and only the
+  /// latest to start patches the state: the earlier one read it before. What
+  /// the user asked for ([_RemoteKind.user]) still reports how it went; a
+  /// refresh or a poll that was overtaken has nothing left to say.
   Future<void> _runRemote(
     String actionId,
-    Map<String, Object?> payload, {
-    required bool isPoll,
+    Map<String, Object?> payload,
+    _RemoteKind kind, {
     required int depth,
     int? ownerSeq,
   }) async {
     final targetSession = widget.sessionId;
-    final seq = ownerSeq ?? ++_actionSeq;
+    final isPoll = kind == _RemoteKind.poll;
+    // A follow-up keeps its owner's place, unless that one was overtaken: what
+    // it reads now is newer than what overtook it.
+    final seq = ownerSeq != null && ownerSeq == _actionSeq
+        ? ownerSeq
+        : ++_actionSeq;
+    bool current() => mounted && widget.sessionId == targetSession;
+    bool reports() =>
+        current() && (kind == _RemoteKind.user || seq == _actionSeq);
     if (isPoll) {
       _pollInFlight = true;
     } else {
@@ -450,31 +476,17 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         payload,
         isPoll: isPoll,
       );
-      if (!mounted || widget.sessionId != targetSession) return;
-      // Discard superseded responses (both poll and out-of-order mutations).
-      if (seq != _actionSeq) return;
-      final notifier = ref.read(pluginStoreProvider(targetSession).notifier);
-      notifier.applyPatch(result.patch);
+      if (current() && seq == _actionSeq) {
+        ref
+            .read(pluginStoreProvider(targetSession).notifier)
+            .applyPatch(result.patch);
+      }
       for (final eff in result.effects) {
-        if (!mounted ||
-            widget.sessionId != targetSession ||
-            seq != _actionSeq) {
-          break;
-        }
-        await _applyEffect(
-          eff,
-          depth: depth,
-          ownerSeq: seq,
-          targetSession: targetSession,
-        );
+        if (!reports()) break;
+        await _applyEffect(eff, kind, depth: depth, ownerSeq: seq);
       }
     } catch (e) {
-      if (mounted &&
-          !isPoll &&
-          widget.sessionId == targetSession &&
-          seq == _actionSeq) {
-        Toast.error(e.toString());
-      }
+      if (!isPoll && reports()) Toast.error(e.toString());
     } finally {
       if (widget.sessionId == targetSession) {
         if (isPoll) {
@@ -491,14 +503,11 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
   }
 
   Future<void> _applyEffect(
-    PluginUiEffect effect, {
+    PluginUiEffect effect,
+    _RemoteKind kind, {
     required int depth,
     required int ownerSeq,
-    required String targetSession,
   }) async {
-    if (!mounted || widget.sessionId != targetSession || ownerSeq != _actionSeq) {
-      return;
-    }
     final sid = widget.sessionId;
     switch (effect) {
       case PluginUiEffectToast(:final message, :final tone):
@@ -529,17 +538,13 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
           await _runRemote(
             action,
             const {},
-            isPoll: false,
+            // A poll's follow-up is busy like a refresh, as it always was.
+            kind == _RemoteKind.poll ? _RemoteKind.load : kind,
             depth: depth + 1,
             ownerSeq: ownerSeq,
           );
         }
       case PluginUiEffectRunJob(:final method, :final args, :final title):
-        if (!mounted ||
-            widget.sessionId != targetSession ||
-            ownerSeq != _actionSeq) {
-          return;
-        }
         final runner = widget.onRunJob;
         if (runner != null) {
           final resolvedTitle = title != null

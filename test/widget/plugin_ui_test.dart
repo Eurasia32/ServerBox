@@ -3090,6 +3090,95 @@ void main() {
     },
   );
 
+  // A restart that takes seconds, and the page pulled to refresh meanwhile.
+  testWidgets('an action that a refresh overtook still says how it went', (
+    tester,
+  ) async {
+    final answers = <String, List<Completer<PluginUiActionResult>>>{};
+    final controller = PluginReactiveController();
+    final spec = PluginUiSpec(
+      refreshAction: 'refresh',
+      initialState: const {'state': 'running'},
+      root: const PluginUiColumn(
+        children: [
+          PluginUiText(text: '', textKey: 'state'),
+          PluginUiButton(
+            id: 'restart',
+            label: 'Restart',
+            action: PluginUiActionRemote(action: 'restart'),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => ToastHost(child: child!),
+          home: Scaffold(
+            body: PluginReactiveView(
+              sessionId: 'overtaken',
+              spec: spec,
+              controller: controller,
+              onRemoteAction: (action, _, {required isPoll}) {
+                final answer = Completer<PluginUiActionResult>();
+                answers.putIfAbsent(action, () => []).add(answer);
+                return answer.future;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Future<void> restartOvertaken() async {
+      await tester.tap(find.text('Restart'));
+      await tester.pump();
+      unawaited(controller.refresh());
+      await tester.pump();
+      answers['refresh']!.removeAt(0).complete(
+        const PluginUiActionResult(patch: {'state': 'fresh'}),
+      );
+      await tester.pump();
+    }
+
+    await restartOvertaken();
+    answers['restart']!.removeAt(0).completeError('unit is masked');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('unit is masked'), findsOneWidget);
+    Toast.dismissAll();
+    await tester.pumpAndSettle();
+
+    await restartOvertaken();
+    answers['restart']!.removeAt(0).complete(
+      const PluginUiActionResult(
+        patch: {'state': 'read before the refresh'},
+        effects: [
+          PluginUiEffectToast(
+            message: 'Restarted',
+            tone: PluginUiTone.success,
+          ),
+          PluginUiEffectTrigger(action: 'refresh'),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Restarted'), findsOneWidget);
+    expect(find.text('fresh'), findsOneWidget);
+    // What it asked for next is the newest reading there is.
+    answers['refresh']!.removeAt(0).complete(
+      const PluginUiActionResult(patch: {'state': 'after the restart'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('after the restart'), findsOneWidget);
+    Toast.dismissAll();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'PluginReactiveView shows centered circular LoadingRing during initAction with zero bare LinearProgressIndicator',
     (tester) async {

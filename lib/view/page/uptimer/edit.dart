@@ -1397,12 +1397,6 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
     _notifier.setHeaders(sanitizeUptimerHeaders(res));
   }
 
-  Future<void> _showPushUrl(String name, String? token) async {
-    if (token == null) return;
-    final api = ref.read(uptimerApiProvider);
-    await showUptimerPushUrlSheet(context, name: name, url: api.pushUrl(token));
-  }
-
   Future<void> _onRotatePushUrl() async {
     final id = _editingId;
     final s = _editState;
@@ -1415,16 +1409,19 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
     );
     if (confirmed != true || !mounted || _editState.saving) return;
 
+    final showPushUrl = uptimerPushUrlSheet(
+      context,
+      ref.read(uptimerApiProvider),
+    );
     _notifier.setSaving(true);
     try {
       final mutation = await ref
           .read(uptimerProvider.notifier)
           .rotatePushToken(id);
-      if (!mounted) return;
-      _notifier.setSaving(false);
-      await _showPushUrl(name, mutation.pushToken);
+      if (mounted) _notifier.setSaving(false);
+      await showPushUrl(name, mutation.pushToken);
     } catch (e) {
-      if (mounted) Toast.show(uptimerErrorMessage(e));
+      Toast.show(uptimerErrorMessage(e));
     } finally {
       if (mounted && _editState.saving) _notifier.setSaving(false);
     }
@@ -1526,13 +1523,16 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
           }
           Navigator.of(context).pop(UptimerEditResult.saved);
         } else {
+          final showPushUrl = uptimerPushUrlSheet(
+            context,
+            ref.read(uptimerApiProvider),
+          );
           final mutation = await notifier.createMonitor(activePayload);
-          if (!mounted) return;
           if (committedGroup.isNotEmpty) {
             tagRegistryNotifier.ensureRegistered([committedGroup]);
           }
-          _notifier.setSaving(false);
-          await _showPushUrl(mutation.monitor.name, mutation.pushToken);
+          if (mounted) _notifier.setSaving(false);
+          await showPushUrl(mutation.monitor.name, mutation.pushToken);
           if (mounted) Navigator.of(context).pop(UptimerEditResult.saved);
         }
       });

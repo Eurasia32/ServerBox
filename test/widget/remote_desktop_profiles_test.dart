@@ -268,6 +268,44 @@ void main() {
     );
   });
 
+  testWidgets('a certificate that arrived while the page was away is asked about', (
+    tester,
+  ) async {
+    final profile = Stores.remoteDesktop.forServer(sid).single;
+    await pumpPage(
+      tester,
+      width: 834,
+      home: const RemoteDesktopTabPage(),
+      sessions: RemoteDesktopSessionsState(
+        sessions: {
+          profile.id: RemoteDesktopSessionView(
+            profile: profile,
+            certificate: const RemoteDesktopCertificatePrompt(
+              sha256: 'ab12',
+              subject: 'CN=web',
+              issuer: 'CN=web',
+              validFrom: '2026-01-01',
+              validTo: '2027-01-01',
+            ),
+          ),
+        },
+        activeId: profile.id,
+      ),
+    );
+    expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+    expect(find.textContaining('ab12'), findsOneWidget);
+
+    // Refusing it closes the session, as when it arrives with the page open.
+    await tester.tap(find.text(libL10n.cancel));
+    await tester.pumpAndSettle();
+    expect(
+      ProviderScope.containerOf(
+        tester.element(find.byType(RemoteDesktopTabPage)),
+      ).read(remoteDesktopSessionsProvider).sessions,
+      isEmpty,
+    );
+  });
+
   testWidgets('closing the active session keeps the server editor open', (
     tester,
   ) async {
