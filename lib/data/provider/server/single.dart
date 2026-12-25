@@ -955,7 +955,7 @@ class ServerNotifier extends _$ServerNotifier
     final shouldClose =
         closeClient &&
         (onlyCloseClient == null || identical(client, onlyCloseClient));
-    unawaited(_disposePersistentShell());
+    unawaited(_disposePersistentShell(clearExec: shouldClose));
     // A server that went away may come back without what was on it: a reboot
     // clears `/tmp`, where the script lives by default.
     _forgetInstalledScript(extended: false);

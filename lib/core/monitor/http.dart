@@ -1753,7 +1753,7 @@ class MonitorHttpClient {
     // cosmetic half of the bug the empty fragment used to be.
     final base = Uri.parse(addr);
     // Behind a proxy that serves the agent under a path, as `baseUrl` has it.
-    final under = base.path.endsWith('/') ? base.path.substring(0, base.path.length - 1) : base.path;
+    final under = base.path.replaceFirst(RegExp(r'/+$'), '');
     return Uri(
       scheme: addr.toLowerCase().startsWith('https') ? 'wss' : 'ws',
       userInfo: base.userInfo,

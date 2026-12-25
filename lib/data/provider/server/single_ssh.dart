@@ -669,7 +669,7 @@ mixin _SshStatus on _ScriptStatus {
       return (raw: result.output, elapsedMs: elapsed.elapsedMilliseconds);
     } on TimeoutException catch (e, s) {
       _usePersistentShellForStatus = false;
-      await _disposePersistentShell();
+      await _disposePersistentShell(clearExec: false);
       Loggers.app.warning(
         'Persistent shell status command timed out for ${spi.name}; fallback to exec for this connection',
         e,
@@ -729,7 +729,8 @@ mixin _SshStatus on _ScriptStatus {
     return newShell;
   }
 
-  Future<void> _disposePersistentShell() async {
+  Future<void> _disposePersistentShell({bool clearExec = true}) async {
+    if (clearExec) _statusExec = null;
     final shell = _persistentShell;
     _persistentShell = null;
     await shell?.close();

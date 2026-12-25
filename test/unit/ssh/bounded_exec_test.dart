@@ -28,6 +28,11 @@ void main() {
     final reply = exec.stdoutOf('status', timeout: timeout);
     await expectLater(reply, throwsA(isA<TimeoutException>()));
     expect(client.sessions.single.signals, [SSHSignal.KILL]);
+    expect(client.sessions.single.closed, isTrue);
+
+    // Output arriving after timeout is drained rather than failing or blocking.
+    client.sessions.single.say('late-noise');
+    await pumpEventQueue();
 
     // It took the signal: the next one runs.
     client.sessions.single.end();
@@ -73,6 +78,9 @@ void main() {
     client.opening!.complete();
     await pumpEventQueue();
     expect(client.sessions.single.signals, [SSHSignal.KILL]);
+    expect(client.sessions.single.closed, isTrue);
+    expect(client.sessions.single.stdoutHasListener, isTrue);
+    expect(client.sessions.single.stderrHasListener, isTrue);
   });
 
   test('two of one command are both waited for', () async {
@@ -124,9 +132,13 @@ final class _Client implements SSHClient {
 
 final class _Session implements SSHSession {
   final signals = <SSHSignal>[];
+  var closed = false;
   final _stdout = StreamController<Uint8List>();
   final _stderr = StreamController<Uint8List>();
   final _done = Completer<void>();
+
+  bool get stdoutHasListener => _stdout.hasListener;
+  bool get stderrHasListener => _stderr.hasListener;
 
   void say(String stdout, {String? stderr}) {
     _stdout.add(utf8.encode(stdout));
@@ -150,6 +162,9 @@ final class _Session implements SSHSession {
 
   @override
   void kill(SSHSignal signal) => signals.add(signal);
+
+  @override
+  void close() => closed = true;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

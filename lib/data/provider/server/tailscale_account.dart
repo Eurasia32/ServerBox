@@ -89,9 +89,11 @@ class TailscaleAccountNotifier extends _$TailscaleAccountNotifier {
     final servers = ref.read(serversProvider);
     for (final serverId in affectedIds) {
       TryLimiter.reset(serverId);
+      final spi = servers.servers[serverId];
+      if (spi == null) continue;
       // The person's to connect again, or never connected by itself.
       if (servers.manualDisconnectedIds.contains(serverId)) continue;
-      if (servers.servers[serverId]?.autoConnect != true &&
+      if (spi.autoConnect != true &&
           ref.read(serverProvider(serverId)).conn == ServerConn.disconnected) {
         continue;
       }

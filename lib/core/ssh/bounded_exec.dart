@@ -39,7 +39,7 @@ class BoundedSshExec {
     }
     final out = BytesBuilder(copy: false);
     final read = Completer<void>();
-    session.stdout.listen(
+    final stdoutSub = session.stdout.listen(
       out.add,
       onDone: read.complete,
       onError: read.completeError,
@@ -47,12 +47,27 @@ class BoundedSshExec {
     );
     // Unread, it would fill its window and stop the command.
     session.stderr.drain<void>().ignore();
+    void abandonRead() {
+      // Keep draining so the remote channel window stays open while dropping
+      // buffered bytes and detaching [read] so a late error is never unhandled.
+      stdoutSub
+        ..onData((_) {})
+        ..onError((Object _, StackTrace _) {})
+        ..onDone(() {});
+      out.clear();
+      _hold(command, _end(session, drainStdout: false));
+    }
+
+    final left = timeout - watch.elapsed;
+    if (left <= Duration.zero) {
+      abandonRead();
+      throw TimeoutException('Command timed out before read', timeout);
+    }
     try {
-      final left = timeout - watch.elapsed;
       await read.future.then((_) => session.done).timeout(left);
       return out.takeBytes();
     } on TimeoutException {
-      _hold(command, _end(session));
+      abandonRead();
       rethrow;
     }
   }
@@ -71,9 +86,18 @@ class BoundedSshExec {
   }
 
   /// Ends [session]; answered once its channel is closed.
-  static Future<void> _end(SSHSession session) {
+  static Future<void> _end(SSHSession session, {bool drainStdout = true}) {
+    if (drainStdout) {
+      session.stdout.drain<void>().ignore();
+      session.stderr.drain<void>().ignore();
+    }
     try {
       session.kill(SSHSignal.KILL);
+    } catch (_) {
+      // Gone with its connection, or meanwhile.
+    }
+    try {
+      session.close();
     } catch (_) {
       // Gone with its connection, or meanwhile.
     }
