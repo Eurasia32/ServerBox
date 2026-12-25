@@ -260,6 +260,14 @@ void main() {
         ),
         isEmpty,
       );
+      final demoInfo = (await svc.list(locale: 'en')).firstWhere(
+        (p) => p.id == 'example.native_demo',
+      );
+      expect(
+        demoInfo.subscribedHooks,
+        contains(ffi.PluginHookKind.sessionOpened),
+      );
+      expect(demoInfo.approvedPermissions, isNot(contains('events')));
       expect(
         await svc.dispatchHook(
           container: container,

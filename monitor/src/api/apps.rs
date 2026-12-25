@@ -1999,13 +1999,17 @@ pub async fn remove(
     let password = body.and_then(|b| b.into_inner().current_password);
     require!(reauth(&req, &state, password.as_deref()).await);
     let _removing = state.apps.lock_removing(&id).await;
+    // Capture epoch BEFORE loading so a replacement landing between `load` and
+    // hook delivery invalidates this `PluginDisabling` instead of delivering
+    // the previous version's teardown event to the new package.
+    let epoch = state.apps.probe_app_epoch(&id);
     if let Ok(Some(app)) = load(&state.db, &id).await
         && app.approved_permissions.is_some()
     {
         // Its last call, while its store and its permissions are still there. A
         // short one: the owner waits for it.
         let event = HookEvent::PluginDisabling(VersionChange { previous: None, version: app.version });
-        let _ = tokio::time::timeout(hooks::LAST_CALL, hooks::tell(&state, &event, Some(&id))).await;
+        let _ = tokio::time::timeout(hooks::LAST_CALL, hooks::tell_at_epoch(&state, &event, &id, epoch)).await;
     }
     let mut tx = match state.db.begin_with("BEGIN IMMEDIATE").await {
         Ok(tx) => tx,

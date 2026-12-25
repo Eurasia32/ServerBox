@@ -347,6 +347,9 @@ sbm_plugin_sdk::define_hooks!(NativeDemo, exports::sbm::app::hooks, {
     },
     ServerAdded(ev) => told(Some(&ev.server_id), "added".into()),
     ServerRemoved(ev) => told(Some(&ev.server_id), "removed".into()),
+    // Subscribed without requesting the `events` permission in manifest.json so
+    // E2E tests verify host permission enforcement rather than subscription filtering.
+    SessionOpened(ev) => told(ev.server_id.as_deref(), "session opened".into()),
     AppForeground => told(None, "app in front".into()),
     AppBackground => told(None, "app left".into()),
     PluginEnabled(ev) => told(None, format!("enabled {}", ev.version)),
