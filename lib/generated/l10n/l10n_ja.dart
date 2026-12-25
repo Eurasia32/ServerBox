@@ -6548,6 +6548,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pluginPermBackground => 'バックグラウンドタスクとスケジュールを実行';
 
   @override
+  String get pluginPermEvents =>
+      'ターミナルの開閉、そのコマンドやファイル転送の終了、コンテナの変化を知る（内容は含まない）';
+
+  @override
   String get pluginPermProviders => 'AI モデルプロバイダーとそのキーにアクセス';
 
   @override

@@ -1902,6 +1902,7 @@
   "pluginPermNetwork": "Xarici şəbəkə sorğuları göndər",
   "pluginPermNotifications": "Bildirişlər göndər",
   "pluginPermBackground": "Arxa plan tapşırıqlarını və cədvəllərini icra et",
+  "pluginPermEvents": "Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)",
   "pluginPermProviders": "AI model provayderlərinə və açarlarına daxil ol",
   "pluginPermExecArgv": "İcazə siyahısındakı əmrləri shell olmadan birbaşa icra et",
   "resolved": "Həll edildi",

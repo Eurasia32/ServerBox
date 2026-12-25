@@ -188,6 +188,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,

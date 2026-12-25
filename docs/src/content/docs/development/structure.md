@@ -112,7 +112,7 @@ Svelte package provides UI primitives and design tokens.
 - `crates/sbm_cloudflare/` implements the native Cloudflare Access client for reaching services behind a Cloudflare Tunnel without `cloudflared`.
 - `crates/sbm_fs/` holds filesystem helpers shared by the App and Monitor.
 - `crates/sbm_mcp/` implements the shared MCP server core (protocol, HTTP checks, tokens, scopes, and tool catalog) used by both the App and Monitor.
-- `crates/sbm_plugin_sdk/` provides the standalone Rust SDK for Wasm plugins (`UiSpec`/`UiNode` schema, `define_store!`, shell/text/payload helpers).
+- `crates/sbm_plugin_sdk/` provides the standalone Rust SDK for Wasm plugins (`UiSpec`/`UiNode` schema, `define_store!`, `define_hooks!`, shell/text/payload helpers).
 - `crates/sbm_redfish/` implements the shared Redfish client for BMC discovery, power, sensors, and certificate pinning.
 - `crates/sbm_virt/` holds shared virtualization models, rate calculations, error types, and snapshot rules for libvirt and Proxmox VE.
 - `plugins/` contains the bundled first-party Wasm plugins (`battery`, `benchmark`, `cron`, `firewall`, `gpu`, `iperf`, `process`, `sensors`, `services`, `shares`, `storage`, `users`).

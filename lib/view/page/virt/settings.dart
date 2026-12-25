@@ -569,8 +569,8 @@ class _VirtSettingsViewState extends ConsumerState<VirtSettingsView>
     final read = async.value;
     const title = 'cloud-init';
     final right = editIsPve ? 'cloudinit' : 'NoCloud';
-    if (read == null) {
-      final e = async.error;
+    if (read == null || async.hasError || (_ciBase == null && async.isLoading)) {
+      final e = async.isLoading ? null : async.error;
       return VirtPaneGroup(
         key: 'cloud-init',
         title: title,
@@ -820,28 +820,40 @@ class _VirtSettingsViewState extends ConsumerState<VirtSettingsView>
   ) async {
     _uiNotifier.setCiSaving(true);
     try {
-      await editNotifier.setCloudInit(editGuest.id, base, edit);
+      try {
+        await editNotifier.setCloudInit(editGuest.id, base, edit);
+        Toast.success(l10n.virtCiSaved);
+      } on VirtErr catch (e) {
+        if (e.type == VirtErrType.conflict) {
+          Toast.warn(e.title, body: l10n.virtErrConflictTip);
+          if (mounted) {
+            _ciBase = null;
+            _uiNotifier.resetCi();
+            ref.invalidate(_ciProvider);
+          }
+        } else {
+          Toast.error(e.title, body: e.detail);
+        }
+        return;
+      } catch (e, s) {
+        Loggers.app.warning('Virtualization cloud-init', e, s);
+        Toast.error(libL10n.fail, body: '$e');
+        return;
+      }
+      if (!mounted) return;
       // The draft is what was saved: refilled from the read that follows.
-      final after = await ref.read(_ciProvider.future);
-      if (mounted) {
-        _ciSyncControllers(after);
+      try {
+        final after = await ref.read(_ciProvider.future);
+        if (mounted) {
+          _ciSyncControllers(after);
+          _uiNotifier.resetCi();
+        }
+      } catch (e, s) {
+        Loggers.app.warning('Virtualization cloud-init refresh', e, s);
+        if (!mounted) return;
+        _ciBase = null;
         _uiNotifier.resetCi();
       }
-      Toast.success(l10n.virtCiSaved);
-    } on VirtErr catch (e) {
-      if (e.type == VirtErrType.conflict) {
-        Toast.warn(e.title, body: l10n.virtErrConflictTip);
-        if (mounted) {
-          _ciBase = null;
-          _uiNotifier.resetCi();
-          ref.invalidate(_ciProvider);
-        }
-      } else {
-        Toast.error(e.title, body: e.detail);
-      }
-    } catch (e, s) {
-      Loggers.app.warning('Virtualization cloud-init', e, s);
-      Toast.error(libL10n.fail, body: '$e');
     } finally {
       if (mounted) _uiNotifier.setCiSaving(false);
     }

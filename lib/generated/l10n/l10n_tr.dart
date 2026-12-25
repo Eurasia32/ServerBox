@@ -6793,6 +6793,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Arka plan görevlerini ve zamanlamalarını çalıştır';
 
   @override
+  String get pluginPermEvents =>
+      'Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)';
+
+  @override
   String get pluginPermProviders =>
       'Yapay zeka model sağlayıcılarına ve anahtarlarına eriş';
 

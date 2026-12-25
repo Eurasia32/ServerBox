@@ -6849,6 +6849,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pluginPermBackground => 'Achtergrondtaken en planningen uitvoeren';
 
   @override
+  String get pluginPermEvents =>
+      'Horen wanneer terminals openen en sluiten, hun opdrachten en bestandsoverdrachten eindigen en containers veranderen, zonder de inhoud';
+
+  @override
   String get pluginPermProviders =>
       'Toegang tot AI-modelproviders en hun sleutels';
 

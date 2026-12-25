@@ -1,8 +1,16 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 
 class RemoteDesktopKey {
   const RemoteDesktopKey(this.code, {this.extended = false, this.shift = false});
+
+  const RemoteDesktopKey.backspace(RemoteDesktopProtocol protocol)
+    : this(protocol == RemoteDesktopProtocol.rdp ? 0x0e : 0xff08);
+
+  const RemoteDesktopKey.enter(RemoteDesktopProtocol protocol)
+    : this(protocol == RemoteDesktopProtocol.rdp ? 0x1c : 0xff0d);
 
   final int code;
   final bool extended;
@@ -19,13 +27,15 @@ class RemoteDesktopKey {
   int get hashCode => Object.hash(code, extended, shift);
 }
 
-/// Converts Flutter key events into RDP scan codes or X11 keysyms.
+/// Converts a key going down into its RDP scan code or X11 keysym. The keysym
+/// is of what is typed with the modifiers held now, so it is not the same when
+/// the key goes up.
 RemoteDesktopKey? remoteDesktopKeyFor(
   KeyEvent event,
   RemoteDesktopProtocol protocol,
 ) => switch (protocol) {
   RemoteDesktopProtocol.rdp => _rdpKey(event.physicalKey),
-  RemoteDesktopProtocol.vnc => _vncKey(event.logicalKey),
+  RemoteDesktopProtocol.vnc => _vncKey(event),
 };
 
 /// Keyboard layout negotiated with the remote RDP session.
@@ -166,6 +176,7 @@ RemoteDesktopKey? _rdpKey(PhysicalKeyboardKey key) {
   final code = simple[key];
   if (code != null) return RemoteDesktopKey(code);
   final extended = <PhysicalKeyboardKey, int>{
+    PhysicalKeyboardKey.numpadEnter: 0x1c,
     PhysicalKeyboardKey.controlRight: 0x1d,
     PhysicalKeyboardKey.altRight: 0x38,
     PhysicalKeyboardKey.arrowUp: 0x48,
@@ -187,11 +198,12 @@ RemoteDesktopKey? _rdpKey(PhysicalKeyboardKey key) {
       : RemoteDesktopKey(extendedCode, extended: true);
 }
 
-RemoteDesktopKey? _vncKey(LogicalKeyboardKey key) {
+RemoteDesktopKey? _vncKey(KeyEvent event) {
   final special = <LogicalKeyboardKey, int>{
     LogicalKeyboardKey.backspace: 0xff08,
     LogicalKeyboardKey.tab: 0xff09,
     LogicalKeyboardKey.enter: 0xff0d,
+    LogicalKeyboardKey.numpadEnter: 0xff8d,
     LogicalKeyboardKey.escape: 0xff1b,
     LogicalKeyboardKey.home: 0xff50,
     LogicalKeyboardKey.arrowLeft: 0xff51,
@@ -225,11 +237,57 @@ RemoteDesktopKey? _vncKey(LogicalKeyboardKey key) {
     LogicalKeyboardKey.altLeft: 0xffe9,
     LogicalKeyboardKey.altRight: 0xffea,
   };
-  final code = special[key];
+  final code = special[event.logicalKey];
   if (code != null) return RemoteDesktopKey(code);
-  final id = key.keyId;
+  final id = event.logicalKey.keyId;
   if (id > 0x10ffff) return null;
-  return RemoteDesktopKey(id > 0xff ? id | 0x01000000 : id);
+  final char = _typed(event) ?? id;
+  return RemoteDesktopKey(char > 0xff ? char | 0x01000000 : char);
+}
+
+/// The character [event] types, which a logical key alone does not say: `a` is
+/// the key of `A` as well. A server that goes by the keysym (RFC 6143, 7.5.4)
+/// lets go of Shift for an `a`.
+int? _typed(KeyEvent event) {
+  final keyboard = HardwareKeyboard.instance;
+  final pressed = keyboard.logicalKeysPressed;
+  // On non-Apple keyboards, AltGr (Right Alt, or Left Ctrl + Right Alt on
+  // Windows) produces printable layout characters rather than a shortcut.
+  final isAltGr =
+      defaultTargetPlatform != TargetPlatform.macOS &&
+      defaultTargetPlatform != TargetPlatform.iOS &&
+      pressed.contains(LogicalKeyboardKey.altRight) &&
+      !pressed.contains(LogicalKeyboardKey.altLeft) &&
+      !keyboard.isMetaPressed &&
+      (defaultTargetPlatform == TargetPlatform.windows
+          ? !pressed.contains(LogicalKeyboardKey.controlRight)
+          : !keyboard.isControlPressed);
+  // With Alt or Meta (except AltGr), keep the logical key rather than the
+  // composed character (`å`) so shortcuts remain intact.
+  if ((!keyboard.isAltPressed && !keyboard.isMetaPressed) || isAltGr) {
+    final runes = event.character?.runes;
+    if (runes != null && runes.length == 1) {
+      final rune = runes.single;
+      // With Ctrl, a control character on some platforms and the layout's letter
+      // on others, where the logical key says which shortcut it is: Ctrl and `с`
+      // on a Russian one is Ctrl+C.
+      final shortcut =
+          !isAltGr &&
+          keyboard.isControlPressed &&
+          rune > 0x7e &&
+          event.logicalKey.keyId <= 0x7e;
+      if (rune >= 0x20 && rune != 0x7f && !shortcut) return rune;
+    }
+  }
+  final shortcut =
+      keyboard.isControlPressed ||
+      keyboard.isAltPressed ||
+      keyboard.isMetaPressed;
+  final caps =
+      !shortcut && keyboard.lockModesEnabled.contains(KeyboardLockMode.capsLock);
+  if (keyboard.isShiftPressed == caps) return null;
+  final upper = String.fromCharCode(event.logicalKey.keyId).toUpperCase().runes;
+  return upper.length == 1 ? upper.single : null;
 }
 
 class RemoteDesktopInputController {
@@ -244,18 +302,26 @@ class RemoteDesktopInputController {
   final void Function(int code, bool down, bool extended) sendKey;
   final void Function(String text) sendText;
   final void Function() releaseRemoteKeys;
-  final Set<RemoteDesktopKey> _pressed = {};
+
+  /// The keys held, and what each went down as: it goes up, and repeats, as
+  /// the same.
+  final Map<PhysicalKeyboardKey, RemoteDesktopKey> _pressed = {};
 
   bool handle(KeyEvent event) {
-    final key = remoteDesktopKeyFor(event, protocol);
+    final held = _pressed[event.physicalKey];
+    if (event is KeyUpEvent) {
+      if (held == null) return false;
+      _pressed.remove(event.physicalKey);
+      sendKey(held.code, false, held.extended);
+      return true;
+    }
+    final key = event is KeyRepeatEvent && held != null
+        ? held
+        : remoteDesktopKeyFor(event, protocol);
     if (key != null) {
-      final down = event is! KeyUpEvent;
-      if (down) {
-        _pressed.add(key);
-      } else {
-        _pressed.remove(key);
-      }
-      sendKey(key.code, down, key.extended);
+      if (held != null && held != key) sendKey(held.code, false, held.extended);
+      _pressed[event.physicalKey] = key;
+      sendKey(key.code, true, key.extended);
       return true;
     }
     final character = event.character;

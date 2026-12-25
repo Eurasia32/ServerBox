@@ -11600,6 +11600,12 @@ abstract class AppLocalizations {
   /// **'Run background tasks and schedules'**
   String get pluginPermBackground;
 
+  /// No description provided for @pluginPermEvents.
+  ///
+  /// In en, this message translates to:
+  /// **'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents'**
+  String get pluginPermEvents;
+
   /// No description provided for @pluginPermProviders.
   ///
   /// In en, this message translates to:

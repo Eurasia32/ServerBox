@@ -5380,6 +5380,10 @@ type RootTranslation = {
 	 */
 	settingsPermNetwork: string
 	/**
+	 * b​e​ ​t​o​l​d​ ​w​h​e​n​ ​c​o​n​t​a​i​n​e​r​s​ ​a​n​d​ ​w​e​b​ ​a​p​p​s​ ​o​n​ ​t​h​i​s​ ​s​e​r​v​e​r​ ​c​h​a​n​g​e​,​ ​a​n​d​ ​w​h​e​n​ ​a​l​e​r​t​ ​r​u​l​e​s​ ​f​i​r​e
+	 */
+	settingsPermEvents: string
+	/**
 	 * N​o​ ​p​e​r​m​i​s​s​i​o​n​s
 	 */
 	settingsAppNoPermissions: string
@@ -13698,6 +13702,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * make web requests from this server and download files into its own folder
 	 */
 	settingsPermNetwork: () => LocalizedString
+	/**
+	 * be told when containers and web apps on this server change, and when alert rules fire
+	 */
+	settingsPermEvents: () => LocalizedString
 	/**
 	 * No permissions
 	 */

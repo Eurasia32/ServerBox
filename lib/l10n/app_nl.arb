@@ -1902,6 +1902,7 @@
   "pluginPermNetwork": "Uitgaande netwerkverzoeken doen",
   "pluginPermNotifications": "Meldingen verzenden",
   "pluginPermBackground": "Achtergrondtaken en planningen uitvoeren",
+  "pluginPermEvents": "Horen wanneer terminals openen en sluiten, hun opdrachten en bestandsoverdrachten eindigen en containers veranderen, zonder de inhoud",
   "pluginPermProviders": "Toegang tot AI-modelproviders en hun sleutels",
   "pluginPermExecArgv": "Toegestane opdrachten direct uitvoeren zonder shell",
   "resolved": "Opgelost",

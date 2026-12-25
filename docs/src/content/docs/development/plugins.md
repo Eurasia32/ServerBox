@@ -47,7 +47,9 @@ my-plugin/
 | `api`, `kind` | Must be `2` and `"wasm"`. |
 | `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`; Monitor requires the `"en"` key). |
 | `glyph`, `tone` | Material icon key and Monitor-allowlisted tone (`berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright`, `mist`). |
-| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `root`, `network`, `notifications`, `background`, `providers`. |
+| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `exec-argv`, `root`, `network`, `notifications`, `background`, `providers`, `events`. |
+| `execAllow` | The programs `sbm:app/argv` may run with the `exec-argv` permission: up to 64 names (`smartctl`) or absolute paths. Shells, interpreters and programs that run others (`env`, `sudo`, `xargs`, ...) are refused. |
+| `httpAllow` | Optional: the only places `network` reaches. `public`, `loopback`, `private`, a host or IP, or `*.example.com`, each with an optional `:port`. An update that widens this or `execAllow` waits for approval again. |
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Older App releases and Monitor 0.6.x ignore them; Monitor < 0.6.0 rejects unknown manifest fields. |
@@ -90,14 +92,41 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 | `server-disconnected` | A server that was answering no longer is | `reason`: `closed`, `edited`, `failed` | yes | `failed` |
 | `server-error` | It could not be reached or read; once per outage, and again when the kind changes | `kind`: `unreachable`, `authentication`, `verification`, `interaction`, `configuration`, `status` | yes | `status` |
 | `server-added`, `server-removed` | A server was added to or removed from the App, a sync included | — | yes | — |
+| `session-opened`, `session-closed` * | A terminal got its first shell, and was closed; a reconnect is neither | — | yes | — |
+| `command-finished` * | A command in a terminal ended, where the shell says so (OSC 133) | `exit-code`, `duration-ms` | yes | — |
+| `transfer-finished` * | A file transfer succeeded or failed; a cancelled one is not told | `from-server` and `to-server` in place of `server-id`, `directory`, `ok` | yes | — |
+| `container-changed` * | A container was started, stopped, restarted or removed from ServerBox, its MCP server included | `target`, `action`, `ok` | yes | yes |
+| `stack-changed` * | A web app was installed, updated or removed, went down or came back | `target`, `action`, `ok` | — | yes |
+| `alert-firing`, `alert-resolved` * | An alert rule started firing, and stopped | `rule`, `metric`, `value`, `threshold` | — | yes |
+| `app-foreground`, `app-background` | The App came to the front, and left it | no `server-id` | yes | — |
+| `plugin-enabled` | This plugin was turned on, installed or approved | `version` (no `server-id`) | yes | yes |
+| `plugin-updated` | This plugin runs as another version than before, also one gone back to | `previous`, `version` (no `server-id`) | yes | yes |
+| `plugin-disabling` | This plugin is about to be turned off or removed, which waits for it for at most 3 seconds | `version` (no `server-id`) | yes | on removal |
 
-- An event ends after 10 seconds, is not retried, and runs with the approved permissions and no sudo password. Events of different kinds may run at the same time in the App.
-- Payloads hold ids and kinds only: no address, name or error text. A plugin limited to some servers hears of those alone.
-- In the App, commands (`shell`, `argv`, `root`) answer `unavailable("serverNotConnected")` in every event but `server-connected` and `server-status`. In `server-removed` the server's store is gone, so `store` is the plugin's own, shared by no server.
+\* Needs the `events` permission, and at most 30 of a kind are sent in a minute. `server-id` is none for a terminal or a file on the App's own device.
+
+- An event ends after 10 seconds, is not retried, and runs with the approved permissions and no sudo password. Events may run at the same time in the App; on Monitor an app gets one after the other.
+- Payloads hold ids and kinds only: no address, name, command, path or error text. The exceptions are the container or web app of a change and the rule of an alert. A plugin limited to some servers hears of those alone, and of a transfer between two servers only when it is allowed on both.
+- In the App, commands (`shell`, `argv`, `root`) run in `server-connected` and `server-status`, and in the events marked * while the server is connected. Everywhere else they answer `unavailable("serverNotConnected")`.
+- `store` in an event is that of the event's server, where a transfer went when both its ends are servers. In `server-removed` that store is gone, and in an event without a server there is none: `store` is then the plugin's own, shared by no server.
 - Monitor tells of its own machine: `server-id` and `transport` are `local`. An app approved or updated while it runs gets `server-connected` once more.
+- Hosts released before the `events` permission existed refuse a package that asks for it: set `minHostVersion`.
 - A host skips kinds it does not know. Hosts released before `server-disconnected` existed drop the whole subscription instead, so subscribe to `server-connected` and `server-status` alone when a plugin has to work there.
 
-`monitor/examples/plugin-native-demo` keeps the last event it was told of.
+In Rust, `sbm_plugin_sdk::define_hooks!` takes one handler per event and subscribes to exactly those:
+
+```rust
+sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
+    ServerConnected(ev) => kv::set_json("last", &ev.server_id),
+    ContainerChanged(ev) => {
+        if ev.ok { note(&ev.target, &ev.action)?; }
+        Ok(())
+    },
+    AppBackground => flush(),
+});
+```
+
+`monitor/examples/plugin-native-demo` uses it to keep the last event it was told of.
 
 ## Compatibility
 
