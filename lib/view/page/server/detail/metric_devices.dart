@@ -130,7 +130,7 @@ class MetricDevices {
             ? rates
             : {
                 for (final MapEntry(:key, :value) in rates.entries)
-                  key: cumulativeBytes(w.times, value),
+                  key: w.moved(value),
               };
         return _net(
           ns,

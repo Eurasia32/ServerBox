@@ -35,7 +35,15 @@ enum ServerMetricKind {
 /// the gap it covers — including a long one, which is a poll that ran late and
 /// whose rate is the average over that whole gap. A rate after a missing one
 /// has no known start, and adds nothing; a missing rate is a gap in the line.
-List<double?> cumulativeBytes(List<int> times, List<double?> rates) {
+///
+/// Nor does one at [breaks] (`sampleBreaks`) add anything: what an agent stored first after a
+/// time it was not running is the rate of its own bucket, and weighed by the
+/// hours before it, it would be most of the sum.
+List<double?> cumulativeBytes(
+  List<int> times,
+  List<double?> rates, {
+  Set<int> breaks = const {},
+}) {
   final out = <double?>[];
   var sum = 0.0;
   for (var i = 0; i < rates.length && i < times.length; i++) {
@@ -44,7 +52,7 @@ List<double?> cumulativeBytes(List<int> times, List<double?> rates) {
       out.add(null);
       continue;
     }
-    if (i > 0 && rates[i - 1] != null) {
+    if (i > 0 && rates[i - 1] != null && !breaks.contains(i)) {
       sum += rate * (times[i] - times[i - 1]) / 1000;
     }
     out.add(sum);

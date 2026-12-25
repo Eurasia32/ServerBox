@@ -320,4 +320,46 @@ class StatusHistorySample {
     this.netTxs,
     this.mounts,
   });
+
+  /// [samples] with [device]'s own rates as the network's, as the live totals
+  /// have them ([NetSpeed.counted]). As they are where none names it: a window
+  /// stored without its interfaces has only the sum.
+  static List<StatusHistorySample> counting(
+    List<StatusHistorySample> samples,
+    String? device,
+  ) {
+    if (device == null ||
+        !samples.any(
+          (s) =>
+              (s.netRxs?.containsKey(device) ?? false) ||
+              (s.netTxs?.containsKey(device) ?? false),
+        )) {
+      return samples;
+    }
+    // An idle interface is left out of a sample that names the others.
+    double? of(Map<String, double>? rates) =>
+        rates == null ? null : rates[device] ?? 0;
+    return [
+      for (final s in samples)
+        StatusHistorySample(
+          timeMs: s.timeMs,
+          cpu: s.cpu,
+          mem: s.mem,
+          swap: s.swap,
+          disk: s.disk,
+          netRx: of(s.netRxs),
+          netTx: of(s.netTxs),
+          diskRead: s.diskRead,
+          diskWrite: s.diskWrite,
+          temp: s.temp,
+          temps: s.temps,
+          swaps: s.swaps,
+          diskReads: s.diskReads,
+          diskWrites: s.diskWrites,
+          netRxs: s.netRxs,
+          netTxs: s.netTxs,
+          mounts: s.mounts,
+        ),
+    ];
+  }
 }

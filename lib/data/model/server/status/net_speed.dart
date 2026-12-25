@@ -34,6 +34,7 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
     ifaces.addAll(source.ifaces);
     _realIfaceIndices.addAll(source._realIfaceIndices);
     _indexOf = source._indexOf;
+    counted = source.counted;
     cachedVals = source.cachedVals;
   }
 
@@ -74,6 +75,16 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
         others.add(i);
       }
     }
+    // The one that was asked for, where the server has it: a name that is not
+    // there would read as no traffic at all.
+    if (_indexOf[counted] case final i?) {
+      realIfaces
+        ..clear()
+        ..add(devices[i]);
+      _realIfaceIndices
+        ..clear()
+        ..add(i);
+    }
     // Windows names an interface by its adapter ("Realtek PCIe GbE Family
     // Controller", or "Ethernet" through an agent), which no prefix matches.
     // Totals of nothing read as no traffic at all; every interface is closer.
@@ -91,6 +102,10 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
       speedOut: speedOut(),
     );
   }
+
+  /// The interface the totals are to count instead of every real one
+  /// (`ServerCustom.netDev`). Followed from the next [update] on.
+  String? counted;
 
   /// Cached network device list
   final devices = <String>[];
@@ -111,8 +126,9 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
 
   static final _loopbackName = RegExp(r'^lo\d*$');
 
-  /// The interfaces the totals add up: those matching [realIfacePrefixs], or
-  /// every one but loopback where none does.
+  /// The interfaces the totals add up: [counted] where the server has it, or
+  /// those matching [realIfacePrefixs], or every one but loopback where none
+  /// does.
   final realIfaces = <String>[];
 
   /// Every interface but loopback: what a reader can pick from, bridges and

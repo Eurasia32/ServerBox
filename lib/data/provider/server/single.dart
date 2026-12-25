@@ -661,7 +661,8 @@ class ServerNotifier extends _$ServerNotifier
       mem: source.mem,
       disk: source.disk.toList(),
       tcp: source.tcp,
-      netSpeed: NetSpeed.copy(source.netSpeed),
+      netSpeed: NetSpeed.copy(source.netSpeed)
+        ..counted = state.spi.custom?.netDev,
       swap: source.swap,
       temps: Temperatures.copy(source.temps),
       system: system ?? source.system,

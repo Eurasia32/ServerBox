@@ -253,8 +253,18 @@ extension _Overview on _VirtGuestViewState {
 
   static const _chartHeight = 170.0;
 
-  Widget _chartOf(List<VirtStats> samples, _VirtGuestUiState ui) {
+  Widget _chartOf(List<VirtStats> all, _VirtGuestUiState ui) {
     final metric = ui.metric;
+    // PVE answers with an entry for every step, and nothing in those the guest
+    // was off for: left in, the line would go on over them.
+    final samples = [
+      for (final s in all)
+        if (s.cpu != null ||
+            s.memUsed != null ||
+            s.diskRead != null ||
+            s.netIn != null)
+          s,
+    ];
     final series = metric.series(samples);
     final times = [for (final s in samples) s.at];
     final spec = MetricChartSpec(

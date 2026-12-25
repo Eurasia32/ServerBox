@@ -152,4 +152,28 @@ void main() {
       expect(h.time.first, 1);
     });
   });
+
+  test('the network of a stored window is the interface asked for', () {
+    const samples = [
+      StatusHistorySample(
+        timeMs: 1,
+        cpu: 5,
+        netRx: 30,
+        netTx: 3,
+        netRxs: {'eth0': 10, 'wg0': 20},
+        netTxs: {'eth0': 1, 'wg0': 2},
+      ),
+      // Idle: the agent leaves it out of a sample that names the others.
+      StatusHistorySample(timeMs: 2, netRx: 10, netRxs: {'eth0': 10}),
+      StatusHistorySample(timeMs: 3, netRx: 7),
+    ];
+    final counted = StatusHistorySample.counting(samples, 'wg0');
+    expect([for (final s in counted) s.netRx], [20, 0, null]);
+    expect(counted.first.netTx, 2);
+    expect(counted.first.cpu, 5);
+    expect(counted.first.netRxs, samples.first.netRxs);
+
+    expect(StatusHistorySample.counting(samples, null), same(samples));
+    expect(StatusHistorySample.counting(samples, 'tun9'), same(samples));
+  });
 }
