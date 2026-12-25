@@ -258,7 +258,14 @@ class VirtHosts extends _$VirtHosts {
       await backend.close();
     }
     if (!ref.mounted) return;
-    _probes[serverId] = result;
+    // Out of reach is no answer to whether it is a host. One found before
+    // stays in the list, where it says what is wrong and offers another try.
+    final before = _probes[serverId];
+    _probes[serverId] =
+        result.status == VirtProbeStatus.failed &&
+            before?.status == VirtProbeStatus.found
+        ? before!.copyWith(error: result.error)
+        : result;
     _publish();
   }
 

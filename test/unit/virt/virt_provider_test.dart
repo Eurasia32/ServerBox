@@ -143,6 +143,30 @@ void main() {
     expect(pveExec.calls, isEmpty);
   });
 
+  test('a host found stays one while it is out of reach', () async {
+    _seedSpi('kvm');
+    var reachable = true;
+    final c = container({
+      'kvm': _Exec(
+        (_) => reachable
+            ? _ok(_section('virt.version', _fixture('version_libvirt11.txt')))
+            : throw const SocketException('unreachable'),
+      ),
+    });
+    final hosts = c.read(virtHostsProvider.notifier);
+    await hosts.probe('kvm');
+    expect(c.read(virtHostsProvider).hosts, {'kvm': VirtHostKind.libvirt});
+
+    reachable = false;
+    await hosts.probe('kvm', force: true);
+    expect(c.read(virtHostsProvider).hosts, {'kvm': VirtHostKind.libvirt});
+    expect(c.read(virtHostsProvider).probes['kvm']?.error, isNotNull);
+
+    reachable = true;
+    await hosts.probe('kvm', force: true);
+    expect(c.read(virtHostsProvider).probes['kvm']?.error, isNull);
+  });
+
   test('a host: loads, tracks an action in flight, refreshes after', () async {
     _seedSpi('kvm');
     final gate = Completer<void>();

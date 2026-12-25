@@ -573,7 +573,8 @@ class _VirtBackupJobViewState extends ConsumerState<VirtBackupJobView>
     try {
       await _notifier.deleteBackupJob(job);
       Toast.success(l10n.virtBackupJobDeleted);
-      widget.onDeleted?.call();
+      // Another job may be the one shown by now.
+      if (mounted) widget.onDeleted?.call();
     } catch (e, s) {
       toastVirtError(e, s, 'Virtualization backup job delete');
     } finally {
