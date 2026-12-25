@@ -565,6 +565,34 @@ void main() {
       expect(c.read(provider).busy, isEmpty);
     });
 
+    test('it goes on with nobody watching the host any more', () async {
+      _seedSpi('kvm');
+      var down = false;
+      final exec = _Exec((call) {
+        if (call.script.contains('V shutdown')) {
+          down = true;
+          return _ok(_section('virt.action', 'Domain is being shutdown'));
+        }
+        if (call.script.contains('V start')) {
+          down = false;
+          return _ok(_section('virt.action', 'Domain started'));
+        }
+        return _ok(down ? _overviewStopped() : _overview());
+      });
+      final c = container({'kvm': exec});
+      final provider = virtHostProvider('kvm');
+      final sub = c.listen(provider, (_, _) {});
+      await _until(() => c.read(provider).data != null);
+
+      final restart = c.read(provider.notifier).restartToApply(_run);
+      // Another host chosen, before the guest has answered anything.
+      sub.close();
+      await restart;
+      expect(exec.calls.where((c) => c.script.contains('V start')), hasLength(1));
+      // And only until it ended.
+      await _until(() => !c.read(provider.exists));
+    });
+
     test('a force stop taking over ends it: the guest is not started', () async {
       _seedSpi('kvm');
       var down = false;
@@ -631,6 +659,32 @@ void main() {
     c.invalidate(provider);
     await _until(() => networkReads > before);
     await c.read(virtNetworksProvider('kvm').future);
+  });
+
+  test('a host off screen is not read on a timer, and at once on the way back',
+      () async {
+    _seedSpi('kvm');
+    Stores.setting.serverStatusUpdateInterval.put(1);
+    final exec = _Exec((_) => _ok(_overview()));
+    final c = container({'kvm': exec});
+    final provider = virtHostProvider('kvm');
+    final sub = c.listen(provider, (_, _) {});
+    addTearDown(sub.close);
+    await _until(() => c.read(provider).data != null);
+    var read = exec.calls.length;
+    await _until(() => exec.calls.length > read);
+
+    sub.pause();
+    await _until(() => !c.read(provider).loading);
+    read = exec.calls.length;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(exec.calls, hasLength(read));
+
+    sub.resume();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(exec.calls.length, greaterThan(read));
+    read = exec.calls.length;
+    await _until(() => exec.calls.length > read);
   });
 
   test('a guest\'s hardware read does not keep the host alive', () async {

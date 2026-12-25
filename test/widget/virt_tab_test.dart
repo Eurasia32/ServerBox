@@ -168,8 +168,11 @@ class _FakeHosts extends VirtHosts {
 
 class _FakeHost extends VirtHostNotifier {
   @override
-  VirtHostState build(String serverId) =>
-      _states[serverId] ?? VirtHostState(serverId: serverId);
+  VirtHostState build(String serverId) {
+    ref.onCancel(() => _calls.add('$serverId.unwatched'));
+    ref.onResume(() => _calls.add('$serverId.watched'));
+    return _states[serverId] ?? VirtHostState(serverId: serverId);
+  }
 
   @override
   Future<void> refresh({bool auto = false}) async =>
@@ -354,6 +357,33 @@ void main() {
 
       expect(find.text('db-01'), findsOneWidget, reason: 'still kvm-host');
       expect(find.text('web-01'), findsNothing);
+    });
+
+    testWidgets('nothing in the tab watches the host off screen', (
+      tester,
+    ) async {
+      final pages = PageController();
+      addTearDown(pages.dispose);
+      final container = await pump(tester, wide: true, pages: pages);
+      final tab = container.read(currentHomeTabProvider.notifier);
+      tab.update(AppTab.virt);
+      // With a guest open: its page watches the host too.
+      await tester.tap(find.text('web-01'));
+      await settle(tester);
+
+      _calls.clear();
+      tab.update(AppTab.server);
+      pages.jumpToPage(1);
+      await settle(tester);
+      expect(_calls.where((c) => c.startsWith('$_pve.')).last, '$_pve.unwatched');
+
+      _calls.clear();
+      tab.update(AppTab.virt);
+      pages.jumpToPage(0);
+      await settle(tester);
+      expect(_calls.where((c) => c.startsWith('$_pve.')).last, '$_pve.watched');
+      expect(find.text('db-01'), findsNothing);
+      expect(find.text('web-01'), findsWidgets);
     });
 
     testWidgets('an open console is paused off screen, not closed', (
