@@ -5,8 +5,11 @@
   /// listed from it as it is typed, as the apps' provider page does. `new`
   /// picks what to add.
 
+  import { onDestroy } from 'svelte'
   import { Button, Group, IconButton, Input, Row, Select, Spinner, Switch, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { useScope } from '../../../lib/scope.svelte'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type AgentSettings, type Provider, type ProviderInfo, type SettingsWrite } from '../../../lib/agentApi'
@@ -22,6 +25,7 @@
   }
 
   const { provider, onback, onopen }: Props = $props()
+  const { stale } = useScope()
 
   let loading = $state(true)
   let error = $state<string | null>(null)
@@ -42,6 +46,9 @@
   let listError = $state<string | null>(null)
   let timer: ReturnType<typeof setTimeout> | undefined
   let probe = 0
+  let loadSeq = 0
+
+  onDestroy(() => clearTimeout(timer))
 
   const existing = $derived(settings?.providers?.find((p) => p.id === provider) ?? null)
   const builtin = $derived(catalog.find((p) => p.id === provider && !p.custom) ?? null)
@@ -65,11 +72,27 @@
   async function load() {
     const entry = servers.current
     if (!entry) return
+    const seq = ++loadSeq
+    const target = provider
+    clearTimeout(timer)
+    probe++
     loading = true
     error = null
+    settings = null
+    catalog = []
+    name = ''
+    api = 'openai-completions'
+    baseUrl = ''
+    allowInsecure = false
+    extra = ''
+    apiKey = ''
+    listed = null
+    listError = null
+    listing = false
     try {
-      settings = await agentApi.settings(entry)
-      const p = settings.providers?.find((x) => x.id === provider)
+      const next = await agentApi.settings(entry)
+      if (seq !== loadSeq || stale(entry.id)) return
+      const p = next.providers?.find((x) => x.id === target)
       if (p) {
         name = p.name
         api = p.api
@@ -77,16 +100,26 @@
         allowInsecure = p.allowInsecure
         extra = p.models.map((m) => m.id).join('\n')
       }
-      apiKey = ''
       // The catalog names the built-in providers; an endpoint does not wait for it.
-      if (!p) catalog = await agentApi.models(entry)
-      else void agentApi.models(entry).then((c) => (catalog = c)).catch(() => {})
+      if (!p) {
+        const models = await agentApi.models(entry)
+        if (seq !== loadSeq || stale(entry.id)) return
+        catalog = models
+      } else {
+        void agentApi
+          .models(entry)
+          .then((c) => {
+            if (seq === loadSeq && !stale(entry.id)) catalog = c
+          })
+          .catch(() => {})
+      }
+      settings = next
+      if (target === 'custom' || p) void list()
     } catch (e) {
-      error = errorText(e)
+      if (seq === loadSeq && !stale(entry.id)) error = errorText(e)
     } finally {
-      loading = false
+      if (seq === loadSeq && !stale(entry.id)) loading = false
     }
-    if (kind === 'custom') void list()
   }
 
   $effect(() => {
@@ -127,14 +160,14 @@
         apiKey: apiKey.trim() || undefined,
         providerId: existing && keyed && !endpointChanged ? existing.id : undefined,
       })
-      if (n !== probe) return
+      if (n !== probe || stale(entry.id)) return
       listed = models
     } catch (e) {
-      if (n !== probe) return
+      if (n !== probe || stale(entry.id)) return
       listed = null
       listError = formatAgentError(e)
     } finally {
-      if (n === probe) listing = false
+      if (n === probe && !stale(entry.id)) listing = false
     }
   }
 
@@ -144,12 +177,14 @@
     saving = true
     error = null
     try {
-      settings = await agentApi.saveSettings(entry, change(writeOf(settings)))
+      const saved = await agentApi.saveSettings(entry, change(writeOf(settings)))
+      if (stale(entry.id)) return
+      settings = saved
       then()
     } catch (e) {
-      error = formatAgentError(e)
+      if (!stale(entry.id)) error = formatAgentError(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -198,13 +233,15 @@
 
 <SettingsPage {title} back={onback}>
   {#snippet actions()}
-    {#if kind !== 'pick' && !loading}
+    {#if kind !== 'pick' && !loading && settings}
       <Button variant="primary" size="sm" icon="save" disabled={saving} onclick={kind === 'builtin' ? saveBuiltin : saveCustom}>{$LL.save()}</Button>
     {/if}
   {/snippet}
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !settings}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] text-(--color-danger)">{error}</p>{/if}
 

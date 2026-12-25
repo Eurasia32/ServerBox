@@ -15,6 +15,7 @@
 use crate::api::WebError;
 use sbm_fs::cap_dir::{CapDir, EntryKind, EntryMeta};
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
 use crate::apps::guards;
-use crate::core::fs_roots::{EntryStat, FsDenied, FsOpError, FsRoots};
+use crate::core::fs_roots::{EntryStat, FsDenied, FsOpError, FsRoots, ResolvedParent};
 
 /// How much of a file is read per chunk. The same 32 KiB the SFTP path uses,
 /// for the same reason: big enough that the per-chunk overhead disappears,
@@ -360,11 +361,47 @@ enum CommitWriteError {
     Io(std::io::Error),
 }
 
-/// Commits a staged file inside `parent` under [`REPLACE`]: checks `if_version`,
-/// carries over existing file permissions when replacing, renames atomically
-/// relative to `parent`, and reads back the post-commit version.
+/// Gives the staged [file] the owner and safe permission bits of [existing],
+/// the regular file it is about to replace. The open file descriptor is
+/// modified, never the staging name, so a symlink swapped in by another writer
+/// in the directory cannot be affected.
+///
+/// Setuid/setgid bits (`0o6000`) are always stripped so rewriting a file can
+/// never preserve or mint a set-id binary. If the original group cannot be
+/// preserved by `fchown`, group permission bits (`0o0070`) are cleared so the
+/// agent's primary group does not gain access meant for another group.
+#[cfg(unix)]
+fn carry_over(existing: &EntryMeta, file: &File) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, fchown};
+    let (Some(mode), Some(uid), Some(gid)) = (existing.mode, existing.uid, existing.gid) else {
+        return Ok(());
+    };
+    let made = file.metadata()?;
+    let mut kept_gid = made.gid() == gid;
+    if (made.uid(), made.gid()) != (uid, gid) {
+        // The owner is root's alone to give away; the group, one of its members' too.
+        match fchown(file, Some(uid), Some(gid)).or_else(|_| fchown(file, None, Some(gid))) {
+            Ok(()) => kept_gid = file.metadata()?.gid() == gid,
+            Err(e) => tracing::debug!("a replaced file keeps safe permissions, not its owner: {e}"),
+        }
+    }
+    let group = if kept_gid { 0 } else { 0o0070 };
+    CapDir::fchmod_file(file, mode & 0o0777 & !group)
+}
+
+/// Windows files carry no owner or mode over.
+#[cfg(not(unix))]
+fn carry_over(_existing: &EntryMeta, _file: &File) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Commits a staged [file] inside `parent` under [`REPLACE`]: checks
+/// `if_version`, carries over the existing file's owner and permissions when
+/// replacing, renames atomically relative to `parent`, and reads back the
+/// post-commit version.
 fn commit_staged_write(
     parent: &CapDir,
+    file: File,
     staging_name: &OsStr,
     leaf_name: &OsStr,
     if_version: Option<&str>,
@@ -381,6 +418,7 @@ fn commit_staged_write(
     }
 
     if no_replace {
+        drop(file);
         match parent.rename_to(staging_name, parent, leaf_name, true) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -389,16 +427,15 @@ fn commit_staged_write(
             Err(e) => return Err(CommitWriteError::Io(e)),
         }
     } else {
-        // Carry over permissions from an existing non-symlink target so
-        // overwriting a restricted file (e.g. `0600`) never widens its mode.
+        // A restricted file (e.g. `0600`) is never replaced with an open one.
         if let Ok(existing) = parent.stat_nofollow(leaf_name)
-            && existing.kind != EntryKind::Symlink
-            && let Some(mode) = existing.mode
-            && let Err(e) = parent.chmod_nofollow(staging_name, mode & 0o7777)
+            && existing.kind == EntryKind::File
+            && let Err(e) = carry_over(&existing, &file)
         {
             tracing::warn!("Could not carry {leaf_name:?}'s permissions over: {e}");
             return Err(CommitWriteError::Io(e));
         }
+        drop(file);
         parent
             .rename_to(staging_name, parent, leaf_name, false)
             .map_err(CommitWriteError::Io)?;
@@ -462,8 +499,8 @@ pub async fn write(
         parent,
         leaf_name,
         staging_name,
-        mut file,
         mut staged,
+        mut file,
     } = match tokio::task::spawn_blocking(move || {
         stage_write(&st.remote_access.fs.roots, &raw, no_replace)
     })
@@ -503,7 +540,6 @@ pub async fn write(
     {
         failure = Some(failed(e));
     }
-    drop(file);
 
     if let Some(res) = failure {
         return Ok(res);
@@ -515,9 +551,11 @@ pub async fn write(
     let _replacing = REPLACE.lock().await;
     let expected = query.if_version.clone();
     let commit_parent = Arc::clone(&parent);
+    let file = file.into_std().await;
     let version = match tokio::task::spawn_blocking(move || {
         commit_staged_write(
             &commit_parent,
+            file,
             &staging_name,
             &leaf_name,
             expected.as_deref(),
@@ -555,6 +593,19 @@ pub async fn mkdir(
     }
 }
 
+/// Removes [target] under the writers' lock, so a guarded write never checks a
+/// file this is halfway through removing. Not for as long as a whole tree takes:
+/// every save would wait.
+async fn remove_target(target: ResolvedParent, recursive: bool) -> std::io::Result<()> {
+    let replacing = REPLACE.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let tree = recursive && target.parent.stat_nofollow(&target.name)?.kind == EntryKind::Dir;
+        let _replacing = (!tree).then_some(replacing);
+        target.parent.remove_entry(&target.name, recursive)
+    })
+    .await?
+}
+
 pub async fn remove(
     req: HttpRequest,
     body: web::types::Json<RemoveBody>,
@@ -575,14 +626,9 @@ pub async fn remove(
         return Ok(guards::refused(&objections));
     }
 
-    // Under the writers' lock, so a guarded write never checks a file this is
-    // halfway through removing.
-    let _replacing = REPLACE.lock().await;
-    let recursive = body.recursive;
-    match tokio::task::spawn_blocking(move || target.parent.remove_entry(&target.name, recursive)).await {
-        Ok(Ok(())) => Ok(HttpResponse::Ok().build()),
-        Ok(Err(e)) => Ok(failed(e)),
-        Err(e) => Ok(failed(std::io::Error::other(e))),
+    match remove_target(target, body.recursive).await {
+        Ok(()) => Ok(HttpResponse::Ok().build()),
+        Err(e) => Ok(failed(e)),
     }
 }
 
@@ -949,15 +995,15 @@ pub(crate) mod mcp_ops {
             parent,
             leaf_name,
             staging_name,
-            mut file,
             mut staged,
+            mut file,
         } = blocking(move || {
             stage_write(&st.remote_access.fs.roots, &raw, false).map_err(op_err_string)
         })
         .await?;
         file.write_all(bytes).await.map_err(|e| e.to_string())?;
         file.flush().await.map_err(|e| e.to_string())?;
-        drop(file);
+        let file = file.into_std().await;
 
         let _replacing = REPLACE.lock().await;
         let expected = if_version.map(ToOwned::to_owned);
@@ -965,6 +1011,7 @@ pub(crate) mod mcp_ops {
         let version = blocking(move || {
             commit_staged_write(
                 &commit_parent,
+                file,
                 &staging_name,
                 &leaf_name,
                 expected.as_deref(),
@@ -1018,14 +1065,7 @@ pub(crate) mod mcp_ops {
         })
         .await?;
         deletable(state, remote_ip, &target.canonical).await.map_err(|objections| explain(&objections))?;
-        let _replacing = REPLACE.lock().await;
-        blocking(move || {
-            target
-                .parent
-                .remove_entry(&target.name, recursive)
-                .map_err(|e| e.to_string())
-        })
-        .await?;
+        remove_target(target, recursive).await.map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true }))
     }
 
@@ -1093,6 +1133,51 @@ mod tests {
         assert_eq!(before, "-5000-3");
         assert_ne!(after, before);
         assert_eq!(version_token(UNIX_EPOCH, 0), "0-0");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_replaced_file_keeps_its_group_and_mode_and_is_staged_privately() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let roots = FsRoots::from_canonical(vec![root.clone()]);
+        let path = root.join("app.env");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let stage = || stage_write(&roots, path.to_str().unwrap(), false).map_err(op_err_string).unwrap();
+
+        std::fs::write(&path, "SECRET=1").unwrap();
+        // Another group this account is in, as a web server's; the owner takes root.
+        let own = std::fs::metadata(&path).unwrap().gid();
+        let groups = std::process::Command::new("id").arg("-G").output().unwrap().stdout;
+        let other = String::from_utf8(groups).unwrap().split_whitespace().filter_map(|g| g.parse().ok()).find(|g| *g != own);
+        if let Some(gid) = other {
+            chown(&path, None, Some(gid)).unwrap();
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o2640)).unwrap();
+
+        // Its name put on something else meanwhile.
+        let write = stage();
+        let staging = root.join(&write.staging_name);
+        assert_eq!(mode(&staging), 0o600);
+        let (moved, victim) = (root.join("moved"), root.join("victim"));
+        std::fs::write(&victim, "").unwrap();
+        let victim_mode = mode(&victim);
+        std::fs::rename(&staging, &moved).unwrap();
+        std::os::unix::fs::symlink(&victim, &staging).unwrap();
+        let existing = write.parent.stat_nofollow(&write.leaf_name).unwrap();
+        carry_over(&existing, &write.file.into_std().await).unwrap();
+        assert_eq!(mode(&victim), victim_mode);
+        // Set-id bits are stripped, the rest of the mode is kept.
+        assert_eq!(mode(&moved), 0o0640);
+        assert_eq!(std::fs::metadata(&moved).unwrap().gid(), other.unwrap_or(own));
+
+        // The whole write, onto the name itself.
+        let mut write = stage();
+        let file = write.file.into_std().await;
+        assert!(commit_staged_write(&write.parent, file, &write.staging_name, &write.leaf_name, None, false).is_ok());
+        write.staged.keep();
+        assert_eq!((mode(&path), std::fs::metadata(&path).unwrap().gid()), (0o0640, other.unwrap_or(own)));
     }
 
     #[test]

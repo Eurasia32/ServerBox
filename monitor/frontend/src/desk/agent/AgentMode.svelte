@@ -20,9 +20,11 @@
     onsettings: () => void
     /// Back to the desk.
     onexit: () => void
+    /// The lock screen is over it: no key is for this.
+    locked?: boolean
   }
 
-  const { store, onsettings, onexit }: Props = $props()
+  const { store, onsettings, onexit, locked = false }: Props = $props()
 
   let now = $state(new Date())
   let history = $state<DOMRect | null | undefined>(undefined)
@@ -174,7 +176,7 @@
     // On the timeline, esc goes back to the desk; whatever is open over it
     // (a task, the history, a panel) took the key first.
     const tag = ((e.target as HTMLElement | null)?.tagName ?? '').toLowerCase()
-    if (e.key !== 'Escape' || e.defaultPrevented || store.openId || history !== undefined) return
+    if (locked || e.key !== 'Escape' || e.defaultPrevented || store.openId || history !== undefined) return
     if (tag === 'input' || tag === 'textarea') return
     e.preventDefault()
     onexit()
@@ -186,7 +188,7 @@
   <div class="ground" bind:this={ground} aria-hidden="true"></div>
   <div class="stage" bind:this={stage}>
   {#if store.openId}
-    <AgentFlow {store} {now} onback={home} onopen={(id) => open(id)} />
+    <AgentFlow {store} {now} {locked} onback={home} onopen={(id) => open(id)} />
   {:else}
     <AgentHome
       {store}
@@ -200,7 +202,7 @@
   </div>
 
   {#if history !== undefined}
-    <AgentHistory flows={store.flows} {now} from={history} onopen={(id) => open(id)} onclose={() => (history = undefined)} />
+    <AgentHistory flows={store.flows} {now} {locked} from={history} onopen={(id) => open(id)} onclose={() => (history = undefined)} />
   {/if}
 
   {#if notice}

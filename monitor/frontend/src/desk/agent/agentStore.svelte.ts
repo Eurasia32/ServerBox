@@ -3,6 +3,7 @@
 /// tasks run on the agent: this only shows them and passes on what the
 /// account says.
 
+import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import type { ServerEntry } from '../../lib/servers.svelte'
 import { errorText } from '../../lib/errorText'
 import { Draft } from './attachments.svelte'
@@ -56,6 +57,11 @@ export class AgentStore {
   /// is each draft's own state.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   readonly #drafts = new Map<string, Draft>()
+  /// Tasks whose reply is currently in flight, kept on the store so closing
+  /// and reopening a task view never loses the pending send state.
+  readonly sendingTo = new SvelteSet<string>()
+  /// Last reply error per task id, kept across flow view remounts.
+  readonly refused = new SvelteMap<string, string>()
   /// Tracks the latest live output identity per flow so `f.tail` resets cleanly
   /// across tool/attempt switches even when the flow is not open, and lagging
   /// SSE frames from an older attempt are ignored.
@@ -199,6 +205,8 @@ export class AgentStore {
   #dropDraft(id: string) {
     this.#drafts.get(id)?.clear(true)
     this.#drafts.delete(id)
+    this.sendingTo.delete(id)
+    this.refused.delete(id)
   }
 
   close(): void {

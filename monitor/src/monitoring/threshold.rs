@@ -83,7 +83,10 @@ impl Threshold {
             ThresholdType::Size | ThresholdType::Speed => Size::parse(&value_str)?.0 as f64,
             _ => value_str
                 .parse()
-                .map_err(|_| MonitorError::Monitoring(format!("invalid threshold: {}", s)))?,
+                .ok()
+                // `nan` and `inf` parse, and compare with nothing.
+                .filter(|value: &f64| value.is_finite())
+                .ok_or_else(|| MonitorError::Monitoring(format!("invalid threshold: {}", s)))?,
         };
 
         Ok(Threshold {

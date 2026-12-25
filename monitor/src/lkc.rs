@@ -498,13 +498,22 @@ pub async fn current(state: &AppState) -> Option<User> {
     serde_json::from_str(&user).ok()
 }
 
+/// Result of an LK Cloud push delivery attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushOutcome {
+    Sent,
+    /// Not signed in or Homebase client unavailable (not a delivery failure).
+    Skipped,
+    /// Registration or Homebase HTTP call failed while signed in.
+    Failed,
+}
+
 /// Sends [alert] to the account's devices as this install's sender
-/// (`fl_lkc::push`): true when homebase took it. Nothing when signed out. A
-/// sender homebase no longer knows (the person removed it) is registered
-/// again, once.
-pub async fn push(state: &AppState, alert: Alert<'_>) -> bool {
-    let Some(session) = session(state).await else { return false };
-    let Ok(client) = state.lkc.client() else { return false };
+/// (`fl_lkc::push`). A sender homebase no longer knows (the person removed it)
+/// is registered again, once.
+pub async fn push(state: &AppState, alert: Alert<'_>) -> PushOutcome {
+    let Some(session) = session(state).await else { return PushOutcome::Skipped };
+    let Ok(client) = state.lkc.client() else { return PushOutcome::Skipped };
     let name = state.config.get_server_name();
     let thread = thread_of(alert.thread);
     for again in [false, true] {
@@ -512,7 +521,7 @@ pub async fn push(state: &AppState, alert: Alert<'_>) -> bool {
             Ok(sender) => sender,
             Err(e) => {
                 tracing::warn!("LK Cloud push: registering this agent: {e}");
-                return false;
+                return PushOutcome::Failed;
             }
         };
         let level = match alert.level {
@@ -524,16 +533,16 @@ pub async fn push(state: &AppState, alert: Alert<'_>) -> bool {
         match client.push(&session.tokens.access, &push).await {
             Ok(sent) => {
                 tracing::debug!("LK Cloud push: {} of {} devices ({} muted)", sent.sent, sent.devices, sent.muted);
-                return true;
+                return PushOutcome::Sent;
             }
             Err(e) if e.failure == push::PushFailure::SenderUnknown && !again => continue,
             Err(e) => {
                 tracing::warn!("LK Cloud push: {e}");
-                return false;
+                return PushOutcome::Failed;
             }
         }
     }
-    false
+    PushOutcome::Failed
 }
 
 /// Homebase's sender id for this install and [session]'s account: the one

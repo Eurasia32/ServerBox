@@ -33,7 +33,7 @@ port = 3770
 [monitoring]
 interval_seconds = 7
 
-# How often a rule may fire, formatted "N/duration". Default: once per minute.
+# How often a channel may send, formatted "N/duration". Default: once per minute.
 # push_rate = "1/1m"
 
 # The slower cycle collects battery, sensor, SMART, and AMD GPU data — the only

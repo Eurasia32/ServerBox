@@ -5,12 +5,15 @@
   /// providers need only a key; an endpoint of one's own needs where it
   /// is and what it speaks.
 
+  import { onDestroy } from 'svelte'
   import { Group, Row, SegmentedControl, Select, Spinner, Switch } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { useScope } from '../../../lib/scope.svelte'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type AgentSettings, type ProviderInfo, type SettingsWrite } from '../../../lib/agentApi'
-  import { servers } from '../../../lib/servers.svelte'
+  import { servers, type ServerEntry } from '../../../lib/servers.svelte'
   import { writeOf } from './agentSettings'
 
   interface Props {
@@ -27,7 +30,7 @@
   }
 
   const { onprovider, onmemory, onpermissions, onmcp, onskills }: Props = $props()
-
+  const { stale } = useScope()
 
   let loading = $state(true)
   let error = $state<string | null>(null)
@@ -36,6 +39,10 @@
   let settings = $state<AgentSettings | null>(null)
   let catalog = $state<ProviderInfo[]>([])
   let listing = $state(false)
+  let loadSeq = 0
+  let savedTimer: ReturnType<typeof setTimeout> | undefined
+
+  onDestroy(() => clearTimeout(savedTimer))
 
   const ref = (provider: string, id: string) => `${provider}\u0000${id}`
   const model = $derived(settings?.model ? ref(settings.model.provider, settings.model.id) : '')
@@ -43,28 +50,34 @@
   async function load() {
     const entry = servers.current
     if (!entry) return
+    const seq = ++loadSeq
     loading = true
     error = null
+    settings = null
+    catalog = []
+    listing = false
     try {
-      settings = await agentApi.settings(entry)
+      const next = await agentApi.settings(entry)
+      if (seq !== loadSeq || stale(entry.id)) return
+      settings = next
+      void loadCatalog(entry, seq)
     } catch (e) {
-      error = errorText(e)
+      if (seq === loadSeq && !stale(entry.id)) error = errorText(e)
     } finally {
-      loading = false
+      if (seq === loadSeq && !stale(entry.id)) loading = false
     }
-    void loadCatalog()
   }
 
-  async function loadCatalog() {
-    const entry = servers.current
-    if (!entry) return
+  async function loadCatalog(entry: ServerEntry, seq: number) {
     listing = true
     try {
-      catalog = await agentApi.models(entry)
+      const next = await agentApi.models(entry)
+      if (seq !== loadSeq || stale(entry.id)) return
+      catalog = next
     } catch (e) {
-      error = errorText(e)
+      if (seq === loadSeq && !stale(entry.id)) error = errorText(e)
     } finally {
-      listing = false
+      if (seq === loadSeq && !stale(entry.id)) listing = false
     }
   }
 
@@ -81,13 +94,16 @@
     saved = false
     error = null
     try {
-      settings = await agentApi.saveSettings(entry, change(writeOf(settings)))
+      const next = await agentApi.saveSettings(entry, change(writeOf(settings)))
+      if (stale(entry.id)) return
+      settings = next
       saved = true
-      setTimeout(() => (saved = false), 1500)
+      clearTimeout(savedTimer)
+      savedTimer = setTimeout(() => (saved = false), 1500)
     } catch (e) {
-      error = errorText(e)
+      if (!stale(entry.id)) error = errorText(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -141,9 +157,10 @@
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !settings}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] text-(--color-danger)">{error}</p>{/if}
-    {#if settings}
       <Group>
         <Row label={$LL.settingsAgentModel()}>
           <Select value={model} options={modelOptions} disabled={saving} onchange={(e: Event) => pickModel((e.currentTarget as HTMLSelectElement).value)} />
@@ -197,6 +214,5 @@
         <Row label={$LL.settingsAgentAddProvider()} onclick={() => onprovider('new')} />
       </Group>
       {@render memoryRow()}
-    {/if}
   {/if}
 </SettingsPage>

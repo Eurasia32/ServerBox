@@ -176,6 +176,8 @@ pub struct AppState {
     pub update: Arc<crate::api::update::AgentUpdate>,
     /// The LK Cloud account signed in to — see `lkc`.
     pub lkc: Arc<crate::lkc::Lkc>,
+    /// Per-instance push delivery limiters, backoff, and round-robin history.
+    pub(crate) push_state: Arc<crate::monitoring::push::PushState>,
 }
 
 /// The file a `sqlite:` [url] opens, or `None` for an in-memory database.
@@ -337,6 +339,7 @@ impl AppState {
             config_write: Arc::new(Mutex::new(())),
             update: Arc::default(),
             lkc: Arc::default(),
+            push_state: Arc::default(),
         })
     }
 }

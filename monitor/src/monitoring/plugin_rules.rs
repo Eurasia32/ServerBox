@@ -42,6 +42,22 @@ impl<'a> Series<'a> {
     }
 }
 
+/// Whether [`check`] can compare [rule]: a matcher that names a metric, and a
+/// threshold for a number or a state. Which of them the metric is, only what is
+/// published says.
+pub fn validate(rule: &MonitoringRule) -> Result<(), String> {
+    if Series::parse(&rule.matcher).is_none() {
+        return Err(format!("Invalid plugin metric matcher: {}", rule.matcher));
+    }
+    let threshold = rule.threshold.trim();
+    let state = threshold.strip_prefix("!=").or_else(|| threshold.strip_prefix('='));
+    if state.is_some_and(|state| !state.trim().is_empty()) || Threshold::parse_any(threshold).is_ok() {
+        Ok(())
+    } else {
+        Err(format!("Invalid threshold format: {}", rule.threshold))
+    }
+}
+
 /// Whether [rule] fires on what is published at [now_ms], and the readings as
 /// they are compared: those that fire, else all of the metric's.
 pub fn check(rule: &MonitoringRule, published: &MetricStore, now_ms: u64) -> (bool, f64, String) {
@@ -171,6 +187,21 @@ mod tests {
         // What cannot be compared says nothing.
         for (key, threshold) in [("state", ">5"), ("charge", "=low"), ("charge", ""), ("volts", ">x")] {
             assert_eq!(check(&rule(&format!("plugin.acme.ups.{key}"), threshold), &published, NOW), (false, 0.0, "--".into()), "{key} {threshold}");
+        }
+    }
+
+    #[test]
+    fn a_rule_that_could_never_fire_is_refused() {
+        let key = "plugin.acme.ups.load";
+        for threshold in ["<20%", "<0.1", ">=220", ">2m", ">10m/s", ">=70c", "=on battery", "!=online", " >5 "] {
+            assert_eq!(validate(&rule(key, threshold)), Ok(()), "{threshold}");
+        }
+        for threshold in ["", ">", "=", "!= ", ">x", ">nan", ">=online"] {
+            assert!(validate(&rule(key, threshold)).is_err(), "{threshold}");
+        }
+        assert_eq!(validate(&rule(&format!("{key}{{disk=sda}}"), ">5")), Ok(()));
+        for matcher in ["", "cpu", "core.cpu.usage", "plugin.a.b.c{disk}"] {
+            assert!(validate(&rule(matcher, ">5")).is_err(), "{matcher}");
         }
     }
 

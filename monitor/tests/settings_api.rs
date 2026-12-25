@@ -139,3 +139,89 @@ async fn the_network_disk_switch_is_live_and_kept_by_an_editor_that_never_saw_it
     assert!(read_config().get_monitoring().disk_counts_network, "kept");
     assert_eq!(get(&srv).await["disk_counts_network"], json!(true));
 }
+
+/// A threshold saved is one the rules read: the parser decides, with the unit
+/// its metric is measured in.
+#[ntex::test]
+async fn a_rule_is_saved_when_its_threshold_can_fire() {
+    let _dir = workspace().await;
+    std::fs::write(
+        "config.toml",
+        "[server]\nhost = \"127.0.0.1\"\nport = 3770\n\n[monitoring]\ninterval_seconds = 60\n",
+    )
+    .unwrap();
+    let srv = test_server().await;
+    let view = get(&srv).await;
+    let with = |monitor_type: &str, threshold: &str| {
+        let mut body = payload_from(&view, None);
+        body["rules"] = json!([{ "name": "r", "monitor_type": monitor_type, "matcher": "", "threshold": threshold }]);
+        body
+    };
+
+    for (monitor_type, threshold) in
+        [("cpu", ">=80.5%"), ("cpu", "80%"), ("temperature", ">=70c"), ("network", ">10m/s"), ("net", "<100m"), ("disk", "=100%")]
+    {
+        put(&srv, with(monitor_type, threshold)).await;
+        assert_eq!(read_config().get_monitoring().rules[0].threshold, threshold);
+    }
+
+    for (monitor_type, threshold) in [
+        ("cpu", ">80"),
+        ("cpu", "==80%"),
+        ("cpu", "!=80%"),
+        ("cpu", ">nan%"),
+        ("cpu", ">10m/s"),
+        ("cpu", ">=70c"),
+        ("temperature", ">=80%"),
+        ("network", ">=80%"),
+        ("network", ">nanm/s"),
+        ("network", ">-5m/s"),
+        ("network", ">infm/s"),
+        ("network", ">10bb/s"),
+        ("cpu", ""),
+    ] {
+        let resp = srv
+            .put("/api/v1/settings")
+            .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+            .header("Authorization", bearer())
+            .send_json(&with(monitor_type, threshold))
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 400, "{monitor_type} {threshold}");
+    }
+    // A reading of another type.
+    let mut body = with("memory", ">=80%");
+    body["rules"][0]["matcher"] = json!("cpu");
+    let resp = srv
+        .put("/api/v1/settings")
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", bearer())
+        .send_json(&body)
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 400);
+    assert_eq!(read_config().get_monitoring().rules[0].threshold, "=100%", "none of them was saved");
+
+    // An app's metric may be a state, and has to be named.
+    let mut body = with("plugin", "=offline");
+    body["rules"][0]["matcher"] = json!("plugin.acme.ups.state");
+    put(&srv, body).await;
+    assert_eq!(read_config().get_monitoring().rules[0].threshold, "=offline");
+    let resp = srv
+        .put("/api/v1/settings")
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", bearer())
+        .send_json(&with("plugin", ">5"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 400);
+    put(&srv, with("disk", "=100%")).await;
+
+    // One written into the file before does not keep the rest from being saved.
+    let stored = std::fs::read_to_string("config.toml").unwrap().replace("=100%", ">80");
+    std::fs::write("config.toml", stored).unwrap();
+    let mut body = with("disk", ">80");
+    body["interval_seconds"] = json!(30);
+    put(&srv, body).await;
+    assert_eq!(read_config().get_monitoring().interval_seconds, 30);
+}

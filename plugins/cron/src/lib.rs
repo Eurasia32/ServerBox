@@ -287,9 +287,7 @@ mod guest {
     });
 
     use crate::build_spec;
-    use crate::crontab::{
-        CrontabDoc, WallClock, is_missing_crontab_error, render_crontab_command_for_sh,
-    };
+    use crate::crontab::{CrontabDoc, WallClock, is_missing_crontab_error};
     use exports::serverbox::cron::api::Guest as ApiGuest;
     use exports::serverbox::cron::jobs::Guest as JobsGuest;
     use exports::sbm::app::ui::Guest as UiGuest;
@@ -302,11 +300,34 @@ mod guest {
     struct CronPlugin;
 
     fn read_crontab() -> Result<CrontabDoc, Error> {
+        Ok(CrontabDoc::parse(&String::from_utf8_lossy(&read_bytes()?)))
+    }
+
+    /// To be written back, with the text it was read from. Refused when that is
+    /// not all UTF-8: what was read instead of the rest would be written there.
+    fn read_to_edit(lang: Lang) -> Result<(CrontabDoc, String), Error> {
+        let raw = String::from_utf8(read_bytes()?).map_err(|_| not_utf8(lang))?;
+        Ok((CrontabDoc::parse(&raw), raw))
+    }
+
+    fn not_utf8(lang: Lang) -> Error {
+        Error::FailedPrecondition(
+            pick_zh_tw(
+                lang,
+                "The crontab has text that is not UTF-8. Edit it with crontab -e.",
+                "crontab 中有非 UTF-8 编码的文字，请用 crontab -e 编辑。",
+                "crontab 中有非 UTF-8 編碼的文字，請用 crontab -e 編輯。",
+            )
+            .into(),
+        )
+    }
+
+    fn read_bytes() -> Result<Vec<u8>, Error> {
         let out = shell::exec("LC_ALL=C crontab -l", None)?;
         if out.status != 0 {
             let err = String::from_utf8_lossy(&out.stderr);
             if is_missing_crontab_error(&err) {
-                return Ok(CrontabDoc::default());
+                return Ok(Vec::new());
             }
             let detail = err.trim();
             return Err(Error::Internal(if detail.is_empty() {
@@ -315,8 +336,7 @@ mod guest {
                 detail.to_string()
             }));
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        Ok(CrontabDoc::parse(&text))
+        Ok(out.stdout)
     }
 
     fn read_host_meta() -> (String, Option<WallClock>) {
@@ -432,19 +452,21 @@ mod guest {
     }
 
     impl JobsGuest for CronPlugin {
-        fn run_task(command: String) -> Result<i32, Error> {
+        fn run_task(id: String) -> Result<i32, Error> {
             let lang = Lang::from_tag(&host::locale());
-            let trimmed = command.trim();
-            if trimmed.is_empty() {
-                return Err(Error::InvalidArgument("command cannot be empty".into()));
+            let doc = read_crontab()?;
+            let task = doc.find_task_lang(&id, lang).map_err(Error::FailedPrecondition)?;
+            let script = doc.script_of(&task);
+            if script.contains(char::REPLACEMENT_CHARACTER) {
+                return Err(not_utf8(lang));
             }
-            let rendered = render_crontab_command_for_sh(trimmed);
+            let command = &task.command;
             job::line(&match lang {
-                Lang::Zh => format!("正在运行: {trimmed}"),
-                Lang::ZhTw => format!("正在執行: {trimmed}"),
-                _ => format!("Running: {trimmed}"),
+                Lang::Zh => format!("正在运行: {command}"),
+                Lang::ZhTw => format!("正在執行: {command}"),
+                _ => format!("Running: {command}"),
             });
-            let status = job::run(&rendered)?;
+            let status = job::run(&script)?;
             job::line(&match lang {
                 Lang::Zh => format!("已退出，状态码 {status}"),
                 Lang::ZhTw => format!("已退出，狀態碼 {status}"),
@@ -475,8 +497,7 @@ mod guest {
                     let command = args["draftCommand"].as_str().unwrap_or_default();
                     let comment = args["draftComment"].as_str().unwrap_or_default();
                     let enabled = args["draftEnabled"].as_bool().unwrap_or(true);
-                    let mut doc = read_crontab()?;
-                    let prev = doc.serialize();
+                    let (mut doc, prev) = read_to_edit(lang)?;
                     doc.upsert(editing_id, schedule, command, comment, enabled)
                         .map_err(Error::InvalidArgument)?;
                     write_crontab(&doc, &prev)?;
@@ -490,8 +511,7 @@ mod guest {
                     let target = args["enabled"]
                         .as_bool()
                         .ok_or_else(|| Error::InvalidArgument("missing boolean 'enabled'".into()))?;
-                    let mut doc = read_crontab()?;
-                    let prev = doc.serialize();
+                    let (mut doc, prev) = read_to_edit(lang)?;
                     let (enabled, _) =
                         doc.set_enabled(id, target).map_err(Error::FailedPrecondition)?;
                     write_crontab(&doc, &prev)?;
@@ -506,8 +526,7 @@ mod guest {
                 }
                 "toggle" => {
                     let id = arg_task_id(&args);
-                    let mut doc = read_crontab()?;
-                    let prev = doc.serialize();
+                    let (mut doc, prev) = read_to_edit(lang)?;
                     let (enabled, _) = doc.toggle(id).map_err(Error::FailedPrecondition)?;
                     write_crontab(&doc, &prev)?;
                     build_snapshot(&doc, lang).toast(
@@ -521,8 +540,7 @@ mod guest {
                 }
                 "delete" => {
                     let id = arg_task_id(&args);
-                    let mut doc = read_crontab()?;
-                    let prev = doc.serialize();
+                    let (mut doc, prev) = read_to_edit(lang)?;
                     doc.delete(id).map_err(Error::FailedPrecondition)?;
                     write_crontab(&doc, &prev)?;
                     build_snapshot(&doc, lang).toast(
@@ -536,7 +554,7 @@ mod guest {
                     let task = doc.find_task_lang(id, lang).map_err(Error::FailedPrecondition)?;
                     UiActionResult::new().run_job(
                         "runTask",
-                        Some(json!({ "command": task.command })),
+                        Some(json!({ "id": task.id })),
                         Some(match lang {
                             Lang::Zh => format!("定时任务 · {}", task.summary),
                             Lang::ZhTw => format!("排程工作 · {}", task.summary),
