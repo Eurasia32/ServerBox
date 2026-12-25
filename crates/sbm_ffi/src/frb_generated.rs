@@ -27,16 +27,16 @@
 
 // Section: imports
 
-use crate::api::mosh::*;
-use crate::api::cloudflare::*;
-use crate::api::remote_desktop::*;
-use crate::api::pve::*;
-use crate::api::plugin::*;
-use crate::api::ssh_crypto::*;
 use crate::api::virt::*;
 use crate::api::control_master::*;
-use crate::api::bmc::*;
-use crate::api::agent_pipe::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::cloudflare::*;
+use crate::api::remote_desktop::*;
+use crate::api::mosh::*;
+use crate::api::plugin::*;
+use crate::api::agent_pipe::*;
+use crate::api::ssh_crypto::*;
+use crate::api::pve::*;
+use crate::api::bmc::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};
 
@@ -3766,12 +3766,13 @@ let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decod
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_event = <crate::api::plugin::PluginHookEvent>::sse_decode(&mut deserializer);
+let api_only = <Option<String>>::sse_decode(&mut deserializer);
 let api_target_id = <Option<String>>::sse_decode(&mut deserializer);
 let api_excluded_plugins = <Option<Vec<String>>>::sse_decode(&mut deserializer);
 let api_locale = <Option<String>>::sse_decode(&mut deserializer);
 let api_host_call = decode_DartFn_Inputs_String_plugin_host_call_Output_plugin_host_reply_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));deserializer.end(); move |context| async move {
                     transform_result_sse::<_, crate::api::plugin::PluginBridgeError>((move || async move {
-                         let output_ok = crate::api::plugin::plugin_dispatch_hook(api_event, api_target_id, api_excluded_plugins, api_locale, api_host_call).await?;   std::result::Result::Ok(output_ok)
+                         let output_ok = crate::api::plugin::plugin_dispatch_hook(api_event, api_only, api_target_id, api_excluded_plugins, api_locale, api_host_call).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__plugin__plugin_has_known_id_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
@@ -6777,6 +6778,15 @@ let mut var_host = <Option<String>>::sse_decode(deserializer);
 return crate::api::app_mcp::AppMcpCall{tool: var_tool, token: var_token, host: var_host};}
                 }
                 
+                impl SseDecode for crate::api::app_mcp::AppMcpContainerChange {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_host = <String>::sse_decode(deserializer);
+let mut var_target = <String>::sse_decode(deserializer);
+let mut var_action = <String>::sse_decode(deserializer);
+let mut var_ok = <bool>::sse_decode(deserializer);
+return crate::api::app_mcp::AppMcpContainerChange{host: var_host, target: var_target, action: var_action, ok: var_ok};}
+                }
+                
                 impl SseDecode for crate::api::app_mcp::AppMcpFailure {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut inner = <i32>::sse_decode(deserializer);
@@ -6843,7 +6853,8 @@ return crate::api::app_mcp::AppMcpRequest{registry: var_registry, authorization:
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_status = <u16>::sse_decode(deserializer);
 let mut var_body = <Option<String>>::sse_decode(deserializer);
 let mut var_call = <Option<crate::api::app_mcp::AppMcpCall>>::sse_decode(deserializer);
-return crate::api::app_mcp::AppMcpResponse{status: var_status, body: var_body, call: var_call};}
+let mut var_container = <Option<crate::api::app_mcp::AppMcpContainerChange>>::sse_decode(deserializer);
+return crate::api::app_mcp::AppMcpResponse{status: var_status, body: var_body, call: var_call, container: var_container};}
                 }
                 
                 impl SseDecode for crate::api::app_mcp::AppMcpRun {
@@ -8978,6 +8989,15 @@ return crate::api::virt_view::Node{name: var_name, online: var_online, cpu: var_
             }}
                 }
                 
+                impl SseDecode for Option<crate::api::app_mcp::AppMcpContainerChange> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {if (<bool>::sse_decode(deserializer)) {
+                return Some(<crate::api::app_mcp::AppMcpContainerChange>::sse_decode(deserializer));
+            } else {
+                return None;
+            }}
+                }
+                
                 impl SseDecode for Option<crate::api::app_mcp::AppMcpFailure> {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {if (<bool>::sse_decode(deserializer)) {
@@ -9773,6 +9793,33 @@ return crate::api::plugin::PluginHookEvent::ServerError{server_id: var_serverId,
 return crate::api::plugin::PluginHookEvent::ServerAdded{server_id: var_serverId}; }
 5 => { let mut var_serverId = <String>::sse_decode(deserializer);
 return crate::api::plugin::PluginHookEvent::ServerRemoved{server_id: var_serverId}; }
+6 => { let mut var_serverId = <Option<String>>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::SessionOpened{server_id: var_serverId}; }
+7 => { let mut var_serverId = <Option<String>>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::SessionClosed{server_id: var_serverId}; }
+8 => { let mut var_serverId = <Option<String>>::sse_decode(deserializer);
+let mut var_exitCode = <Option<i32>>::sse_decode(deserializer);
+let mut var_durationMs = <Option<u32>>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::CommandFinished{server_id: var_serverId, exit_code: var_exitCode, duration_ms: var_durationMs}; }
+9 => { let mut var_fromServer = <Option<String>>::sse_decode(deserializer);
+let mut var_toServer = <Option<String>>::sse_decode(deserializer);
+let mut var_directory = <bool>::sse_decode(deserializer);
+let mut var_ok = <bool>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::TransferFinished{from_server: var_fromServer, to_server: var_toServer, directory: var_directory, ok: var_ok}; }
+10 => { let mut var_serverId = <String>::sse_decode(deserializer);
+let mut var_target = <String>::sse_decode(deserializer);
+let mut var_action = <String>::sse_decode(deserializer);
+let mut var_ok = <bool>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::ContainerChanged{server_id: var_serverId, target: var_target, action: var_action, ok: var_ok}; }
+11 => { return crate::api::plugin::PluginHookEvent::AppForeground; }
+12 => { return crate::api::plugin::PluginHookEvent::AppBackground; }
+13 => { let mut var_version = <String>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::PluginEnabled{version: var_version}; }
+14 => { let mut var_previous = <String>::sse_decode(deserializer);
+let mut var_version = <String>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::PluginUpdated{previous: var_previous, version: var_version}; }
+15 => { let mut var_version = <String>::sse_decode(deserializer);
+return crate::api::plugin::PluginHookEvent::PluginDisabling{version: var_version}; }
  _ => { unimplemented!(""); }}}
                 }
                 
@@ -9786,6 +9833,19 @@ return crate::api::plugin::PluginHookEvent::ServerRemoved{server_id: var_serverI
 3 => crate::api::plugin::PluginHookKind::ServerError,
 4 => crate::api::plugin::PluginHookKind::ServerAdded,
 5 => crate::api::plugin::PluginHookKind::ServerRemoved,
+6 => crate::api::plugin::PluginHookKind::SessionOpened,
+7 => crate::api::plugin::PluginHookKind::SessionClosed,
+8 => crate::api::plugin::PluginHookKind::CommandFinished,
+9 => crate::api::plugin::PluginHookKind::TransferFinished,
+10 => crate::api::plugin::PluginHookKind::ContainerChanged,
+11 => crate::api::plugin::PluginHookKind::StackChanged,
+12 => crate::api::plugin::PluginHookKind::AlertFiring,
+13 => crate::api::plugin::PluginHookKind::AlertResolved,
+14 => crate::api::plugin::PluginHookKind::AppForeground,
+15 => crate::api::plugin::PluginHookKind::AppBackground,
+16 => crate::api::plugin::PluginHookKind::PluginEnabled,
+17 => crate::api::plugin::PluginHookKind::PluginUpdated,
+18 => crate::api::plugin::PluginHookKind::PluginDisabling,
             _ => unreachable!("Invalid variant for PluginHookKind: {}", inner),
         };}
                 }
@@ -12593,6 +12653,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_mcp::AppMcpCall> for crat
             }
         }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+            impl flutter_rust_bridge::IntoDart for crate::api::app_mcp::AppMcpContainerChange {
+                fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+                    [
+                    self.host.into_into_dart().into_dart(),
+self.target.into_into_dart().into_dart(),
+self.action.into_into_dart().into_dart(),
+self.ok.into_into_dart().into_dart()
+                ].into_dart()
+                }
+            }
+            impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::app_mcp::AppMcpContainerChange {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::app_mcp::AppMcpContainerChange> for crate::api::app_mcp::AppMcpContainerChange {
+            fn into_into_dart(self) -> crate::api::app_mcp::AppMcpContainerChange {
+                self
+            }
+        }
+// Codec=Dco (DartCObject based), see doc to use other codecs
             impl flutter_rust_bridge::IntoDart for crate::api::app_mcp::AppMcpFailure {
                 fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
                     match self {
@@ -12705,7 +12782,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_mcp::AppMcpRequest> for c
                     [
                     self.status.into_into_dart().into_dart(),
 self.body.into_into_dart().into_dart(),
-self.call.into_into_dart().into_dart()
+self.call.into_into_dart().into_dart(),
+self.container.into_into_dart().into_dart()
                 ].into_dart()
                 }
             }
@@ -15061,6 +15139,33 @@ crate::api::plugin::PluginHookEvent::ServerAdded{server_id} => { [4.into_dart(),
 server_id.into_into_dart().into_dart()].into_dart() }
 crate::api::plugin::PluginHookEvent::ServerRemoved{server_id} => { [5.into_dart(),
 server_id.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::SessionOpened{server_id} => { [6.into_dart(),
+server_id.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::SessionClosed{server_id} => { [7.into_dart(),
+server_id.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::CommandFinished{server_id,exit_code,duration_ms} => { [8.into_dart(),
+server_id.into_into_dart().into_dart(),
+exit_code.into_into_dart().into_dart(),
+duration_ms.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::TransferFinished{from_server,to_server,directory,ok} => { [9.into_dart(),
+from_server.into_into_dart().into_dart(),
+to_server.into_into_dart().into_dart(),
+directory.into_into_dart().into_dart(),
+ok.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::ContainerChanged{server_id,target,action,ok} => { [10.into_dart(),
+server_id.into_into_dart().into_dart(),
+target.into_into_dart().into_dart(),
+action.into_into_dart().into_dart(),
+ok.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::AppForeground => { [11.into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::AppBackground => { [12.into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::PluginEnabled{version} => { [13.into_dart(),
+version.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::PluginUpdated{previous,version} => { [14.into_dart(),
+previous.into_into_dart().into_dart(),
+version.into_into_dart().into_dart()].into_dart() }
+crate::api::plugin::PluginHookEvent::PluginDisabling{version} => { [15.into_dart(),
+version.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
                 }
             }
@@ -15080,6 +15185,19 @@ Self::ServerDisconnected => 2.into_dart(),
 Self::ServerError => 3.into_dart(),
 Self::ServerAdded => 4.into_dart(),
 Self::ServerRemoved => 5.into_dart(),
+Self::SessionOpened => 6.into_dart(),
+Self::SessionClosed => 7.into_dart(),
+Self::CommandFinished => 8.into_dart(),
+Self::TransferFinished => 9.into_dart(),
+Self::ContainerChanged => 10.into_dart(),
+Self::StackChanged => 11.into_dart(),
+Self::AlertFiring => 12.into_dart(),
+Self::AlertResolved => 13.into_dart(),
+Self::AppForeground => 14.into_dart(),
+Self::AppBackground => 15.into_dart(),
+Self::PluginEnabled => 16.into_dart(),
+Self::PluginUpdated => 17.into_dart(),
+Self::PluginDisabling => 18.into_dart(),
                     _ => unreachable!(),
                 }
                 }
@@ -18343,6 +18461,14 @@ crate::api::app_mcp::AppMcpAuth::Unreadable => { 2 }
 <Option<String>>::sse_encode(self.host, serializer);}
                 }
                 
+                impl SseEncode for crate::api::app_mcp::AppMcpContainerChange {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<String>::sse_encode(self.host, serializer);
+<String>::sse_encode(self.target, serializer);
+<String>::sse_encode(self.action, serializer);
+<bool>::sse_encode(self.ok, serializer);}
+                }
+                
                 impl SseEncode for crate::api::app_mcp::AppMcpFailure {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<i32>::sse_encode(match self {crate::api::app_mcp::AppMcpFailure::NeedsUser => { 0 }
@@ -18400,7 +18526,8 @@ crate::api::app_mcp::AppMcpFailure::Failed => { 3 }
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<u16>::sse_encode(self.status, serializer);
 <Option<String>>::sse_encode(self.body, serializer);
-<Option<crate::api::app_mcp::AppMcpCall>>::sse_encode(self.call, serializer);}
+<Option<crate::api::app_mcp::AppMcpCall>>::sse_encode(self.call, serializer);
+<Option<crate::api::app_mcp::AppMcpContainerChange>>::sse_encode(self.container, serializer);}
                 }
                 
                 impl SseEncode for crate::api::app_mcp::AppMcpRun {
@@ -20221,6 +20348,14 @@ crate::api::mosh::MoshPredictionMode::Always => { 2 }
                 }}
                 }
                 
+                impl SseEncode for Option<crate::api::app_mcp::AppMcpContainerChange> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<bool>::sse_encode(self.is_some(), serializer);
+                if let Some(value) = self {
+                    <crate::api::app_mcp::AppMcpContainerChange>::sse_encode(value, serializer);
+                }}
+                }
+                
                 impl SseEncode for Option<crate::api::app_mcp::AppMcpFailure> {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<bool>::sse_encode(self.is_some(), serializer);
@@ -20929,6 +21064,33 @@ crate::api::plugin::PluginHookEvent::ServerAdded{server_id} => { <i32>::sse_enco
  }
 crate::api::plugin::PluginHookEvent::ServerRemoved{server_id} => { <i32>::sse_encode(5, serializer); <String>::sse_encode(server_id, serializer);
  }
+crate::api::plugin::PluginHookEvent::SessionOpened{server_id} => { <i32>::sse_encode(6, serializer); <Option<String>>::sse_encode(server_id, serializer);
+ }
+crate::api::plugin::PluginHookEvent::SessionClosed{server_id} => { <i32>::sse_encode(7, serializer); <Option<String>>::sse_encode(server_id, serializer);
+ }
+crate::api::plugin::PluginHookEvent::CommandFinished{server_id,exit_code,duration_ms} => { <i32>::sse_encode(8, serializer); <Option<String>>::sse_encode(server_id, serializer);
+<Option<i32>>::sse_encode(exit_code, serializer);
+<Option<u32>>::sse_encode(duration_ms, serializer);
+ }
+crate::api::plugin::PluginHookEvent::TransferFinished{from_server,to_server,directory,ok} => { <i32>::sse_encode(9, serializer); <Option<String>>::sse_encode(from_server, serializer);
+<Option<String>>::sse_encode(to_server, serializer);
+<bool>::sse_encode(directory, serializer);
+<bool>::sse_encode(ok, serializer);
+ }
+crate::api::plugin::PluginHookEvent::ContainerChanged{server_id,target,action,ok} => { <i32>::sse_encode(10, serializer); <String>::sse_encode(server_id, serializer);
+<String>::sse_encode(target, serializer);
+<String>::sse_encode(action, serializer);
+<bool>::sse_encode(ok, serializer);
+ }
+crate::api::plugin::PluginHookEvent::AppForeground => { <i32>::sse_encode(11, serializer);  }
+crate::api::plugin::PluginHookEvent::AppBackground => { <i32>::sse_encode(12, serializer);  }
+crate::api::plugin::PluginHookEvent::PluginEnabled{version} => { <i32>::sse_encode(13, serializer); <String>::sse_encode(version, serializer);
+ }
+crate::api::plugin::PluginHookEvent::PluginUpdated{previous,version} => { <i32>::sse_encode(14, serializer); <String>::sse_encode(previous, serializer);
+<String>::sse_encode(version, serializer);
+ }
+crate::api::plugin::PluginHookEvent::PluginDisabling{version} => { <i32>::sse_encode(15, serializer); <String>::sse_encode(version, serializer);
+ }
  _ => { unimplemented!(""); }}}
                 }
                 
@@ -20940,6 +21102,19 @@ crate::api::plugin::PluginHookKind::ServerDisconnected => { 2 }
 crate::api::plugin::PluginHookKind::ServerError => { 3 }
 crate::api::plugin::PluginHookKind::ServerAdded => { 4 }
 crate::api::plugin::PluginHookKind::ServerRemoved => { 5 }
+crate::api::plugin::PluginHookKind::SessionOpened => { 6 }
+crate::api::plugin::PluginHookKind::SessionClosed => { 7 }
+crate::api::plugin::PluginHookKind::CommandFinished => { 8 }
+crate::api::plugin::PluginHookKind::TransferFinished => { 9 }
+crate::api::plugin::PluginHookKind::ContainerChanged => { 10 }
+crate::api::plugin::PluginHookKind::StackChanged => { 11 }
+crate::api::plugin::PluginHookKind::AlertFiring => { 12 }
+crate::api::plugin::PluginHookKind::AlertResolved => { 13 }
+crate::api::plugin::PluginHookKind::AppForeground => { 14 }
+crate::api::plugin::PluginHookKind::AppBackground => { 15 }
+crate::api::plugin::PluginHookKind::PluginEnabled => { 16 }
+crate::api::plugin::PluginHookKind::PluginUpdated => { 17 }
+crate::api::plugin::PluginHookKind::PluginDisabling => { 18 }
  _ => { unimplemented!(""); }}, serializer);}
                 }
                 
@@ -22788,16 +22963,16 @@ crate::api::virt_libvirt::VirtResourceOp::NetDelete{name} => { <i32>::sse_encode
 
 // Section: imports
 
-use crate::api::mosh::*;
-use crate::api::cloudflare::*;
-use crate::api::remote_desktop::*;
-use crate::api::pve::*;
-use crate::api::plugin::*;
-use crate::api::ssh_crypto::*;
 use crate::api::virt::*;
 use crate::api::control_master::*;
-use crate::api::bmc::*;
-use crate::api::agent_pipe::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::cloudflare::*;
+use crate::api::remote_desktop::*;
+use crate::api::mosh::*;
+use crate::api::plugin::*;
+use crate::api::agent_pipe::*;
+use crate::api::ssh_crypto::*;
+use crate::api::pve::*;
+use crate::api::bmc::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
 
@@ -23024,16 +23199,16 @@ flutter_rust_bridge::frb_generated_boilerplate_io!();
 
 // Section: imports
 
-use crate::api::mosh::*;
-use crate::api::cloudflare::*;
-use crate::api::remote_desktop::*;
-use crate::api::pve::*;
-use crate::api::plugin::*;
-use crate::api::ssh_crypto::*;
 use crate::api::virt::*;
 use crate::api::control_master::*;
-use crate::api::bmc::*;
-use crate::api::agent_pipe::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::cloudflare::*;
+use crate::api::remote_desktop::*;
+use crate::api::mosh::*;
+use crate::api::plugin::*;
+use crate::api::agent_pipe::*;
+use crate::api::ssh_crypto::*;
+use crate::api::pve::*;
+use crate::api::bmc::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
                 use flutter_rust_bridge::for_generated::wasm_bindgen;

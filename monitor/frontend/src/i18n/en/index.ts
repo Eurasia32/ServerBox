@@ -1304,6 +1304,7 @@ const en = {
 	settingsPermProviders: 'use Agent mode\'s model providers, their keys included',
 	settingsPermExecArgv: 'run allowlisted commands directly without a shell',
 	settingsPermNetwork: 'make web requests from this server and download files into its own folder',
+	settingsPermEvents: 'be told when containers and web apps on this server change, and when alert rules fire',
 	settingsAppNoPermissions: 'No permissions',
 	settingsAppRefused: 'The package was refused: {reason}',
 	settingsAppApproveRisk: 'It runs as whoever opens it, and can send what it reads elsewhere.',

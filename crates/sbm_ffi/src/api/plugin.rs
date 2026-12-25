@@ -10,7 +10,9 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
-use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent};
+use sbm_app_runtime::hooks::{
+    DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
+};
 use sbm_app_runtime::manager::{
     ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
@@ -274,6 +276,19 @@ pub enum PluginHookKind {
     ServerError,
     ServerAdded,
     ServerRemoved,
+    SessionOpened,
+    SessionClosed,
+    CommandFinished,
+    TransferFinished,
+    ContainerChanged,
+    StackChanged,
+    AlertFiring,
+    AlertResolved,
+    AppForeground,
+    AppBackground,
+    PluginEnabled,
+    PluginUpdated,
+    PluginDisabling,
 }
 
 impl From<HookKind> for PluginHookKind {
@@ -285,6 +300,19 @@ impl From<HookKind> for PluginHookKind {
             HookKind::ServerError => Self::ServerError,
             HookKind::ServerAdded => Self::ServerAdded,
             HookKind::ServerRemoved => Self::ServerRemoved,
+            HookKind::SessionOpened => Self::SessionOpened,
+            HookKind::SessionClosed => Self::SessionClosed,
+            HookKind::CommandFinished => Self::CommandFinished,
+            HookKind::TransferFinished => Self::TransferFinished,
+            HookKind::ContainerChanged => Self::ContainerChanged,
+            HookKind::StackChanged => Self::StackChanged,
+            HookKind::AlertFiring => Self::AlertFiring,
+            HookKind::AlertResolved => Self::AlertResolved,
+            HookKind::AppForeground => Self::AppForeground,
+            HookKind::AppBackground => Self::AppBackground,
+            HookKind::PluginEnabled => Self::PluginEnabled,
+            HookKind::PluginUpdated => Self::PluginUpdated,
+            HookKind::PluginDisabling => Self::PluginDisabling,
         }
     }
 }
@@ -342,6 +370,17 @@ pub enum PluginHookEvent {
     ServerError { server_id: String, error: PluginServerErrorKind },
     ServerAdded { server_id: String },
     ServerRemoved { server_id: String },
+    /// No [server_id] for a shell on this device.
+    SessionOpened { server_id: Option<String> },
+    SessionClosed { server_id: Option<String> },
+    CommandFinished { server_id: Option<String>, exit_code: Option<i32>, duration_ms: Option<u32> },
+    TransferFinished { from_server: Option<String>, to_server: Option<String>, directory: bool, ok: bool },
+    ContainerChanged { server_id: String, target: String, action: String, ok: bool },
+    AppForeground,
+    AppBackground,
+    PluginEnabled { version: String },
+    PluginUpdated { previous: String, version: String },
+    PluginDisabling { version: String },
 }
 
 impl From<PluginHookEvent> for HookEvent {
@@ -361,6 +400,28 @@ impl From<PluginHookEvent> for HookEvent {
             }
             PluginHookEvent::ServerAdded { server_id } => Self::ServerAdded { server_id },
             PluginHookEvent::ServerRemoved { server_id } => Self::ServerRemoved { server_id },
+            PluginHookEvent::SessionOpened { server_id } => Self::SessionOpened { server_id },
+            PluginHookEvent::SessionClosed { server_id } => Self::SessionClosed { server_id },
+            PluginHookEvent::CommandFinished { server_id, exit_code, duration_ms } => {
+                Self::CommandFinished { server_id, exit_code, duration_ms: duration_ms.map(u64::from) }
+            }
+            PluginHookEvent::TransferFinished { from_server, to_server, directory, ok } => {
+                Self::TransferFinished { from_server, to_server, directory, ok }
+            }
+            PluginHookEvent::ContainerChanged { server_id, target, action, ok } => {
+                Self::ContainerChanged(TargetChange { server_id, target, action, ok })
+            }
+            PluginHookEvent::AppForeground => Self::AppForeground,
+            PluginHookEvent::AppBackground => Self::AppBackground,
+            PluginHookEvent::PluginEnabled { version } => {
+                Self::PluginEnabled(VersionChange { previous: None, version })
+            }
+            PluginHookEvent::PluginUpdated { previous, version } => {
+                Self::PluginUpdated(VersionChange { previous: Some(previous), version })
+            }
+            PluginHookEvent::PluginDisabling { version } => {
+                Self::PluginDisabling(VersionChange { previous: None, version })
+            }
         }
     }
 }
@@ -1550,9 +1611,11 @@ pub async fn plugin_invoke_cancellable(
 }
 
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
-/// to `event`'s kind. Returns the list of plugin IDs that succeeded.
+/// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
+/// the list of plugin IDs that succeeded.
 pub async fn plugin_dispatch_hook(
     event: PluginHookEvent,
+    only: Option<String>,
     target_id: Option<String>,
     excluded_plugins: Option<Vec<String>>,
     locale: Option<String>,
@@ -1567,6 +1630,7 @@ pub async fn plugin_dispatch_hook(
     let results = mgr
         .dispatch_hook_filtered_with_policy(
             &hook_event,
+            only.as_deref(),
             excluded_set.as_ref(),
             |plugin_id, policy, scope_cancel| {
                 let pid = plugin_id.to_string();

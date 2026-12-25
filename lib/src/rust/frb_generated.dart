@@ -1349,6 +1349,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<String>> crateApiPluginPluginDispatchHook({
     required PluginHookEvent event,
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -12034,6 +12035,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<List<String>> crateApiPluginPluginDispatchHook({
     required PluginHookEvent event,
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -12045,6 +12047,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_plugin_hook_event(event, serializer);
+          sse_encode_opt_String(only, serializer);
           sse_encode_opt_String(targetId, serializer);
           sse_encode_opt_list_String(excludedPlugins, serializer);
           sse_encode_opt_String(locale, serializer);
@@ -12064,7 +12067,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginDispatchHookConstMeta,
-        argValues: [event, targetId, excludedPlugins, locale, hostCall],
+        argValues: [event, only, targetId, excludedPlugins, locale, hostCall],
         apiImpl: this,
       ),
     );
@@ -12075,6 +12078,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "plugin_dispatch_hook",
         argNames: [
           "event",
+          "only",
           "targetId",
           "excludedPlugins",
           "locale",
@@ -18749,6 +18753,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AppMcpContainerChange dco_decode_app_mcp_container_change(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AppMcpContainerChange(
+      host: dco_decode_String(arr[0]),
+      target: dco_decode_String(arr[1]),
+      action: dco_decode_String(arr[2]),
+      ok: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
   AppMcpFailure dco_decode_app_mcp_failure(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AppMcpFailure.values[raw as int];
@@ -18832,12 +18850,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppMcpResponse dco_decode_app_mcp_response(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return AppMcpResponse(
       status: dco_decode_u_16(arr[0]),
       body: dco_decode_opt_String(arr[1]),
       call: dco_decode_opt_box_autoadd_app_mcp_call(arr[2]),
+      container: dco_decode_opt_box_autoadd_app_mcp_container_change(arr[3]),
     );
   }
 
@@ -19119,6 +19138,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppMcpCall dco_decode_box_autoadd_app_mcp_call(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_app_mcp_call(raw);
+  }
+
+  @protected
+  AppMcpContainerChange dco_decode_box_autoadd_app_mcp_container_change(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_app_mcp_container_change(raw);
   }
 
   @protected
@@ -21896,6 +21923,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AppMcpContainerChange? dco_decode_opt_box_autoadd_app_mcp_container_change(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_app_mcp_container_change(raw);
+  }
+
+  @protected
   AppMcpFailure? dco_decode_opt_box_autoadd_app_mcp_failure(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_app_mcp_failure(raw);
@@ -22565,6 +22602,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         return PluginHookEvent_ServerRemoved(
           serverId: dco_decode_String(raw[1]),
+        );
+      case 6:
+        return PluginHookEvent_SessionOpened(
+          serverId: dco_decode_opt_String(raw[1]),
+        );
+      case 7:
+        return PluginHookEvent_SessionClosed(
+          serverId: dco_decode_opt_String(raw[1]),
+        );
+      case 8:
+        return PluginHookEvent_CommandFinished(
+          serverId: dco_decode_opt_String(raw[1]),
+          exitCode: dco_decode_opt_box_autoadd_i_32(raw[2]),
+          durationMs: dco_decode_opt_box_autoadd_u_32(raw[3]),
+        );
+      case 9:
+        return PluginHookEvent_TransferFinished(
+          fromServer: dco_decode_opt_String(raw[1]),
+          toServer: dco_decode_opt_String(raw[2]),
+          directory: dco_decode_bool(raw[3]),
+          ok: dco_decode_bool(raw[4]),
+        );
+      case 10:
+        return PluginHookEvent_ContainerChanged(
+          serverId: dco_decode_String(raw[1]),
+          target: dco_decode_String(raw[2]),
+          action: dco_decode_String(raw[3]),
+          ok: dco_decode_bool(raw[4]),
+        );
+      case 11:
+        return PluginHookEvent_AppForeground();
+      case 12:
+        return PluginHookEvent_AppBackground();
+      case 13:
+        return PluginHookEvent_PluginEnabled(
+          version: dco_decode_String(raw[1]),
+        );
+      case 14:
+        return PluginHookEvent_PluginUpdated(
+          previous: dco_decode_String(raw[1]),
+          version: dco_decode_String(raw[2]),
+        );
+      case 15:
+        return PluginHookEvent_PluginDisabling(
+          version: dco_decode_String(raw[1]),
         );
       default:
         throw Exception("unreachable");
@@ -25815,6 +25897,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AppMcpContainerChange sse_decode_app_mcp_container_change(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_host = sse_decode_String(deserializer);
+    var var_target = sse_decode_String(deserializer);
+    var var_action = sse_decode_String(deserializer);
+    var var_ok = sse_decode_bool(deserializer);
+    return AppMcpContainerChange(
+      host: var_host,
+      target: var_target,
+      action: var_action,
+      ok: var_ok,
+    );
+  }
+
+  @protected
   AppMcpFailure sse_decode_app_mcp_failure(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -25904,7 +26003,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_status = sse_decode_u_16(deserializer);
     var var_body = sse_decode_opt_String(deserializer);
     var var_call = sse_decode_opt_box_autoadd_app_mcp_call(deserializer);
-    return AppMcpResponse(status: var_status, body: var_body, call: var_call);
+    var var_container = sse_decode_opt_box_autoadd_app_mcp_container_change(
+      deserializer,
+    );
+    return AppMcpResponse(
+      status: var_status,
+      body: var_body,
+      call: var_call,
+      container: var_container,
+    );
   }
 
   @protected
@@ -26216,6 +26323,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppMcpCall sse_decode_box_autoadd_app_mcp_call(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_app_mcp_call(deserializer));
+  }
+
+  @protected
+  AppMcpContainerChange sse_decode_box_autoadd_app_mcp_container_change(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_app_mcp_container_change(deserializer));
   }
 
   @protected
@@ -29998,6 +30113,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AppMcpContainerChange? sse_decode_opt_box_autoadd_app_mcp_container_change(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_app_mcp_container_change(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   AppMcpFailure? sse_decode_opt_box_autoadd_app_mcp_failure(
     SseDeserializer deserializer,
   ) {
@@ -31107,6 +31235,60 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         var var_serverId = sse_decode_String(deserializer);
         return PluginHookEvent_ServerRemoved(serverId: var_serverId);
+      case 6:
+        var var_serverId = sse_decode_opt_String(deserializer);
+        return PluginHookEvent_SessionOpened(serverId: var_serverId);
+      case 7:
+        var var_serverId = sse_decode_opt_String(deserializer);
+        return PluginHookEvent_SessionClosed(serverId: var_serverId);
+      case 8:
+        var var_serverId = sse_decode_opt_String(deserializer);
+        var var_exitCode = sse_decode_opt_box_autoadd_i_32(deserializer);
+        var var_durationMs = sse_decode_opt_box_autoadd_u_32(deserializer);
+        return PluginHookEvent_CommandFinished(
+          serverId: var_serverId,
+          exitCode: var_exitCode,
+          durationMs: var_durationMs,
+        );
+      case 9:
+        var var_fromServer = sse_decode_opt_String(deserializer);
+        var var_toServer = sse_decode_opt_String(deserializer);
+        var var_directory = sse_decode_bool(deserializer);
+        var var_ok = sse_decode_bool(deserializer);
+        return PluginHookEvent_TransferFinished(
+          fromServer: var_fromServer,
+          toServer: var_toServer,
+          directory: var_directory,
+          ok: var_ok,
+        );
+      case 10:
+        var var_serverId = sse_decode_String(deserializer);
+        var var_target = sse_decode_String(deserializer);
+        var var_action = sse_decode_String(deserializer);
+        var var_ok = sse_decode_bool(deserializer);
+        return PluginHookEvent_ContainerChanged(
+          serverId: var_serverId,
+          target: var_target,
+          action: var_action,
+          ok: var_ok,
+        );
+      case 11:
+        return PluginHookEvent_AppForeground();
+      case 12:
+        return PluginHookEvent_AppBackground();
+      case 13:
+        var var_version = sse_decode_String(deserializer);
+        return PluginHookEvent_PluginEnabled(version: var_version);
+      case 14:
+        var var_previous = sse_decode_String(deserializer);
+        var var_version = sse_decode_String(deserializer);
+        return PluginHookEvent_PluginUpdated(
+          previous: var_previous,
+          version: var_version,
+        );
+      case 15:
+        var var_version = sse_decode_String(deserializer);
+        return PluginHookEvent_PluginDisabling(version: var_version);
       default:
         throw UnimplementedError('');
     }
@@ -35009,6 +35191,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_app_mcp_container_change(
+    AppMcpContainerChange self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.host, serializer);
+    sse_encode_String(self.target, serializer);
+    sse_encode_String(self.action, serializer);
+    sse_encode_bool(self.ok, serializer);
+  }
+
+  @protected
   void sse_encode_app_mcp_failure(
     AppMcpFailure self,
     SseSerializer serializer,
@@ -35081,6 +35275,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.status, serializer);
     sse_encode_opt_String(self.body, serializer);
     sse_encode_opt_box_autoadd_app_mcp_call(self.call, serializer);
+    sse_encode_opt_box_autoadd_app_mcp_container_change(
+      self.container,
+      serializer,
+    );
   }
 
   @protected
@@ -35309,6 +35507,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_app_mcp_call(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_app_mcp_container_change(
+    AppMcpContainerChange self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_app_mcp_container_change(self, serializer);
   }
 
   @protected
@@ -38615,6 +38822,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_app_mcp_container_change(
+    AppMcpContainerChange? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_app_mcp_container_change(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_app_mcp_failure(
     AppMcpFailure? self,
     SseSerializer serializer,
@@ -39719,6 +39939,60 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case PluginHookEvent_ServerRemoved(serverId: final serverId):
         sse_encode_i_32(5, serializer);
         sse_encode_String(serverId, serializer);
+      case PluginHookEvent_SessionOpened(serverId: final serverId):
+        sse_encode_i_32(6, serializer);
+        sse_encode_opt_String(serverId, serializer);
+      case PluginHookEvent_SessionClosed(serverId: final serverId):
+        sse_encode_i_32(7, serializer);
+        sse_encode_opt_String(serverId, serializer);
+      case PluginHookEvent_CommandFinished(
+        serverId: final serverId,
+        exitCode: final exitCode,
+        durationMs: final durationMs,
+      ):
+        sse_encode_i_32(8, serializer);
+        sse_encode_opt_String(serverId, serializer);
+        sse_encode_opt_box_autoadd_i_32(exitCode, serializer);
+        sse_encode_opt_box_autoadd_u_32(durationMs, serializer);
+      case PluginHookEvent_TransferFinished(
+        fromServer: final fromServer,
+        toServer: final toServer,
+        directory: final directory,
+        ok: final ok,
+      ):
+        sse_encode_i_32(9, serializer);
+        sse_encode_opt_String(fromServer, serializer);
+        sse_encode_opt_String(toServer, serializer);
+        sse_encode_bool(directory, serializer);
+        sse_encode_bool(ok, serializer);
+      case PluginHookEvent_ContainerChanged(
+        serverId: final serverId,
+        target: final target,
+        action: final action,
+        ok: final ok,
+      ):
+        sse_encode_i_32(10, serializer);
+        sse_encode_String(serverId, serializer);
+        sse_encode_String(target, serializer);
+        sse_encode_String(action, serializer);
+        sse_encode_bool(ok, serializer);
+      case PluginHookEvent_AppForeground():
+        sse_encode_i_32(11, serializer);
+      case PluginHookEvent_AppBackground():
+        sse_encode_i_32(12, serializer);
+      case PluginHookEvent_PluginEnabled(version: final version):
+        sse_encode_i_32(13, serializer);
+        sse_encode_String(version, serializer);
+      case PluginHookEvent_PluginUpdated(
+        previous: final previous,
+        version: final version,
+      ):
+        sse_encode_i_32(14, serializer);
+        sse_encode_String(previous, serializer);
+        sse_encode_String(version, serializer);
+      case PluginHookEvent_PluginDisabling(version: final version):
+        sse_encode_i_32(15, serializer);
+        sse_encode_String(version, serializer);
     }
   }
 

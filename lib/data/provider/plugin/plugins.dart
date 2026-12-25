@@ -530,6 +530,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     }
     if (!_disposed) {
       _syncCanonicalInstallOrder(initial);
+      ref.read(pluginHookDispatcherProvider).onPluginsLoaded(initial);
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
       final locale = _locale;
       scheduleMicrotask(() {
@@ -651,7 +652,16 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
         lastReloadPluginId: reloadPluginId,
       ),
     );
+    unawaited(
+      ref
+          .read(pluginHookDispatcherProvider)
+          .onPluginsChanged(container: ref.container, plugins: list),
+    );
   }
+
+  Future<void> _lastCall(String id) => ref
+      .read(pluginHookDispatcherProvider)
+      .onPluginDisabling(container: ref.container, pluginId: id);
 
   Future<void> refresh() async {
     final svc = ref.read(pluginServiceProvider);
@@ -759,6 +769,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
 
   Future<void> setEnabled(String id, {required bool enabled}) async {
     final svc = ref.read(pluginServiceProvider);
+    if (!enabled) await _lastCall(id);
     await svc.setEnabled(id, enabled: enabled, locale: _locale);
     if (_disposed) return;
     if (!enabled) {
@@ -769,6 +780,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
 
   Future<void> remove(String id) async {
     final svc = ref.read(pluginServiceProvider);
+    await _lastCall(id);
     await svc.remove(id);
     PluginImageCache.evictPlugin(id);
     clearPluginTracking(id);

@@ -47,6 +47,12 @@ sealed class FileRef {
 
   /// A path inside this one, for naming a destination after its source.
   FileRef child(String name);
+
+  /// The server it is on, or null for this device.
+  String? get serverId => switch (this) {
+    LocalFileRef() => null,
+    SshFileRef(:final spi) || MonitorFileRef(:final spi) => spi.id,
+  };
 }
 
 /// This device.

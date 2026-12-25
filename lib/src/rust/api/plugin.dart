@@ -186,15 +186,18 @@ Future<String> pluginInvokeCancellable({
 );
 
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
-/// to `event`'s kind. Returns the list of plugin IDs that succeeded.
+/// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
+/// the list of plugin IDs that succeeded.
 Future<List<String>> pluginDispatchHook({
   required PluginHookEvent event,
+  String? only,
   String? targetId,
   List<String>? excludedPlugins,
   String? locale,
   required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
 }) => RustLib.instance.api.crateApiPluginPluginDispatchHook(
   event: event,
+  only: only,
   targetId: targetId,
   excludedPlugins: excludedPlugins,
   locale: locale,
@@ -534,6 +537,39 @@ sealed class PluginHookEvent with _$PluginHookEvent {
       PluginHookEvent_ServerAdded;
   const factory PluginHookEvent.serverRemoved({required String serverId}) =
       PluginHookEvent_ServerRemoved;
+
+  /// No [server_id] for a shell on this device.
+  const factory PluginHookEvent.sessionOpened({String? serverId}) =
+      PluginHookEvent_SessionOpened;
+  const factory PluginHookEvent.sessionClosed({String? serverId}) =
+      PluginHookEvent_SessionClosed;
+  const factory PluginHookEvent.commandFinished({
+    String? serverId,
+    int? exitCode,
+    int? durationMs,
+  }) = PluginHookEvent_CommandFinished;
+  const factory PluginHookEvent.transferFinished({
+    String? fromServer,
+    String? toServer,
+    required bool directory,
+    required bool ok,
+  }) = PluginHookEvent_TransferFinished;
+  const factory PluginHookEvent.containerChanged({
+    required String serverId,
+    required String target,
+    required String action,
+    required bool ok,
+  }) = PluginHookEvent_ContainerChanged;
+  const factory PluginHookEvent.appForeground() = PluginHookEvent_AppForeground;
+  const factory PluginHookEvent.appBackground() = PluginHookEvent_AppBackground;
+  const factory PluginHookEvent.pluginEnabled({required String version}) =
+      PluginHookEvent_PluginEnabled;
+  const factory PluginHookEvent.pluginUpdated({
+    required String previous,
+    required String version,
+  }) = PluginHookEvent_PluginUpdated;
+  const factory PluginHookEvent.pluginDisabling({required String version}) =
+      PluginHookEvent_PluginDisabling;
 }
 
 enum PluginHookKind {
@@ -543,6 +579,19 @@ enum PluginHookKind {
   serverError,
   serverAdded,
   serverRemoved,
+  sessionOpened,
+  sessionClosed,
+  commandFinished,
+  transferFinished,
+  containerChanged,
+  stackChanged,
+  alertFiring,
+  alertResolved,
+  appForeground,
+  appBackground,
+  pluginEnabled,
+  pluginUpdated,
+  pluginDisabling,
 }
 
 @freezed

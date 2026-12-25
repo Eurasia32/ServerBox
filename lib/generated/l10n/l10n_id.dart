@@ -6794,6 +6794,10 @@ class AppLocalizationsId extends AppLocalizations {
       'Menjalankan tugas dan jadwal latar belakang';
 
   @override
+  String get pluginPermEvents =>
+      'Mengetahui saat terminal dibuka dan ditutup, perintahnya dan transfer file selesai, serta kontainer berubah, tanpa isinya';
+
+  @override
   String get pluginPermProviders =>
       'Mengakses penyedia model AI beserta kuncinya';
 

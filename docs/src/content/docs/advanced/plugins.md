@@ -50,11 +50,13 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 | `status` | Reading host `core.*` telemetry metrics |
 | `metrics` | Publishing custom `plugin.<id>.*` metrics |
 | `process` | Running shell commands as the target server account |
+| `exec-argv` | Running the programs the plugin lists, directly and without a shell, as the target server account |
 | `root` | Running commands as `root` with host-confirmed sudo prompts |
 | `network` | Making outbound HTTP/HTTPS requests |
 | `notifications` | Sending structured notifications (Monitor) |
 | `background` | Registering periodic watches and calendar schedules (Monitor) |
 | `providers` | Accessing Monitor AI Agent providers and endpoints |
+| `events` | Hearing of terminal sessions, the end of their commands and of file transfers, and container changes; on Monitor of container and web app changes and alerts. Never the commands, files or output themselves |
 
 - Plugins never receive raw SSH private keys, SSH passwords, sudo passwords, or LK Cloud tokens.
 - Root actions always prompt through the host sudo dialog; the plugin never sees the password.

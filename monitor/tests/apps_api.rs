@@ -599,8 +599,8 @@ async fn a_withdrawn_version_neither_runs_nor_installs() {
     assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
     assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/jobs", None).await.status, 404, "its job was ended");
     hooks::sampled_at(&state, true, std::time::Instant::now()).await;
-    let told: Vec<String> = sqlx::query_scalar("SELECT kind FROM desk_notification").fetch_all(&state.db).await.unwrap();
-    assert_eq!(told, ["app.revoked"], "told once");
+    let notices: Vec<String> = sqlx::query_scalar("SELECT kind FROM desk_notification").fetch_all(&state.db).await.unwrap();
+    assert_eq!(notices, ["app.revoked"], "told once");
     let r = install(&srv, wasm_package(probe(), PROBE_REQUIRED_PERMS)).await;
     assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
 
@@ -615,7 +615,7 @@ async fn a_withdrawn_version_neither_runs_nor_installs() {
     assert_eq!(install(&srv, fixed).await.status, 200);
     assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
     assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
-    assert_eq!(get_fn(&srv, "events").await, "", "no hook ran while it was withdrawn");
+    assert_eq!(told(&srv).await, Vec::<String>::new(), "no hook ran while it was withdrawn");
     let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
     let r = call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await;
     assert_eq!(r.status, 404, "what was withdrawn is not kept to go back to: {}", r.json);
@@ -736,7 +736,7 @@ async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
     assert_eq!(resume().await, 404, "not stopped any more");
     assert_eq!(stopped().await, json!(null));
     // No hook ran while it was stopped.
-    assert_eq!(get_fn(&srv, "events").await, "");
+    assert_eq!(told(&srv).await, Vec::<String>::new());
 
     // New code, approved, starts with a clean slate.
     for _ in 0..sbm_app_runtime::breaker::TRIP_AFTER {
@@ -784,11 +784,27 @@ async fn get_fn(srv: &TestServer, key: &str) -> String {
     call_fn(srv, "get", json!({ "key": key })).await.json["value"].as_str().unwrap_or_default().to_string()
 }
 
-/// The events the app was told of since this was last asked.
+/// The events of the machine the app was told of since this was last asked, and
+/// not of the app's own.
 async fn told(srv: &TestServer) -> Vec<String> {
-    let events = get_fn(srv, "events").await.lines().map(str::to_string).collect();
+    let events = get_fn(srv, "events").await.lines().filter(|e| !e.starts_with("HookEvent::Plugin")).map(str::to_string).collect();
     put_fn(srv, "events", "").await;
     events
+}
+
+/// What [expected] of the app's events is, once it was told of as many: some are
+/// told beside the answer to a request.
+async fn told_soon(srv: &TestServer, expected: &[&str]) {
+    let mut events = String::new();
+    for _ in 0..100 {
+        events = get_fn(srv, "events").await;
+        if events.lines().count() >= expected.len() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.lines().collect::<Vec<_>>(), expected);
+    put_fn(srv, "events", "").await;
 }
 
 #[ntex::test]
@@ -801,7 +817,9 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     assert_eq!(install(&srv, wasm_package(probe(), PROBE_REQUIRED_PERMS)).await.status, 200);
     hooks::sampled_at(&state, true, t0).await;
     assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
-    assert_eq!(told(&srv).await, Vec::<String>::new());
+    // Wait for the background PluginEnabled delivery before clearing events so
+    // it cannot race with `told()`.
+    told_soon(&srv, &[r#"HookEvent::PluginEnabled(VersionChange { previous: None, version: "1.0.0" })"#]).await;
 
     // Approved while the agent runs: told of the connection it missed.
     hooks::sampled_at(&state, true, after(1)).await;
@@ -823,6 +841,91 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     installed_backend(&srv, &["metrics"]).await;
     hooks::sampled_at(&state, true, after(15)).await;
     assert_eq!(told(&srv).await, [CONNECTED, STATUS]);
+}
+
+#[ntex::test]
+async fn an_app_is_told_of_its_own_changes_and_of_what_it_may_hear() {
+    use sbm_app_runtime::hooks::{HookEvent, RATE_MAX};
+    use server_box_monitor::monitoring::rules::Firing;
+
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str, permissions: &[&str]| {
+        let mut m = manifest(permissions);
+        (m["kind"], m["api"], m["version"]) = (json!("wasm"), json!(2), json!(v));
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    install(&srv, version("1.0.0", PROBE_REQUIRED_PERMS)).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    told_soon(&srv, &[r#"HookEvent::PluginEnabled(VersionChange { previous: None, version: "1.0.0" })"#]).await;
+
+    // What people do is not told without the permission.
+    let stopped = HookEvent::ContainerChanged(hooks::changed("web", "stop", true));
+    hooks::tell(&state, &stopped, None).await;
+    assert_eq!(told(&srv).await, Vec::<String>::new());
+
+    let granted: Vec<&str> = PROBE_REQUIRED_PERMS.iter().copied().chain(["events"]).collect();
+    install(&srv, version("2.0.0", &granted)).await;
+    approve(&srv, &granted, common::PASSWORD).await;
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("1.0.0"), version: "2.0.0" })"#]).await;
+    hooks::tell(&state, &stopped, None).await;
+    assert_eq!(
+        told(&srv).await,
+        [r#"HookEvent::ContainerChanged(TargetChange { server-id: "local", target: "web", action: "stop", ok: true })"#]
+    );
+
+    // A rule that starts firing, goes on, and stops.
+    let fired = Firing {
+        rule: "CPU".into(),
+        monitor_type: "cpu".into(),
+        matcher: "cpu".into(),
+        threshold: ">=90%".into(),
+        value: "93.20%".into(),
+        message: "secret words".into(),
+    };
+    let (started, ended) = state.desk.rules_checked(&state.db, vec![fired.clone()]).await;
+    assert_eq!((started.len(), ended.len()), (1, 0));
+    hooks::spawn_alerts(&state, started, ended);
+    let alert = r#"Alert { server-id: "local", rule: "CPU", metric: "cpu", value: "93.20%", threshold: ">=90%" }"#;
+    told_soon(&srv, &[&format!("HookEvent::AlertFiring({alert})")]).await;
+    let (started, ended) = state.desk.rules_checked(&state.db, vec![fired]).await;
+    assert_eq!((started.len(), ended.len()), (0, 0));
+    let (started, ended) = state.desk.rules_checked(&state.db, vec![]).await;
+    hooks::spawn_alerts(&state, started, ended);
+    told_soon(&srv, &[&format!("HookEvent::AlertResolved({alert})")]).await;
+
+    // A script in a loop is not an instance each: one of these was told above.
+    for _ in 0..RATE_MAX + 5 {
+        hooks::tell(&state, &stopped, None).await;
+    }
+    assert_eq!(told(&srv).await.len(), RATE_MAX - 1);
+
+    // Repeating approval on an already-approved package is idempotent and does
+    // not fire a duplicate PluginEnabled.
+    assert_eq!(approve(&srv, &granted, common::PASSWORD).await.status, 200);
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(get_fn(&srv, "events").await, "");
+
+    // Rolling back tells the app of its version change.
+    let rb_body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let rb = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/acme.notes/rollback",
+        Some((rb_body, "application/json")),
+    )
+    .await;
+    assert_eq!(rb.status, 200);
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("2.0.0"), version: "1.0.0" })"#]).await;
+
+    // Uploading a replacement when rollback is impossible (e.g. previous version
+    // withdrawn) still preserves the lifecycle predecessor across approval, even
+    // across multiple consecutive unapproved uploads.
+    withdraw(&state, 1, &["1.0.0"]).await;
+    install(&srv, version("2.5.0", &granted)).await;
+    install(&srv, version("3.0.0", &granted)).await;
+    assert_eq!(approve(&srv, &granted, common::PASSWORD).await.status, 200);
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("1.0.0"), version: "3.0.0" })"#]).await;
 }
 
 #[ntex::test]
