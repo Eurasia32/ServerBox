@@ -36,24 +36,28 @@ enum ComplicationRefresh {
     private static let idleInterval: TimeInterval = 2 * 60 * 60
 
     /// Asks for the next one. One can be pending at a time, and asking again
-    /// replaces it.
+    /// replaces it. Awaits WatchKit's completion so background tasks do not
+    /// suspend before the XPC scheduling request lands.
     @MainActor
-    static func schedule(after delay: TimeInterval = interval) {
-        WKApplication.shared().scheduleBackgroundRefresh(
-            withPreferredDate: Date().addingTimeInterval(delay),
-            userInfo: nil
-        ) { _ in }
+    static func schedule(after delay: TimeInterval = interval) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            WKApplication.shared().scheduleBackgroundRefresh(
+                withPreferredDate: Date().addingTimeInterval(delay),
+                userInfo: nil
+            ) { _ in
+                continuation.resume()
+            }
+        }
     }
 
     static func run() async {
         // First, so that a read that fails at once, or that the system cuts
         // short, does not end the chain.
         await schedule()
-        guard await hasComplication() else {
+        guard await hasComplication(), let server = WatchStore.selectedServer() else {
             await schedule(after: idleInterval)
             return
         }
-        guard let server = WatchStore.selectedServer() else { return }
         _ = try? await WatchReader.read(server)
     }
 

@@ -30,40 +30,59 @@ struct WatchProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<WatchEntry>) -> Void) {
         // The app reloads these timelines as soon as it has fresher data
         // (`ComplicationRefresh`, or whoever opens it). Nothing here can read a
-        // server, so without that the reading only gets older, and an entry
-        // for when it does says so.
+        // server, so without that the reading only gets older, and a second
+        // entry flips it to `old` on time without waking the extension on a
+        // polling timer that would burn watchOS complication reload budget.
         let now = Date()
-        let entry = loadEntry(at: now)
+        let (entry, stored) = loadEntryWithStored(at: now)
         var entries = [entry]
-        if let date = ReadingAge.turnsOld(entry.snapshot.updatedAt, after: now) {
-            entries.append(loadEntry(at: date))
+        if let stored, let turnsOldDate = ReadingAge.turnsOld(stored.updatedAt, after: now) {
+            entries.append(
+                WatchEntry(
+                    date: turnsOldDate,
+                    snapshot: stored,
+                    chart: entry.chart,
+                    configured: true,
+                    old: true
+                )
+            )
         }
-        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
+        completion(Timeline(entries: entries, policy: .never))
     }
 
     private func loadEntry(at date: Date) -> WatchEntry {
+        loadEntryWithStored(at: date).0
+    }
+
+    private func loadEntryWithStored(at date: Date) -> (WatchEntry, WatchSnapshot?) {
         // By id, with a fallback to the first — see `WatchStore.selectedServer`.
         guard let server = WatchStore.selectedServer() else {
-            return WatchEntry(
-                date: date,
-                snapshot: .placeholder(name: "-"),
-                chart: .overview,
-                configured: false,
-                old: false
+            return (
+                WatchEntry(
+                    date: date,
+                    snapshot: .placeholder(name: "-"),
+                    chart: .overview,
+                    configured: false,
+                    old: false
+                ),
+                nil
             )
         }
         let stored = WatchStore.snapshot(id: server.id)
-        return WatchEntry(
-            date: date,
-            // No reading yet means the app has not managed to load this server
-            // since it was configured; the name is still worth showing.
-            snapshot: stored ?? .placeholder(name: server.name),
-            // Both axes of the app's navigation, so the complication is a
-            // shortcut back to what was last being looked at rather than a
-            // fixed view of CPU.
-            chart: WatchStore.selectedChart,
-            configured: true,
-            old: stored.map { ReadingAge.isOld($0.updatedAt, at: date) } ?? false
+        return (
+            WatchEntry(
+                date: date,
+                // No reading yet means the app has not managed to load this server
+                // since it was configured; the name is still worth showing.
+                snapshot: stored ?? .placeholder(name: server.name),
+                // Both axes of the app's navigation, so the complication is a
+                // shortcut back to what was last being looked at rather than a
+                // fixed view of CPU.
+                chart: WatchStore.selectedChart,
+                configured: true,
+                old: stored.map { ReadingAge.isOld($0.updatedAt, at: date) } ?? false
+            ),
+            stored
         )
     }
 }

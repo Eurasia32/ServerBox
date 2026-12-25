@@ -229,8 +229,13 @@ enum ReadingAge {
     }
 
     /// When a face drawn at [now] has to be drawn again; nil once it is old.
+    /// Guards against backward clock jumps so the transition is never pushed
+    /// arbitrarily far into the future.
     static func turnsOld(_ updatedAt: Date, after now: Date) -> Date? {
-        isOld(updatedAt, at: now) ? nil : updatedAt.addingTimeInterval(currentFor)
+        let age = now.timeIntervalSince(updatedAt)
+        if age >= currentFor { return nil }
+        if age < 0 { return now.addingTimeInterval(currentFor) }
+        return updatedAt.addingTimeInterval(currentFor)
     }
 }
 

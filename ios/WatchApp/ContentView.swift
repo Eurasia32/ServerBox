@@ -55,7 +55,9 @@ struct ContentView: View {
         // machine had moved into that slot.
         .onChange(of: mgr.servers) { _ in serverIndex = storedIndex() }
         .onChange(of: scenePhase) { phase in
-            if phase == .background { ComplicationRefresh.schedule() }
+            if phase == .background {
+                Task { await ComplicationRefresh.schedule() }
+            }
         }
         .onChange(of: serverIndex) { newValue in
             // The complication shows whichever server the user last looked at.
@@ -185,9 +187,12 @@ struct ServerPage: View {
     }
 
     private func reloadIfOld() async {
-        if case .loaded(let snapshot) = state,
-           Date().timeIntervalSince(snapshot.updatedAt) < 60 {
-            return
+        if failure == nil,
+           case .loaded(let snapshot) = state {
+            let age = Date().timeIntervalSince(snapshot.updatedAt)
+            if age >= 0 && age < 60 {
+                return
+            }
         }
         await load()
     }
@@ -200,10 +205,17 @@ struct ServerPage: View {
         reading = server.id
         defer { reading = nil }
 
-        // Show the last reading rather than a spinner when there is one: a
-        // watch wakes up on a wrist raise and the fetch takes a moment.
-        if case .loading = state, let cached = WatchStore.snapshot(id: server.id) {
-            state = .loaded(cached)
+        // Show the last reading rather than a spinner when there is one, and
+        // adopt a fresher background-refreshed snapshot if one landed meanwhile.
+        if let cached = WatchStore.snapshot(id: server.id) {
+            switch state {
+            case .loading:
+                state = .loaded(cached)
+            case .loaded(let current) where cached.updatedAt > current.updatedAt:
+                state = .loaded(cached)
+            default:
+                break
+            }
         }
 
         repeat {

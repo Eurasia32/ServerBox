@@ -224,6 +224,9 @@ final class TrayIcon: NSObject, NSMenuDelegate {
     }
 
     private func destroy() {
+        pending = nil
+        isOpen = false
+        menu.cancelTracking()
         guard let item = statusItem else { return }
         NSStatusBar.system.removeStatusItem(item)
         statusItem = nil
@@ -248,7 +251,7 @@ final class TrayIcon: NSObject, NSMenuDelegate {
         isOpen = false
         // Not here: the menu may not be changed from this call.
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isOpen, let root = self.pending else { return }
+            guard let self, self.statusItem != nil, !self.isOpen, let root = self.pending else { return }
             self.pending = nil
             self.update(root)
         }
