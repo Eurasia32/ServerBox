@@ -28,6 +28,17 @@ class PlanTestsNativeNarrowingTest(unittest.TestCase):
     def test_sbm_native_selects_no_dart_tests(self) -> None:
         self.assertEqual(self._select(["crates/sbm_native/src/cpu.rs"]), [])
 
+    def test_a_file_a_test_reads_selects_that_test_and_not_most_of_them(self) -> None:
+        for path, test in {
+            "monitor/src/api/ws/upgrade.rs": "test/unit/monitor/monitor_ws_frames_test.dart",
+            "linux/packaging/flatpak/tech.lolli.toolbox.yml": "test/core/service/desktop_startup_test.dart",
+            "scripts/release/prune_android_dev_plugins.dart": "test/unit/app/prune_android_dev_plugins_test.dart",
+            "scripts/release/verify_android_version_codes.dart": "test/unit/app/verify_android_version_codes_test.dart",
+        }.items():
+            selected = self._select([path])
+            self.assertIn(test, selected, path)
+            self.assertLess(len(selected), 150, path)
+
     def test_sbm_mcp_narrows_to_app_mcp_tests(self) -> None:
         selected = self._select(
             [

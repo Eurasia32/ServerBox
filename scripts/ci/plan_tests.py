@@ -508,7 +508,8 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
             # `lib/src/rust/api/*` or Tailscale bindings.
             if under(path, "hook") and path.endswith(".dart"):
                 touched.add(path)
-        elif path.endswith(".dart"):
+        # A script is imported by nothing: the tests that read or run it name it.
+        elif path.endswith(".dart") and not under(path, "scripts"):
             if path not in sources:
                 return tests, f"{path} not in tracked sources"
             touched.add(path)
@@ -541,7 +542,12 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
                     path, tests, sources, graph_no_gen, all_api_tests, ts_tests, native_map
                 )
         else:
-            naming = {f for f, text in sources.items() if names(text, path)}
+            # The app's own code reads nothing of the repository but its assets:
+            # `'monitor'` or `'linux'` in it is a key or a platform.
+            naming = {
+                f for f, text in sources.items()
+                if (f.startswith("test/") or under(path, "assets")) and names(text, path)
+            }
             if not naming:
                 return tests, f"nothing names {path}"
             touched |= naming

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import http.server
 import importlib.util
@@ -12,12 +13,14 @@ import io
 import json
 import os
 import re
+import socket
 import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -607,6 +610,62 @@ class PrebuiltTests(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_a_server_that_does_not_answer_is_asked_for_one_package_only(self) -> None:
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/"
+        budget = pd._DownloadBudget(total=60, read=0.2)
+        with self.assertRaisesRegex(RuntimeError, "failed to fetch"):
+            pd._download_prebuilt_bytes(url + "a.fsba", budget=budget)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "earlier package"):
+            pd._download_prebuilt_bytes(url + "b.fsba", budget=budget)
+        self.assertLess(time.monotonic() - started, 0.1)
+
+    def test_a_server_that_answers_drop_by_drop_does_not_hold_the_run(self) -> None:
+        class Dripping(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    while True:
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Dripping)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd.server_address[1]}/a.fsba",
+                budget=pd._DownloadBudget(total=1, read=0.5),
+            )
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_outdated_packages_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base_dir, pkg_dir = self._make_fake_repo(root, is_desk=False)
+            out_dir = root / "out"
+            out_dir.mkdir()
+
+            def outdated() -> list[str]:
+                return pd._outdated_packages(base_dir, out_dir, is_desk=False)
+
+            self.assertEqual(outdated(), ["serverbox.alpha: missing, 0.1.0 in the source"])
+            manifest = (pkg_dir / "manifest.json").read_bytes()
+            files = {"backend.wasm": b"\x00asm\x01\x00\x00\x00", "manifest.json": manifest}
+            (out_dir / "serverbox.alpha.fsba").write_bytes(pd.pack_fsba(pkg_dir, files=files))
+            self.assertEqual(outdated(), [])
+            (pkg_dir / "manifest.json").write_bytes(manifest.replace(b"0.1.0", b"0.2.0"))
+            self.assertEqual(outdated(), ["serverbox.alpha: 0.1.0, 0.2.0 in the source"])
 
     def test_write_prebuilt_preserves_custom_base_url_on_merge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

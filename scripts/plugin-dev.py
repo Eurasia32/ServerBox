@@ -1522,20 +1522,64 @@ def _validate_prebuilt_url(url: str) -> str:
     raise _PrebuiltUrlError(f"refused non-HTTPS prebuilt URL: {url}")
 
 
-def _download_prebuilt_bytes(url: str, *, max_bytes: int = MAX_STORE_PACKAGE_BYTES) -> bytes:
+class _DownloadBudget:
+    """How long the downloads of one run may take together.
+
+    What is not downloaded is built from source, or reported as missing: a
+    server that takes connections and does not answer, or answers a few bytes at
+    a time, must leave the job the time for that.
+    """
+
+    TOTAL_SECS = 300.0
+    READ_SECS = 30.0
+
+    def __init__(self, total: float = TOTAL_SECS, read: float = READ_SECS) -> None:
+        self._deadline = time.monotonic() + total
+        self._read = read
+        self._silent = False
+
+    def timeout(self) -> float:
+        """The limit of the next wait. Raises when there is to be none."""
+        if self._silent:
+            raise RuntimeError("the server did not answer for an earlier package")
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise RuntimeError("the time for all downloads is up")
+        return min(self._read, left)
+
+    def give_up(self) -> None:
+        """The server did not answer for a whole package: none after it is tried."""
+        self._silent = True
+
+
+def _is_timeout(exc: Exception) -> bool:
+    return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+
+
+def _download_prebuilt_bytes(
+    url: str,
+    *,
+    max_bytes: int = MAX_STORE_PACKAGE_BYTES,
+    budget: _DownloadBudget | None = None,
+) -> bytes:
     _validate_prebuilt_url(url)
+    budget = budget or _DownloadBudget()
     opener = urllib.request.build_opener(_NoHttpsDowngradeRedirect)
     last_err: Exception | None = None
     for attempt in range(3):
+        timeout = budget.timeout()
         req = urllib.request.Request(
             url,
             headers={"User-Agent": PREBUILT_USER_AGENT},
         )
         try:
-            with opener.open(req, timeout=30) as resp:
+            with opener.open(req, timeout=timeout) as resp:
                 buf = bytearray()
                 while True:
-                    chunk = resp.read(65536)
+                    budget.timeout()
+                    # What there is, rather than a whole chunk however long that
+                    # takes to come.
+                    chunk = resp.read1(65536)
                     if not chunk:
                         break
                     buf.extend(chunk)
@@ -1552,6 +1596,8 @@ def _download_prebuilt_bytes(url: str, *, max_bytes: int = MAX_STORE_PACKAGE_BYT
             last_err = exc
         if attempt < 2:
             time.sleep(0.5 * (attempt + 1))
+    if last_err is not None and _is_timeout(last_err):
+        budget.give_up()
     raise RuntimeError(f"failed to fetch {url}: {last_err}")
 
 
@@ -1854,6 +1900,7 @@ def _try_fetch_prebuilt_packages(
     expected_outputs: set[Path] = set()
     seen_ids: set[str] = set()
     digests: dict[Path, str] = {}
+    budget = _DownloadBudget()
 
     for name in selected_names:
         child = plugins_dir / name
@@ -1959,7 +2006,7 @@ def _try_fetch_prebuilt_packages(
 
         fetch_url = urllib.parse.urljoin(base_url, rel_url)
         try:
-            raw = _download_prebuilt_bytes(fetch_url)
+            raw = _download_prebuilt_bytes(fetch_url, budget=budget)
             final_bytes = _verify_prebuilt_fsba(
                 raw,
                 pkg_dir=child,
@@ -1979,6 +2026,28 @@ def _try_fetch_prebuilt_packages(
         _warn_stale_prebuilt(stale_packages)
 
     return missing, expected_outputs
+
+
+def _outdated_packages(plugins_dir: Path, out_dir: Path, *, is_desk: bool) -> list[str]:
+    """The packages under `plugins_dir` that `out_dir` has not, or has in another
+    version. They are built apart and are not in git: after a pull the old ones
+    are still there, and a build takes them as they are."""
+    outdated: list[str] = []
+    seen_ids: set[str] = set()
+    for name in _select_package_names(plugins_dir):
+        _manifest, _publisher, plugin_id, version = _load_and_validate_manifest(
+            plugins_dir / name, is_desk=is_desk, seen_ids=seen_ids
+        )
+        package = out_dir / f"{plugin_id}.fsba"
+        if not package.is_file():
+            outdated.append(f"{plugin_id}: missing, {version} in the source")
+            continue
+        with tarfile.open(package, mode="r:gz") as tf:
+            packed = tf.extractfile("manifest.json")
+            has = str(json.load(packed)["version"]) if packed else "?"
+        if has != version:
+            outdated.append(f"{plugin_id}: {has}, {version} in the source")
+    return outdated
 
 
 def _repo_rel_container_path(path: Path, repo_root: Path, flag: str) -> tuple[Path, str]:
@@ -2935,6 +3004,12 @@ def main() -> int:
     p_keygen = sub.add_parser("keygen", help="Make a publisher's own ML-DSA-87 signing key")
     p_keygen.add_argument("-o", "--output", type=Path, required=True)
 
+    p_check = sub.add_parser(
+        "check-bundled",
+        help="Say which packages an app or Monitor built here would lack, or have in an old version",
+    )
+    p_check.add_argument("--desk", action="store_true", help="The Monitor's desk apps instead of the app's plugins")
+
     p_verify_sums = sub.add_parser("verify-sums", help="Verify a BLAKE3SUMS file")
     p_verify_sums.add_argument("sums_file", type=Path, help="Path to BLAKE3SUMS")
 
@@ -3107,6 +3182,19 @@ def main() -> int:
 
     if args.cmd == "keygen":
         return cmd_keygen(args)
+
+    if args.cmd == "check-bundled":
+        source, built, build = (
+            ("monitor/apps", "store/desk", "build-desk") if args.desk else ("plugins", "assets/plugins", "build-bundled")
+        )
+        outdated = _outdated_packages(repo_root / source, repo_root / built, is_desk=args.desk)
+        if not outdated:
+            return 0
+        print(f"{built}/ is not what {source}/ is now:", file=sys.stderr)
+        for line in outdated:
+            print(f"  {line}", file=sys.stderr)
+        print(f"Bring it up to date with: python3 scripts/plugin-dev.py {build} --prebuilt --docker", file=sys.stderr)
+        return 1
 
     if args.cmd == "verify-sums":
         count = _verify_blake3sums_file(args.sums_file)
