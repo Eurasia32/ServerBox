@@ -153,7 +153,7 @@ final class UptimerDetailPage extends ConsumerWidget {
         await notifier.pauseMonitor(_monitorId);
       }
     } catch (e) {
-      if (context.mounted) Toast.show(uptimerErrorMessage(e));
+      Toast.show(uptimerErrorMessage(e));
     }
   }
 

@@ -343,6 +343,57 @@ void main() {
     expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
   });
 
+  testWidgets(
+    'a second session waiting on the same certificate still prompts after the first closes',
+    (tester) async {
+      final first = Stores.remoteDesktop.forServer(sid).single;
+      final second = RemoteDesktopProfile.defaults(
+        id: 'rdp-2',
+        serverId: sid,
+        name: 'Windows 2',
+        protocol: RemoteDesktopProtocol.rdp,
+      );
+      const cert = RemoteDesktopCertificatePrompt(
+        sha256: 'same-sha',
+        subject: 'CN=web',
+        issuer: 'CN=web',
+        validFrom: '2026-01-01',
+        validTo: '2027-01-01',
+      );
+      await pumpPage(
+        tester,
+        width: 834,
+        home: const RemoteDesktopTabPage(),
+        sessions: RemoteDesktopSessionsState(
+          sessions: {
+            first.id: RemoteDesktopSessionView(
+              profile: first,
+              certificate: cert,
+            ),
+            second.id: RemoteDesktopSessionView(
+              profile: second,
+              certificate: cert,
+            ),
+          },
+          activeId: first.id,
+        ),
+      );
+      expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+
+      // Refusing the first session closes it and activates the second, which
+      // shares the same certificate hash and must still prompt.
+      await tester.tap(find.text(libL10n.cancel));
+      await tester.pumpAndSettle();
+      expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+      expect(
+        ProviderScope.containerOf(
+          tester.element(find.byType(RemoteDesktopTabPage)),
+        ).read(remoteDesktopSessionsProvider).activeId,
+        second.id,
+      );
+    },
+  );
+
   testWidgets('closing the active session keeps the server editor open', (
     tester,
   ) async {

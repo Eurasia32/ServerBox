@@ -162,6 +162,11 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
   static const _maxTriggerDepth = 3;
 
   Timer? _pollTimer;
+
+  /// Incremented whenever `sessionId` changes so an in-flight call from an
+  /// earlier visit to the same session ID cannot mutate the reopened session.
+  int _sessionEpoch = 0;
+
   /// Counts every remote action started, and those the user started.
   int _actionSeq = 0;
   int _userTurn = 0;
@@ -244,7 +249,9 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
       _attachController(widget.controller);
     }
     if (oldWidget.sessionId != widget.sessionId) {
+      _sessionEpoch++;
       _actionSeq++;
+      _userAnswered = ++_userTurn;
       _initSeq++;
       _inFlightUser = 0;
       _pollInFlight = false;
@@ -293,6 +300,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     _pollTimer?.cancel();
     _pollTimer = null;
     final targetSession = widget.sessionId;
+    final epoch = _sessionEpoch;
     final targetSpec = widget.spec;
     final initAction = targetSpec.initAction;
     final hasInit = initAction != null && initAction.isNotEmpty;
@@ -309,6 +317,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
+          _sessionEpoch != epoch ||
           widget.sessionId != targetSession ||
           !identical(widget.spec, targetSpec)) {
         return;
@@ -416,6 +425,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
             confirm.title,
             row: row,
           );
+          final epoch = _sessionEpoch;
           final ok = await context.showSheet<bool>(
             title: title,
             child: Text(msg),
@@ -434,7 +444,12 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
                   ]
                 : (confirm.destructive ? Btnx.cancelRedOk : Btnx.cancelOk),
           );
-          if (ok != true || !mounted || widget.sessionId != sid) return;
+          if (ok != true ||
+              !mounted ||
+              _sessionEpoch != epoch ||
+              widget.sessionId != sid) {
+            return;
+          }
         }
         final payload = <String, Object?>{
           ...notifier.sliceKeys(sendKeys),
@@ -463,13 +478,15 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     _RemoteOwner? owner,
   }) async {
     final targetSession = widget.sessionId;
+    final epoch = _sessionEpoch;
     final isPoll = kind == _RemoteKind.poll;
     final byUser = kind == _RemoteKind.user;
     // A follow-up of the user's reads the state again, so a refresh already on
     // its way is the older one. It keeps its owner's turn.
     final seq = byUser || owner == null ? ++_actionSeq : owner.seq;
     final turn = byUser ? owner?.turn ?? ++_userTurn : 0;
-    bool current() => mounted && widget.sessionId == targetSession;
+    bool current() =>
+        mounted && _sessionEpoch == epoch && widget.sessionId == targetSession;
     bool wanted() =>
         current() && (byUser ? turn >= _userAnswered : seq == _actionSeq);
     if (isPoll) {
@@ -488,7 +505,12 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         isPoll: isPoll,
       );
       if (!wanted()) return;
-      if (byUser) _userAnswered = turn;
+      if (byUser) {
+        _userAnswered = turn;
+        // Invalidate any earlier in-flight refresh/poll so it cannot overwrite
+        // the patch just applied by this user action.
+        _actionSeq++;
+      }
       ref
           .read(pluginStoreProvider(targetSession).notifier)
           .applyPatch(result.patch);
@@ -506,7 +528,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         Toast.error(e.toString());
       }
     } finally {
-      if (widget.sessionId == targetSession) {
+      if (_sessionEpoch == epoch && widget.sessionId == targetSession) {
         if (isPoll) {
           _pollInFlight = false;
         } else {
@@ -601,11 +623,14 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
 
   Future<void> _dispatchForSession(
     String expectedSession,
+    int expectedEpoch,
     PluginUiActionSpec action, {
     Map<String, Object?>? row,
     int depth = 0,
   }) {
-    if (!mounted || widget.sessionId != expectedSession) {
+    if (!mounted ||
+        _sessionEpoch != expectedEpoch ||
+        widget.sessionId != expectedSession) {
       return Future<void>.value();
     }
     return _dispatch(action, row: row, depth: depth);
@@ -620,13 +645,14 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     final sheet = widget.spec.sheets[sheetId];
     if (sheet == null || !mounted) return;
     final sid = widget.sessionId;
+    final epoch = _sessionEpoch;
     final token = ++_sheetTokenSeq;
     final title = interpolatePluginTemplate(ref, sid, sheet.title);
     Future<void> dispatchScoped(
       PluginUiActionSpec action, {
       Map<String, Object?>? row,
       int depth = 0,
-    }) => _dispatchForSession(sid, action, row: row, depth: depth);
+    }) => _dispatchForSession(sid, epoch, action, row: row, depth: depth);
     _openSheets++;
     try {
       await context.showSheet<void>(
@@ -634,6 +660,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         child: Builder(
           builder: (sheetCtx) {
             if (!_disposed &&
+                _sessionEpoch == epoch &&
                 widget.sessionId == sid &&
                 !_sheetStack.any((e) => e.token == token)) {
               _sheetStack.add((
@@ -686,12 +713,13 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     final page = widget.spec.pages[pageId];
     if (page == null || !mounted) return;
     final sid = widget.sessionId;
+    final epoch = _sessionEpoch;
     final title = interpolatePluginTemplate(ref, sid, page.title);
     Future<void> dispatchScoped(
       PluginUiActionSpec action, {
       Map<String, Object?>? row,
       int depth = 0,
-    }) => _dispatchForSession(sid, action, row: row, depth: depth);
+    }) => _dispatchForSession(sid, epoch, action, row: row, depth: depth);
     _pushedSubPages++;
     _configurePoll();
     try {

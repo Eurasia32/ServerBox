@@ -1505,23 +1505,20 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
         final committedGroup = (activePayload['group_name'] as String?) ?? '';
         final notifier = ref.read(uptimerProvider.notifier);
         if (_editingId case final id?) {
+          final initialWasPaused = _editState.initialWasPaused;
           final updated = await notifier.updateMonitor(id, activePayload);
-          if (!mounted) return;
-          _notifier.reconcileActiveBaseline(updated);
-          if (submittedActive && _editState.initialWasPaused) {
+          if (mounted) _notifier.reconcileActiveBaseline(updated);
+          if (submittedActive && initialWasPaused) {
             final resumed = await notifier.resumeMonitor(id);
-            if (!mounted) return;
-            _notifier.reconcileActiveBaseline(resumed);
-          } else if (!submittedActive && !_editState.initialWasPaused) {
+            if (mounted) _notifier.reconcileActiveBaseline(resumed);
+          } else if (!submittedActive && !initialWasPaused) {
             final paused = await notifier.pauseMonitor(id);
-            if (!mounted) return;
-            _notifier.reconcileActiveBaseline(paused);
+            if (mounted) _notifier.reconcileActiveBaseline(paused);
           }
-          if (!mounted) return;
           if (committedGroup.isNotEmpty) {
             tagRegistryNotifier.ensureRegistered([committedGroup]);
           }
-          Navigator.of(context).pop(UptimerEditResult.saved);
+          if (mounted) Navigator.of(context).pop(UptimerEditResult.saved);
         } else {
           final showPushUrl = uptimerPushUrlSheet(
             context,
@@ -1566,7 +1563,7 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
       await ref.read(uptimerProvider.notifier).deleteMonitor(id);
       if (mounted) Navigator.of(context).pop(UptimerEditResult.deleted);
     } catch (e) {
-      if (mounted) Toast.show(uptimerErrorMessage(e));
+      Toast.show(uptimerErrorMessage(e));
     } finally {
       if (mounted && _editState.saving) _notifier.setSaving(false);
     }

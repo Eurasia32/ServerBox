@@ -158,7 +158,8 @@ final _remoteDesktopTabUiProvider = NotifierProvider.autoDispose
 
 class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
   final _stateKey = Object();
-  String? _shownCertificate;
+  (String sessionId, String sha256)? _shownCertificate;
+  int _certificateAskToken = 0;
   String? _testingSessionId;
   late final _sortPref = ServerPickerSortPref(
     sortBy: Stores.setting.remoteDesktopSortBy,
@@ -189,7 +190,7 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     // certificate that arrived then is still waiting for its answer.
     ref.listenManual(
       remoteDesktopSessionsProvider.select(
-        (value) => value.active?.certificate,
+        (value) => (value.activeId, value.active?.certificate),
       ),
       (_, _) => _askCertificate(),
       fireImmediately: true,
@@ -754,29 +755,41 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
   /// builds this page for the few frames it slides past, and the question
   /// would stand over the tab behind it.
   void _askCertificate() {
-    final certificate = ref
-        .read(remoteDesktopSessionsProvider)
-        .active
-        ?.certificate;
-    if (certificate == null) {
+    final active = ref.read(remoteDesktopSessionsProvider).active;
+    final certificate = active?.certificate;
+    if (active == null || certificate == null) {
       _shownCertificate = null;
       return;
     }
     final home = ref.read(currentHomeTabProvider);
     if (home != null && home != AppTab.remoteDesktop) return;
-    if (_shownCertificate == certificate.sha256) return;
-    _shownCertificate = certificate.sha256;
+    final shown = (active.id, certificate.sha256);
+    if (_shownCertificate == shown) return;
+    _shownCertificate = shown;
+    final token = ++_certificateAskToken;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_confirmCertificate(certificate));
+      if (mounted) {
+        unawaited(_confirmCertificate(token, active.id, certificate));
+      }
     });
   }
 
   Future<void> _confirmCertificate(
+    int token,
+    String sessionId,
     RemoteDesktopCertificatePrompt certificate,
   ) async {
+    if (token != _certificateAskToken) return;
+    final home = ref.read(currentHomeTabProvider);
     final state = ref.read(remoteDesktopSessionsProvider);
     final session = state.active;
-    if (session == null || session.certificate?.sha256 != certificate.sha256) {
+    if ((home != null && home != AppTab.remoteDesktop) ||
+        session == null ||
+        session.id != sessionId ||
+        session.certificate?.sha256 != certificate.sha256) {
+      if (_shownCertificate == (sessionId, certificate.sha256)) {
+        _shownCertificate = null;
+      }
       return;
     }
     final replacing = certificate.replacesExisting;

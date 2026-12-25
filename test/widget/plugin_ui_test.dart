@@ -3268,6 +3268,110 @@ void main() {
   });
 
   testWidgets(
+    'PluginReactiveView drops stale response across A->B->A session switch and ignores late refresh after user patch',
+    (tester) async {
+      final controller = PluginReactiveController();
+      addTearDown(controller.dispose);
+      final answers = <String, Completer<PluginUiActionResult>>{};
+      var callSeq = 0;
+      final spec = PluginUiSpec(
+        refreshAction: 'refresh',
+        initialState: const {
+          'status': 'idle',
+          'rows': [
+            {'id': 'a', 'rule': 'rule A'},
+          ],
+        },
+        root: const PluginUiColumn(
+          children: [
+            PluginUiText(text: '', textKey: 'status'),
+            PluginUiDataTable(
+              id: 'rules',
+              itemsKey: 'rows',
+              itemKey: 'id',
+              columns: [PluginUiDataColumn(key: 'rule', label: 'Rule')],
+              rowAction: PluginUiActionRemote(
+                action: 'plan',
+                fromRow: {'id': 'id'},
+              ),
+            ),
+          ],
+        ),
+      );
+      final session = ValueNotifier<String>('sess-a');
+      addTearDown(session.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (_, child) => ToastHost(child: child!),
+            home: Scaffold(
+              body: session.listenVal(
+                (sid) => PluginReactiveView(
+                  sessionId: sid,
+                  spec: spec,
+                  controller: controller,
+                  onRemoteAction: (action, payload, {required isPoll}) =>
+                      (answers['${++callSeq}:$action'] =
+                              Completer<PluginUiActionResult>())
+                          .future,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Start user action in sess-a, switch A -> B -> A, start a new call in
+      // reopened sess-a, then finish the stale call from the earlier visit.
+      await tester.tap(find.text('rule A'));
+      await tester.pump();
+      final oldCall = answers['1:plan']!;
+
+      session.value = 'sess-b';
+      await tester.pump();
+      session.value = 'sess-a';
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('rule A'));
+      await tester.pump();
+      final newCall = answers['2:plan']!;
+      expect(controller.busyListenable.value, isTrue);
+
+      oldCall.complete(
+        const PluginUiActionResult(patch: {'status': 'from-old-a'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('from-old-a'), findsNothing);
+      expect(find.text('idle'), findsOneWidget);
+      // Stale finally must not decrement the reopened session's busy counter.
+      expect(controller.busyListenable.value, isTrue);
+
+      // While user action `newCall` is still in flight, start a refresh, then
+      // finish `newCall` first: the late refresh started before `newCall`
+      // answered must not overwrite the user action's patch.
+      unawaited(controller.refresh());
+      await tester.pump();
+      final lateRefresh = answers['3:refresh']!;
+      newCall.complete(
+        const PluginUiActionResult(patch: {'status': 'user-applied'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('user-applied'), findsOneWidget);
+
+      lateRefresh.complete(
+        const PluginUiActionResult(patch: {'status': 'stale-refresh'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('user-applied'), findsOneWidget);
+      expect(find.text('stale-refresh'), findsNothing);
+      expect(controller.busyListenable.value, isFalse);
+    },
+  );
+
+  testWidgets(
     'PluginReactiveView shows centered circular LoadingRing during initAction with zero bare LinearProgressIndicator',
     (tester) async {
       final completer = Completer<PluginUiActionResult>();
