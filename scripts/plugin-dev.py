@@ -2001,8 +2001,13 @@ def _run_build_in_docker(
     # root, and what a process was started with stays readable there
     # (`/proc/<pid>/environ`): the private key never goes in.
     if args.sign or (not is_store and args.write_signatures):
+        build_cmd = (
+            "`build-bundled --docker --emit-listings` / `build-desk --docker --emit-listings`"
+            if is_store
+            else "`--docker --emit-listings`"
+        )
         raise RuntimeError(
-            "--docker never takes the signing key: build with `--docker --emit-listings`, sign on the "
+            f"--docker never takes the signing key: build with {build_cmd}, sign on the "
             "host with `sign-listings`, then build with the committed SIGNATURE files"
             + (" (`build-store --signed`)" if is_store else "")
         )
@@ -3367,6 +3372,13 @@ jobs:
         is_full_selection = only_app is None and initial_only_names is None
         prebuilt_expected_outputs: set[Path] | None = None
 
+        if is_store and args.sign and args.signed:
+            raise RuntimeError("--signed cannot be combined with --sign")
+        if is_store and args.sign and args.write_prebuilt:
+            raise RuntimeError(
+                "--write-prebuilt cannot be combined with --sign on build-store; "
+                "sign committed SIGNATURE files with `sign-listings` first"
+            )
         if not is_store and args.write_prebuilt:
             if args.no_signature or args.skip_verify_signature or args.emit_listings is not None:
                 raise RuntimeError(
@@ -3542,9 +3554,9 @@ jobs:
                         raise RuntimeError("--no-signature cannot be combined with --sign or --write-signatures")
                     if is_store:
                         # Reuse the committed SIGNATURE whenever it already verifies
-                        # against the built files (and matches --key-id when --sign is
-                        # requested) so store archives stay byte-identical to
-                        # `build-bundled` / `build-desk` outputs.
+                        # against the built files (and matches --key-id when --sign,
+                        # --signed, or --write-prebuilt is requested) so store archives
+                        # stay byte-identical to `build-bundled` / `build-desk` outputs.
                         pkg_files = _collect_package_files(
                             child,
                             include_signature=True,
@@ -3566,7 +3578,7 @@ jobs:
                                 )
                                 sig_doc = json.loads(pkg_files["SIGNATURE"].decode("utf-8"))
                                 committed_key_id = str(sig_doc["key"])
-                                if not (args.sign or args.signed) or committed_key_id == args.key_id:
+                                if not (args.sign or args.signed or args.write_prebuilt) or committed_key_id == args.key_id:
                                     signed_by_id = committed_key_id
                                     data = candidate
                                     reused_sig = True

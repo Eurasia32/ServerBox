@@ -103,9 +103,6 @@ require_cmd() {
 }
 
 require_cmd python3
-if [ "$REQUIRE_SIGNED" -eq 1 ]; then
-  require_cmd openssl
-fi
 if [ "$DRY_RUN" -eq 0 ]; then
   if ! command -v rclone >/dev/null 2>&1 && ! command -v aws >/dev/null 2>&1; then
     echo "Missing uploader for Cloudflare R2: install rclone or aws CLI." >&2
