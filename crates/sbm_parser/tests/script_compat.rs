@@ -624,9 +624,7 @@ fn windows_scripts_avoid_write_host() {
 #[test]
 fn system_types_and_probes() {
     let unix = build_script(SystemType::Linux, &opts());
-    assert!(unix.contains("macSign="));
-    assert!(unix.contains("bsdSign="));
-    assert!(unix.contains("isBusybox="));
+    assert!(unix.contains("isBsd="));
     assert_eq!(unix, build_script(SystemType::Bsd, &opts()));
 }
 
@@ -658,7 +656,7 @@ fn disabled_filters_bsd_in_unix_script() {
     assert!(!script.contains("uname -or"));
     assert!(!script.contains("top -l 1 | grep PhysMem"));
     assert!(script.contains("cat /etc/os-release /usr/lib/os-release"));
-    assert!(script.contains("cat /proc/meminfo | grep -E 'Mem|Swap'"));
+    assert!(script.contains("grep -E 'Mem|Swap' /proc/meminfo"));
 }
 
 /// Dart 'filters Windows status commands when disabled'

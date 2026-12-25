@@ -418,7 +418,8 @@ pub fn iface_speeds_reported(raw: &str) -> Option<Vec<(String, u64)>> {
     Some(map.into_iter().collect())
 }
 
-/// TCP socket state counts after [`TCP_STATES_MARKER`] (`ss -tanH` aggregated).
+/// TCP socket state counts after [`TCP_STATES_MARKER`]: `<st> <count>` lines,
+/// the state as `/proc/net/tcp` writes it.
 pub fn parse_tcp_states(raw: &str) -> Vec<(String, u64)> {
     let Some((_, tail)) = raw.split_once(TCP_STATES_MARKER) else {
         return Vec::new();
@@ -432,8 +433,8 @@ pub fn parse_tcp_states(raw: &str) -> Vec<(String, u64)> {
         if count == 0 {
             continue;
         }
-        let norm = normalize_tcp_state(state);
-        *counts.entry(norm.to_string()).or_default() += count;
+        let Some(name) = tcp_state_name(state) else { continue };
+        *counts.entry(name.to_string()).or_default() += count;
     }
     order_tcp_states(counts)
 }
@@ -446,40 +447,29 @@ pub fn parse_proc_net_tcp_states(tcp: &str, tcp6: &str) -> Vec<(String, u64)> {
         for line in text.lines().skip(1) {
             let mut fields = line.split_whitespace();
             // Columns: sl local_address rem_address st ...
-            let Some(st_hex) = fields.nth(3) else { continue };
-            let name = match st_hex {
-                "01" => "ESTAB",
-                "02" => "SYN_SENT",
-                "03" => "SYN_RECV",
-                "04" => "FIN_WAIT1",
-                "05" => "FIN_WAIT2",
-                "06" => "TIME_WAIT",
-                "07" => "CLOSE",
-                "08" => "CLOSE_WAIT",
-                "09" => "LAST_ACK",
-                "0A" | "0a" => "LISTEN",
-                "0B" | "0b" => "CLOSING",
-                _ => continue,
-            };
+            let Some(name) = fields.nth(3).and_then(tcp_state_name) else { continue };
             *counts.entry(name.to_string()).or_default() += 1;
         }
     }
     order_tcp_states(counts)
 }
 
-fn normalize_tcp_state(raw: &str) -> &str {
-    match raw {
-        "ESTAB" | "ESTABLISHED" => "ESTAB",
-        "LISTEN" => "LISTEN",
-        "TIME-WAIT" | "TIME_WAIT" => "TIME_WAIT",
-        "CLOSE-WAIT" | "CLOSE_WAIT" => "CLOSE_WAIT",
-        "SYN-SENT" | "SYN_SENT" => "SYN_SENT",
-        "SYN-RECV" | "SYN_RECV" => "SYN_RECV",
-        "FIN-WAIT-1" | "FIN_WAIT1" => "FIN_WAIT1",
-        "FIN-WAIT-2" | "FIN_WAIT2" => "FIN_WAIT2",
-        "LAST-ACK" | "LAST_ACK" => "LAST_ACK",
-        other => other,
-    }
+/// The `st` column of `/proc/net/tcp`, in the kernel's own numbering.
+fn tcp_state_name(st: &str) -> Option<&'static str> {
+    Some(match st {
+        "01" => "ESTAB",
+        "02" => "SYN_SENT",
+        "03" => "SYN_RECV",
+        "04" => "FIN_WAIT1",
+        "05" => "FIN_WAIT2",
+        "06" => "TIME_WAIT",
+        "07" => "CLOSE",
+        "08" => "CLOSE_WAIT",
+        "09" => "LAST_ACK",
+        "0A" => "LISTEN",
+        "0B" => "CLOSING",
+        _ => return None,
+    })
 }
 
 fn order_tcp_states(counts: HashMap<String, u64>) -> Vec<(String, u64)> {
@@ -698,7 +688,7 @@ mod uptime_tests {
             ]
         );
 
-        let tcp = parse_tcp_states("Tcp: 1 2\n__SBM_TCP_STATES__\nTIME-WAIT 19\nESTAB 248\nLISTEN 22\nCLOSE-WAIT 2\n");
+        let tcp = parse_tcp_states("Tcp: 1 2\n__SBM_TCP_STATES__\n06 19\n01 248\n0A 22\n08 2\n");
         assert_eq!(
             tcp,
             vec![
