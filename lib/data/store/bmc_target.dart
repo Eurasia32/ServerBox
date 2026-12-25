@@ -42,24 +42,39 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
     tags: tags,
   );
 
-  bool _exists(String tableName, String id) =>
-      db.select('SELECT 1 FROM $tableName WHERE id = ?;', [id]).isNotEmpty;
-
   String? _validCredId(String? credId) {
     if (credId == null || credId.isEmpty) return null;
-    return _exists('bmc_credential', credId) ? credId : null;
+    return PendingRefs.isHere(db, 'bmc_credential', credId) ? credId : null;
   }
 
   String? _validServerId(String? serverId) {
     if (serverId == null || serverId.isEmpty) return null;
-    return _exists('server', serverId) ? serverId : null;
+    return PendingRefs.isHere(db, 'server', serverId) ? serverId : null;
+  }
+
+  var _syncReceive = false;
+
+  /// Runs [action] without re-stamping displaced targets under another
+  /// record's incoming sync HLC.
+  T withoutDisplacedStamp<T>(T Function() action) {
+    final prev = _syncReceive;
+    _syncReceive = true;
+    try {
+      return action();
+    } finally {
+      _syncReceive = prev;
+    }
   }
 
   @override
   void write(BmcTarget item) {
     final serverId = _validServerId(item.serverId);
     if (serverId != null) {
-      _unlinkOtherTargetsForServer(serverId, keepId: item.id);
+      _unlinkOtherTargetsForServer(
+        serverId,
+        keepId: item.id,
+        stamp: !_syncReceive,
+      );
     }
 
     // Only write foreign keys whose parent exists right now; during batched
@@ -87,7 +102,11 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
 
   /// Keeps at most one BMC target linked to [serverId]; any previously linked
   /// target becomes standalone rather than disappearing from both views.
-  void _unlinkOtherTargetsForServer(String serverId, {required String keepId}) {
+  void _unlinkOtherTargetsForServer(
+    String serverId, {
+    required String keepId,
+    bool stamp = true,
+  }) {
     final displaced = db
         .select(
           'SELECT id FROM bmc_target WHERE server_id = ? AND id != ?;',
@@ -100,6 +119,7 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
       'UPDATE bmc_target SET server_id = NULL WHERE server_id = ? AND id != ?;',
       [serverId, keepId],
     );
+    if (!stamp) return;
     for (final id in displaced) {
       synced.stamp(id);
     }
@@ -122,22 +142,38 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
         one: true,
       );
     }
-    link(item.id, credId: item.credId, serverId: item.serverId);
+    link(
+      item.id,
+      credId: item.credId,
+      serverId: item.serverId,
+      stampDisplaced: strict,
+    );
   }
 
   /// Links [targetId] to what is here of [credId] and [serverId], leaving a
-  /// link that is not.
-  void link(String targetId, {String? credId, String? serverId}) {
+  /// link that is not. Returns whether the row was updated.
+  bool link(
+    String targetId, {
+    String? credId,
+    String? serverId,
+    bool stampDisplaced = true,
+  }) {
     final cred = _validCredId(credId);
     final server = _validServerId(serverId);
-    if (cred == null && server == null) return;
+    if (cred == null && server == null) return false;
     if (server != null) {
-      _unlinkOtherTargetsForServer(server, keepId: targetId);
+      _unlinkOtherTargetsForServer(
+        server,
+        keepId: targetId,
+        stamp: stampDisplaced,
+      );
     }
     db.execute(
-      'UPDATE bmc_target SET cred_id = COALESCE(?, cred_id), server_id = COALESCE(?, server_id) WHERE id = ?;',
-      [cred, server, targetId],
+      'UPDATE bmc_target SET cred_id = COALESCE(?, cred_id), server_id = COALESCE(?, server_id) '
+      'WHERE id = ? AND ((? IS NOT NULL AND cred_id IS NOT ?) OR (? IS NOT NULL AND server_id IS NOT ?));',
+      [cred, server, targetId, cred, cred, server, server],
     );
+    return db.updatedRows > 0;
   }
 
   @override
@@ -147,8 +183,9 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
       db,
       table,
       item.id,
+      targets: const {'credId': 'bmc_credential', 'serverId': 'server'},
     ).entries)
-      key: value.first,
+      if (value.isNotEmpty) key: value.first,
   };
 
   @override

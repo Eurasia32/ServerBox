@@ -323,7 +323,7 @@ abstract final class PendingRefs {
     }
     all = [for (final n in all) if (isHere(db, target, n) || !isDeleted(db, target, n)) n];
     setLinks(db, table, id, {
-      ...links..remove(field),
+      ...Map.of(links)..remove(field),
       if (!all.every((n) => isHere(db, target, n))) field: all,
     });
   }
@@ -354,21 +354,68 @@ abstract final class PendingRefs {
       ? _delete(db, '$_linksPrefix$table:$id')
       : _put(db, '$_linksPrefix$table:$id', links);
 
-  static Map<String, List<String>> linksOf(Database db, String table, String id) =>
-      _links(db, '$_linksPrefix$table:$id')[''] ?? {};
+  static Map<String, List<String>> linksOf(
+    Database db,
+    String table,
+    String id, {
+    Map<String, String> targets = const {},
+  }) {
+    final rows = _selectExact(db, '$_linksPrefix$table:$id');
+    if (rows == null || rows.isEmpty) return {};
+    final parsed = _parseLinks(rows.first['v'] as String);
+    if (targets.isEmpty) return parsed;
+    final filtered = <String, List<String>>{};
+    for (final MapEntry(:key, :value) in parsed.entries) {
+      final target = targets[key];
+      if (target == null) {
+        filtered[key] = value;
+        continue;
+      }
+      final live = [
+        for (final n in value)
+          if (isHere(db, target, n) || !isDeleted(db, target, n)) n,
+      ];
+      if (live.isNotEmpty) filtered[key] = live;
+    }
+    return filtered;
+  }
 
   /// The links kept for the records of [table], by record.
   static Map<String, Map<String, List<String>>> allLinks(Database db, String table) =>
       _links(db, '$_linksPrefix$table:');
 
-  static Map<String, Map<String, List<String>>> _links(Database db, String prefix) => {
-    for (final row in _selectPrefix(db, prefix) ?? const <Row>[])
-      if (jsonDecode(row['v'] as String) case final Map<String, dynamic> fields)
-        (row['k'] as String).substring(prefix.length): {
-          for (final MapEntry(:key, :value) in fields.entries)
-            if (value is List) key: value.cast<String>(),
-        },
-  };
+  static Map<String, List<String>> _parseLinks(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String && entry.value is List)
+            entry.key as String: (entry.value as List).whereType<String>().toList(),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static ResultSet? _selectExact(Database db, String key) {
+    try {
+      return db.select('SELECT v FROM sync_state WHERE k = ? LIMIT 1;', [key]);
+    } on SqliteException {
+      return null;
+    }
+  }
+
+  static Map<String, Map<String, List<String>>> _links(Database db, String prefix) {
+    final out = <String, Map<String, List<String>>>{};
+    for (final row in _selectPrefix(db, prefix) ?? const <Row>[]) {
+      final parsed = _parseLinks(row['v'] as String);
+      if (parsed.isNotEmpty) {
+        out[(row['k'] as String).substring(prefix.length)] = parsed;
+      }
+    }
+    return out;
+  }
 
   // ---- Pending whole records (missing NOT NULL parent FK) ----
 
@@ -455,6 +502,16 @@ abstract final class PendingRefs {
       }
     }
     return out;
+  }
+
+  static void clearForRecord(Database db, String table, String id) {
+    clearPending(db, table, id);
+    setLinks(db, table, id, const {});
+  }
+
+  static void clearForTable(Database db, String table) {
+    _deletePrefix(db, '$_linksPrefix$table:');
+    _deletePrefix(db, '$_recordPrefix$table:');
   }
 
   static void clearForNode(Database db, String nodeId) {

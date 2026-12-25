@@ -180,4 +180,102 @@ void main() {
     expect((Stores.node.fetchOneRaw('n1')! as SshNode).host, '10.0.0.3');
     expect(PendingRefs.allPendingNodes(SqliteDb.instance), isEmpty);
   });
+
+  test('an older pending BMC target does not steal a server or corrupt a newer BMC stamp', () {
+    const older = BmcTarget(id: 'b1', name: 'old-rack', addr: 'https://10.0.0.1', serverId: 's1');
+    const newer = BmcTarget(id: 'b2', name: 'new-rack', addr: 'https://10.0.0.2', serverId: 's1');
+    arrive('bmc_target', 'b1', 200, older.toJson());
+    arrive('bmc_target', 'b2', 500, newer.toJson());
+
+    // When s1 arrives, b2 (hlc 500) must hold s1 and keep its own stamp, even if b1 resolves too.
+    server('s1', 100);
+    expect(Stores.bmcTarget.fetchOne('b2')!.serverId, 's1');
+    expect(Stores.bmcTarget.fetchOne('b1')!.serverId, isNull);
+    expect(SyncRecorder.stampsOf([('bmc_target', 'b2')]).values, [h(500)]);
+  });
+
+  test('a held-deleted server neither accepts orphan forwards nor loops pending links', () {
+    server('s1', 100);
+    // Mark s1 as held and tombstoned to simulate a server deleted while still referenced.
+    SqliteDb.instance.execute('UPDATE server SET held = 1 WHERE id = ?;', ['s1']);
+    Stores.server.synced.tombstone('s1');
+
+    final forward = PortForwardConfig(
+      id: 'pf-held',
+      serverId: 's1',
+      name: 'web',
+      type: PortForwardType.local,
+      localPort: 8080,
+      remoteHost: 'localhost',
+      remotePort: 80,
+    );
+    arrive('port_forward', 'pf-held', 200, forward.toJson());
+    expect(Stores.portForward.fetch(), isEmpty);
+    expect(PendingRefs.allPending(SqliteDb.instance, 'port_forward'), isEmpty);
+
+    // A BMC target with pending serverId pointing at a held server must not loop.
+    const target = BmcTarget(id: 'b-held', name: 'rack', addr: 'https://10.0.0.9', serverId: 's1');
+    arrive('bmc_target', 'b-held', 210, target.toJson());
+    expect(Stores.bmcTarget.fetchOne('b-held')!.serverId, isNull);
+    expect(EntityRecords.resolvePendingRefs(), isEmpty);
+  });
+
+  test('local deletion drops deleted targets from exported pending links and clears record state', () {
+    key('k1', 100);
+    const cred = SshCredential(id: 'c1', name: 'admin', user: 'root', keyIds: ['k1', 'k2']);
+    arrive('credential', 'c1', 200, cred.toJson());
+    expect(sent('credential', 'c1')['keyIds'], ['k1', 'k2']);
+
+    // Delete k1 locally: exported c1 must no longer include k1.
+    Stores.key.deleteById('k1');
+    expect(sent('credential', 'c1')['keyIds'], ['k2']);
+
+    // Delete c1 locally: its pending links are cleared too.
+    Stores.credential.deleteById('c1');
+    expect(PendingRefs.allLinks(SqliteDb.instance, 'credential'), isEmpty);
+  });
+
+  test('aliased server id resolves deferred port forwards', () {
+    // Remote port forward arrives naming remote server id "s-remote".
+    final forward = PortForwardConfig(
+      id: 'pf-alias',
+      serverId: 's-remote',
+      name: 'web',
+      type: PortForwardType.local,
+      localPort: 9090,
+      remoteHost: 'localhost',
+      remotePort: 80,
+    );
+    arrive('port_forward', 'pf-alias', 200, forward.toJson());
+    expect(Stores.portForward.fetch(), isEmpty);
+
+    // Record an alias mapping "s-remote" -> "s-local" and land "s-local".
+    SqliteDb.instance.execute(
+      'INSERT INTO sync_state (k, v) VALUES (?, ?);',
+      ['alias:server:s-remote', 's-local'],
+    );
+    server('s-local', 150);
+    expect(Stores.portForward.fetch().map((f) => (f.id, f.serverId)), [
+      ('pf-alias', 's-local'),
+    ]);
+    expect(PendingRefs.allPending(SqliteDb.instance, 'port_forward'), isEmpty);
+  });
+
+  test('standalone remote desktop profile without serverId syncs directly', () {
+    const standalone = RemoteDesktopProfile(
+      id: 'rd-direct',
+      name: 'direct-rdp',
+      protocol: RemoteDesktopProtocol.rdp,
+      host: '192.0.2.50',
+      port: 3389,
+    );
+    arrive('remote_desktop_profile', 'rd-direct', 200, standalone.toJson());
+    expect(Stores.remoteDesktop.fetch().map((d) => (d.id, d.serverId)), [
+      ('rd-direct', null),
+    ]);
+    expect(
+      PendingRefs.allPending(SqliteDb.instance, 'remote_desktop_profile'),
+      isEmpty,
+    );
+  });
 }

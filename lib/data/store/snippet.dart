@@ -108,7 +108,12 @@ class SnippetStore extends EntityStore<Snippet> {
   @override
   Map<String, dynamic> toJson(Snippet item) => {
     ...item.toJson(),
-    ...PendingRefs.linksOf(db, table, item.id),
+    ...PendingRefs.linksOf(
+      db,
+      table,
+      item.id,
+      targets: const {'autoRunOn': 'server'},
+    ),
   };
 
   @override

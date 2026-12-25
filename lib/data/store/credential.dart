@@ -340,7 +340,7 @@ class CredentialStore extends EntityStore<Credential> {
       } else {
         db.execute('DELETE FROM $table WHERE $idColumn = ?;', [id]);
       }
-      PendingRefs.clearPendingCredential(db, id);
+      PendingRefs.clearForRecord(db, table, id);
       synced.tombstone(id, at: at);
     });
     if (notify) invalidate();
@@ -394,7 +394,12 @@ class CredentialStore extends EntityStore<Credential> {
   @override
   Map<String, dynamic> toJson(Credential item) => {
     ...item.toJson(),
-    ...PendingRefs.linksOf(db, table, item.id),
+    ...PendingRefs.linksOf(
+      db,
+      table,
+      item.id,
+      targets: const {'keyIds': 'private_key'},
+    ),
   };
 
   @override
