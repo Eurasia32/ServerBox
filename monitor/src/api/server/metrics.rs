@@ -265,7 +265,7 @@ pub(super) async fn get_metrics_history(
     let query = req.query_string();
     let now = chrono::Utc::now();
     // Both bounds are bound as `DateTime<Utc>`, so sqlx encodes them with the
-    // same RFC 3339 form `store_metrics` writes the column with and the
+    // same RFC 3339 form `SampleLog` writes the column with and the
     // comparison is between values of one shape.
     //
     // It was `datetime('now', '-N minutes')`, whose output is
@@ -367,6 +367,9 @@ pub(super) async fn get_metrics_history(
                 " ?2",
             )
         };
+    }
+    if let Err(e) = app_state.samples.flush().await {
+        tracing::warn!("answering without the latest samples: {e}");
     }
     let mut rows = Vec::new();
     // One snapshot: a cleanup between two buckets would leave a gap no moment had.

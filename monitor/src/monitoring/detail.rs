@@ -261,10 +261,9 @@ pub(super) struct Stretch {
 /// was next observed.
 pub(super) async fn store(
     sample: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    metrics: &SystemMetrics,
+    at: DateTime<Utc>,
     detail: &DetailSample,
 ) -> Result<()> {
-    let at = metrics.timestamp;
     let mut tx = sample.begin().await?;
 
     store_disk(&mut tx, at, detail.prev_at, &detail.disk).await?;

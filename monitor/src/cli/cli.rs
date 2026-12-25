@@ -224,6 +224,7 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
         });
     }
 
+    let samples = app_state.samples.clone();
     tokio::select! {
         result = crate::api::server::start_server(app_state) => {
             if let Err(e) = result {
@@ -235,6 +236,12 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
         }
     }
 
+    // The service manager kills an agent that takes too long over it.
+    match tokio::time::timeout(tokio::time::Duration::from_secs(5), samples.flush()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!("the latest samples are lost: {e}"),
+        Err(_) => tracing::warn!("the latest samples are lost: the database is busy"),
+    }
     monitoring_handle.abort();
 
     Ok(())

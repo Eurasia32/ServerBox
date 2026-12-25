@@ -80,7 +80,7 @@ async fn state_with(at: &[DateTime<Utc>]) -> Arc<AppState> {
     AppState::new(Arc::new(config), db)
 }
 
-/// One row, timestamped the way `store_metrics` timestamps one.
+/// One row, timestamped the way `SampleLog` timestamps one.
 ///
 /// The column is written by binding a `DateTime<Utc>`, which sqlx encodes as
 /// RFC 3339 (`2026-09-08T08:28:18.493098803+00:00`). A fixture that reached

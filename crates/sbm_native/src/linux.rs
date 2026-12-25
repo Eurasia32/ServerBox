@@ -17,13 +17,14 @@
 
 use sbm_parser::types::{BlockDevice, Disk};
 use sbm_parser::{ServerStatus, common, linux};
-use std::fs;
-use std::fs::OpenOptions;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek};
+use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// `df` can block on an unavailable network filesystem. Native sampling runs
 /// on the monitor loop, so an optional command may never hold it indefinitely.
@@ -143,14 +144,12 @@ fn run_command_with_timeout(
         // SAFETY: `limit_output_size` only invokes async-signal-safe `setrlimit`.
         unsafe { command.pre_exec(limit_output_size) };
     }
-    let Some((output, file)) = output_file() else {
+    let spawned = output_file().and_then(|output| {
+        command.stdout(output.try_clone()?);
+        Ok((command.spawn()?, output))
+    });
+    let Ok((mut child, mut output)) = spawned else {
         with_child_reaper(ChildReaper::release);
-        return String::new();
-    };
-    command.stdout(Stdio::from(output));
-    let Ok(mut child) = command.spawn() else {
-        with_child_reaper(ChildReaper::release);
-        let _ = fs::remove_file(file);
         return String::new();
     };
     let deadline = Instant::now() + command_timeout;
@@ -158,28 +157,26 @@ fn run_command_with_timeout(
         match child.try_wait() {
             Ok(Some(status)) => {
                 with_child_reaper(ChildReaper::release);
-                let stdout = fs::read(&file).unwrap_or_default();
-                let _ = fs::remove_file(file);
-                return if status.success() || keep_failed_output {
+                let mut stdout = Vec::new();
+                // The command wrote through the same position.
+                let read = output.rewind().and_then(|()| output.read_to_end(&mut stdout));
+                return if read.is_ok() && (status.success() || keep_failed_output) {
                     String::from_utf8_lossy(&stdout).into_owned()
                 } else {
                     String::new()
                 };
             }
             Ok(None)
-                if fs::metadata(&file)
-                    .is_ok_and(|metadata| metadata.len() >= MAX_COMMAND_OUTPUT_BYTES) =>
+                if output.metadata().is_ok_and(|metadata| metadata.len() >= MAX_COMMAND_OUTPUT_BYTES) =>
             {
                 terminate(&mut child);
                 with_child_reaper(|reaper| reaper.retain(child));
-                let _ = fs::remove_file(file);
                 return String::new();
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) | Err(_) => {
                 terminate(&mut child);
                 with_child_reaper(|reaper| reaper.retain(child));
-                let _ = fs::remove_file(file);
                 return String::new();
             }
         }
@@ -202,28 +199,34 @@ fn limit_output_size() -> std::io::Result<()> {
     }
 }
 
-/// File-backed output means a short-lived shell cannot leave this synchronous
-/// sampler blocked on an inherited stdout pipe held by one of its descendants.
-fn output_file() -> Option<(std::fs::File, PathBuf)> {
-    let base = std::env::temp_dir().join(format!("sbm-native-{}", std::process::id()));
-    for attempt in 0..16 {
-        let path = base.with_extension(format!(
-            "{}-{attempt}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_nanos(),
-        ));
-        if let Ok(file) = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
-            return Some((file, path));
-        }
+/// A file for a command's output, in memory. A file rather than a pipe: a
+/// short-lived shell cannot leave this synchronous sampler blocked on an
+/// inherited stdout held by one of its descendants. In memory, as each sample
+/// makes one, and the disk that has no room left is the one to be told of.
+fn output_file() -> io::Result<File> {
+    // Newer kernels log a file that does not say it is no program; older ones
+    // refuse to be told.
+    [libc::MFD_CLOEXEC | libc::MFD_NOEXEC_SEAL, libc::MFD_CLOEXEC].into_iter().find_map(memory_file).map_or_else(unlinked_file, Ok)
+}
+
+fn memory_file(flags: libc::c_uint) -> Option<File> {
+    // SAFETY: the name is a string that ends, and the descriptor returned is
+    // nobody else's.
+    unsafe {
+        let fd = libc::syscall(libc::SYS_memfd_create, c"sbm-native".as_ptr(), flags);
+        (fd >= 0).then(|| File::from_raw_fd(fd as RawFd))
     }
-    None
+}
+
+/// Where the kernel has no `memfd_create` (before 3.17, or refused by a
+/// sandbox): one in the temporary folder, its name gone at once.
+fn unlinked_file() -> io::Result<File> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
+    let name = format!("sbm-native-{}.{}", std::process::id(), now.as_nanos());
+    let path = std::env::temp_dir().join(name);
+    let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+    fs::remove_file(path)?;
+    Ok(file)
 }
 
 fn terminate(child: &mut std::process::Child) {
@@ -490,6 +493,7 @@ pub fn sample(block_devices: &str, device_tree: &[BlockDevice]) -> ServerStatus 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
 
     /// Held by the tests that run commands: together they would take every slot
     /// of the one [`ChildReaper`], and the next command would not be started.
@@ -679,16 +683,18 @@ mod tests {
     }
 
     #[test]
-    fn output_file_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
+    fn output_needs_no_room_on_a_disk() {
+        let file = output_file().unwrap();
+        let link = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap();
+        assert!(link.to_string_lossy().starts_with("/memfd:sbm-native"), "{link:?}");
+    }
 
-        let (file, path) = output_file().expect("temporary output file");
-        drop(file);
-        let mode = fs::metadata(&path)
-            .expect("output file metadata")
-            .permissions()
-            .mode();
-        let _ = fs::remove_file(path);
-        assert_eq!(mode & 0o077, 0);
+    #[test]
+    fn the_file_of_an_older_kernel_is_owner_only_and_has_no_name() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let metadata = unlinked_file().unwrap().metadata().unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o077, 0);
+        assert_eq!(metadata.nlink(), 0);
     }
 }
