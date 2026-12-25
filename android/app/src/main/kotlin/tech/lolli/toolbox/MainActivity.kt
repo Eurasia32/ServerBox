@@ -190,6 +190,9 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 
+    /** Unique per-activity owner ID for scoping ForegroundService state. */
+    private val serviceOwnerId: Int = ForegroundService.nextOwnerId()
+
     /** `bgRun`, as Dart last said: whether `onPause` starts the keep-alive. */
     private var keepAliveInBackground = false
 
@@ -239,9 +242,12 @@ class MainActivity: FlutterFragmentActivity() {
             val intent = Intent(this, ForegroundService::class.java)
                 .setAction(ForegroundService.actionUpdateSessions(packageName))
                 .putExtra(ForegroundService.extraForegroundStart(packageName), true)
+                .putExtra(ForegroundService.extraOwnerId(packageName), serviceOwnerId)
                 .putExtra("payload", """{"sessions":[],"keepAlive":true}""")
+            ForegroundService.startPending = true
             ContextCompat.startForegroundService(this, intent)
         } catch (e: Exception) {
+            if (!ForegroundService.isRunning) ForegroundService.startPending = false
             if (ForegroundService.isStartNotAllowed(e)) {
                 ForegroundService.markStartBlocked(ForegroundStartBlock.BACKGROUND_ONLY)
             }
@@ -477,12 +483,18 @@ class MainActivity: FlutterFragmentActivity() {
                     }
                     "stopService" -> {
                         try {
-                            // Queue the stop behind any pending foreground start.
+                            if (!ForegroundService.isRunning && !ForegroundService.startPending) {
+                                ForegroundService.removeOwnerState(serviceOwnerId)
+                                result.success(null)
+                                return@setMethodCallHandler
+                            }
+                            // Queue the owner-scoped stop behind any pending foreground start.
                             // Context.stopService can destroy the instance before
                             // that start reaches onStartCommand, leaving Android's
                             // foreground-service obligation outstanding.
                             val serviceIntent = Intent(this@MainActivity, ForegroundService::class.java).apply {
                                 action = ForegroundService.actionStopService(packageName)
+                                putExtra(ForegroundService.extraOwnerId(packageName), serviceOwnerId)
                             }
                             startService(serviceIntent)
                             result.success(null)
@@ -599,7 +611,9 @@ class MainActivity: FlutterFragmentActivity() {
                             }
                             val serviceIntent = Intent(this@MainActivity, ForegroundService::class.java)
                             serviceIntent.action = ForegroundService.actionUpdateSessions(packageName)
+                            serviceIntent.putExtra(ForegroundService.extraOwnerId(packageName), serviceOwnerId)
                             serviceIntent.putExtra("payload", payload)
+                            ForegroundService.startPending = true
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ForegroundService.isRunning) {
                                 serviceIntent.putExtra(ForegroundService.extraForegroundStart(packageName), true)
                                 startForegroundService(serviceIntent)
@@ -608,6 +622,7 @@ class MainActivity: FlutterFragmentActivity() {
                             }
                             result.success(null)
                         } catch (e: Exception) {
+                            if (!ForegroundService.isRunning) ForegroundService.startPending = false
                             if (ForegroundService.isStartNotAllowed(e) ||
                                 (!isForeground && e is IllegalStateException)
                             ) {
@@ -941,22 +956,17 @@ class MainActivity: FlutterFragmentActivity() {
     }
 
     private fun registerWithService() {
-        fun tell(method: String) = runOnUiThreadIfAlive {
-            if (::channel.isInitialized) {
-                try {
-                    channel.invokeMethod(method, null)
-                } catch (e: Exception) {
-                    android.util.Log.e("MainActivity", "Failed to invoke $method: ${e.message}")
+        ForegroundService.registerApp(serviceOwnerId) {
+            runOnUiThreadIfAlive {
+                if (::channel.isInitialized) {
+                    try {
+                        channel.invokeMethod("stopAllConnections", null)
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "Failed to invoke stopAllConnections: ${e.message}")
+                    }
                 }
             }
         }
-        ForegroundService.registerApp(
-            this,
-            AppHandler(
-                stopAll = { tell("stopAllConnections") },
-                restate = { tell("restateSessions") },
-            ),
-        )
     }
 
     override fun onRequestPermissionsResult(
@@ -1007,15 +1017,18 @@ class MainActivity: FlutterFragmentActivity() {
 
     override fun onDestroy() {
         dropListener?.dispose()
-        val ends = ForegroundServicePolicy.endsWithActivity(
-            wasLast = ForegroundService.unregisterApp(this),
-            isChangingConfigurations = isChangingConfigurations,
-        )
+        val changingConfig = isChangingConfigurations
         shortcutExecutor.shutdown()
         backgroundExecutor.shutdown()
+        // Destroy the FlutterEngine first so no trailing updateSessions from
+        // this activity can land after its owner entry is removed.
         super.onDestroy()
-        // After the engine is gone, so nothing it says can follow.
-        if (ends) endBackgroundWork()
+        val wasLast = ForegroundService.unregisterApp(serviceOwnerId)
+        if (ForegroundServicePolicy.endsWithActivity(wasLast, changingConfig)) {
+            endBackgroundWork()
+        } else if (!changingConfig) {
+            releaseOwnerFromService()
+        }
     }
 
     /**
@@ -1025,14 +1038,32 @@ class MainActivity: FlutterFragmentActivity() {
     private fun endBackgroundWork() {
         val context = applicationContext
         TransferNotification.update(context, null)
+        if (!ForegroundService.isRunning && !ForegroundService.startPending) return
         val service = Intent(context, ForegroundService::class.java)
         try {
             // As a command, for the reason given at `stopService` above. A
             // running foreground service is what allows it from here.
             context.startService(service.setAction(ForegroundService.actionStopService(packageName)))
-        } catch (e: IllegalStateException) {
+        } catch (_: Exception) {
             // Nothing in the foreground, so nothing owed to the system either.
             context.stopService(service)
+        }
+    }
+
+    /**
+     * Notifies the running service that this activity is gone so it refreshes
+     * or stops based on the remaining owners without any Dart round-trip.
+     */
+    private fun releaseOwnerFromService() {
+        if (!ForegroundService.isRunning && !ForegroundService.startPending) return
+        val context = applicationContext
+        val service = Intent(context, ForegroundService::class.java)
+            .setAction(ForegroundService.actionStopService(packageName))
+            .putExtra(ForegroundService.extraOwnerId(packageName), serviceOwnerId)
+        try {
+            context.startService(service)
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Failed to release owner $serviceOwnerId: ${e.message}")
         }
     }
 }

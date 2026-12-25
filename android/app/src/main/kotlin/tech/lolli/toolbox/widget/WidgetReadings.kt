@@ -50,7 +50,7 @@ internal object WidgetReadings {
 
     private fun key(appWidgetId: Int) = "widget_$appWidgetId"
 
-    private fun encode(data: Data) = JSONObject()
+    internal fun encode(data: Data) = JSONObject()
         .put("at", data.at)
         .put("metric", data.config.metric.name)
         .put(
@@ -81,7 +81,7 @@ internal object WidgetReadings {
             },
         )
 
-    private fun decode(json: JSONObject): Data {
+    internal fun decode(json: JSONObject): Data {
         val endpoint = json.getJSONObject("endpoint")
         val reading = json.getJSONObject("reading")
         val history = json.getJSONArray("history")
@@ -117,7 +117,8 @@ internal object WidgetReadings {
         )
     }
 
-    private fun JSONObject.doubleOrNull(key: String): Double? = if (has(key)) getDouble(key) else null
+    private fun JSONObject.doubleOrNull(key: String): Double? =
+        if (has(key) && !isNull(key)) getDouble(key) else null
 }
 
 /** When a reading was taken: the time today, the day before that. */

@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 
 internal enum class ForegroundStartBlock {
     NONE,
@@ -64,18 +65,24 @@ internal object ForegroundServicePolicy {
         wasLast && !isChangingConfigurations
 }
 
-/** What the service asks of an engine that holds connections. */
-internal class AppHandler(
-    /** Disconnects everything. */
-    val stopAll: () -> Unit,
-    /** Says again what is connected: another engine's list was shown. */
-    val restate: () -> Unit,
+/** What an activity's engine currently needs the foreground service to hold. */
+internal data class OwnerState(
+    val sessions: List<ForegroundService.SessionItem> = emptyList(),
+    val keepAlive: Boolean = false,
 )
 
 class ForegroundService : Service() {
     companion object {
         @Volatile
         var isRunning: Boolean = false
+
+        /**
+         * Set before queuing a foreground/update start intent so an immediate
+         * teardown knows a start is in flight even before `onCreate` runs,
+         * while avoiding cold-starting the service when it was never used.
+         */
+        @Volatile
+        var startPending: Boolean = false
 
         @Volatile
         internal var startBlock: ForegroundStartBlock = ForegroundStartBlock.NONE
@@ -100,6 +107,7 @@ class ForegroundService : Service() {
 
         internal fun resetStartBlockForTesting() {
             startBlock = ForegroundStartBlock.NONE
+            startPending = false
         }
 
         fun isStartNotAllowed(error: Throwable): Boolean =
@@ -110,33 +118,75 @@ class ForegroundService : Service() {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
                 error is InvalidForegroundServiceTypeException
 
-        /**
-         * One for each activity, whose engines hold connections of their own.
-         * There is a second one when another app opens a `serverbox://` link in
-         * its own task, and closing that one leaves the first where it was.
-         */
-        private val appHandlers = LinkedHashMap<Any, AppHandler>()
+        private val ownerIds = AtomicInteger(1)
+        internal fun nextOwnerId(): Int = ownerIds.getAndIncrement()
 
-        internal fun registerApp(owner: Any, handler: AppHandler) {
-            synchronized(appHandlers) { appHandlers[owner] = handler }
+        /**
+         * Per-activity handlers and session/keep-alive states. A second
+         * `MainActivity` (for instance, a `serverbox://` link opened in
+         * another app's task) owns its own FlutterEngine; scoping updates and
+         * stops by owner prevents an idle activity from killing another
+         * activity's sessions and lets a closed activity drop its own sessions
+         * without any Dart round-trip.
+         */
+        private val ownerLock = Any()
+        private val appHandlers = LinkedHashMap<Int, () -> Unit>()
+        private val ownerStates = LinkedHashMap<Int, OwnerState>()
+
+        internal fun registerApp(ownerId: Int, stopAll: () -> Unit) {
+            synchronized(ownerLock) { appHandlers[ownerId] = stopAll }
         }
 
-        /** Whether [owner] was the last one there; one that is left says what it holds. */
-        internal fun unregisterApp(owner: Any): Boolean {
-            val left = synchronized(appHandlers) {
-                if (appHandlers.remove(owner) == null) return false
-                appHandlers.values.toList()
+        /**
+         * Removes [ownerId] and its contributed sessions/keep-alive state.
+         * Returns true when [ownerId] was the last registered activity.
+         */
+        internal fun unregisterApp(ownerId: Int): Boolean = synchronized(ownerLock) {
+            ownerStates.remove(ownerId)
+            if (appHandlers.remove(ownerId) == null) return false
+            appHandlers.isEmpty()
+        }
+
+        internal fun updateOwnerState(ownerId: Int, state: OwnerState): OwnerState = synchronized(ownerLock) {
+            if (ownerId == 0 || appHandlers.containsKey(ownerId)) {
+                ownerStates[ownerId] = state
             }
-            left.lastOrNull()?.restate?.invoke()
-            return left.isEmpty()
+            mergedOwnerStateLocked()
+        }
+
+        internal fun removeOwnerState(ownerId: Int): OwnerState = synchronized(ownerLock) {
+            if (ownerId == 0) {
+                ownerStates.clear()
+            } else {
+                ownerStates.remove(ownerId)
+            }
+            mergedOwnerStateLocked()
+        }
+
+        internal fun clearOwnerStates() {
+            synchronized(ownerLock) { ownerStates.clear() }
+        }
+
+        internal fun mergedOwnerState(): OwnerState = synchronized(ownerLock) {
+            mergedOwnerStateLocked()
+        }
+
+        private fun mergedOwnerStateLocked(): OwnerState {
+            val sessions = mutableListOf<SessionItem>()
+            var keepAlive = false
+            for (state in ownerStates.values) {
+                sessions.addAll(state.sessions)
+                if (state.keepAlive) keepAlive = true
+            }
+            return OwnerState(sessions = sessions, keepAlive = keepAlive)
         }
 
         /** Whether an engine is up in this process, to say what is connected. */
         internal val hasApp: Boolean
-            get() = synchronized(appHandlers) { appHandlers.isNotEmpty() }
+            get() = synchronized(ownerLock) { appHandlers.isNotEmpty() }
 
         internal fun stopAllConnections() {
-            synchronized(appHandlers) { appHandlers.values.toList() }.forEach { it.stopAll() }
+            synchronized(ownerLock) { appHandlers.values.toList() }.forEach { it() }
         }
 
         fun actionUpdateSessions(packageName: String): String = "$packageName.ACTION_UPDATE_SESSIONS"
@@ -144,6 +194,7 @@ class ForegroundService : Service() {
         /** Disconnects everything: the notification's "Stop All", the tile's tap. */
         fun actionStopForeground(packageName: String): String = "$packageName.ACTION_STOP_FOREGROUND"
         fun extraForegroundStart(packageName: String): String = "$packageName.EXTRA_FOREGROUND_START"
+        fun extraOwnerId(packageName: String): String = "$packageName.EXTRA_OWNER_ID"
 
         /** What the Quick Settings tile shows; 0 while stopped. */
         @Volatile
@@ -169,9 +220,19 @@ class ForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
             if (intent?.action == actionStopService(packageName)) {
-                Log.d("ForegroundService", "Stopping after queued starts")
-                stopForegroundService(startId)
-                return START_NOT_STICKY
+                val ownerId = intent.getIntExtra(extraOwnerId(packageName), 0)
+                val remaining = removeOwnerState(ownerId)
+                if (ownerId == 0 || (remaining.sessions.isEmpty() && !remaining.keepAlive)) {
+                    Log.d("ForegroundService", "Stopping after queued starts (owner=$ownerId)")
+                    stopForegroundService(startId)
+                    return START_NOT_STICKY
+                }
+                if (!isFgStarted) {
+                    stopForegroundService(startId)
+                    return START_NOT_STICKY
+                }
+                Log.d("ForegroundService", "Owner $ownerId cleared; keeping service for remaining owners")
+                return ForegroundServicePolicy.startCommandReturn(applyMergedState(remaining, startId))
             }
 
             // Before the permission check below, because stopping needs no
@@ -180,6 +241,7 @@ class ForegroundService : Service() {
             // taken down yet, and it used to take the early exit — killing the
             // service without ever telling Flutter to disconnect anything.
             if (intent?.action == actionStopForeground(packageName)) {
+                clearOwnerStates()
                 stopAllConnections()
                 // A transfer is not a session to end, and it needs the process
                 // kept out of the freezer; Dart stops the service once it is done.
@@ -257,8 +319,9 @@ class ForegroundService : Service() {
                     if (!isFgStarted && !ensureForeground(createMergedNotification(0, emptyList(), emptyList()), startId)) {
                         return START_NOT_STICKY
                     }
+                    val ownerId = intent.getIntExtra(extraOwnerId(packageName), 0)
                     val payload = intent.getStringExtra("payload") ?: "{}"
-                    ForegroundServicePolicy.startCommandReturn(handleUpdateSessions(payload, startId))
+                    ForegroundServicePolicy.startCommandReturn(handleUpdateSessions(ownerId, payload, startId))
                 }
                 else -> {
                     // Default bring up foreground with placeholder
@@ -474,7 +537,7 @@ class ForegroundService : Service() {
         return notification.build()
     }
 
-    private fun handleUpdateSessions(payload: String, startId: Int): Boolean {
+    private fun handleUpdateSessions(ownerId: Int, payload: String, startId: Int): Boolean {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm == null) {
             logError("NotificationManager null")
@@ -512,21 +575,26 @@ class ForegroundService : Service() {
             return isFgStarted
         }
 
-        // Nothing connected. Either stand down, or stay foreground with a
-        // placeholder so the app is still running when something can be
-        // connected again.
-        if (sessions.isEmpty()) {
+        val merged = updateOwnerState(ownerId, OwnerState(sessions = sessions, keepAlive = keepAlive))
+        return applyMergedState(merged, startId)
+    }
+
+    private fun applyMergedState(state: OwnerState, startId: Int): Boolean {
+        if (state.sessions.isEmpty()) {
             setSessionCount(0)
-            if (!keepAlive) {
+            if (!state.keepAlive) {
                 stopForegroundService(startId)
                 return false
             }
             return ensureForeground(createMergedNotification(0, emptyList(), emptyList()), startId)
         }
 
-        val summaryLines = sessions.map { "${it.title}: ${lineOf(it)}" }
-        val ok = ensureForeground(createMergedNotification(sessions.size, summaryLines, sessions), startId)
-        setSessionCount(if (ok) sessions.size else 0)
+        val summaryLines = state.sessions.map { "${it.title}: ${lineOf(it)}" }
+        val ok = ensureForeground(
+            createMergedNotification(state.sessions.size, summaryLines, state.sessions),
+            startId,
+        )
+        setSessionCount(if (ok) state.sessions.size else 0)
         return ok
     }
 
@@ -564,6 +632,7 @@ class ForegroundService : Service() {
             return false
         }
         isRunning = false
+        startPending = false
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (e: Exception) {
@@ -595,6 +664,8 @@ class ForegroundService : Service() {
         Log.d("ForegroundService", "Service onDestroy")
         isFgStarted = false
         isRunning = false
+        startPending = false
+        clearOwnerStates()
         setSessionCount(0)
     }
 }

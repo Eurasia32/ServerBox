@@ -16,11 +16,12 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 class ForegroundServicePolicyTest {
-    private val registeredOwners = mutableListOf<Any>()
+    private val registeredOwners = mutableListOf<Int>()
 
     @Before
     fun setUp() {
         ForegroundService.resetStartBlockForTesting()
+        ForegroundService.clearOwnerStates()
     }
 
     @After
@@ -29,6 +30,7 @@ class ForegroundServicePolicyTest {
             ForegroundService.unregisterApp(owner)
         }
         registeredOwners.clear()
+        ForegroundService.clearOwnerStates()
         ForegroundService.resetStartBlockForTesting()
     }
 
@@ -150,33 +152,53 @@ class ForegroundServicePolicyTest {
         assertEquals("$pkg.ACTION_STOP_SERVICE", ForegroundService.actionStopService(pkg))
         assertEquals("$pkg.ACTION_STOP_FOREGROUND", ForegroundService.actionStopForeground(pkg))
         assertEquals("$pkg.EXTRA_FOREGROUND_START", ForegroundService.extraForegroundStart(pkg))
+        assertEquals("$pkg.EXTRA_OWNER_ID", ForegroundService.extraOwnerId(pkg))
     }
 
     /**
-     * The second one closes while the first, stopped behind another app, still
-     * has its sessions: a link opened in that app's own task.
+     * Multi-activity coordination: an idle second activity stopping or closing
+     * never drops the first activity's sessions, and a session-holding second
+     * activity closing drops its own sessions immediately without any Dart IPC.
      */
     @Test
     fun oneOfTwoActivitiesLeavesTheServiceToTheOther() {
-        val first = Any().also(registeredOwners::add)
-        val second = Any().also(registeredOwners::add)
+        val first = ForegroundService.nextOwnerId().also(registeredOwners::add)
+        val second = ForegroundService.nextOwnerId().also(registeredOwners::add)
         val calls = mutableListOf<String>()
-        fun handler(name: String) = AppHandler(
-            stopAll = { calls.add("stop $name") },
-            restate = { calls.add("restate $name") },
-        )
         assertFalse(ForegroundService.hasApp)
-        ForegroundService.registerApp(first, handler("first"))
-        ForegroundService.registerApp(second, handler("second"))
+        ForegroundService.registerApp(first) { calls.add("stop first") }
+        ForegroundService.registerApp(second) { calls.add("stop second") }
 
         ForegroundService.stopAllConnections()
         assertEquals(listOf("stop first", "stop second"), calls)
         calls.clear()
 
+        val s1 = ForegroundService.SessionItem("s1", "Prod", "root@prod", 1000L, "connected")
+        val s2 = ForegroundService.SessionItem("s2", "Dev", "root@dev", 2000L, "connected")
+        ForegroundService.updateOwnerState(first, OwnerState(sessions = listOf(s1), keepAlive = false))
+        val mergedBoth = ForegroundService.updateOwnerState(second, OwnerState(sessions = listOf(s2), keepAlive = false))
+        assertEquals(listOf(s1, s2), mergedBoth.sessions)
+
+        // Idle second activity calling stopService only removes its own sessions.
+        val afterSecondStop = ForegroundService.removeOwnerState(second)
+        assertEquals(listOf(s1), afterSecondStop.sessions)
+        assertFalse(afterSecondStop.keepAlive)
+
+        // Second activity holding a session closes while first is idle -> drops s2 cleanly.
+        ForegroundService.removeOwnerState(first)
+        ForegroundService.updateOwnerState(second, OwnerState(sessions = listOf(s2), keepAlive = false))
         val wasLast = ForegroundService.unregisterApp(second)
         assertFalse(ForegroundServicePolicy.endsWithActivity(wasLast, isChangingConfigurations = false))
-        assertEquals(listOf("restate first"), calls)
         assertTrue(ForegroundService.hasApp)
+        val afterSecondDestroyed = ForegroundService.mergedOwnerState()
+        assertTrue(afterSecondDestroyed.sessions.isEmpty())
+        assertFalse(afterSecondDestroyed.keepAlive)
+
+        // Late update from an already-unregistered activity is ignored.
+        val afterLateUpdate = ForegroundService.updateOwnerState(second, OwnerState(sessions = listOf(s2), keepAlive = true))
+        assertTrue(afterLateUpdate.sessions.isEmpty())
+        assertFalse(afterLateUpdate.keepAlive)
+
         // Not there any more: nothing ends with it a second time.
         assertFalse(ForegroundService.unregisterApp(second))
 
