@@ -112,9 +112,34 @@ void main() {
 
     test('that is not there is never refused', () {
       final fill = StoredPasswordFill(null);
+      expect(fill.takePassword(), isNull);
       expect(fill.take(password), isNull);
       expect(fill.take(password), isNull);
       expect(fill.refused, isFalse);
+    });
+
+    test('is not sent again across password and keyboard-interactive methods', () {
+      final pwFirst = StoredPasswordFill('secret');
+      expect(pwFirst.takePassword(), 'secret');
+      expect(pwFirst.refused, isFalse);
+      // Rejected by password auth: keyboard-interactive must not send it again.
+      expect(pwFirst.take(password), isNull);
+      expect(pwFirst.refused, isTrue);
+      expect(pwFirst.takePassword(), isNull);
+
+      final kbFirst = StoredPasswordFill('secret');
+      expect(kbFirst.take(password), 'secret');
+      expect(kbFirst.refused, isFalse);
+      // Rejected by keyboard-interactive: password auth must not send it again.
+      expect(kbFirst.takePassword(), isNull);
+      expect(kbFirst.refused, isTrue);
+      expect(kbFirst.take(password), isNull);
+
+      // Password auth followed by 2FA-only keyboard-interactive is not a refusal.
+      final pwThenOtp = StoredPasswordFill('secret');
+      expect(pwThenOtp.takePassword(), 'secret');
+      expect(pwThenOtp.take(code), isNull);
+      expect(pwThenOtp.refused, isFalse);
     });
   });
 

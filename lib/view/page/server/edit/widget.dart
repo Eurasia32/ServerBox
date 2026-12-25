@@ -706,7 +706,7 @@ extension _Widgets on _ServerEditPageState {
             context,
             KvEditorArgs(data: val),
           );
-          if (res == null) return;
+          if (res == null || !mounted) return;
           _env.value = res;
         },
       ).cardx;

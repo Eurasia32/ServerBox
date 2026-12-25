@@ -2154,8 +2154,7 @@ buildSshClientForNode(
 
   // The stored password is not sent again once refused ([StoredPasswordFill]).
   final pwd = (cred.pwd?.isEmpty ?? true) ? null : cred.pwd;
-  var pwdLeft = pwd;
-  final kbFill = StoredPasswordFill(pwd);
+  final storedPassword = StoredPasswordFill(pwd);
 
   final client = SSHClient(
     sshSocket,
@@ -2166,20 +2165,14 @@ buildSshClientForNode(
     algorithms: algorithms,
     hostCertificateTrust: hostCertificateTrust,
     onCheckHostKey: verifier.check,
-    onPasswordRequest: pwd == null
-        ? null
-        : () {
-            final answer = pwdLeft;
-            pwdLeft = null;
-            return answer;
-          },
+    onPasswordRequest: pwd == null ? null : storedPassword.takePassword,
     onUserInfoRequest: onKb == null
         ? null
         : (request) async {
-            final filled = kbFill.take(request);
+            final filled = storedPassword.take(request);
             // Nobody to ask for another: a sign-in that failed, which counts as
             // one and leaves the other routes to be tried.
-            if (kbFill.refused &&
+            if (storedPassword.refused &&
                 context.unattended != null &&
                 KeyboardInteractiveAuth.asksPassword(request)) {
               return null;

@@ -50,6 +50,19 @@ final class StoredPasswordFill {
   bool get refused => _refused;
   var _refused = false;
 
+  /// The password for SSH `password` authentication, or null when none is
+  /// stored or it has already been tried.
+  String? takePassword() {
+    if (_password == null || _refused) return null;
+    if (_fills == 0) {
+      _fills++;
+      _otherAsked = false;
+      return _password;
+    }
+    _refused = true;
+    return null;
+  }
+
   /// The password for the prompt of [request] that asks for it, or null when
   /// none does or it is not to be filled in.
   String? take(SSHUserInfoRequest request) {
