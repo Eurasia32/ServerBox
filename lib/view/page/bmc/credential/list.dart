@@ -11,6 +11,7 @@ import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
@@ -80,6 +81,37 @@ class _BmcCredentialsListPageState
       _editorKey = GlobalKey();
     }
     return _editorKey;
+  }
+
+  /// Opens [target] in the editor's place, asked first when that has unsaved
+  /// edits.
+  Future<void> _openEditor(Object target) async {
+    if (target == _editorTarget || !await EditGuard.mayReplace(_editorKey.currentContext)) return;
+    if (mounted) _selectTarget(target);
+  }
+
+  /// Drops an offstage editor for [target] before pushing a full-screen editor
+  /// on a narrow screen so widening the window cannot overwrite what is saved.
+  Future<bool> _clearOffstageFor(Object target) async {
+    if (target != _editorTarget) return true;
+    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
+      return false;
+    }
+    _editorTarget = null;
+    _editorKey = GlobalKey();
+    _selectTarget(null);
+    return true;
+  }
+
+  Future<void> _openNarrow(BmcCredential? cred) async {
+    final target = cred?.id ?? _newCred;
+    if (!await _clearOffstageFor(target) || !mounted) return;
+    await BmcCredentialEditPage.route.go(
+      context,
+      args: cred == null
+          ? null
+          : BmcCredentialEditPageArgs(cred: cred, onOpenTarget: _openTarget),
+    );
   }
 
   void _selectTarget(Object? target) {
@@ -271,7 +303,7 @@ class _BmcCredentialsListPageState
                             outerPadding: const EdgeInsets.symmetric(
                               vertical: 1.5,
                             ),
-                            onTap: () => _selectTarget(cred.id),
+                            onTap: () => _openEditor(cred.id),
                             title: cred.name,
                             subtitle: cred.user,
                             monoSubtitle: true,
@@ -343,13 +375,7 @@ class _BmcCredentialsListPageState
                             const Icon(Icons.chevron_right, size: 18),
                           ],
                         ),
-                        onTap: () => BmcCredentialEditPage.route.go(
-                          context,
-                          args: BmcCredentialEditPageArgs(
-                            cred: cred,
-                            onOpenTarget: _openTarget,
-                          ),
-                        ),
+                        onTap: () => unawaited(_openNarrow(cred)),
                       ),
                     );
                   },
@@ -450,9 +476,9 @@ class _BmcCredentialsListPageState
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      _selectTarget(_newCred);
+      unawaited(_openEditor(_newCred));
     } else {
-      unawaited(BmcCredentialEditPage.route.go(context));
+      unawaited(_openNarrow(null));
     }
   }
 }

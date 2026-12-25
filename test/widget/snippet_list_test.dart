@@ -160,7 +160,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('opening the same snippet on a narrow window clears the offstage draft', (
+  testWidgets('opening the same snippet on a narrow window asks about the offstage draft', (
     tester,
   ) async {
     Stores.snippet.put(
@@ -185,6 +185,19 @@ void main() {
     tester.view.physicalSize = const Size(500, 900);
     await frames();
     await tester.tap(find.text('deploy'));
+    await frames();
+    expect(find.text(l10n.discardUnsaved), findsOneWidget);
+    await tester.tap(find.text(libL10n.cancel));
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi'), findsNothing);
+    expect(
+      find.widgetWithText(TextField, 'stale draft', skipOffstage: false),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.tap(find.text(libL10n.ok));
     await frames();
     expect(find.widgetWithText(TextField, 'echo hi'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'stale draft'), findsNothing);
@@ -212,7 +225,12 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), 'echo first');
     await frames();
     PaneScope.closeDetailOf(tester.element(find.byType(SnippetEditPage)))!();
-    await tester.pump();
+    await frames();
+    // It has something unsaved, and asks before it goes.
+    await tester.tap(find.text(libL10n.ok));
+    while (find.text(l10n.discardUnsaved).evaluate().isNotEmpty) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     await tester.pump(const Duration(milliseconds: 50));
     // The pane that closed is still on its way out.
     expect(find.byType(SnippetEditPage), findsOneWidget);
@@ -222,6 +240,94 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(SnippetEditPage), findsOneWidget);
     expect(find.widgetWithText(TextField, 'echo first'), findsNothing);
+  });
+
+  testWidgets('saving or deleting in split pane leaves without asking to discard', (
+    tester,
+  ) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'echo hi'),
+      'echo updated',
+    );
+    await frames();
+    await tester.tap(find.byTooltip(libL10n.save));
+    await frames();
+
+    expect(find.text(l10n.discardUnsaved), findsNothing);
+    expect(find.byType(SnippetEditPage), findsNothing);
+    expect(
+      Stores.snippet.fetch().firstWhereOrNull((s) => s.id == 'sn-1')?.script,
+      'echo updated',
+    );
+
+    // Reopen, make dirty, then delete: delete confirmation only, no discard sheet.
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'echo updated'),
+      'echo transient',
+    );
+    await frames();
+    await tester.tap(find.byTooltip(libL10n.delete));
+    await frames();
+    await tester.tap(find.text(libL10n.ok));
+    await frames();
+    await frames();
+
+    expect(find.text(l10n.discardUnsaved), findsNothing);
+    expect(find.byType(SnippetEditPage), findsNothing);
+    expect(
+      Stores.snippet.fetch().firstWhereOrNull((s) => s.id == 'sn-1'),
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('switching A -> B -> C while A is still animating out does not ask again', (
+    tester,
+  ) async {
+    Stores.snippet.put(const Snippet(id: 'sn-1', name: 'alpha', script: 'echo a'));
+    Stores.snippet.put(const Snippet(id: 'sn-2', name: 'beta', script: 'echo b'));
+    Stores.snippet.put(const Snippet(id: 'sn-3', name: 'gamma', script: 'echo c'));
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('alpha'));
+    await frames();
+    await tester.enterText(find.widgetWithText(TextField, 'echo a'), 'dirty a');
+    await frames();
+
+    await tester.tap(find.text('beta'));
+    await frames();
+    expect(find.text(l10n.discardUnsaved), findsOneWidget);
+    await tester.tap(find.text(libL10n.ok));
+    while (find.text(l10n.discardUnsaved).evaluate().isNotEmpty) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Switch immediately from clean B to C while dirty A is still exiting.
+    await tester.tap(find.text('gamma'));
+    await frames();
+    expect(find.text(l10n.discardUnsaved), findsNothing);
+    expect(find.widgetWithText(TextField, 'echo c'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('selecting a snippet opens workbench and inserts token chips', (
@@ -279,16 +385,26 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.tap(find.text('cleanup'));
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
+    Future<void> openOther(String answer) async {
+      await tester.tap(find.text('cleanup'));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text(l10n.discardUnsaved), findsOneWidget);
+      await tester.tap(find.text(answer));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
     }
-    expect(
-      tester
-          .widgetList<EditableText>(find.byType(EditableText))
-          .any((e) => e.controller.text == 'rm -rf /tmp/x'),
-      isTrue,
-    );
+
+    bool editing(String script) => tester
+        .widgetList<EditableText>(find.byType(EditableText))
+        .any((e) => e.controller.text == script);
+    // The token above is not saved: kept, then let go of.
+    await openOther(libL10n.cancel);
+    expect(editing(r'echo ${ctrl+c}'), isTrue);
+    await openOther(libL10n.ok);
+    expect(editing('rm -rf /tmp/x'), isTrue);
   });
 
   testWidgets('narrow mode keeps an empty registered tag filter selected', (
