@@ -27,7 +27,8 @@ abstract final class BackupImportActions {
   static Future<void> importSnippet(BuildContext context, WidgetRef ref) async {
     final data = await context.showImportSheet(
       title: libL10n.snippet,
-      modelDef: Snippet.example.toJson(),
+      // Without its id: every entry made from it would be the same record.
+      modelDef: Snippet.example.toJson()..remove('id'),
     );
     if (data == null || !context.mounted) return;
     String str;
@@ -78,9 +79,12 @@ abstract final class BackupImportActions {
       actions: Btn.ok().toList,
     );
     if (confirmed != true || !context.mounted) return;
-    final notifier = ref.read(snippetProvider.notifier);
-    for (final snippet in snippets) {
-      notifier.add(snippet);
+    try {
+      ref.read(snippetProvider.notifier).addAll(snippets);
+    } catch (e, s) {
+      Loggers.app.warning('Import snippets failed', e, s);
+      context.showErrSheet(e, s, libL10n.import);
+      return;
     }
     context.pop();
   }

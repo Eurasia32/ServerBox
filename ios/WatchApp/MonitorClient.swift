@@ -410,7 +410,9 @@ final class MonitorClient: NSObject {
         }
 
         guard let http = response as? HTTPURLResponse else { return data }
-        if http.statusCode == 401 || http.statusCode == 403 {
+        // The agent refuses a token with a 401. A 403 is a proxy's, or a
+        // policy's: the token works again on another network.
+        if http.statusCode == 401 {
             // Drop only if this exact rejected credential is still stored,
             // preserving any renewal persisted while this request was in flight.
             WatchStore.deleteTokenIfMatches(usedToken, for: tokenAccount)

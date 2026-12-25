@@ -5,6 +5,8 @@
 
   import { Button, Group, Input, Row, Spinner, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { useScope } from '../../../lib/scope.svelte'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type MemoryFileInfo } from '../../../lib/agentApi'
@@ -19,8 +21,11 @@
   }
 
   const { file, onback, onopen }: Props = $props()
+  const { stale } = useScope()
 
   let loading = $state(true)
+  /// What the page is about has been read.
+  let read = $state(false)
   let saving = $state(false)
   let error = $state<string | null>(null)
   let files = $state<MemoryFileInfo[]>([])
@@ -30,6 +35,7 @@
   let loaded = $state('')
   /// Delete was pressed once; the second press deletes.
   let confirming = $state(false)
+  let loadSeq = 0
 
   const isNew = $derived(file === '')
 
@@ -41,24 +47,34 @@
   async function load() {
     const entry = servers.current
     if (!entry) return
+    const seq = ++loadSeq
+    const target = file
     loading = true
+    read = false
     error = null
     confirming = false
+    files = []
+    path = ''
+    content = loaded = ''
     try {
-      if (file === null) {
-        files = (await agentApi.memory(entry)).files
-      } else if (file === '') {
+      if (target === null) {
+        const res = await agentApi.memory(entry)
+        if (seq !== loadSeq || stale(entry.id)) return
+        files = res.files
+      } else if (target === '') {
         path = ''
         content = loaded = ''
       } else {
-        const f = await agentApi.memoryFile(entry, file)
+        const f = await agentApi.memoryFile(entry, target)
+        if (seq !== loadSeq || stale(entry.id)) return
         path = f.path
         content = loaded = f.content
       }
+      read = true
     } catch (e) {
-      error = reason(e)
+      if (seq === loadSeq && !stale(entry.id)) error = reason(e)
     } finally {
-      loading = false
+      if (seq === loadSeq && !stale(entry.id)) loading = false
     }
   }
 
@@ -71,22 +87,23 @@
   async function save() {
     const entry = servers.current
     const p = (isNew ? path : (file ?? '')).trim()
-    if (!entry || saving || !p) return
+    if (!entry || saving || !read || !p) return
     saving = true
     error = null
     try {
       await agentApi.writeMemory(entry, p, content)
+      if (stale(entry.id)) return
       onopen(null)
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
   async function remove() {
     const entry = servers.current
-    if (!entry || saving || !file) return
+    if (!entry || saving || !read || !file) return
     if (!confirming) {
       confirming = true
       return
@@ -95,11 +112,12 @@
     error = null
     try {
       await agentApi.deleteMemory(entry, file)
+      if (stale(entry.id)) return
       onopen(null)
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -113,13 +131,15 @@
 
 <SettingsPage {title} back={onback} description={file === null ? $LL.settingsAgentMemoryAbout() : undefined}>
   {#snippet actions()}
-    {#if file !== null && !loading}
+    {#if file !== null && !loading && read}
       <Button variant="primary" size="sm" icon="save" disabled={saving || !dirty} onclick={save}>{$LL.save()}</Button>
     {/if}
   {/snippet}
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !read}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 

@@ -1,7 +1,8 @@
 //! The busiest processes now: CPU over the time since the previous sample,
 //! which `ps -o pcpu` cannot give (it is the average over each process's whole
 //! life, so a service that has just started spinning ranks below one that was
-//! busy at boot). One backend for every platform, through `sysinfo`.
+//! busy at boot). macOS and Windows, through `sysinfo`; Linux has
+//! `linux_procs.rs`.
 
 use sbm_parser::types::TopProcess;
 use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
@@ -39,8 +40,6 @@ pub fn sample(state: &mut State) -> Vec<TopProcess> {
         .system
         .processes()
         .values()
-        // Threads are listed as processes of their own on Linux.
-        .filter(|p| p.thread_kind().is_none())
         .map(|p| TopProcess {
             pid: p.pid().as_u32(),
             command: p.name().to_string_lossy().into_owned(),

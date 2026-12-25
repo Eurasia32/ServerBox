@@ -10,6 +10,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m036_drop_server_custom_cmd.dart';
+import 'package:server_box/data/store/migrations/m057_temp_unit.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/server.dart';
 
@@ -73,6 +74,7 @@ void main() {
     expect(_count('server_env'), 1);
     expect(_count('server_disabled_cmd'), 1);
 
+    await const TempUnitMigration().apply();
     final spi = ServerStore().fetchOneRaw('s-1')!;
     expect(spi.name, 'router');
     expect(spi.tags, ['prod']);

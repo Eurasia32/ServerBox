@@ -92,7 +92,7 @@
       const spec = app(w.appId)
       const label = w.title ?? spec?.title($LL) ?? w.appId
       if (q && matches([label])) {
-        out.push({ key: `win:${w.id}`, group: $LL.deskWindows(), label, glyph: 'select_window', tone: 'mist', run: () => desk.windows.focus(w.id) })
+        out.push({ key: `win:${w.id}`, group: $LL.deskWindows(), label, glyph: 'select_window', tone: 'mist', run: () => desk.focusWindow(w.id) })
       }
     }
     if (!servers.servedByAgent) {

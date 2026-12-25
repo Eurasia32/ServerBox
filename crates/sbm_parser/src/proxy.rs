@@ -500,11 +500,17 @@ pub fn write_script(server: Server, sites: &[Site], tls_resolver: bool) -> Resul
     let tag = "SrvBoxProxy";
     Ok(match server {
         Server::Nginx => format!("{}\n{}", replace_file_script(NGINX_FILE, &content, "nginx -t", tag, EXIT_REFUSED), reload(server)),
+        // The file before the import of it: Caddy starts with no Caddyfile that
+        // imports a missing one, and a refusal puts back what was there.
         Server::Caddy => format!(
-            "c={cf}; [ -f \"$c\" ] || printf '' > \"$c\"; grep -qxF 'import {CADDY_FILE}' \"$c\" || printf '\\n# ServerBox sites\\nimport {CADDY_FILE}\\n' >> \"$c\"\n{}\n{}",
+            "set -e; c={cf}; f={sf}; mkdir -p \"$(dirname \"$c\")\" \"$(dirname \"$f\")\"; \
+             [ -f \"$c\" ] || {{ printf '' > \"$c\"; chmod 644 \"$c\"; }}; \
+             [ -f \"$f\" ] || {{ printf '' > \"$f\"; chmod 644 \"$f\"; }}; \
+             grep -qxF 'import {CADDY_FILE}' \"$c\" || printf '\\n# ServerBox sites\\nimport {CADDY_FILE}\\n' >> \"$c\"\n{}\n{}",
             replace_file_script(CADDY_FILE, &content, "caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null", tag, EXIT_REFUSED),
             reload(server),
             cf = q(CADDYFILE),
+            sf = q(CADDY_FILE),
         ),
         Server::Traefik => format!("{}\n{}", replace_file_script(TRAEFIK_FILE, &content, "true", tag, EXIT_REFUSED), reload(server)),
     })
@@ -698,5 +704,47 @@ mod tests {
         assert!(s.contains("sha256sum -c") && s.contains("certificatesResolvers") && s.contains(TRAEFIK_DIR));
         assert_eq!(install_script(Server::Traefik, Some("x'; rm -rf /")), Err("invalidEmail"));
         assert!(install_script(Server::Nginx, None).unwrap().contains("apt-get install -y nginx"));
+    }
+
+    /// The Caddyfile is the person's: a first site Caddy refuses must leave one
+    /// that still loads, which it does not with an import of a missing file.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_first_caddy_site_leaves_a_caddyfile_that_loads() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let etc = tmp.path().join("caddy");
+        std::fs::create_dir(&etc).unwrap();
+        std::fs::write(etc.join("Caddyfile"), "mine.example.com {\n}\n").unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("caddy"), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(bin.join("caddy"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let script = write_script(Server::Caddy, &[site("a", false)], false).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("umask 077; {}", script.replace("/etc/caddy", etc.to_str().unwrap())))
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(EXIT_REFUSED), "{}", String::from_utf8_lossy(&out.stderr));
+        let caddyfile = std::fs::read_to_string(etc.join("Caddyfile")).unwrap();
+        assert!(caddyfile.starts_with("mine.example.com") && caddyfile.contains("import "), "{caddyfile}");
+        let serverbox_caddy = etc.join("serverbox.caddy");
+        assert_eq!(std::fs::read_to_string(&serverbox_caddy).unwrap(), "");
+        assert_eq!(std::fs::metadata(&serverbox_caddy).unwrap().permissions().mode() & 0o777, 0o644);
+
+        // Works even when /etc/caddy does not exist yet and creates readable 0644 files under umask 077.
+        let fresh = tmp.path().join("fresh/caddy");
+        let out2 = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("umask 077; {}", script.replace("/etc/caddy", fresh.to_str().unwrap())))
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .output()
+            .unwrap();
+        assert_eq!(out2.status.code(), Some(EXIT_REFUSED), "{}", String::from_utf8_lossy(&out2.stderr));
+        assert_eq!(std::fs::metadata(fresh.join("Caddyfile")).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(std::fs::metadata(fresh.join("serverbox.caddy")).unwrap().permissions().mode() & 0o777, 0o644);
     }
 }

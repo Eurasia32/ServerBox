@@ -1574,6 +1574,7 @@ abstract final class RouteDialService {
     SSHKeyboardInteractiveHandler? onKeyboardInteractive,
     Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
     HostKeyPersistCallback? onHostKeyAccepted,
+    NonInteractiveSsh? unattended,
   }) async {
     final (:candidates, :context) = _spiDial(
       spi,
@@ -1586,6 +1587,7 @@ abstract final class RouteDialService {
       onKeyboardInteractive: onKeyboardInteractive,
       onHostKeyPrompt: onHostKeyPrompt,
       onHostKeyAccepted: onHostKeyAccepted,
+      unattended: unattended,
     );
     // As a dial does: a pending route ahead fails closed, never skipped.
     final candidate = candidates.firstOrNull;

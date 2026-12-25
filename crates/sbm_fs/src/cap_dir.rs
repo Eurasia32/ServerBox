@@ -32,6 +32,9 @@ pub struct EntryMeta {
     pub mode: Option<u32>,
     /// Unix inode number when available.
     pub ino: Option<u64>,
+    /// Unix owner and group when available.
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
 }
 
 /// Lightweight entry yielded by [`CapDir::list_names`].
@@ -691,6 +694,8 @@ mod imp {
             modified,
             mode: Some(st.st_mode as u32),
             ino: Some(st.st_ino as u64),
+            uid: Some(st.st_uid),
+            gid: Some(st.st_gid),
         }
     }
 
@@ -895,6 +900,8 @@ mod imp {
             modified: m.modified().ok(),
             mode: None,
             ino: None,
+            uid: None,
+            gid: None,
         }
     }
 }

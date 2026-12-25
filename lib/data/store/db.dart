@@ -144,6 +144,9 @@ class Servers extends Table with SyncMeta {
   TextColumn get wolPwd => text().nullable()();
 
   TextColumn get preferTempDev => text().nullable()();
+  /// Historical `DEFAULT 1` is kept so upgraded databases stay DDL-identical to
+  /// fresh ones (`m052_server_routes_test`); [ServerStore.put] always writes an
+  /// explicit value and `m057` fixes legacy default rows.
   BoolColumn get tempIsCelsius => boolean().withDefault(const Constant(true))();
   TextColumn get logoUrl => text().nullable()();
   TextColumn get netDev => text().nullable()();

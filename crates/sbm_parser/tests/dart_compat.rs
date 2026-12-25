@@ -199,9 +199,13 @@ fn mem_parse_bsd_freebsd() {
         "Mem: 456M Active, 2918M Inact, 1127M Wired, 187M Cache, 829M Buf, 3535M Free",
     )
     .unwrap();
-    assert_eq!(m.total, (456 + 2918 + 1127 + 187 + 829 + 3535) * 1024);
+    // An 8 GB machine: `Buf` is counted in `Wired` already.
+    assert_eq!(m.total, (456 + 2918 + 1127 + 187 + 3535) * 1024);
     assert_eq!(m.free, 3535 * 1024);
     assert_eq!(m.avail, 3535 * 1024);
+    // Since FreeBSD 12: no `Cache`, and what is waiting to be written out.
+    let m = bsd::parse_mem("Mem: 76M Active, 1409M Inact, 122M Laundry, 890M Wired, 414M Buf, 5447M Free").unwrap();
+    assert_eq!(m.total, (76 + 1409 + 122 + 890 + 5447) * 1024);
 }
 
 /// Dart `Swap.parse` semantics

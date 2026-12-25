@@ -8,6 +8,8 @@
 
   import { Badge, Button, Group, IconButton, Input, Row, Spinner, Switch } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { useScope } from '../../../lib/scope.svelte'
+  import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL, locale } from '../../../i18n/i18n-svelte'
   import { agentApi, type AppMcpServer, type AppMcpWrite, type McpServerWrite, type McpView } from '../../../lib/agentApi'
@@ -20,11 +22,13 @@
   }
 
   const { onback }: Props = $props()
+  const { stale, signal } = useScope()
 
   let loading = $state(true)
   let saving = $state(false)
   let error = $state<string | null>(null)
   let view = $state<McpView | null>(null)
+  let loadSeq = 0
   /// The server whose tools are listed.
   let open = $state<string | null>(null)
   /// A server being added.
@@ -41,14 +45,19 @@
   async function load() {
     const entry = servers.current
     if (!entry) return
+    const seq = ++loadSeq
     loading = true
     error = null
+    view = null
+    signingIn = null
     try {
-      view = await agentApi.mcp(entry)
+      const next = await agentApi.mcp(entry)
+      if (seq !== loadSeq || stale(entry.id)) return
+      view = next
     } catch (e) {
-      error = reason(e)
+      if (seq === loadSeq && !stale(entry.id)) error = reason(e)
     } finally {
-      loading = false
+      if (seq === loadSeq && !stale(entry.id)) loading = false
     }
   }
 
@@ -62,17 +71,20 @@
 
   async function save(next: McpServerWrite[]): Promise<boolean> {
     const entry = servers.current
-    if (!entry || saving) return false
+    // The list saved is the whole of it: made from none, it would drop them all.
+    if (!entry || saving || !view) return false
     saving = true
     error = null
     try {
-      view = await agentApi.saveMcp(entry, next)
+      const saved = await agentApi.saveMcp(entry, next)
+      if (stale(entry.id)) return false
+      view = saved
       return true
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
       return false
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -89,15 +101,17 @@
 
   async function saveApp(a: AppMcpServer, w: AppMcpWrite) {
     const entry = servers.current
-    if (!entry || saving) return
+    if (!entry || saving || !view) return
     saving = true
     error = null
     try {
-      view = await agentApi.saveAppMcp(entry, a.stack, a.index, w)
+      const saved = await agentApi.saveAppMcp(entry, a.stack, a.index, w)
+      if (stale(entry.id)) return
+      view = saved
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -122,9 +136,14 @@
     if (tab) tab.opener = null
     error = null
     signingIn = id
+    let navigated = false
     try {
       const origin = new URL(entry.url || window.location.origin).origin
       const { authorizeUrl } = await agentApi.mcpSignIn(entry, url, origin)
+      if (stale(entry.id)) {
+        tab?.close()
+        return
+      }
       const parsed = new URL(authorizeUrl)
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error(`Refusing non-HTTP(S) OAuth URL scheme: ${parsed.protocol}`)
@@ -135,17 +154,30 @@
       } else {
         window.open(parsed.href, '_blank', 'noopener,noreferrer')
       }
+      navigated = true
       for (let waited = 0; waited < 180 && signingIn === id; waited += 3) {
-        await new Promise((r) => setTimeout(r, 3000))
+        await new Promise<void>((resolve) => {
+          const onAbort = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort)
+            resolve()
+          }, 3000)
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
+        if (stale(entry.id)) return
         const next = await agentApi.mcp(entry)
+        if (stale(entry.id)) return
         view = next
         if (next.status.find((s) => s.id === id)?.connected) break
       }
     } catch (e) {
-      tab?.close()
-      error = reason(e)
+      if (!navigated) tab?.close()
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      if (signingIn === id) signingIn = null
+      if (!stale(entry.id) && signingIn === id) signingIn = null
     }
   }
 
@@ -155,11 +187,13 @@
     saving = true
     error = null
     try {
-      view = await agentApi.mcpSignOut(entry, url)
+      const saved = await agentApi.mcpSignOut(entry, url)
+      if (stale(entry.id)) return
+      view = saved
     } catch (e) {
-      error = reason(e)
+      if (!stale(entry.id)) error = reason(e)
     } finally {
-      saving = false
+      if (!stale(entry.id)) saving = false
     }
   }
 
@@ -188,10 +222,12 @@
 
   {#if loading}
     <div class="grid place-items-center py-[34px]"><Spinner /></div>
+  {:else if !view}
+    <ReadFailed {error} onretry={() => void load()} />
   {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 
-    {#each view?.servers ?? [] as s, i (s.id)}
+    {#each view.servers as s, i (s.id)}
       {@const st = status(s.id)}
       <Group title={s.name}>
         <Row label={s.url} mono sub={s.headers.length ? $LL.settingsAgentMcpHeaders({ names: s.headers.join(', ') }) : undefined}>
@@ -247,7 +283,7 @@
       <p class="px-[2px] text-[13px] text-(--text-tertiary)">{$LL.settingsAgentMcpEmpty()}</p>
     {/each}
 
-    {#if view?.apps.length}
+    {#if view.apps.length}
       <Group title={$LL.settingsAgentMcpApps()}>
         <p class="px-[13px] pt-[9px] text-[12px] text-(--text-secondary)">{$LL.settingsAgentMcpAppsAbout()}</p>
         {#each view.apps as a (a.id)}

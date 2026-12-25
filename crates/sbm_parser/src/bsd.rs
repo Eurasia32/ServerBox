@@ -113,7 +113,8 @@ pub fn parse_cpu(raw: &str) -> Vec<CpuCore> {
 }
 
 /// `top` memory line, in KiB. macOS: `PhysMem: 32G used (1536M wired), 64G unused.`;
-/// FreeBSD:`Mem: 456M Active, 2918M Inact, 1127M Wired, 187M Cache, 829M Buf, 3535M Free`
+/// FreeBSD:`Mem: 456M Active, 2918M Inact, 116M Laundry, 1127M Wired, 829M Buf, 3535M Free`,
+/// where `Buf` is a part of `Wired`
 pub fn parse_mem(raw: &str) -> Option<Memory> {
     static MAC: OnceLock<Regex> = OnceLock::new();
     static FREEBSD: OnceLock<Regex> = OnceLock::new();
@@ -135,7 +136,7 @@ pub fn parse_mem(raw: &str) -> Option<Memory> {
 
     let freebsd = regex(
         &FREEBSD,
-        r"(?i)(\d+)([KMGT])\s+(Active|Inact|Wired|Cache|Buf|Free)",
+        r"(?i)(\d+)([KMGT])\s+(Active|Inact|Laundry|Wired|Cache|Free)",
     );
     let mut used = 0u64;
     let mut free = 0u64;

@@ -245,8 +245,9 @@ final class WidgetMonitorClient: NSObject {
             // A scoped token the agent refuses is not going to start working,
             // and leaving it in place wedges the widget until it expires — up
             // to ninety days. Dropping it makes the app mint a replacement on
-            // its next publish.
-            if http.statusCode == 401 || http.statusCode == 403 {
+            // its next publish. By a 401 only: a 403 is a proxy's, or a
+            // policy's, and the token works again on another network.
+            if http.statusCode == 401 {
                 WidgetStore.invalidateToken(token, for: server.id)
                 throw WidgetError.noToken
             }
