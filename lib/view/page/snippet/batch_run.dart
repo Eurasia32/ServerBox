@@ -1303,6 +1303,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
             session.terminal,
             run.spi,
             autoEnter: true,
+            typeWith: session.typeAsApp,
             alive: () => isActive() && identical(session.foreground, shell),
           );
         },

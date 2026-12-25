@@ -1858,27 +1858,23 @@ fn hardware_change_scripts_under_sh_with_hostile_names() {
     std::fs::remove_file(d.join("fail_detach-disk")).unwrap();
     std::fs::remove_file(d.join("fail_domblklist")).unwrap();
 
-    // An interface's source with quotes lands in the XML escaped, with the
-    // link state and each definition's own boot order.
+    // An interface reaches `update-device` as it was written, quotes in it and
+    // all, each definition its own.
     reset();
-    let update = C::UpdateNic {
-        mac: "52:54:00:b9:34:c3".into(),
-        kind: "network".into(),
-        source: name.into(),
-        model: Some("virtio".into()),
-        link_up: false,
-        boot_order: Some(2),
-        live_boot_order: None,
-        config: true,
-        live: false,
-    };
-    assert_eq!(run(true, &update), Ok(Default::default()));
-    assert_eq!(
-        std::fs::read_to_string(d.join("given_update-device.xml")).unwrap(),
-        "<interface type='network'><mac address='52:54:00:b9:34:c3'/>\
-         <source network='it&apos;s &quot;odd&quot;; touch pwned $(id) `id`'/>\
-         <model type='virtio'/><link state='down'/><boot order='2'/></interface>"
+    let mac = "52:54:00:b9:34:c3";
+    let nic = format!(
+        "<interface type='network'><mac address='{mac}'/>\
+         <source network='it&apos;s &quot;odd&quot;; touch pwned $(id) `id`'/><link state='down'/></interface>"
     );
+    let update = C::UpdateNic { mac: mac.into(), config: Some(nic.clone()), live: None };
+    assert_eq!(run(true, &update), Ok(Default::default()));
+    assert_eq!(std::fs::read_to_string(d.join("given_update-device.xml")).unwrap(), nic);
+    assert!(log().contains("--config") && !log().contains("--live"), "{}", log());
+    // Another's, or no interface at all, is refused before a shell.
+    for bad in [nic.replace(mac, "52:54:00:00:00:01"), "<disk/>".into(), "<interface".into()] {
+        let c = C::UpdateNic { mac: mac.into(), config: None, live: Some(bad.clone()) };
+        assert!(virt::hardware_change_script(name, true, None, &c).is_err(), "{bad}");
+    }
 
     // A note with every quote and a leading dash reaches `desc` as one
     // argument, to both definitions of a running domain; a rename is one
@@ -3939,6 +3935,17 @@ mod resources {
             op(&Change::PoolDelete { pool: "images".into(), delete_storage: true }, &[], &[]),
             ResourceScript::Resource(R::PoolDelete { name: "images".into(), active: true, delete_storage: true })
         );
+        // `pool-delete` removes a directory, but destroys a volume group with
+        // all that is on it.
+        let refused = |pool_type: &str, delete_storage: bool| {
+            let pool = Pool { id: "p".into(), name: "p".into(), pool_type: pool_type.into(), active: false, ..Pool::default() };
+            let list = Listing { pools: &[pool], networks: &[], volumes: &[] };
+            sbm_virt::resource::issue(&Change::PoolDelete { pool: "p".into(), delete_storage }, sbm_virt::model::HostKind::Libvirt, list)
+        };
+        for (pool_type, directory) in [("dir", true), ("fs", true), ("netfs", true), ("logical", false), ("zfs", false), ("disk", false), ("vstorage", false)] {
+            assert_eq!(refused(pool_type, true), (!directory).then_some(Issue::Unsupported), "{pool_type}");
+            assert_eq!(refused(pool_type, false), None, "{pool_type}");
+        }
         // Every op is one a script is written for.
         let a = Volume { id: "a".into(), name: "a".into(), capacity: Some(1), ..Default::default() };
         for c in [

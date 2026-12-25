@@ -124,6 +124,57 @@ describe('Containers page on the images tab', () => {
     actContainer.mockResolvedValue({ ...view(), exit_code: 0, output: '' } as never)
   })
 
+  /// Answers [getContainers] when told to, by part.
+  function held() {
+    const answers: { part: string; answer: (view: ContainerView) => void }[] = []
+    getContainers.mockImplementation((part) => new Promise((resolve) => answers.push({ part: String(part), answer: resolve })))
+    return async (part: string, view: ContainerView) => {
+      await waitFor(() => expect(answers.some((a) => a.part === part)).toBe(true))
+      const at = answers.findIndex((a) => a.part === part)
+      answers.splice(at, 1)[0].answer(view)
+    }
+  }
+
+  it('is not empty while its own listing is still to come', async () => {
+    const answer = held()
+    render(Containers)
+    await answer('containers', { ...view(), containers: [RUNNING] } as unknown as ContainerView)
+    expect(await screen.findByText('web')).toBeInTheDocument()
+
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(ll.containerImages()) }))
+    await answer('images', { ...view(), part: 'images', images: [IMAGE] } as unknown as ContainerView)
+    expect(await screen.findByText(/alpine/)).toBeInTheDocument()
+
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(ll.containers()) }))
+    expect(screen.queryByText(ll.containersEmpty())).not.toBeInTheDocument()
+    await answer('containers', { ...view(), containers: [RUNNING] } as unknown as ContainerView)
+    expect(await screen.findByText('web')).toBeInTheDocument()
+  })
+
+  it('can be refreshed on Backups, whatever the tab left was waiting for', async () => {
+    const answer = held()
+    capabilitiesStore.byServer['local'] = {
+      features: ['containers', 'container_backups'],
+      access: { ok: true },
+    } as unknown as Capabilities
+    render(Containers)
+    await fireEvent.click(await screen.findByRole('button', { name: new RegExp(ll.containerBackups()) }))
+    await answer('containers', view())
+    await waitFor(() => expect(screen.getByRole('button', { name: ll.refresh() })).toBeEnabled())
+  })
+
+  it('is not replaced by a listing of the tab left', async () => {
+    const answer = held()
+    render(Containers)
+    await fireEvent.click(await screen.findByRole('button', { name: new RegExp(ll.containerImages()) }))
+    await answer('images', { ...view(), part: 'images', images: [IMAGE] } as unknown as ContainerView)
+    expect(await screen.findByText(/alpine/)).toBeInTheDocument()
+
+    await answer('containers', { ...view(), containers: [RUNNING] } as unknown as ContainerView)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.getByText(/alpine/)).toBeInTheDocument()
+  })
+
   it('reads the images again when a change answers the other listing', async () => {
     render(Containers)
     await fireEvent.click(await screen.findByRole('button', { name: ll.containerImages() }))

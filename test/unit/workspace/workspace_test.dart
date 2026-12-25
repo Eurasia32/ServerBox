@@ -137,6 +137,33 @@ void main() {
       expect(ws.maxId, isNull);
     });
 
+    test('the pane that fills the workspace is the focused one', () {
+      final max = _three().copyWith(maxId: () => 'p1');
+      // By a tab of a hidden pane, as quick open does.
+      final picked = max.selectTab('p2', 'tp2');
+      expect(picked.focusId, 'p2');
+      expect(picked.maxId, 'p2');
+      expect(max.focus('p1').maxId, 'p1');
+      expect(_three().focus('p2').maxId, isNull);
+    });
+
+    test('sync does not outlive a restart', () {
+      final ws = _three().copyWith(sync: true);
+      final again = Workspace.fromJson(
+        jsonDecode(jsonEncode(ws.toJson())),
+        keep: (_) => true,
+      )!;
+      expect(again.sync, isFalse);
+      // Nor one an earlier release saved.
+      expect(
+        Workspace.fromJson(
+          {...ws.toJson(), 'sync': true},
+          keep: (_) => true,
+        )!.sync,
+        isFalse,
+      );
+    });
+
     test('dropping on an edge splits, in the centre merges', () {
       final edge = _three().dropTab(
         'p2',
@@ -231,6 +258,30 @@ void main() {
       expect(one.panes['p2']!.tabs.single.live, isTrue);
       expect(one.panes['p3']!.tabs.single.live, isFalse);
       expect(identical(one.wakeTab('tp2'), one), isTrue);
+    });
+
+    test('fromJson aligns focusId to maxId and keeps prevId distinct', () {
+      final raw = _three().toJson()
+        ..['focus'] = 'p1'
+        ..['prev'] = 'p2'
+        ..['max'] = 'p2';
+      final restored = Workspace.fromJson(raw, keep: (_) => true)!;
+      expect(restored.maxId, 'p2');
+      expect(restored.focusId, 'p2');
+      expect(restored.prevId, 'p1');
+    });
+
+    test('reopening handles empty before and preserves activeId on new panes', () {
+      final before = _three();
+      final after = before
+          .closeTab('p3', 'tp3')
+          .split('p2', WsAxis.row, _tab('n1'), newPaneId: 'p4')
+          .addTab('p4', _tab('n2'), newPaneId: 'unused');
+      expect(after.panes['p4']!.activeId, 'n2');
+
+      final reopened = after.reopening(before);
+      expect(reopened.panes['p4']!.activeId, 'n2');
+      expect(after.reopening(const Workspace(id: 'w1', name: 'e')), after);
     });
   });
 

@@ -26,6 +26,8 @@
     spec: UiSpec
     allowNetwork?: boolean
     resolveAsset?: (relPath: string) => Promise<string | null>
+    /// Whether it can be seen: nothing is polled for a hidden window.
+    visible?: boolean
     onaction: (
       actionId: string,
       payload: Record<string, unknown>,
@@ -34,7 +36,7 @@
     onrunjob?: (method: string, args: Record<string, unknown>, title?: string) => Promise<void>
   }
 
-  let { spec, allowNetwork = false, resolveAsset, onaction, onrunjob }: Props = $props()
+  let { spec, allowNetwork = false, resolveAsset, visible = true, onaction, onrunjob }: Props = $props()
 
   let store = $state<Record<string, unknown>>({})
   let computed = $derived.by(() => evalDerivedMap(spec.derived, store))
@@ -161,7 +163,7 @@
 
   function setupPoll(s: UiSpec) {
     clearPoll()
-    if (destroyed || !s.poll || !s.poll.action) return
+    if (destroyed || !s.poll || !s.poll.action || !visible) return
     if (typeof document !== 'undefined' && document.hidden) return
     if (!Number.isFinite(s.poll.intervalMs) || s.poll.intervalMs <= 0) return
     const ms = Math.max(1000, Math.min(3_600_000, s.poll.intervalMs))
@@ -172,12 +174,25 @@
     }, ms)
   }
 
+  let wasVisible = untrack(() => visible)
+  $effect(() => {
+    if (visible === wasVisible) return
+    wasVisible = visible
+    untrack(() => {
+      if (!visible) return clearPoll()
+      setupPoll(spec)
+      // What it shows is from when it was hidden.
+      if (pollTimer && !pollInFlight && inFlightUser === 0) void runRemote(spec.poll!.action, {}, true, 0)
+    })
+  })
+
   function handleVisibilityChange() {
     if (destroyed) return
     if (typeof document !== 'undefined' && document.hidden) {
       clearPoll()
-    } else {
+    } else if (visible) {
       setupPoll(spec)
+      if (pollTimer && !pollInFlight && inFlightUser === 0) void runRemote(spec.poll!.action, {}, true, 0)
     }
   }
 

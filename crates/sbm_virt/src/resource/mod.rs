@@ -215,8 +215,8 @@ pub enum Change {
     /// appear. PVE reads a storage's contents on every listing.
     PoolRefresh { pool: String },
     /// Removes the pool's definition; its volumes stay where they are. With
-    /// `delete_storage` (libvirt) what it is on goes too: `pool-delete`
-    /// removes an empty directory, never contents.
+    /// `delete_storage` its directory goes too, when it is empty
+    /// ([`pool_is_directory`]).
     PoolDelete {
         pool: String,
         #[serde(default)]
@@ -479,7 +479,14 @@ pub fn volume_file_name(pool: &Pool, name: &str, format: &str) -> String {
 /// pool does not support changing of volume capacity", libvirt 11.3); PVE
 /// resizes a disk on any storage, through the guest.
 pub fn volume_resizable(pool: &Pool, host: HostKind) -> bool {
-    host == HostKind::Pve || ["dir", "fs", "netfs"].contains(&pool.pool_type.as_str())
+    host == HostKind::Pve || pool_is_directory(pool)
+}
+
+/// Whether libvirt's `pool` is a directory: `pool-delete` then removes that,
+/// and only when empty. Of the rest it destroys what they are, contents and
+/// all: a `logical` pool's volume group, a `zfs` one's dataset.
+pub fn pool_is_directory(pool: &Pool) -> bool {
+    pool.node.is_none() && ["dir", "fs", "netfs"].contains(&pool.pool_type.as_str())
 }
 
 /// Whether `pool` takes uploads of install media: PVE by its content kinds
@@ -689,8 +696,11 @@ pub fn issue(change: &Change, host: HostKind, list: Listing<'_>) -> Option<Issue
                 return Some(Issue::InUse);
             }
         }
-        Change::PoolDelete { pool: p, .. } => {
-            found!(pool(p));
+        Change::PoolDelete { pool: p, delete_storage } => {
+            let p = found!(pool(p));
+            if *delete_storage && !pve && !pool_is_directory(p) {
+                return Some(Issue::Unsupported);
+            }
             if list.volumes.iter().any(Volume::in_use) {
                 return Some(Issue::InUse);
             }

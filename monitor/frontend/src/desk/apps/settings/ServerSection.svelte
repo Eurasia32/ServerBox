@@ -117,6 +117,17 @@
   }
 
   async function load() {
+    await loadSettings()
+    await Promise.all([
+      loadCustomCmds(),
+      api.pluginMetricKeys().then(
+        (keys) => (pluginMetrics = keys),
+        () => (pluginMetrics = []),
+      ),
+    ])
+  }
+
+  async function loadSettings() {
     loading = true
     loadError = null
     try {
@@ -126,13 +137,6 @@
     } finally {
       loading = false
     }
-    await Promise.all([
-      loadCustomCmds(),
-      api.pluginMetricKeys().then(
-        (keys) => (pluginMetrics = keys),
-        () => (pluginMetrics = []),
-      ),
-    ])
   }
 
   /// Separate from the settings load and deliberately not fatal to it: an
@@ -266,7 +270,9 @@
     try {
       await api.updateSettings(payload)
       saveOk = true
-      await load()
+      // Not the commands: they are saved by a button of their own, and may be
+      // halfway through an edit.
+      await loadSettings()
     } catch (e) {
       saveError = errorText(e)
     } finally {

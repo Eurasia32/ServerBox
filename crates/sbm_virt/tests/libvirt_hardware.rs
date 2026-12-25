@@ -19,7 +19,7 @@ use sbm_virt::libvirt::hardware::*;
 use sbm_virt::libvirt::{
     self as virt, FirmwareDescriptor, VirtHardwareInfo, VirtHostDevices, VirtHostUsb, VirtHwChange, VirtHwHostdev, VirtHwNewDevice,
 };
-use sbm_virt::resource::{Network, Pool, Volume};
+use sbm_virt::resource::{GuestRef, Network, Pool, Volume};
 
 fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/libvirt").join(name);
@@ -325,25 +325,6 @@ fn changes_are_addressed_by_what_each_definition_has() {
         made(&i, name, Change::SetMedia { key: "hdc".into(), media: Some(r("a.iso")) }),
         VirtHwChange::SetMedia { target: "hdc".into(), source: Some("/iso/a.iso".into()), config: true, live: true }
     );
-    assert_eq!(
-        made(&i, name, Change::UpdateNic { key: "52:54:00:b9:34:c3".into(), network: Some("isolated".into()), link_up: false, firewall: None }),
-        VirtHwChange::UpdateNic {
-            mac: "52:54:00:b9:34:c3".into(),
-            kind: "network".into(),
-            source: "isolated".into(),
-            model: Some("virtio".into()),
-            link_up: false,
-            boot_order: None,
-            live_boot_order: None,
-            config: true,
-            live: true,
-        }
-    );
-    // The network it is on kept.
-    assert!(matches!(
-        made(&i, name, Change::UpdateNic { key: "52:54:00:b9:34:c3".into(), network: None, link_up: true, firewall: None }),
-        VirtHwChange::UpdateNic { ref source, ref kind, .. } if source == "default" && kind == "network"
-    ));
     let VirtHwChange::AddNic { kind, source, model, mac } = made(&i, name, Change::AddNic { network: "isolated".into(), model: None }) else {
         panic!("not add_nic")
     };
@@ -501,6 +482,104 @@ fn a_definition_changed_since_the_read_is_a_conflict() {
     // Checked before the rules: a stale read says so, whatever it asks.
     let e = change_of(&i, "sbhw-test", Some("stale"), &Change::SetProtection { on: true }, Host::new().list()).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Conflict);
+}
+
+/// `update-device` replaces all of an interface: what an edit leaves out is
+/// lost, a VLAN tag and a filter among it.
+#[test]
+fn a_nic_keeps_what_an_edit_does_not_name() {
+    let mac = "52:54:00:b9:34:c3";
+    let nic = |target: &str, link: &str| {
+        format!(
+            "<interface type='bridge'>
+      <mac address='{mac}'/>
+      <source bridge='ovsbr0'/>
+      <vlan><tag id='42'/></vlan>
+      <virtualport type='openvswitch'><parameters interfaceid='7f'/></virtualport>{target}
+      <model type='virtio'/>
+      <driver name='vhost' queues='4'/>
+      <filterref filter='clean-traffic'/>
+      <bandwidth><inbound average='1000'/></bandwidth>
+      <mtu size='9000'/>{link}
+      <boot order='2'/>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x03' function='0x0'/>
+    </interface>"
+        )
+    };
+    let domain = |nic: String| format!("<domain type='kvm'>\n  <name>g</name>\n  <devices>\n    <interface type='user'><mac address='52:54:00:00:00:01'/></interface>\n    {nic}\n  </devices>\n</domain>\n");
+
+    // The link alone: added where there was none said, changed where there was.
+    let edited = virt::edit_nic_xml(&domain(nic("", "")), &mac.to_uppercase(), None, false).unwrap();
+    assert_eq!(edited, nic("", "").replace(&format!("<mac address='{mac}'/>"), &format!("<mac address='{mac}'/><link state='down'/>")));
+    let edited = virt::edit_nic_xml(&domain(nic("", "\n      <link state='down'/>")), mac, None, true).unwrap();
+    assert_eq!(edited, nic("", "\n      <link state='up'/>"));
+
+    // To another network: how it was plugged into the switch it leaves goes, the
+    // rest stays.
+    let edited = virt::edit_nic_xml(&domain(nic("", "")), mac, Some("lab & co"), true).unwrap();
+    for kept in ["<vlan><tag id='42'/></vlan>", "queues='4'", "clean-traffic", "<bandwidth>", "size='9000'", "<boot order='2'/>", "slot='0x03'"] {
+        assert!(edited.contains(kept), "{kept}: {edited}");
+    }
+    assert!(edited.starts_with("<interface type='network'>"), "{edited}");
+    assert!(edited.contains("<source network='lab &amp; co'/>") && !edited.contains("ovsbr0") && !edited.contains("virtualport"), "{edited}");
+
+    // The network it is on already, picked again.
+    let on = "<interface type='network'><mac address='52:54:00:b9:34:c3'/><source network='lab' portgroup='dmz'/></interface>";
+    let edited = virt::edit_nic_xml(&domain(on.into()), mac, Some("lab"), true).unwrap();
+    assert!(edited.contains("portgroup='dmz'"), "{edited}");
+    assert!(virt::edit_nic_xml(&domain(on.into()), "52:54:00:00:00:99", None, true).is_err());
+}
+
+#[test]
+fn a_nic_is_changed_in_each_definition_as_that_has_it() {
+    let i = running();
+    let key = "52:54:00:b9:34:c3";
+    let update = |i: &VirtHardwareInfo, network: Option<&str>| {
+        let c = Change::UpdateNic { key: key.into(), network: network.map(Into::into), link_up: false, firewall: None };
+        let VirtHwChange::UpdateNic { mac, config, live } = made(i, "sbhw-test", c) else { panic!("not update_nic") };
+        assert_eq!(mac, key);
+        (config, live)
+    };
+    let (config, live) = update(&i, Some("isolated"));
+    let (config, live) = (config.unwrap(), live.unwrap());
+    for xml in [&config, &live] {
+        assert!(xml.contains("<source network='isolated'/>") && xml.contains("<link state='down'/>") && xml.contains("<address type='pci'"), "{xml}");
+    }
+    assert!(live.contains("<target dev='vnet") && !config.contains("<target dev='vnet"), "{live}");
+
+    let (config, live) = update(&info("script_hardware_running.txt"), None);
+    assert!(config.unwrap().contains("<source network='default'/>") && live.unwrap().contains("<source network='default'/>"));
+    // Not plugged into the running domain yet.
+    let mut pending = i;
+    pending.live.as_mut().unwrap().nics.clear();
+    assert!(matches!(update(&pending, None), (Some(_), None)));
+}
+
+#[test]
+fn a_volume_something_else_needs_is_not_deleted_with_its_disk() {
+    let i = running();
+    let path = "/var/lib/libvirt/images/sbhw-root.qcow2";
+    let user = |guest: &str, device: &str| GuestRef { guest_id: Some(guest.into()), device: Some(device.into()), ..GuestRef::default() };
+    let remove = |users: Vec<GuestRef>, backs: Vec<String>, delete_volume: bool| {
+        let mut host = Host::new();
+        host.volumes.push(Volume { id: "sbhw-root.qcow2".into(), name: "sbhw-root.qcow2".into(), path: Some(path.into()), users, backs, ..Volume::default() });
+        let c = Change::RemoveDisk { key: "vda".into(), delete_volume };
+        change_of(&i, "sbhw-test", Some(&revision_of(&i)), &c, host.list()).map_err(|e| match e.detail.as_deref() {
+            Some(Detail::HardwareRefused { issue }) => *issue,
+            _ => panic!("{e:?}"),
+        })
+    };
+    let deletes = |r: Result<VirtHwChange, Issue>| matches!(r, Ok(VirtHwChange::RemoveDisk { delete_path: Some(p), .. }) if p == path);
+    let uuid = i.config_xml.split("<uuid>").nth(1).unwrap().split('<').next().unwrap();
+    // Named by itself either way.
+    assert!(deletes(remove(vec![user("sbhw-test", "vda"), user(uuid, "vda")], vec![], true)));
+
+    let own = || user(uuid, "vda");
+    assert_eq!(remove(vec![own(), user("other", "vda")], vec![], true), Err(Issue::VolumeInUse));
+    assert_eq!(remove(vec![own(), user(uuid, "vdb")], vec![], true), Err(Issue::VolumeInUse));
+    assert_eq!(remove(vec![own()], vec!["/iso/clone.qcow2".into()], true), Err(Issue::VolumeInUse));
+    // Taking the disk off alone is nobody else's concern.
+    assert!(matches!(remove(vec![own(), user("other", "vda")], vec![], false), Ok(VirtHwChange::RemoveDisk { delete_path: None, .. })));
 }
 
 #[test]

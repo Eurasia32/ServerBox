@@ -147,7 +147,8 @@ extension _SshAgentPanel on SSHPageState {
 
   void _insertAiCommand(String command) {
     if (command.isEmpty) return;
-    _terminal.textInput(command);
+    // Written for this server, so not for the terminals that mirror this one.
+    _sess.typeAsApp(() => _terminal.textInput(command));
     _focusTerminal();
   }
 
