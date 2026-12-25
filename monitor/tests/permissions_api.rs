@@ -318,8 +318,36 @@ fn jwt_issued_ago(ago: i64) -> String {
         iat: (now - ago) as usize,
         iat_ms: None,
         pwd_since: None,
+        auth_at: None,
     };
     server_box_monitor::api::auth::sign_token(&claims, SECRET).unwrap()
+}
+
+/// `POST /login/renew`: a session in use gets a new token for its own, no other
+/// credential does, and a password change ends the renewed one too.
+#[ntex::test]
+async fn a_session_in_use_is_renewed_until_the_password_changes() {
+    let srv = server(state().await).await;
+    let (_, signed) = call(&srv, None, Method::POST, "/api/v1/login", Some(json!({ "password": common::PASSWORD }))).await;
+    let first = signed["token"].as_str().unwrap().to_string();
+    let (status, body) = call(&srv, Some(&first), Method::POST, "/api/v1/login/renew", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("device").is_none(), "{body}");
+    let renewed = body["token"].as_str().unwrap().to_string();
+    let (status, _) = call(&srv, Some(&renewed), Method::GET, "/api/v1/live", None).await;
+    assert_eq!(status, 200);
+
+    let (_, watch) = call(&srv, Some(&renewed), Method::POST, "/api/v1/watch-token", Some(json!({ "client_id": "widget:test" }))).await;
+    for other in [None, Some("nonsense"), watch["token"].as_str()] {
+        let (status, _) = call(&srv, other, Method::POST, "/api/v1/login/renew", None).await;
+        assert_eq!(status, 401, "{other:?}");
+    }
+
+    let change = json!({ "current_password": common::PASSWORD, "new_password": "another-password-1" });
+    let (status, body) = call(&srv, Some(&renewed), Method::PUT, "/api/v1/me/password", Some(change)).await;
+    assert_eq!(status, 204, "{body}");
+    let (status, _) = call(&srv, Some(&renewed), Method::POST, "/api/v1/login/renew", None).await;
+    assert_eq!(status, 401);
 }
 
 #[ntex::test]

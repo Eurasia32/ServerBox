@@ -198,6 +198,8 @@ export type MachineFeature =
   | 'virt'
   /// The agent keeps the panel's desk (`/desk*`).
   | 'desk'
+  /// A new token for a session in use (`POST /login/renew`).
+  | 'session_renew'
   /// Agent mode: tasks an AI agent runs on the machine (`/agent*`).
   | 'agent_mode'
   /// Web apps deployed with Docker Compose behind the agent's proxy

@@ -1890,6 +1890,7 @@ const id = {
 	containerBackupDestinationNotWritable: 'Monitor tidak dapat menulis ke folder tersebut.',
 	containerBackupNotEnoughSpace: 'Ruang kosong di lokasi cadangan tidak mencukupi.',
 	containerBackupDiskMissing: 'Disk cadangan belum terpasang. Pasang melalui Penyimpanan atau pilih folder lain.',
+	containerBackupRemovedWhenStopped: 'Salah satu kontainer dijalankan dengan --rm: menghentikannya akan menghapusnya.',
 	containerBackupSchedules: 'Terjadwal',
 	containerBackupDaily: 'Setiap hari pukul {at}',
 	containerBackupWeekly: 'Setiap {day} pukul {at}',

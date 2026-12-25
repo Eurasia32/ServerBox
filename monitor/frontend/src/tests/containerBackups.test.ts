@@ -4,7 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/svelte'
 import '@testing-library/jest-dom/vitest'
 import ContainerBackups from '../desk/apps/containers/ContainerBackups.svelte'
 import { LL } from '../i18n/i18n-svelte'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { servers } from '../lib/servers.svelte'
 import type { ContainerBackup } from '../types'
 
@@ -66,5 +66,27 @@ describe('container backups', () => {
     await fireEvent.submit(password.form!)
     await vi.waitFor(() => expect(mocked.restoreContainerBackup).toHaveBeenCalledWith(backup.id, 'pw'))
     expect(await screen.findByText(ll.containerBackupRestoring())).toBeInTheDocument()
+  })
+
+  it('explains removedWhenStopped on restore refusal and schedule last_error', async () => {
+    mocked.listContainerBackups.mockResolvedValue({
+      backups: [backup],
+      job: null,
+      settings: { destination: '/mnt/backup', keep: 7 },
+      folder: '/mnt/backup/serverbox-container-backups',
+      default_folder: '/var/lib/sbm/container-backups',
+      free_bytes: 1_000_000_000,
+      schedules: [
+        { id: 's1', label: 'oneshot', containers: ['oneshot'], project: false, stop: true, every: 'daily', at: '03:00', weekday: null, keep: null, last_run: null, last_error: 'removedWhenStopped' },
+      ],
+    })
+    mocked.restoreContainerBackup.mockRejectedValue(new ApiError('Conflict', 409, 'removedWhenStopped', { error: 'removedWhenStopped' }))
+    render(ContainerBackups)
+    expect(await screen.findByText(ll.containerBackupLastFailed({ error: ll.containerBackupRemovedWhenStopped() }))).toBeInTheDocument()
+    await fireEvent.click(screen.getByRole('button', { name: ll.containerBackupRestore() }))
+    const password = await vi.waitFor(() => document.querySelector('input[type=password]') as HTMLInputElement)
+    await fireEvent.input(password, { target: { value: 'pw' } })
+    await fireEvent.submit(password.form!)
+    expect(await screen.findByText(ll.containerBackupRemovedWhenStopped())).toBeInTheDocument()
   })
 })

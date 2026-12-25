@@ -27,6 +27,7 @@ Future<bool> showPluginPermissionSheet(
   Uint8List? iconBytes,
   String? iconMime,
   String? iconUrl,
+  String? iconBlake3,
   String? iconSha256,
   String? signer,
   String? publisherKey,
@@ -174,6 +175,7 @@ Future<bool> showPluginPermissionSheet(
                 iconBytes: iconBytes,
                 iconMime: iconMime,
                 iconUrl: iconUrl,
+                iconBlake3: iconBlake3,
                 iconSha256: iconSha256,
               ),
               Expanded(

@@ -1889,6 +1889,7 @@ const en = {
 	containerBackupDestinationNotWritable: 'The Monitor cannot write in that folder.',
 	containerBackupNotEnoughSpace: 'There is not enough free space where backups go.',
 	containerBackupDiskMissing: 'The backup disk is not mounted. Mount it in Storage, or choose another folder.',
+	containerBackupRemovedWhenStopped: 'A container here was started with --rm: stopping it would remove it.',
 	containerBackupSchedules: 'Scheduled',
 	containerBackupDaily: 'Every day at {at}',
 	containerBackupWeekly: 'Every {day} at {at}',

@@ -1890,6 +1890,7 @@ const fr = {
 	containerBackupDestinationNotWritable: 'Le Monitor ne peut pas écrire dans ce dossier.',
 	containerBackupNotEnoughSpace: 'L’emplacement des sauvegardes ne dispose pas de suffisamment d’espace libre.',
 	containerBackupDiskMissing: 'Le disque de sauvegarde n’est pas monté. Montez-le dans Stockage ou choisissez un autre dossier.',
+	containerBackupRemovedWhenStopped: 'Un conteneur a été démarré avec --rm : l’arrêter le supprimerait.',
 	containerBackupSchedules: 'Planification',
 	containerBackupDaily: 'Tous les jours à {at}',
 	containerBackupWeekly: 'Chaque {day} à {at}',

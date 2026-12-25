@@ -35,6 +35,16 @@ describe('Snippets page', () => {
     getSnippets.mockResolvedValue({ snippets: [disk, login] })
   })
 
+  it('offers no new one until the library was read, which a save replaces whole', async () => {
+    getSnippets.mockRejectedValueOnce(new ApiError('down'))
+    render(Snippets)
+    expect(await screen.findByText('down')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: ll.snippetAdd() })).toBeNull()
+
+    await fireEvent.click(screen.getByRole('button', { name: ll.refresh() }))
+    expect(await screen.findByRole('button', { name: ll.snippetAdd() })).toBeInTheDocument()
+  })
+
   it('runs a snippet by handing the agent’s steps to the terminal', async () => {
     const steps = [{ type: 'text' as const, text: 'df -h' }]
     planSnippet.mockResolvedValue({ steps })

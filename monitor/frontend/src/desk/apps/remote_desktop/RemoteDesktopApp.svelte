@@ -92,7 +92,9 @@
   }
 
   async function submit(desktop: Desktop, original: Desktop | null) {
-    const desktops = view?.desktops ?? []
+    // Not read yet: what would be sent is a set of this one alone.
+    if (!view) return
+    const desktops = view.desktops
     const next = original
       ? desktops.map((d) => (d.id === original.id ? desktop : d))
       : [...desktops, desktop]
@@ -101,8 +103,8 @@
 
   async function remove() {
     const desktop = opened
-    if (!desktop) return
-    const next = (view?.desktops ?? []).filter((d) => d.id !== desktop.id)
+    if (!desktop || !view) return
+    const next = view.desktops.filter((d) => d.id !== desktop.id)
     if (await save(next, $LL.desktopDoneDeleted({ name: desktop.name }))) {
       opened = null
       removing = false
@@ -229,7 +231,7 @@
 {:else}
   <AppToolbar subtitle={view ? $LL.desktopSubtitle({ count: desktops.length }) : undefined}>
     {#snippet actions()}
-      <Button size="sm" variant="tinted" icon="add" onclick={() => openForm(null)}>{$LL.desktopAdd()}</Button>
+      {#if view}<Button size="sm" variant="tinted" icon="add" onclick={() => openForm(null)}>{$LL.desktopAdd()}</Button>{/if}
       <IconButton icon="refresh" label={$LL.refresh()} onclick={() => void load()} disabled={loading} />
     {/snippet}
   </AppToolbar>

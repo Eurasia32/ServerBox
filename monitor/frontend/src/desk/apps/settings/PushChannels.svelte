@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Badge, Button, Group, IconButton, Input, Row, Select, Spinner, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import type { NumberField } from '../../../lib/numberField'
   import { LL } from '../../../i18n/i18n-svelte'
   import { api } from '../../../lib/api'
   import { servers } from '../../../lib/servers.svelte'
@@ -8,13 +9,12 @@
   import Disclosure from '../../../components/Disclosure.svelte'
   import Markdown from '../../../components/Markdown.svelte'
 
-  /// A scalar setting of one channel, as a string because that is what an
-  /// `<input>` holds. `kind` is recovered from what the agent sent so a number
+  /// A scalar setting of one channel, as its field holds it. `kind` is recovered from what the agent sent so a number
   /// goes back a number — TOML is typed, and a port or an expected status
   /// arriving as a string would not compare against anything.
   interface FieldRow {
     key: string
-    value: string
+    value: NumberField
     kind: 'string' | 'number' | 'boolean'
     /// Arrived as `null`: set on the agent and deliberately not disclosed.
     /// Left blank, it goes back as `null`, which the agent reads as "keep".
@@ -238,7 +238,7 @@
       // An empty box removes the key. Every sender reads its settings with a
       // default behind them, so absent and blank mean the same thing to the
       // agent — and absent is the one that lets the default apply.
-      if (field.value === '') continue
+      if (field.value === '' || field.value === null) continue
       if (field.optional && field.kind === 'boolean' && field.value === 'false') continue
       if (field.kind === 'number') {
         const parsed = Number(field.value)
@@ -467,7 +467,7 @@
               {#if field.kind === 'boolean'}
                 <Row label={field.key}>
                   {#if field.withheld}<Badge tone="success">{$LL.pushSecretSet()}</Badge>{/if}
-                  <Select class="w-[170px]" bind:value={field.value} options={[{ value: 'true', label: 'true' }, { value: 'false', label: 'false' }]} />
+                  <Select class="w-[170px]" bind:value={() => String(field.value), (v) => (field.value = v)} options={[{ value: 'true', label: 'true' }, { value: 'false', label: 'false' }]} />
                 </Row>
               {:else}
                 <Input

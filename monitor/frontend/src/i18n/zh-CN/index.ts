@@ -1889,6 +1889,7 @@ const zh_CN = {
 	containerBackupDestinationNotWritable: 'Monitor 无法写入该文件夹。',
 	containerBackupNotEnoughSpace: '备份位置的可用空间不足。',
 	containerBackupDiskMissing: '备份盘未挂载。请在“存储”中挂载，或选择其他文件夹。',
+	containerBackupRemovedWhenStopped: '其中有容器以 --rm 启动，停止后会被删除。',
 	containerBackupSchedules: '定时备份',
 	containerBackupDaily: '每天 {at}',
 	containerBackupWeekly: '每{day} {at}',

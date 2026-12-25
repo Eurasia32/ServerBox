@@ -99,7 +99,9 @@
   }
 
   async function submit(snippet: Snippet, original: Snippet | null) {
-    const snippets = view?.snippets ?? []
+    // Not read yet: what would be sent is a library of this one alone.
+    if (!view) return
+    const snippets = view.snippets
     // Matched by id, which is a snippet's identity: matching by position would
     // replace whichever snippet a rename had pushed out of the way.
     const next = original
@@ -112,8 +114,8 @@
 
   async function remove() {
     const snippet = opened
-    if (!snippet) return
-    const next = (view?.snippets ?? []).filter((entry) => entry.id !== snippet.id)
+    if (!snippet || !view) return
+    const next = view.snippets.filter((entry) => entry.id !== snippet.id)
     if (await save(next, $LL.snippetDoneDeleted({ name: snippet.name }))) {
       opened = null
       removing = false
@@ -178,7 +180,7 @@
 
 <AppToolbar subtitle={view ? subtitle() : undefined}>
   {#snippet actions()}
-    <Button size="sm" variant="tinted" icon="add" onclick={() => openForm(null)}>{$LL.snippetAdd()}</Button>
+    {#if view}<Button size="sm" variant="tinted" icon="add" onclick={() => openForm(null)}>{$LL.snippetAdd()}</Button>{/if}
     <IconButton icon="refresh" label={$LL.refresh()} onclick={() => void load()} disabled={loading} />
   {/snippet}
 </AppToolbar>

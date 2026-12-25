@@ -1890,6 +1890,7 @@ const ko = {
 	containerBackupDestinationNotWritable: 'agent가 이 폴더에 쓸 수 없습니다.',
 	containerBackupNotEnoughSpace: '백업 위치의 여유 공간이 부족합니다.',
 	containerBackupDiskMissing: '백업 디스크가 마운트되지 않았습니다. 저장소에서 마운트하거나 다른 폴더를 선택하세요.',
+	containerBackupRemovedWhenStopped: '--rm으로 시작한 컨테이너가 있습니다. 중지하면 삭제됩니다.',
 	containerBackupSchedules: '예약됨',
 	containerBackupDaily: '매일 {at}',
 	containerBackupWeekly: '매주 {day} {at}',

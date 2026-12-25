@@ -35,4 +35,18 @@ describe('StackProgress', () => {
     expect(read).toHaveBeenCalledWith(0)
     expect(getByLabelText(ll.stackLog()).textContent).toBe(all.map((l) => l.text).join('\n'))
   })
+
+  it('shows the job error when a job finishes failed', async () => {
+    const failed: StackJob = {
+      id: 3,
+      kind: 'backup',
+      state: 'failed',
+      error: 'the backup is made, but restarting containers failed: app',
+      lines: [{ seq: 0, text: 'archived' }],
+      next: 1,
+    }
+    const read = vi.fn(async () => failed)
+    const { findByText } = render(StackProgress, { job: failed, title: 'Unfinished', read, stop: null, ondone: () => {} })
+    expect(await findByText(failed.error!)).toBeInTheDocument()
+  })
 })

@@ -297,12 +297,12 @@ export class TerminalSession {
       if (generation !== this.connectionGeneration || this.finished) return
       // Not being able to reach the agent is the ordinary case here — it is
       // exactly what a dropped link looks like from this side — so it must
-      // keep retrying rather than end the session. Only a refused
-      // authorisation is final: `request` has already dropped the session on
-      // a 401 and App is showing the login screen, so retrying would spin
-      // against a dead token. With no session to rejoin there is likewise
-      // nothing a retry could recover.
-      const refused = e instanceof ApiError && (e.status === 401 || e.status === 429)
+      // keep retrying rather than end the session. A session that ran out is
+      // no different: the desk waits under the lock screen, nothing is asked
+      // of the agent meanwhile, and the sign-in brings this back. Any other
+      // refusal is final, and with no session to rejoin there is nothing a
+      // retry could recover.
+      const refused = e instanceof ApiError && (e.status === 429 || (e.status === 401 && !servers.expired[entry.id]))
       if (refused || !this.handle) {
         this.fail(errorText(e))
       } else {

@@ -4,7 +4,7 @@
 /// each of them.
 
 import { ApiError } from '../lib/api'
-import type { ServerEntry } from '../lib/servers.svelte'
+import { sessionOf, type ServerEntry } from '../lib/servers.svelte'
 import { deskApi, readEvents, type DeskNotification, type DeskPreferences, type SessionSave, type StoredSession } from './deskApi'
 
 export interface DeskStorage {
@@ -56,8 +56,7 @@ export class AgentStorage implements DeskStorage {
   #entry: ServerEntry
 
   constructor(entry: ServerEntry) {
-    // A copy: the session token it was made with is the one it keeps using.
-    this.#entry = { ...entry }
+    this.#entry = sessionOf(entry)
   }
 
   async appItems(app: string) {
