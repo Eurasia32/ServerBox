@@ -119,6 +119,7 @@ class _HomePageState extends ConsumerState<HomePage>
         AfterLayoutMixin,
         WidgetsBindingObserver {
   final _stateKey = Object();
+  int _lifecycleSeq = 0;
 
   _HomeUiState get _ui => ref.read(_homeUiProvider(_stateKey));
   _HomeUiNotifier get _uiNotifier =>
@@ -395,7 +396,8 @@ class _HomePageState extends ConsumerState<HomePage>
     // is the *only* edge this ever arrives on, since everything below returns
     // before it.
     if (state == AppLifecycleState.resumed) {
-      _tellPluginsForeground(true);
+      _lifecycleSeq++;
+      unawaited(_tellPluginsForeground(true));
       _winter.value = Season.winter;
       unawaited(_consumePending());
       unawaited(_notifier.checkNetworkChange());
@@ -407,21 +409,35 @@ class _HomePageState extends ConsumerState<HomePage>
         );
       }
     } else if (!isDesktop && state == AppLifecycleState.paused) {
-      _tellPluginsForeground(false);
-      unawaited(
-        ref
-            .read(pluginServiceProvider)
-            .trimIdleInstances(Duration.zero)
-            .catchError((_) => 0),
-      );
+      if (mounted) {
+        final seq = ++_lifecycleSeq;
+        final svc = ref.read(pluginServiceProvider);
+        unawaited(
+          _tellPluginsForeground(false)
+              .timeout(const Duration(seconds: 2), onTimeout: () {})
+              .whenComplete(() {
+                if (!mounted || _lifecycleSeq != seq) return;
+                unawaited(svc.trimIdleInstances(Duration.zero).catchError((_) => 0));
+              }),
+        );
+      }
     } else if (isDesktop && state == AppLifecycleState.hidden) {
-      _tellPluginsForeground(false);
-      unawaited(
-        ref
-            .read(pluginServiceProvider)
-            .trimIdleInstances(const Duration(minutes: 2))
-            .catchError((_) => 0),
-      );
+      if (mounted) {
+        final seq = ++_lifecycleSeq;
+        final svc = ref.read(pluginServiceProvider);
+        unawaited(
+          _tellPluginsForeground(false)
+              .timeout(const Duration(seconds: 2), onTimeout: () {})
+              .whenComplete(() {
+                if (!mounted || _lifecycleSeq != seq) return;
+                unawaited(
+                  svc
+                      .trimIdleInstances(const Duration(minutes: 2))
+                      .catchError((_) => 0),
+                );
+              }),
+        );
+      }
     }
 
     if (isDesktop) return;
@@ -459,12 +475,13 @@ class _HomePageState extends ConsumerState<HomePage>
     };
   }
 
-  void _tellPluginsForeground(bool foreground) => unawaited(
-    ref.read(pluginHookDispatcherProvider).onForeground(
-      container: ProviderScope.containerOf(context, listen: false),
+  Future<void> _tellPluginsForeground(bool foreground) {
+    if (!mounted) return Future.value();
+    return ref.read(pluginHookDispatcherProvider).onForeground(
+      container: ref.container,
       foreground: foreground,
-    ),
-  );
+    );
+  }
 
   @override
   void didHaveMemoryPressure() {

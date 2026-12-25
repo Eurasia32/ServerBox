@@ -379,20 +379,125 @@ void sendRemoteDesktopCtrlAltDelete(
 }
 
 /// Hidden 1x1 text field that receives soft-keyboard / IME input and forwards
-/// committed text to the remote desktop session.
-class RemoteDesktopImeField extends StatelessWidget {
+/// it to the remote desktop session: text once it is committed, and the two
+/// keys a soft keyboard has beside text.
+class RemoteDesktopImeField extends StatefulWidget {
   const RemoteDesktopImeField({
     super.key,
     required this.focusNode,
-    required this.controller,
     required this.viewOnly,
     required this.onText,
+    required this.onBackspace,
+    required this.onEnter,
+    this.enableSuggestions = false,
   });
 
   final FocusNode focusNode;
-  final TextEditingController controller;
   final bool viewOnly;
   final ValueChanged<String> onText;
+  final VoidCallback onBackspace;
+  final VoidCallback onEnter;
+
+  /// Off, Android asks for a keyboard as for a password, which composes
+  /// nothing.
+  final bool enableSuggestions;
+
+  @override
+  State<RemoteDesktopImeField> createState() => _RemoteDesktopImeFieldState();
+}
+
+class _RemoteDesktopImeFieldState extends State<RemoteDesktopImeField> {
+  /// What the field holds between two inputs. Not empty: nothing tells of a
+  /// Backspace in an empty field.
+  static const _idle = TextEditingValue(
+    text: '  ',
+    selection: TextSelection.collapsed(offset: 2),
+  );
+
+  late final _controller = TextEditingController.fromValue(_idle)
+    ..addListener(_onChanged);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant RemoteDesktopImeField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChanged);
+      widget.focusNode.addListener(_onFocusChanged);
+      if (!widget.focusNode.hasFocus) _reset();
+    }
+    if (widget.viewOnly != oldWidget.viewOnly) {
+      _reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChanged);
+    _controller.removeListener(_onChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (!widget.focusNode.hasFocus) _reset();
+  }
+
+  void _reset() {
+    if (_controller.value != _idle) _controller.value = _idle;
+  }
+
+  /// By the controller and not `onChanged`, which is not called when a
+  /// composition ends in the text it had.
+  void _onChanged() {
+    if (widget.viewOnly) {
+      _reset();
+      return;
+    }
+    final value = _controller.value;
+    // Still being composed (pinyin, kana, jamo): the text is not known yet.
+    if (value.isComposingRangeValid && !value.composing.isCollapsed) return;
+    _take();
+  }
+
+  void _take() {
+    final value = _controller.value;
+    if (value == _idle) return;
+    _controller.value = _idle;
+    if (widget.viewOnly || value.text == _idle.text) return;
+    final typed = _typedIn(value);
+    typed.isEmpty ? widget.onBackspace() : widget.onText(typed);
+  }
+
+  /// [value]'s text without what is left of [_idle] around it.
+  static String _typedIn(TextEditingValue value) {
+    final text = value.text;
+    final idle = _idle.text;
+    if (text.startsWith(idle)) return text.substring(idle.length);
+    var start = 0;
+    while (start < idle.length &&
+        start < text.length &&
+        text[start] == idle[start]) {
+      start++;
+    }
+    final selection = value.selection;
+    final maxTrailing = selection.isValid
+        ? text.length - selection.end
+        : idle.length - start;
+    var end = 0;
+    while (end < idle.length - start &&
+        end < maxTrailing &&
+        end < text.length - start &&
+        text[text.length - 1 - end] == idle[idle.length - 1 - end]) {
+      end++;
+    }
+    return text.substring(start, text.length - end);
+  }
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -403,13 +508,16 @@ class RemoteDesktopImeField extends StatelessWidget {
       // Never seen: it is where the soft keyboard types.
       // ignore: fl_lib_lints/avoid_raw_widget
       child: TextField(
-        focusNode: focusNode,
-        controller: controller,
+        focusNode: widget.focusNode,
+        controller: _controller,
         autocorrect: false,
-        enableSuggestions: false,
-        onChanged: (text) {
-          if (text.isNotEmpty && !viewOnly) onText(text);
-          controller.clear();
+        enableSuggestions: widget.enableSuggestions,
+        smartQuotesType: SmartQuotesType.disabled,
+        smartDashesType: SmartDashesType.disabled,
+        // In place of the default, which gives up the focus and the keyboard.
+        onEditingComplete: () {
+          _take();
+          if (!widget.viewOnly) widget.onEnter();
         },
       ),
     ),

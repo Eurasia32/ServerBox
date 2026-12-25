@@ -192,6 +192,18 @@ pub fn lifecycle_command(runtime: ContainerType, ids: &[String], start: bool) ->
     out
 }
 
+/// Reads container [id]'s configured `Config.StopTimeout` (in seconds) when
+/// reported by the runtime.
+pub fn stop_timeout_command(runtime: ContainerType, id: &str) -> String {
+    format!("{} inspect --format '{{{{.Config.StopTimeout}}}}' {}", runtime.name(), shell_quote_unix(id))
+}
+
+/// Parses [`stop_timeout_command`]'s stdout into seconds, returning `None` when
+/// unset (`<nil>`, `<no value>`, `0`, or unparseable).
+pub fn parse_stop_timeout(stdout: &str) -> Option<u32> {
+    stdout.trim().parse::<u32>().ok().filter(|&secs| secs > 0)
+}
+
 /// How many bytes [mount] holds (`du -sb`, apparent size including sparse-file
 /// holes, supported by BusyBox >= 1.36 in `alpine:3`, from inside a throwaway
 /// container which reads what the caller's account cannot); the number first.
@@ -199,31 +211,73 @@ pub fn size_command(runtime: ContainerType, mount: &Mount) -> String {
     format!("{} run --rm -v {}:/sbm-src:ro {HELPER_IMAGE} du -sb /sbm-src", runtime.name(), shell_quote_unix(mount.source()))
 }
 
+/// Label key marking helper containers owned by a specific agent instance.
+pub const HELPER_LABEL_KEY: &str = "com.serverbox.container-backup-helper";
+
+/// Ends any leftover helper containers owned by [owner] for this runtime.
+///
+/// Fails if listing or removing still leaves matching helpers behind, while
+/// tolerating a container that already self-removed via `--rm` between listing
+/// and `rm -f`.
+pub fn end_helpers_command(runtime: ContainerType, owner: &str) -> String {
+    let rt = runtime.name();
+    let filter = shell_quote_unix(&format!("label={HELPER_LABEL_KEY}={owner}"));
+    format!(
+        "ids=$({rt} ps -aq --filter {filter}) && {{ [ -z \"$ids\" ] || {rt} rm -f $ids || {{ left=$({rt} ps -aq --filter {filter}) && [ -z \"$left\" ]; }}; }}"
+    )
+}
+
+/// `run` of a uniquely named, owner-labelled helper container.
+fn run_helper(runtime: ContainerType, owner: &str, helper_name: &str) -> String {
+    format!(
+        "{} run --rm --label {} --name {}",
+        runtime.name(),
+        shell_quote_unix(&format!("{HELPER_LABEL_KEY}={owner}")),
+        shell_quote_unix(helper_name),
+    )
+}
+
 /// Archives [mount] into [dir]/[file] (a `.tar.gz`), read only.
 ///
 /// Refuses non-directory sources (e.g. single files or sockets that slipped
 /// past host inspection) cleanly before invoking `tar -C`.
-pub fn archive_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &str) -> String {
+pub fn archive_command(runtime: ContainerType, owner: &str, helper_name: &str, mount: &Mount, dir: &str, file: &str) -> String {
     let script = format!("test -d /sbm-src && tar czf {} -C /sbm-src .", shell_quote_unix(&format!("/sbm-backup/{file}")));
     format!(
-        "{} run --rm -v {}:/sbm-src:ro -v {}:/sbm-backup {HELPER_IMAGE} sh -c {}",
-        runtime.name(),
+        "{} -v {}:/sbm-src:ro -v {}:/sbm-backup {HELPER_IMAGE} sh -c {}",
+        run_helper(runtime, owner, helper_name),
         shell_quote_unix(mount.source()),
         shell_quote_unix(dir),
         shell_quote_unix(&script),
     )
 }
 
-/// Replaces what [mount] holds with [dir]/[file]'s contents.
+/// Reads each of [files] in [dir] to its end, so that a missing or corrupted
+/// archive fails before [restore_command] clears anything. `None` for none.
+pub fn verify_command(runtime: ContainerType, owner: &str, helper_name: &str, dir: &str, files: &[&str]) -> Option<String> {
+    let reads: Vec<String> =
+        files.iter().map(|file| format!("tar tzf {} >/dev/null", shell_quote_unix(&format!("/sbm-backup/{file}")))).collect();
+    (!reads.is_empty()).then(|| {
+        format!(
+            "{} -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
+            run_helper(runtime, owner, helper_name),
+            shell_quote_unix(dir),
+            shell_quote_unix(&reads.join(" && ")),
+        )
+    })
+}
+
+/// Replaces what [mount] holds with [dir]/[file]'s contents, which
+/// [verify_command] has read.
 ///
-/// Verifies the archive is readable and intact with `tar tzf` before clearing
-/// `/sbm-dst` so a missing or corrupted archive never wipes existing data.
-pub fn restore_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &str) -> String {
+/// Re-checks `test -r` before deleting `/sbm-dst` so a backup disk that
+/// unmounted between verification and extraction never wipes existing data.
+pub fn restore_command(runtime: ContainerType, owner: &str, helper_name: &str, mount: &Mount, dir: &str, file: &str) -> String {
     let archive = shell_quote_unix(&format!("/sbm-backup/{file}"));
-    let script = format!("tar tzf {archive} >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf {archive} -C /sbm-dst");
+    let script = format!("test -r {archive} && find /sbm-dst -mindepth 1 -delete && tar xzf {archive} -C /sbm-dst");
     format!(
-        "{} run --rm -v {}:/sbm-dst -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
-        runtime.name(),
+        "{} -v {}:/sbm-dst -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
+        run_helper(runtime, owner, helper_name),
         shell_quote_unix(mount.source()),
         shell_quote_unix(dir),
         shell_quote_unix(&script),
@@ -300,13 +354,33 @@ mod tests {
             "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro docker.io/library/alpine:3 du -sb /sbm-src"
         );
         assert_eq!(
-            archive_command(ContainerType::Docker, &bind, "/b/1", "m1.tar.gz"),
-            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro -v '/b/1':/sbm-backup docker.io/library/alpine:3 sh -c 'test -d /sbm-src && tar czf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-src .'"
+            archive_command(ContainerType::Docker, "owner1", "helper-1", &bind, "/b/1", "m1.tar.gz"),
+            "docker run --rm --label 'com.serverbox.container-backup-helper=owner1' --name 'helper-1' -v '/srv/it'\\''s':/sbm-src:ro -v '/b/1':/sbm-backup docker.io/library/alpine:3 sh -c 'test -d /sbm-src && tar czf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-src .'"
         );
         assert_eq!(
-            restore_command(ContainerType::Podman, &Mount::Volume { name: "pg".into(), destination: "/d".into() }, "/b/1", "m1.tar.gz"),
-            "podman run --rm -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
+            restore_command(
+                ContainerType::Podman,
+                "owner1",
+                "helper-2",
+                &Mount::Volume { name: "pg".into(), destination: "/d".into() },
+                "/b/1",
+                "m1.tar.gz",
+            ),
+            "podman run --rm --label 'com.serverbox.container-backup-helper=owner1' --name 'helper-2' -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'test -r '\\''/sbm-backup/m1.tar.gz'\\'' && find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
         );
+        assert_eq!(
+            verify_command(ContainerType::Docker, "owner1", "helper-3", "/b/1", &["m1.tar.gz", "m2.tar.gz"]).unwrap(),
+            "docker run --rm --label 'com.serverbox.container-backup-helper=owner1' --name 'helper-3' -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && tar tzf '\\''/sbm-backup/m2.tar.gz'\\'' >/dev/null'"
+        );
+        assert_eq!(verify_command(ContainerType::Docker, "owner1", "helper-3", "/b/1", &[]), None);
+        assert_eq!(
+            end_helpers_command(ContainerType::Docker, "owner1"),
+            "ids=$(docker ps -aq --filter 'label=com.serverbox.container-backup-helper=owner1') && { [ -z \"$ids\" ] || docker rm -f $ids || { left=$(docker ps -aq --filter 'label=com.serverbox.container-backup-helper=owner1') && [ -z \"$left\" ]; }; }"
+        );
+        assert_eq!(stop_timeout_command(ContainerType::Docker, "abc"), "docker inspect --format '{{.Config.StopTimeout}}' 'abc'");
+        assert_eq!(parse_stop_timeout("300\n"), Some(300));
+        assert_eq!(parse_stop_timeout("<nil>\n"), None);
+        assert_eq!(parse_stop_timeout("0\n"), None);
         assert_eq!(lifecycle_command(ContainerType::Docker, &["a".into(), "b".into()], false), "docker stop 'a' 'b'");
         assert_eq!(
             project_command(ContainerType::Docker, "sbm-x"),

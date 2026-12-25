@@ -67,6 +67,9 @@ pub async fn put(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
+    // Before the form is read: a version put in its place meanwhile has settings
+    // of its own to declare, and is not told of these.
+    let epoch = state.apps.probe_app_epoch(&id);
     let defs = match settings::declared_by(&state.db, &id).await {
         Ok(Some(defs)) => defs,
         Ok(None) => return Ok(not_found()),
@@ -83,7 +86,7 @@ pub async fn put(
     if !changed.is_empty() {
         // The names of what changed, never what to.
         audit(&req, &state, Action::Write, format!("app settings {} {}", id.as_str(), changed.join(" "))).await;
-        tell_own(&state, &id, HookEvent::SettingsChanged { keys: changed });
+        tell_own(&state, &id, HookEvent::SettingsChanged { keys: changed }, epoch);
         state.desk.send(DeskEvent::Apps);
     }
     form(&state, &id).await

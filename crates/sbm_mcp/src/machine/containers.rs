@@ -246,7 +246,9 @@ pub async fn apply(m: &dyn Machine, action: ContainerAction) -> Result<Value, Re
         ContainerAction::Remove { id, .. } => Some((id, "remove")),
         _ => None,
     };
-    if let Some((target, action)) = changed {
+    if result.is_ok()
+        && let Some((target, action)) = changed
+    {
         m.container_changed(target, action, failed.is_none()).await;
     }
 
