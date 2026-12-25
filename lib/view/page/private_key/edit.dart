@@ -127,6 +127,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
   /// sync updates can refresh untouched fields without overwriting user edits.
   String _baselineName = '';
   String _baselineKey = '';
+  String _baselinePwd = '';
   String _baselineComment = '';
   int _keyAuthGen = 0;
   int _pwdAuthGen = 0;
@@ -135,6 +136,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
   bool get _hasUnsavedEdits =>
       _nameController.text != _baselineName ||
       _keyController.text != _baselineKey ||
+      _pwdController.text != _baselinePwd ||
       _commentController.text != _baselineComment;
 
   void _notifyDirty() {
@@ -158,6 +160,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
     }
     final kept = KeyPassphrases.read(pki.key);
     _kept = kept;
+    _baselinePwd = kept ?? '';
     _pwdAuthGen++;
     if (kept != null) {
       _pwdController.text = kept;
@@ -181,6 +184,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
   void dispose() {
     _nameController.removeListener(_notifyDirty);
     _keyController.removeListener(_notifyDirty);
+    _pwdController.removeListener(_notifyDirty);
     _commentController.removeListener(_notifyDirty);
     _keyController.removeListener(_onKeyTextChanged);
     super.dispose();
@@ -218,6 +222,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
     }
     _nameController.addListener(_notifyDirty);
     _keyController.addListener(_notifyDirty);
+    _pwdController.addListener(_notifyDirty);
     _commentController.addListener(_notifyDirty);
   }
 
@@ -241,7 +246,12 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
 
   bool get _embedded => widget.args?.embedded ?? false;
 
-  late final _fields = Listenable.merge([_nameController, _keyController, _commentController]);
+  late final _fields = Listenable.merge([
+    _nameController,
+    _keyController,
+    _pwdController,
+    _commentController,
+  ]);
 
   @override
   Widget build(BuildContext context) => EditGuard(
@@ -876,7 +886,15 @@ extension _Actions on _PrivateKeyEditPageState {
       }
       _baselineName = saved.name;
       _baselineKey = saved.key;
+      _baselinePwd = _kept ?? '';
       _baselineComment = saved.comment ?? describeSshKey(saved.key).comment ?? '';
+      if (mounted) {
+        _nameController.text = _baselineName;
+        _keyController.text = _baselineKey;
+        _pwdController.text = _baselinePwd;
+        _commentController.text = _baselineComment;
+        _notifyDirty();
+      }
     } on DuplicateNameException catch (e) {
       // The name is unique in the schema, so this is where a collision is
       // found. The page stays open on the name the user has to change.

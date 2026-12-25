@@ -153,6 +153,23 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     if (mounted) _selectTarget(target);
   }
 
+  Future<bool> _clearOffstageFor(Object target) async {
+    if (target != _editorTarget) return true;
+    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
+      return false;
+    }
+    _editorTarget = null;
+    _editorKey = GlobalKey();
+    _selectTarget(null);
+    return true;
+  }
+
+  Future<void> _openNarrow(PortForwardConfig? existing) async {
+    final target = existing?.id ?? _newForward;
+    if (!await _clearOffstageFor(target) || !mounted) return;
+    _showConfigSheet(existing);
+  }
+
   void _selectTarget(Object? target) {
     _editorDirty = false;
     _uiNotifier.selectTarget(target);
@@ -715,12 +732,12 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     if (wide) {
       unawaited(_openEditor(_newForward));
     } else {
-      _showConfigSheet(null);
+      unawaited(_openNarrow(null));
     }
   }
 
   void _onEdit(PortForwardConfig config) {
-    _showConfigSheet(config);
+    unawaited(_openNarrow(config));
   }
 
   Future<void> _onDelete(PortForwardConfig config) async {

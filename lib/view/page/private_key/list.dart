@@ -96,6 +96,26 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     if (mounted) _selectTarget(target);
   }
 
+  Future<bool> _clearOffstageFor(Object target) async {
+    if (target != _editorTarget) return true;
+    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
+      return false;
+    }
+    _editorTarget = null;
+    _editorKey = GlobalKey();
+    _selectTarget(null);
+    return true;
+  }
+
+  Future<void> _openNarrow(PrivateKeyInfo? pki) async {
+    final target = pki?.id ?? _newKey;
+    if (!await _clearOffstageFor(target) || !mounted) return;
+    await PrivateKeyEditPage.route.go(
+      context,
+      args: pki == null ? null : PrivateKeyEditPageArgs(pki: pki),
+    );
+  }
+
   void _selectTarget(Object? target) {
     _editorDirty = false;
     _uiNotifier.selectTarget(target);
@@ -490,10 +510,7 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
             const Icon(Icons.chevron_right, size: 18),
           ],
         ),
-        onTap: () => PrivateKeyEditPage.route.go(
-          context,
-          args: PrivateKeyEditPageArgs(pki: item),
-        ),
+        onTap: () => unawaited(_openNarrow(item)),
       ),
     );
   }
@@ -577,7 +594,7 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     if (wide) {
       unawaited(_openEditor(_newKey));
     } else {
-      unawaited(PrivateKeyEditPage.route.go(context));
+      unawaited(_openNarrow(null));
     }
   }
 

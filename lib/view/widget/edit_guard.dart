@@ -37,7 +37,10 @@ class EditGuard extends StatelessWidget {
     return _confirm(guard.context);
   }
 
+  static bool _confirming = false;
+
   static ({EditGuard widget, BuildContext context})? _of(BuildContext? within) {
+    if (within == null) return null;
     ({EditGuard widget, BuildContext context})? found;
     void visit(Element element) {
       if (found != null) return;
@@ -48,15 +51,26 @@ class EditGuard extends StatelessWidget {
       }
     }
 
-    within?.visitChildElements(visit);
+    if (within is Element) {
+      visit(within);
+    } else {
+      within.visitChildElements(visit);
+    }
     return found;
   }
 
-  static Future<bool> _confirm(BuildContext context) async =>
-      await context.showSheet<bool>(
-        title: libL10n.attention,
-        child: Text(l10n.discardUnsaved),
-        actions: Btnx.cancelRedOk,
-      ) ==
-      true;
+  static Future<bool> _confirm(BuildContext context) async {
+    if (_confirming) return false;
+    _confirming = true;
+    try {
+      return await context.showSheet<bool>(
+            title: libL10n.attention,
+            child: Text(l10n.discardUnsaved),
+            actions: Btnx.cancelRedOk,
+          ) ==
+          true;
+    } finally {
+      _confirming = false;
+    }
+  }
 }

@@ -252,18 +252,34 @@ class _SnippetEditPageState extends ConsumerState<SnippetEditPage> {
     );
   }
 
-  /// Leaves the editor, wherever it is.
+  /// Leaves the editor, wherever it is, after a save or delete.
   ///
   /// A pushed page pops. As the content pane's root page there is nothing to
   /// pop — `context.pop()` there does nothing and looks broken — so the way
-  /// out is closing the pane, which hands the width back to the list.
+  /// out is closing the pane, which hands the width back to the list. Invokes
+  /// `closeDetail` directly rather than [PaneScope.closeDetailOf] because the
+  /// user just committed or deleted the edit.
   void _leave() {
-    final closePane = PaneScope.closeDetailOf(context);
-    if (closePane != null) {
-      closePane();
+    final scope = context.getInheritedWidgetOfExactType<PaneScope>();
+    final navigator = scope?.navigatorKey.currentState;
+    if (scope != null &&
+        scope.split &&
+        scope.closeDetail != null &&
+        navigator != null &&
+        Navigator.maybeOf(context) == navigator &&
+        !navigator.canPop()) {
+      scope.closeDetail!();
       return;
     }
     context.pop();
+  }
+
+  void _markClean() {
+    _initialName = _nameController.text;
+    _initialScript = _scriptController.text;
+    _initialNote = _noteController.text;
+    _initialTags = Set<String>.from(_tags.value);
+    _initialAutoRun = List<String>.from(_autoRunOn.value);
   }
 
   List<Widget> _buildAppBarActions(BuildContext context) {
@@ -314,6 +330,7 @@ class _SnippetEditPageState extends ConsumerState<SnippetEditPage> {
         );
         if (confirmed != true || !context.mounted) return;
         ref.read(snippetProvider.notifier).delete(snippet);
+        _markClean();
         _leave();
       },
       text: libL10n.delete,
@@ -431,6 +448,7 @@ class _SnippetEditPageState extends ConsumerState<SnippetEditPage> {
       Toast.error(l10n.nameAlreadyExistsFmt(e.name));
       return;
     }
+    _loadFromSnippet(toSave);
     _leave();
   }
 

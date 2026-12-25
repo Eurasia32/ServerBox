@@ -90,6 +90,30 @@ class _BmcCredentialsListPageState
     if (mounted) _selectTarget(target);
   }
 
+  /// Drops an offstage editor for [target] before pushing a full-screen editor
+  /// on a narrow screen so widening the window cannot overwrite what is saved.
+  Future<bool> _clearOffstageFor(Object target) async {
+    if (target != _editorTarget) return true;
+    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
+      return false;
+    }
+    _editorTarget = null;
+    _editorKey = GlobalKey();
+    _selectTarget(null);
+    return true;
+  }
+
+  Future<void> _openNarrow(BmcCredential? cred) async {
+    final target = cred?.id ?? _newCred;
+    if (!await _clearOffstageFor(target) || !mounted) return;
+    await BmcCredentialEditPage.route.go(
+      context,
+      args: cred == null
+          ? null
+          : BmcCredentialEditPageArgs(cred: cred, onOpenTarget: _openTarget),
+    );
+  }
+
   void _selectTarget(Object? target) {
     _editorDirty = false;
     _notifier.select(target);
@@ -351,13 +375,7 @@ class _BmcCredentialsListPageState
                             const Icon(Icons.chevron_right, size: 18),
                           ],
                         ),
-                        onTap: () => BmcCredentialEditPage.route.go(
-                          context,
-                          args: BmcCredentialEditPageArgs(
-                            cred: cred,
-                            onOpenTarget: _openTarget,
-                          ),
-                        ),
+                        onTap: () => unawaited(_openNarrow(cred)),
                       ),
                     );
                   },
@@ -460,7 +478,7 @@ class _BmcCredentialsListPageState
     if (wide) {
       unawaited(_openEditor(_newCred));
     } else {
-      unawaited(BmcCredentialEditPage.route.go(context));
+      unawaited(_openNarrow(null));
     }
   }
 }

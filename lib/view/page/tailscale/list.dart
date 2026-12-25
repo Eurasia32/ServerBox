@@ -99,6 +99,29 @@ class _TailscaleAccountsListPageState
     if (mounted) _selectTarget(target);
   }
 
+  Future<bool> _clearOffstageFor(Object target) async {
+    if (target != _editorTarget) return true;
+    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
+      return false;
+    }
+    _editorTarget = null;
+    _editorKey = GlobalKey();
+    _selectTarget(null);
+    return true;
+  }
+
+  Future<void> _openNarrow(TailscaleAccount? account) async {
+    final target = account?.id ?? _newTailscaleAccount;
+    if (!await _clearOffstageFor(target) || !mounted) return;
+    await TailscaleAccountEditPage.route.go(
+      context,
+      args: TailscaleAccountEditPageArgs(
+        account: account,
+        onOpenServer: _openServer,
+      ),
+    );
+  }
+
   void _selectTarget(Object? target) {
     _editorDirty = false;
     _uiNotifier.selectTarget(target);
@@ -421,13 +444,7 @@ class _TailscaleAccountsListPageState
                             const Icon(Icons.chevron_right, size: 18),
                           ],
                         ),
-                        onTap: () => TailscaleAccountEditPage.route.go(
-                          context,
-                          args: TailscaleAccountEditPageArgs(
-                            account: account,
-                            onOpenServer: _openServer,
-                          ),
-                        ),
+                        onTap: () => unawaited(_openNarrow(account)),
                       ),
                     );
                   },
@@ -555,12 +572,7 @@ class _TailscaleAccountsListPageState
     if (wide) {
       unawaited(_openEditor(_newTailscaleAccount));
     } else {
-      unawaited(
-        TailscaleAccountEditPage.route.go(
-          context,
-          args: const TailscaleAccountEditPageArgs(onOpenServer: _openServer),
-        ),
-      );
+      unawaited(_openNarrow(null));
     }
   }
 }

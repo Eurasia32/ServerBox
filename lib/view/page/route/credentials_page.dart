@@ -260,10 +260,7 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
                       title: title,
                       subtitle: sub,
                       icon: credentialKindIcon(cred.kind),
-                      onTap: () => SharedCredentialEditPage.route.go(
-                        context,
-                        args: SharedCredentialEditArgs(credential: cred),
-                      ),
+                      onTap: () => unawaited(_openNarrow(cred)),
                     );
                   },
                 ),
@@ -284,17 +281,39 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
     });
   }
 
+  Future<void> _openNarrow(rc.Credential? cred) async {
+    final matchesOffstage = cred == null
+        ? _creating
+        : !_creating && _selectedId == cred.id;
+    if (matchesOffstage) {
+      if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) {
+        return;
+      }
+      setState(() {
+        _detailKey = GlobalKey();
+        if (cred == null) {
+          _creating = false;
+        } else {
+          _selectedId = null;
+        }
+      });
+    }
+    await SharedCredentialEditPage.route.go(
+      context,
+      args: cred == null
+          ? SharedCredentialEditArgs(
+              initialKind: _kindFilter ?? rc.CredentialKind.ssh,
+            )
+          : SharedCredentialEditArgs(credential: cred),
+    );
+  }
+
   void _onAdd(bool wide) {
     if (wide) {
       unawaited(_open(null));
       return;
     }
-    SharedCredentialEditPage.route.go(
-      context,
-      args: SharedCredentialEditArgs(
-        initialKind: _kindFilter ?? rc.CredentialKind.ssh,
-      ),
-    );
+    unawaited(_openNarrow(null));
   }
 }
 

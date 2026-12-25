@@ -495,11 +495,16 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
   /// when there is no room for a second column.
   Future<void> _edit(Snippet? snippet, bool split) async {
     final target = snippet?.id ?? _newSnippet;
-    final open = ref.read(_snippetEditingProvider(_stateKey))?.target;
+    final session = ref.read(_snippetEditingProvider(_stateKey));
+    final open = session?.target;
     if (split) {
       if (target == open) return;
-      // None open, and the one still on its way out was let go of already.
-      if (open != null && !await EditGuard.mayReplace(context)) return;
+      // Scope the check to the active session's editor so a closing route
+      // animating out cannot answer for it.
+      if (open != null &&
+          !await EditGuard.mayReplace(session?.key.currentContext)) {
+        return;
+      }
       if (!mounted) return;
       _editingNotifier.edit(target);
       return;
@@ -507,7 +512,10 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
     // Two editors of one snippet would overwrite each other, the one kept out
     // of sight once the window widens again. It goes, if it may.
     if (target == open) {
-      if (!await EditGuard.mayReplace(context) || !mounted) return;
+      if (!await EditGuard.mayReplace(session?.key.currentContext) ||
+          !mounted) {
+        return;
+      }
       _editingNotifier.clearIf(target);
     }
     await SnippetEditPage.route.go(
@@ -994,6 +1002,9 @@ final class _SnippetBatchOrderPane extends StatelessWidget {
     final hairline = Hairline.color(context);
     return Scaffold(
       appBar: CustomAppBar(
+        // Exits batch mode directly rather than through PaneScope.closeDetailOf,
+        // which would ask the hidden editor's PopGuard in the IndexedStack.
+        leading: BackButton(onPressed: onClose),
         title: Text(
           '${l10n.snippetBatchOrder} (${snippets.length})',
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),

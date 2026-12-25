@@ -242,6 +242,94 @@ void main() {
     expect(find.widgetWithText(TextField, 'echo first'), findsNothing);
   });
 
+  testWidgets('saving or deleting in split pane leaves without asking to discard', (
+    tester,
+  ) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'echo hi'),
+      'echo updated',
+    );
+    await frames();
+    await tester.tap(find.byTooltip(libL10n.save));
+    await frames();
+
+    expect(find.text(l10n.discardUnsaved), findsNothing);
+    expect(find.byType(SnippetEditPage), findsNothing);
+    expect(
+      Stores.snippet.fetch().firstWhereOrNull((s) => s.id == 'sn-1')?.script,
+      'echo updated',
+    );
+
+    // Reopen, make dirty, then delete: delete confirmation only, no discard sheet.
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'echo updated'),
+      'echo transient',
+    );
+    await frames();
+    await tester.tap(find.byTooltip(libL10n.delete));
+    await frames();
+    await tester.tap(find.text(libL10n.ok));
+    await frames();
+    await frames();
+
+    expect(find.text(l10n.discardUnsaved), findsNothing);
+    expect(find.byType(SnippetEditPage), findsNothing);
+    expect(
+      Stores.snippet.fetch().firstWhereOrNull((s) => s.id == 'sn-1'),
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('switching A -> B -> C while A is still animating out does not ask again', (
+    tester,
+  ) async {
+    Stores.snippet.put(const Snippet(id: 'sn-1', name: 'alpha', script: 'echo a'));
+    Stores.snippet.put(const Snippet(id: 'sn-2', name: 'beta', script: 'echo b'));
+    Stores.snippet.put(const Snippet(id: 'sn-3', name: 'gamma', script: 'echo c'));
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('alpha'));
+    await frames();
+    await tester.enterText(find.widgetWithText(TextField, 'echo a'), 'dirty a');
+    await frames();
+
+    await tester.tap(find.text('beta'));
+    await frames();
+    expect(find.text(l10n.discardUnsaved), findsOneWidget);
+    await tester.tap(find.text(libL10n.ok));
+    while (find.text(l10n.discardUnsaved).evaluate().isNotEmpty) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Switch immediately from clean B to C while dirty A is still exiting.
+    await tester.tap(find.text('gamma'));
+    await frames();
+    expect(find.text(l10n.discardUnsaved), findsNothing);
+    expect(find.widgetWithText(TextField, 'echo c'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('selecting a snippet opens workbench and inserts token chips', (
     tester,
   ) async {

@@ -284,10 +284,7 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
                       title: title,
                       subtitle: sub,
                       icon: nodeKindIcon(node.kind),
-                      onTap: () => SharedNodeEditPage.route.go(
-                        context,
-                        args: SharedNodeEditArgs(node: node),
-                      ),
+                      onTap: () => unawaited(_openNarrow(node)),
                     );
                   },
                 ),
@@ -308,15 +305,37 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
     });
   }
 
+  Future<void> _openNarrow(Node? node) async {
+    final matchesOffstage = node == null
+        ? _creating
+        : !_creating && _selectedId == node.id;
+    if (matchesOffstage) {
+      if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) {
+        return;
+      }
+      setState(() {
+        _detailKey = GlobalKey();
+        if (node == null) {
+          _creating = false;
+        } else {
+          _selectedId = null;
+        }
+      });
+    }
+    await SharedNodeEditPage.route.go(
+      context,
+      args: node == null
+          ? SharedNodeEditArgs(initialKind: _kindFilter ?? NodeKind.ssh)
+          : SharedNodeEditArgs(node: node),
+    );
+  }
+
   void _onAdd(bool wide) {
     if (wide) {
       unawaited(_open(null));
       return;
     }
-    SharedNodeEditPage.route.go(
-      context,
-      args: SharedNodeEditArgs(initialKind: _kindFilter ?? NodeKind.ssh),
-    );
+    unawaited(_openNarrow(null));
   }
 }
 
