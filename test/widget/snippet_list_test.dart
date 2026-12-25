@@ -225,7 +225,12 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), 'echo first');
     await frames();
     PaneScope.closeDetailOf(tester.element(find.byType(SnippetEditPage)))!();
-    await tester.pump();
+    await frames();
+    // It has something unsaved, and asks before it goes.
+    await tester.tap(find.text(libL10n.ok));
+    while (find.text(l10n.discardUnsaved).evaluate().isNotEmpty) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     await tester.pump(const Duration(milliseconds: 50));
     // The pane that closed is still on its way out.
     expect(find.byType(SnippetEditPage), findsOneWidget);

@@ -498,7 +498,9 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
     final open = ref.read(_snippetEditingProvider(_stateKey))?.target;
     if (split) {
       if (target == open) return;
-      if (!await EditGuard.mayReplace(context) || !mounted) return;
+      // None open, and the one still on its way out was let go of already.
+      if (open != null && !await EditGuard.mayReplace(context)) return;
+      if (!mounted) return;
       _editingNotifier.edit(target);
       return;
     }
