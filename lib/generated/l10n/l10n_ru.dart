@@ -6851,6 +6851,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pluginPermBackground => 'Выполнять фоновые задачи и расписания';
 
   @override
+  String get pluginPermEvents =>
+      'Узнавать, когда открываются и закрываются терминалы, завершаются их команды и передачи файлов и меняются контейнеры, без содержимого';
+
+  @override
   String get pluginPermProviders =>
       'Использовать провайдеров ИИ-моделей и их ключи';
 

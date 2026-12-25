@@ -5836,6 +5836,7 @@ dependencies = [
  "url",
  "wasmtime",
  "wasmtime-wasi",
+ "wit-parser",
 ]
 
 [[package]]

@@ -23,10 +23,12 @@ import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp_settings.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp_tokens.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/app_mcp.dart' as ffi;
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 
 const appMcpPort = 49762;
 
@@ -343,6 +345,23 @@ Future<void> _handle(
       // Opaque digest prefix only: arguments and output can hold credentials.
       final callerId = call.token;
       _log.info('${call.tool} caller=$callerId host=${call.host ?? '-'}');
+    }
+    if (response.container case final change?) {
+      try {
+        unawaited(
+          container.read(pluginHookDispatcherProvider).tell(
+            container: container,
+            event: ffi_plugin.PluginHookEvent.containerChanged(
+              serverId: change.host,
+              target: change.target,
+              action: change.action,
+              ok: change.ok,
+            ),
+          ),
+        );
+      } on StateError {
+        // Container was disposed while serving MCP; still send the HTTP reply.
+      }
     }
     await answer(response.status, response.body);
   } catch (e, s) {

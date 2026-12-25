@@ -17,6 +17,7 @@ pub use serde as __serde;
 
 pub mod builders;
 pub mod helpers;
+pub mod hooks;
 pub mod i18n;
 pub mod store;
 

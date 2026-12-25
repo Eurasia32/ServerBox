@@ -50,11 +50,13 @@ ServerBox 首次启动默认安装 12 款官方内置插件：
 | `status` | 读取宿主 `core.*` 核心状态指标 |
 | `metrics` | 发布自定义 `plugin.<id>.*` 指标数据 |
 | `process` | 以目标服务器账号执行 shell 命令 |
+| `exec-argv` | 以目标服务器账户直接运行插件所列出的程序，不经过 shell |
 | `root` | 通过宿主确认的 sudo 对话框以 `root` 身份执行命令 |
 | `network` | 发起对外 HTTP/HTTPS 请求 |
 | `notifications` | 发送结构化通知（Monitor） |
 | `background` | 注册后台定时巡检与日历计划任务（Monitor） |
 | `providers` | 访问 Monitor AI Agent 配置的模型提供商与端点 |
+| `events` | 接收终端会话的打开与关闭、其中命令与文件传输的结束，以及容器变更的事件；在 Monitor 上为容器与 Web 应用的变更及告警。事件不包含命令、文件或输出的内容 |
 
 - 插件永远无法获取 SSH 私钥、SSH 密码、sudo 密码或 LK Cloud 令牌。
 - 涉及 `root` 的操作统一经由宿主 sudo 对话框确认，插件本身不接触密码。

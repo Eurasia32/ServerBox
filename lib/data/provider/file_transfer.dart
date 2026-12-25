@@ -8,6 +8,8 @@ import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 part 'file_transfer.freezed.dart';
 part 'file_transfer.g.dart';
@@ -73,10 +75,29 @@ class FileTransferNotifier extends _$FileTransferNotifier {
       unawaited(
         next.settled.whenComplete(() {
           _active.remove(next);
-          if (ref.mounted) _drainQueue();
+          if (!ref.mounted) return;
+          _tellPlugins(next);
+          _drainQueue();
         }),
       );
     }
+  }
+
+  /// A transfer someone cancelled ended with neither.
+  void _tellPlugins(FileTransferStatus ended) {
+    final ok = ended.status == FileTransferStage.finished;
+    if (!ok && ended.error == null) return;
+    unawaited(
+      ref.read(pluginHookDispatcherProvider).tell(
+        container: ref.container,
+        event: ffi.PluginHookEvent.transferFinished(
+          fromServer: ended.job.from.serverId,
+          toServer: ended.job.to.serverId,
+          directory: ended.job.isDir,
+          ok: ok,
+        ),
+      ),
+    );
   }
 
   Set<FileTransferStatus> _trackedTransfers() => {

@@ -6793,6 +6793,10 @@ class AppLocalizationsAz extends AppLocalizations {
       'Arxa plan tapşırıqlarını və cədvəllərini icra et';
 
   @override
+  String get pluginPermEvents =>
+      'Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)';
+
+  @override
   String get pluginPermProviders =>
       'AI model provayderlərinə və açarlarına daxil ol';
 

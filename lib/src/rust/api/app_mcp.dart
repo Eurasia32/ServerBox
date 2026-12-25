@@ -14,7 +14,7 @@ part 'app_mcp.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_tool`, `check`, `deserialize_opt_scopes`, `detect`, `failure`, `host_key`, `message`, `on_host`, `parse_scopes`, `parse`, `scope_names`, `scopes`, `text`, `token`, `tools_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppHost`, `AppMachine`, `Policy`, `Registry`, `TokenEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `call`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`, `clone`, `container_changed`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 /// Every scope the app serves, in the order a list shows them.
@@ -92,6 +92,36 @@ class AppMcpCall {
           tool == other.tool &&
           token == other.token &&
           host == other.host;
+}
+
+/// What a call did to a container of [host].
+class AppMcpContainerChange {
+  /// As the app names it.
+  final String host;
+  final String target;
+  final String action;
+  final bool ok;
+
+  const AppMcpContainerChange({
+    required this.host,
+    required this.target,
+    required this.action,
+    required this.ok,
+  });
+
+  @override
+  int get hashCode =>
+      host.hashCode ^ target.hashCode ^ action.hashCode ^ ok.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppMcpContainerChange &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          target == other.target &&
+          action == other.action &&
+          ok == other.ok;
 }
 
 /// Why `run` did not reach the server.
@@ -294,10 +324,19 @@ class AppMcpResponse {
   final String? body;
   final AppMcpCall? call;
 
-  const AppMcpResponse({required this.status, this.body, this.call});
+  /// The container it changed, for the app to tell its plugins of.
+  final AppMcpContainerChange? container;
+
+  const AppMcpResponse({
+    required this.status,
+    this.body,
+    this.call,
+    this.container,
+  });
 
   @override
-  int get hashCode => status.hashCode ^ body.hashCode ^ call.hashCode;
+  int get hashCode =>
+      status.hashCode ^ body.hashCode ^ call.hashCode ^ container.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -306,7 +345,8 @@ class AppMcpResponse {
           runtimeType == other.runtimeType &&
           status == other.status &&
           body == other.body &&
-          call == other.call;
+          call == other.call &&
+          container == other.container;
 }
 
 @freezed

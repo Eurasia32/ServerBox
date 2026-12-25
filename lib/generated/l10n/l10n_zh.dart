@@ -6448,6 +6448,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginPermBackground => '运行后台任务和定时计划';
 
   @override
+  String get pluginPermEvents => '得知终端的打开与关闭、其中命令和文件传输的结束，以及容器的变更（不含内容）';
+
+  @override
   String get pluginPermProviders => '访问 AI 模型提供商及其密钥';
 
   @override
@@ -13734,6 +13737,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginPermBackground => '執行背景工作與排程';
+
+  @override
+  String get pluginPermEvents => '得知終端機的開啟與關閉、其中指令與檔案傳輸的結束，以及容器的變更（不含內容）';
 
   @override
   String get pluginPermProviders => '存取 AI 模型供應商及其金鑰';
