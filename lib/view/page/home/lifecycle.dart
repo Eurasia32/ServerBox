@@ -30,6 +30,7 @@ extension _HomePageLifecycle on _HomePageState {
         unawaited(_restartServerRefreshCycle());
         unawaited(MethodChans.updateHomeWidget());
         unawaited(_androidSystem.onResumed());
+        TermSessionManager.syncLiveActivity();
         _syncFullscreenSystemUi();
         break;
       case AppLifecycleState.paused:

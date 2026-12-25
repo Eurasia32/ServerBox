@@ -342,7 +342,13 @@ async fn read(
         None => vec![ContainerType::Docker, ContainerType::Podman],
     };
     for ty in runtimes {
-        match probe(m, ty, part, id).await {
+        let answer = probe(m, ty, part, id).await;
+        // Asked again in its own words: what it said is in the format Docker's
+        // commands ask for, which is not the one Podman is read in.
+        if matches!(answer, Probe::Emulated) {
+            return finish(part, probe(m, ContainerType::Podman, part, id).await);
+        }
+        match answer {
             Probe::NotInstalled { reason } => last = reason,
             probe => return finish(part, probe),
         }
@@ -354,9 +360,10 @@ async fn read(
 
 /// What one batch against one runtime came back as.
 enum Probe {
-    /// The batch ran and printed answers to split. The runtime is the one that
-    /// *answered*: a `docker` that is a `podman` symlink answers as Podman.
+    /// The batch ran and printed answers to split.
     Answered { ty: ContainerType, segments: Vec<String> },
+    /// The `docker` here is Podman under its name.
+    Emulated,
     NotInstalled { reason: Option<String> },
     PermissionDenied { ty: ContainerType, reason: Option<String> },
     Unreadable { ty: ContainerType, reason: Option<String> },
@@ -400,11 +407,9 @@ async fn probe(m: &dyn Machine, ty: ContainerType, part: ContainerPart, id: Opti
     }
     // Checked before parsing: a client emulating another runtime answers every
     // command *successfully*.
-    let ty = if sbm_parser::container::is_podman_emulation(&stderr) && ty == ContainerType::Docker {
-        ContainerType::Podman
-    } else {
-        ty
-    };
+    if ty == ContainerType::Docker && sbm_parser::container::is_podman_emulation(&stderr) {
+        return Probe::Emulated;
+    }
     if needs_permission(&stderr) {
         return Probe::PermissionDenied { ty, reason: reason() };
     }
@@ -455,6 +460,7 @@ fn finish(part: ContainerPart, probe: Probe) -> ContainerListResponse {
             return unavailable(Some(ty), ContainerReason::PermissionDenied, reason);
         }
         Probe::NotInstalled { reason } => return unavailable(None, ContainerReason::NotInstalled, reason),
+        Probe::Emulated => return unavailable(Some(ContainerType::Podman), ContainerReason::Unreadable, None),
     };
 
     let version = sbm_parser::container::parse_version(&segments[0]);
@@ -550,6 +556,7 @@ async fn run_bounded(m: &dyn Machine, text: &str) -> Option<Ran> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Audit;
     use super::super::fake::{Fake, failed, ok};
     use super::*;
 
@@ -567,6 +574,46 @@ mod tests {
         let answer = read(&m, ContainerPart::Containers, None, None).await;
         assert_eq!(answer.reason_kind, Some(ContainerReason::NotInstalled));
         assert_eq!(m.asked.lock().unwrap().len(), 2);
+    }
+
+    /// A host with `podman-docker`: `docker` answers in the format asked for,
+    /// which is not the one Podman's rows are read in.
+    #[tokio::test]
+    async fn a_docker_that_is_podman_is_read_as_podman() {
+        struct PodmanDocker;
+        #[async_trait::async_trait]
+        impl Machine for PodmanDocker {
+            fn system(&self) -> SystemType {
+                SystemType::Linux
+            }
+
+            async fn run(&self, run: Run<'_>, _room: usize) -> Result<Ran, String> {
+                let Run::Line(text) = run else { return Err("a line".into()) };
+                let at = text.find(SEPARATOR_PREFIX).ok_or("no separator")?;
+                let separator = text[at..].split("$?").next().unwrap();
+                let docker = text.contains("docker ps");
+                let ps = if docker {
+                    "abc\tUp 2 hours\tweb\tnginx\n"
+                } else {
+                    r#"{"Id":"abc123","Names":["web"],"Image":"nginx","State":"running","Status":"Up 2 hours"}"#
+                };
+                Ok(Ran {
+                    stdout: format!("5.4.0\n{separator}0\n{ps}\n{separator}0\n"),
+                    stderr: if docker { "Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg.".into() } else { String::new() },
+                    exit_code: Some(0),
+                    ..Default::default()
+                })
+            }
+
+            async fn record(&self, _audit: Audit<'_>) {}
+        }
+        for only in [None, Some(ContainerType::Docker)] {
+            let answer = read(&PodmanDocker, ContainerPart::Containers, None, only).await;
+            assert!(answer.available, "{:?}", answer.reason);
+            assert_eq!(answer.runtime.unwrap().kind, ContainerType::Podman);
+            assert_eq!(answer.containers.len(), 1);
+            assert_eq!(answer.containers[0].container.id.as_deref(), Some("abc123"));
+        }
     }
 
     #[tokio::test]

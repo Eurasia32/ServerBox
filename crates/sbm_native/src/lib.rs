@@ -29,6 +29,11 @@ mod linux;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod sysinfo_backend;
 
+// Linux reads `/proc` itself.
+#[cfg(target_os = "linux")]
+#[path = "linux_procs.rs"]
+mod procs;
+#[cfg(not(target_os = "linux"))]
 mod procs;
 
 /// Cross-cycle state a backend needs to compute deltas (CPU usage, network
@@ -67,12 +72,20 @@ impl NativeState {
 /// downstream merging code doesn't need to distinguish the two sources.
 pub fn sample(state: &mut NativeState, system: SystemType) -> ServerStatus {
     let mut status = sample_backend(state, system);
-    status.top_procs = match &mut state.procs {
-        Some(s) => procs::sample(s),
-        slot => procs::State::new()
-            .map(|s| procs::sample(slot.insert(s)))
-            .unwrap_or_default(),
-    };
+    #[cfg(target_os = "linux")]
+    {
+        let procs = state.procs.get_or_insert_with(procs::State::new);
+        status.top_procs = procs::sample(procs, status.mem.as_ref());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        status.top_procs = match &mut state.procs {
+            Some(s) => procs::sample(s),
+            slot => procs::State::new()
+                .map(|s| procs::sample(slot.insert(s)))
+                .unwrap_or_default(),
+        };
+    }
     status
 }
 

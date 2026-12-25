@@ -252,10 +252,12 @@ abstract final class TermSessionManager {
     _transferring = false;
     _hasServers = false;
     _lastAndroidPayload = '';
+    _lastLiveActivity = null;
   }
-  static const _updateInterval = Duration(
-    seconds: 5,
-  ); // 5-second update interval
+  /// How often the timer looks at the Live Activity.
+  static const _updateInterval = Duration(seconds: 5);
+
+  static LiveActivitySent? _lastLiveActivity;
 
   static Future<void> init() async {
     if (isAndroid) {
@@ -375,8 +377,13 @@ abstract final class TermSessionManager {
   /// switch moving — and the wrong half of that is the one that matters:
   /// turning it off with a terminal open would otherwise leave the activity on
   /// the lock screen until the session ended.
+  ///
+  /// Also when the app comes to the front: iOS refuses to raise an activity
+  /// for an app behind another, and does not say so, so what was sent then
+  /// does not count.
   static void syncLiveActivity() {
     if (!isIOS) return;
+    _lastLiveActivity = null;
     _sync();
   }
 
@@ -512,6 +519,7 @@ abstract final class TermSessionManager {
         case IosLiveActivityAction.stop:
           _updateTimer?.cancel();
           _updateTimer = null;
+          _lastLiveActivity = null;
           await MethodChans.stopLiveActivity();
         case IosLiveActivityAction.update:
           // Start timer if not already running
@@ -542,7 +550,7 @@ abstract final class TermSessionManager {
         'hasTerminal': entry.hasTerminalUI,
         'connectionCount': connectionCount,
       });
-      await MethodChans.updateLiveActivity(payload);
+      await _sendLiveActivity(payload);
     } else {
       // Several at once: the count in the title, and which ones under it.
       //
@@ -567,8 +575,15 @@ abstract final class TermSessionManager {
         'hasTerminal': entry.hasTerminalUI,
         'connectionCount': connectionCount,
       });
-      await MethodChans.updateLiveActivity(payload);
+      await _sendLiveActivity(payload);
     }
+  }
+
+  static Future<void> _sendLiveActivity(String payload) async {
+    final now = DateTime.now();
+    if (!sendsLiveActivity(payload, last: _lastLiveActivity, now: now)) return;
+    _lastLiveActivity = (payload: payload, at: now);
+    await MethodChans.updateLiveActivity(payload);
   }
 
   /// Mark which session is actively displayed in UI (for iOS Live Activity).

@@ -421,6 +421,20 @@ import UserNotifications
         })
     }
 
+    @available(iOS 16.2, *)
+    private func stopLiveActivitySync() {
+        // Waited for: the process may end as soon as the lifecycle callback
+        // returns, and a task that was only started goes with it, leaving
+        // "Connected" on the Lock Screen. Detached so it does not deadlock on
+        // the main thread waiting here.
+        let ended = DispatchSemaphore(value: 0)
+        Task.detached {
+            await LiveActivityManager.shared.stop()
+            ended.signal()
+        }
+        _ = ended.wait(timeout: .now() + 2)
+    }
+
     override func application(_ application: UIApplication, didDiscardSceneSessions sceneSessions: Set<UISceneSession>) {
         // UIScene apps use this callback when the user closes the app from the
         // app switcher. applicationWillTerminate is not reliable for that path.
@@ -431,14 +445,13 @@ import UserNotifications
         // with `otool -oV Flutter`: the selector is in the protocol's name
         // table with no imp behind it.
         if #available(iOS 16.2, *) {
-            Task { await LiveActivityManager.shared.stop() }
+            stopLiveActivitySync()
         }
     }
 
     override func applicationWillTerminate(_ application: UIApplication) {
-        // Stop Live Activity when app is about to terminate
         if #available(iOS 16.2, *) {
-            Task { await LiveActivityManager.shared.stop() }
+            stopLiveActivitySync()
         }
         // This one FlutterAppDelegate does implement, and it is how registered
         // plugins hear that the app is going away.

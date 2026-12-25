@@ -109,6 +109,15 @@ void main() {
       expect(kb().isModified(KbCommand.wsSync), isFalse);
     });
 
+    test('reset takes its keys back from the command they were given to', () {
+      final keys = kb().chordOf(KbCommand.wsQuickOpen);
+      ops().bind(KbCommand.wsSplitRight, keys);
+      ops().reset(KbCommand.wsQuickOpen);
+      expect(kb().chordOf(KbCommand.wsQuickOpen), keys);
+      expect(kb().isModified(KbCommand.wsQuickOpen), isFalse);
+      expect(kb().chordOf(KbCommand.wsSplitRight), isEmpty);
+    });
+
     test('survives a restart, and leaves the other platform alone', () {
       final other = KbPlatform.values.firstWhere((p) => p != kb().platform);
       Stores.setting.keybindings.put({'${other.name}:ws.sync': 'F9'});
