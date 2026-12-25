@@ -2722,11 +2722,12 @@ final class PluginService {
       onJobLine?.call('# $script');
       final outEmitter = onJobLine != null ? _StreamLineEmitter(onJobLine) : null;
       final errEmitter = onJobLine != null ? _StreamLineEmitter(onJobLine) : null;
-      if (exec is CommandByteExec && !(Platform.isIOS && exec is LocalExec)) {
-        exitCode = await PrivilegedExec.streamSession(
+      if (!(Platform.isIOS && exec is LocalExec)) {
+        // As the account: nothing more to become.
+        exitCode = await PrivilegedExec.streamVerified(
           exec,
-          'sh',
-          stdin: '$script\n',
+          script,
+          isRoot: true,
           onStdout: outEmitter?.add,
           onStderr: errEmitter?.add,
           cancel: cancel?.onCancel,

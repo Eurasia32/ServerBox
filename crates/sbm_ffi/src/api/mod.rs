@@ -8,6 +8,7 @@ pub mod container;
 pub mod create;
 pub mod desktop;
 pub mod digest;
+pub mod detached_run;
 pub mod exec_session;
 pub mod file;
 pub mod files;

@@ -131,6 +131,16 @@ final class _VirtSnapshotsUiNotifier extends Notifier<_VirtSnapshotsUiState> {
   void putDiff(String name, AsyncValue<List<VirtSnapDiff>> value) {
     state = state.copyWith(diffs: {...state.diffs, name: value});
   }
+
+  /// Whether [name]'s differences are still to be shown: not once
+  /// [clearDiffs] came after they were asked for.
+  bool wants(String name) => state.diffs.containsKey(name);
+
+  /// The guest and its snapshots are others now, and a name may be another
+  /// snapshot's.
+  void clearDiffs() {
+    if (state.diffs.isNotEmpty) state = state.copyWith(diffs: const {});
+  }
 }
 
 final _virtRevertStartProvider = NotifierProvider.autoDispose
@@ -761,10 +771,10 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
   /// the row. Read again on every press: the guest changes under it.
   Future<void> _readDiff(VirtGuestSnapshot snap) async {
     void put(AsyncValue<List<VirtSnapDiff>> v) {
-      if (mounted) _uiNotifier.putDiff(snap.name, v);
+      if (mounted && _uiNotifier.wants(snap.name)) _uiNotifier.putDiff(snap.name, v);
     }
 
-    put(const AsyncLoading());
+    _uiNotifier.putDiff(snap.name, const AsyncLoading());
     try {
       final diff = await _notifier.snapshotDiff(widget.guest.id, snap.name);
       put(AsyncData(diff));
@@ -877,6 +887,8 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
       await op();
     } catch (e, s) {
       toastVirtError(e, s, 'Virtualization snapshot');
+    } finally {
+      if (mounted) _uiNotifier.clearDiffs();
     }
   }
 }

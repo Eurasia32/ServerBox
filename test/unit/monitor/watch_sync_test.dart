@@ -541,6 +541,41 @@ void main() {
       });
     }
 
+    test('with no watch paired, a server is asked once to forget a token', () async {
+      monitorSpi(id: 'a', name: 'Alpha');
+      monitorSpi(id: 'b', name: 'Beta', addr: 'https://10.0.0.2:3770');
+      final revoked = <String>[];
+      var reachable = {'a'};
+      WatchSync start() {
+        final sync = WatchSync.forTest(
+          readContext: () async => null,
+          writeContext: (_) async {},
+          issueToken: (_, _) async => tok('unexpected'),
+          revokeEndpointToken: (spi, _, clientId, _) async {
+            if (!reachable.contains(spi.id)) throw StateError('unreachable');
+            if (clientId == WatchSync.watchClientId(spi.id, RouteIds.monitorNode(spi.id))) revoked.add(spi.id);
+          },
+        );
+        addTearDown(sync.dispose);
+        return sync;
+      }
+
+      Future<void> launch() async {
+        final sync = start()..pushUnpaired();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        sync.dispose();
+      }
+
+      await launch();
+      expect(revoked, ['a']);
+      // The one that was out of reach is asked again, the other is not.
+      reachable = {'a', 'b'};
+      await launch();
+      expect(revoked, ['a', 'b']);
+      await launch();
+      expect(revoked, ['a', 'b']);
+    });
+
     test('a moved monitor\'s old address is not sent its password', () async {
       const movedAddr = 'https://10.0.0.2:3770';
       final original = monitorSpi(id: 'a', name: 'Alpha');

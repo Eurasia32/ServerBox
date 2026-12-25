@@ -109,6 +109,11 @@ final class WatchSync {
   /// the token expires.
   static const _pendingLegacyMetaKey = 'local:watch_pending_legacy_revokes';
 
+  /// The slots whose agent may hold a token of this phone's, in `sync_state`:
+  /// from its issue until its revoke. Absent with an older build, which kept no
+  /// account of them.
+  static const _issuedKey = 'local:watch_issued_slots';
+
   /// One instance for the whole app: [MethodChannel.setMethodCallHandler] keeps
   /// a single handler, so a second `WatchConnectivity` would silently take the
   /// callbacks over — including the responder the watch depends on.
@@ -1098,6 +1103,7 @@ final class WatchSync {
 
       final token = minted.copyWith(legacySlot: false);
       slot.activate(token: token, key: key, endpoint: ep);
+      _noteIssued(slot.key, true);
       slot.issuedDue = token.servesEndpoint(ep.endpoint, _now()) ? null : token;
 
       // Defer revoking the pre-#2107 `watch:$serverId` token until the watch
@@ -1453,6 +1459,9 @@ final class WatchSync {
       return false;
     }
 
+    if (succeeded && request.clientId == watchClientId(slot.serverId, slot.nodeId)) {
+      _noteIssued(slot.key, false);
+    }
     if (succeeded && request.clientId == legacyWatchClientId(slot.serverId)) {
       _priorLegacyTokens.remove(slot.serverId);
       _removePersistedPendingLegacy(slot.serverId);
@@ -1669,12 +1678,76 @@ final class WatchSync {
     }
   }
 
+  /// No watch is paired: the tokens issued for one go. Only those: a phone that
+  /// never had a watch signs in nowhere for it.
   void _revokeSelectedServers() {
-    for (final id in syncedServerIds()) {
-      final spi = Stores.server.fetchOneRaw(id);
-      if (spi == null) continue;
-      _scheduleRevokeAll(spi);
+    final servers = [
+      for (final id in syncedServerIds()) ?Stores.server.fetchOneRaw(id),
+    ];
+    final issued = _readIssued() ??
+        // Not known, so each once: what is revoked is noted.
+        {
+          for (final spi in servers)
+            for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi)) _issuedName((spi.id, ep.nodeId)),
+        };
+    _writeIssued(issued);
+    final legacy = _readPersistedPendingLegacy();
+    for (final spi in servers) {
+      final slots = {
+        for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi)) (spi.id, ep.nodeId),
+        for (final key in _slots.keys)
+          if (key.$1 == spi.id) key,
+      };
+      if (slots.any((key) => _slots[key]?.activeToken != null || issued.contains(_issuedName(key))) ||
+          (legacy?.containsKey(spi.id) ?? false)) {
+        _scheduleRevokeAll(spi);
+      }
     }
+  }
+
+  /// [push] with no watch paired.
+  @visibleForTesting
+  void pushUnpaired() {
+    _paired = false;
+    _revokeSelectedServers();
+  }
+
+  static String _issuedName(ScopedEndpointSlotKey key) => '${key.$1}\n${key.$2}';
+
+  /// Null when it was never written.
+  Set<String>? _readIssued() {
+    if (!getIt.isRegistered<ServerStore>()) return null;
+    try {
+      final row = Stores.server.db
+          .select('SELECT v FROM sync_state WHERE k = ? LIMIT 1;', [_issuedKey])
+          .firstOrNull;
+      if (row == null) return null;
+      final names = jsonDecode(row['v'] as String);
+      return names is List ? names.whereType<String>().toSet() : null;
+    } catch (e, s) {
+      Loggers.app.warning('Read issued watch tokens', e, s);
+      return null;
+    }
+  }
+
+  void _writeIssued(Set<String> names) {
+    if (!getIt.isRegistered<ServerStore>()) return;
+    try {
+      Stores.server.db.execute(
+        'INSERT INTO sync_state (k, v) VALUES (?, ?) '
+        'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
+        [_issuedKey, jsonEncode(names.toList())],
+      );
+    } catch (e, s) {
+      Loggers.app.warning('Note issued watch tokens', e, s);
+    }
+  }
+
+  void _noteIssued(ScopedEndpointSlotKey key, bool issued) {
+    final names = _readIssued();
+    // Not kept yet: [_revokeSelectedServers] starts it, with every slot.
+    if (names == null) return;
+    if (issued ? names.add(_issuedName(key)) : names.remove(_issuedName(key))) _writeIssued(names);
   }
 
   Future<void> _revokeEndpoint(

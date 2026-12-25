@@ -59,7 +59,7 @@ final class PortForwardNotifierProvider
 }
 
 String _$portForwardNotifierHash() =>
-    r'6c693471efc488cb3744da065113a6283738c741';
+    r'2c305dde44e24caf70c31c3afce870d768f31f11';
 
 final class PortForwardNotifierFamily extends $Family
     with
