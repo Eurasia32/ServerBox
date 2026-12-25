@@ -89,19 +89,45 @@ async fn a_systems_collection_that_cannot_be_read_says_why() {
 
 #[tokio::test]
 async fn a_chassis_and_manager_whose_lists_could_not_be_read_come_back() {
-    let t = FakeTransport::new(vendor("dmtf_rackmount1"))
-        .forbidding("/redfish/v1/Chassis")
-        .forbidding("/redfish/v1/Managers");
-    let topology = discover(&t).await.unwrap();
+    let without_lists = |resources| {
+        FakeTransport::new(resources).forbidding("/redfish/v1/Chassis").forbidding("/redfish/v1/Managers")
+    };
+    // A system without links, as older firmware has it.
+    let mut unlinked = vendor("dmtf_rackmount1");
+    unlinked.get_mut("/redfish/v1/Systems/437XR1138R2").unwrap().as_object_mut().unwrap().remove("Links");
+    let topology = discover(&without_lists(unlinked)).await.unwrap();
     assert!(topology.chassis_path.is_none() && topology.manager_path.is_none());
 
     let whole = discover(&FakeTransport::new(vendor("dmtf_rackmount1"))).await.unwrap();
+    // One with them needs no list.
+    assert_eq!(discover(&without_lists(vendor("dmtf_rackmount1"))).await.unwrap().chassis, whole.chassis);
     assert!(whole.chassis.is_some() && whole.manager.is_some());
     let read = summary(&FakeTransport::new(vendor("dmtf_rackmount1")), Some(&topology)).await.unwrap();
     assert_eq!(read.topology.chassis_path, whole.chassis_path);
     assert_eq!(read.topology.chassis, whole.chassis);
     assert_eq!(read.topology.manager_path, whole.manager_path);
     assert_eq!(read.topology.manager, whole.manager);
+}
+
+#[tokio::test]
+async fn a_systems_own_chassis_and_manager_not_the_first_of_each_list() {
+    let mut resources = vendor("dmtf_rackmount1");
+    for (list, first) in [("Chassis", "Shelf"), ("Managers", "ShelfBMC")] {
+        let list = format!("/redfish/v1/{list}");
+        let first = format!("{list}/{first}");
+        resources.insert(first.clone(), json!({"@odata.id": first, "Id": "other", "ChassisType": "Enclosure"}));
+        let members = resources.get_mut(&list).unwrap()["Members"].as_array_mut().unwrap();
+        members.insert(0, json!({"@odata.id": first}));
+    }
+    let topology = discover(&FakeTransport::new(resources.clone())).await.unwrap();
+    assert_eq!(topology.chassis_path.as_deref(), Some("/redfish/v1/Chassis/1U"));
+    assert_eq!(topology.manager_path.as_deref(), Some("/redfish/v1/Managers/BMC"));
+    let whole = discover(&FakeTransport::new(vendor("dmtf_rackmount1"))).await.unwrap();
+    assert_eq!((topology.chassis, topology.manager), (whole.chassis, whole.manager));
+
+    // A link that leads nowhere: the first of the list, as without one.
+    let t = FakeTransport::new(resources).forbidding("/redfish/v1/Chassis/1U");
+    assert_eq!(discover(&t).await.unwrap().chassis_path.as_deref(), Some("/redfish/v1/Chassis/Shelf"));
 }
 
 #[tokio::test]

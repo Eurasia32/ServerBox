@@ -79,7 +79,8 @@ impl Transport for Client {
     }
 }
 
-/// Reads the service root and the first system and chassis under it.
+/// Reads the service root and the first system under it, with the chassis it
+/// is in and the manager that manages it.
 ///
 /// Every path here comes from the previous response. Nothing is built by
 /// concatenation: `Systems/1`, `Systems/System.Embedded.1` and
@@ -100,13 +101,19 @@ pub async fn discover<T: Transport>(client: &T) -> Result<Topology, Error> {
         async {
             let systems = members(client, root.systems.as_deref()).await?;
             let path = systems.first().cloned().ok_or_else(|| Error::new(Failure::NoSystem))?;
-            let system = system_at(client, &path).await?;
-            Ok::<_, Error>((path, system, systems.len() > 1))
+            let (system, links) = linked_system_at(client, &path).await?;
+            Ok::<_, Error>((path, system, links, systems.len() > 1))
         },
         first_of(client, root.chassis.as_deref(), None, RedfishChassis::from_json),
         first_of(client, root.managers.as_deref(), None, RedfishManager::from_json),
     );
-    let (system_path, system, has_multiple_systems) = system?;
+    let (system_path, system, links, has_multiple_systems) = system?;
+    // The first of the list, read above, is the one on all but the machines
+    // with several: an enclosure, a disk shelf, a GPU board.
+    let ((chassis_path, chassis), (manager_path, manager)) = tokio::join!(
+        its_own(client, links.chassis, (chassis_path, chassis), RedfishChassis::from_json),
+        its_own(client, links.manager, (manager_path, manager), RedfishManager::from_json),
+    );
 
     Ok(Topology {
         root,
@@ -137,6 +144,29 @@ async fn first_of<T: Transport, R>(
         None => None,
     };
     (path, member)
+}
+
+/// What a system says it belongs to.
+#[derive(Default)]
+struct SystemLinks {
+    chassis: Option<String>,
+    manager: Option<String>,
+}
+
+/// The `linked` resource where the `first` of its collection is another one,
+/// and that one where the link leads nowhere.
+async fn its_own<T: Transport, R>(
+    client: &T,
+    linked: Option<String>,
+    first: (Option<String>, Option<R>),
+    read: fn(&Value) -> R,
+) -> (Option<String>, Option<R>) {
+    let same = |path: &str| first.0.as_deref().is_some_and(|f| f.trim_end_matches('/') == path.trim_end_matches('/'));
+    let Some(path) = linked.filter(|path| !same(path)) else { return first };
+    match client.get(&path).await {
+        Ok(json) => (Some(path), Some(read(&json))),
+        Err(_) => first,
+    }
 }
 
 /// Every member of a collection; empty where the service names none.
@@ -241,14 +271,14 @@ pub async fn read_system<T: Transport>(client: &T, topology: &Topology) -> Resul
         .system_path
         .as_deref()
         .ok_or_else(|| Error::new(Failure::NoSystem))?;
-    system_at(client, path).await
+    Ok(linked_system_at(client, path).await?.0)
 }
 
-/// The system at `path`, with its reset types read from the action's
+/// The system at `path` and what it links to, with its reset types read from the action's
 /// `ActionInfo` when the action lists none inline. An `ActionInfo` that cannot
 /// be read leaves the list empty — no power action offered — rather than
 /// failing the read, whose power state is still worth having.
-async fn system_at<T: Transport>(client: &T, path: &str) -> Result<RedfishSystem, Error> {
+async fn linked_system_at<T: Transport>(client: &T, path: &str) -> Result<(RedfishSystem, SystemLinks), Error> {
     let json = client.get(path).await?;
     let mut system = RedfishSystem::from_json(&json);
     if system.reset_types.is_empty()
@@ -257,7 +287,11 @@ async fn system_at<T: Transport>(client: &T, path: &str) -> Result<RedfishSystem
     {
         system.reset_types = model::action_info_allowable(&info, "ResetType");
     }
-    Ok(system)
+    let link = |key: &str| {
+        let first = json.get("Links")?.get(key)?.as_array()?.first()?;
+        model::odata_id(first).map(str::to_owned)
+    };
+    Ok((system, SystemLinks { chassis: link("Chassis"), manager: link("ManagedBy") }))
 }
 
 /// Asks the machine to change state.
