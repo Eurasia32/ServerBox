@@ -259,7 +259,7 @@ final class _MonitorRulesPageState extends ConsumerState<MonitorRulesPage> {
     final rule = idx == null ? null : rules[idx];
     final name = TextEditingController(text: rule?.name ?? '');
     final threshold = TextEditingController(text: rule?.threshold ?? '>=80%');
-    final matcher = TextEditingController(text: rule?.matcher ?? 'cpu');
+    final matcher = TextEditingController(text: rule?.matcher ?? '');
     final typeKey = _RuleTypeKey(rule?.monitorType ?? _kRuleTypes.first);
 
     final edited = await context.showSheet<MonitorRule>(
@@ -291,9 +291,15 @@ final class _MonitorRulesPageState extends ConsumerState<MonitorRulesPage> {
                           ContextMenuAction(
                             text: e,
                             checked: e == type,
-                            onTap: () => sheetRef
-                                .read(_ruleTypeProvider(typeKey).notifier)
-                                .select(e),
+                            onTap: () {
+                              // What it picked is a reading of the old type,
+                              // and the agent refuses it of another. Blank is
+                              // the whole of any.
+                              if (e != type) matcher.clear();
+                              sheetRef
+                                  .read(_ruleTypeProvider(typeKey).notifier)
+                                  .select(e);
+                            },
                           ),
                       ],
                       child: ContextMenuButton.value(Text(type)),

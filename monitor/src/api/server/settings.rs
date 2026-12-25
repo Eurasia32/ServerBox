@@ -3,7 +3,7 @@
 use crate::{
     api::authz,
     core::config_file,
-    monitoring::{LiveSettings, rules::validate_threshold},
+    monitoring::{LiveSettings, rules},
     utils::error::Result,
 };
 use ntex::web::{self, HttpRequest, HttpResponse};
@@ -112,9 +112,9 @@ pub(super) async fn update_settings(
 
     let mut monitoring = config.get_monitoring();
     // One kept as it is does not stand in the way of the rest: `config.toml` may
-    // hold a threshold no save would take.
+    // hold a rule no save would take.
     for rule in payload.rules.iter().filter(|rule| !monitoring.rules.contains(rule)) {
-        if let Err(e) = validate_threshold(rule) {
+        if let Err(e) = rules::validate(rule) {
             return Ok(HttpResponse::BadRequest().json(&ErrorResponse {
                 error: format!("Rule '{}': {e}", rule.name),
             }));

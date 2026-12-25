@@ -158,7 +158,7 @@
   )
 
   function addRule() {
-    rules = [...rules, { name: '', monitor_type: 'cpu', threshold: '>=80%', matcher: 'cpu' }]
+    rules = [...rules, { name: '', monitor_type: 'cpu', threshold: '>=80%', matcher: '' }]
   }
 
   function removeRule(i: number) {

@@ -177,6 +177,17 @@ async fn a_rule_is_saved_when_its_threshold_can_fire() {
             .unwrap();
         assert_eq!(resp.status().as_u16(), 400, "{monitor_type} {threshold}");
     }
+    // A reading of another type.
+    let mut body = with("memory", ">=80%");
+    body["rules"][0]["matcher"] = json!("cpu");
+    let resp = srv
+        .put("/api/v1/settings")
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", bearer())
+        .send_json(&body)
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 400);
     assert_eq!(read_config().get_monitoring().rules[0].threshold, "=100%", "none of them was saved");
 
     // One written into the file before does not keep the rest from being saved.
