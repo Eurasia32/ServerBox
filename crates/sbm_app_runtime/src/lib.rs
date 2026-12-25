@@ -14,6 +14,7 @@ pub mod metrics;
 pub mod net;
 pub mod package;
 pub mod probes;
+pub mod revocation;
 pub mod runtime;
 pub mod sign;
 pub mod ui;

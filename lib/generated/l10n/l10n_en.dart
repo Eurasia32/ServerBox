@@ -6764,6 +6764,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginReload => 'Reload';
 
   @override
+  String pluginRollback(String version) {
+    return 'Go back to v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Permissions';
 
   @override
@@ -6794,6 +6799,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginPermBackground => 'Run background tasks and schedules';
+
+  @override
+  String get pluginPermEvents =>
+      'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents';
 
   @override
   String get pluginPermProviders => 'Access AI model providers and their keys';
@@ -7044,6 +7053,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Signed plugin cannot be replaced by a different publisher';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Not signed with the key of the installed plugins from $publisher. If $publisher really changed its key, remove those installed plugins first.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Publisher key $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Manifest ID `$actual` does not match `$expected`';
   }
@@ -7066,6 +7085,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return 'Turned off after failing over and over: $reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return 'Blocked by ServerBox: $reason';
   }
 
   @override

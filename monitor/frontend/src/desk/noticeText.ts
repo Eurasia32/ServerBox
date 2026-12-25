@@ -47,6 +47,10 @@ export function noticeText(
       }
     case 'app.stopped':
       return { subject: ll.noticeAppStopped({ app }), body: appFaultText(stringParam(params, 'fault') as AppFault, ll) }
+    case 'app.revoked': {
+      const reason = params.reason as string | LocalizedText | undefined
+      return { subject: ll.noticeAppRevoked({ app }), body: typeof reason === 'string' ? reason : pick(reason, locale) }
+    }
     case 'storage.arrayDegraded':
       return { subject: ll.noticeStorageArrayDegraded({ array: stringParam(params, 'array') }), body: ll.noticeStorageArrayDegradedBody() }
     case 'storage.arrayBack':

@@ -99,9 +99,11 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 | `status` | 后端通过 `metrics.query-latest` / `metrics.query-series` 读取 `core.*` 状态指标 | — |
 | `metrics` | 后端通过 `metrics.publish` 发布自定义时序指标 | — |
 | `process` | 后端的 `shell.exec` 和 job 的 `job.run`：以 Monitor 的系统账户运行脚本 | 是 |
+| `exec-argv` | 后端的 `argv.exec`：运行 manifest 的 `execAllow` 中列出的程序，不经过 shell | 是 |
 | `root` | 后端的 `root.exec` 和 job 的 `job.run-root`：以 root 运行脚本，使用 Desk 为该次调用或 job 请求的 sudo 密码 | 是 |
 | `providers` | 后端的 `agent.providers` 和 `agent.endpoint`：Agent 模式的 provider，以及每个 provider 的 key | 是 |
 | `network` | 后端的 `http`：从 Monitor 发出请求（loopback 直接访问，其余请求使用 Monitor 的 proxy 配置；不跟随 redirect），以及下载文件并通过 SHA-256 校验后写入应用目录（需同时具备 `process` 或 `root`） | 是 |
+| `events` | `container-changed`、`stack-changed`、`alert-firing` 和 `alert-resolved` 四种 hook 事件 | — |
 
 所有者在 **设置 → 应用** 中安装应用并批准。批准会关联软件包（其 SHA-256），并要求再次输入 Monitor 密码；上传软件包时不要求密码，因此**任何新软件包，无论版本或权限如何，都必须再次批准**。移除应用时也会删除其存储的数据。
 
@@ -109,7 +111,7 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 
 软件包为 `.fsba` 文件（gzip 压缩的 tar），包含 `manifest.json`、`ui/`（网页包，入口为 `ui/index.html`）、`backend.wasm`（仅 `wasm` 类型需要）和 `LICENSE`。`web` 软件包使用 API 1 或 2，`wasm` 软件包使用 API 2。Monitor 会检查 manifest、文件大小（bundle 20 MiB，backend 20 MiB）和路径（不允许 `..` 或 link），无法编译的 backend 会被拒绝（`invalidBackend`），API 1 的 core module 也会被拒绝（`unsupportedApi`）。
 
-- **签名。** `SIGNATURE`（`{ key, signature }`）是对软件包文件清单 SHA-256 的 FIPS 204 ML-DSA-87 签名：每个其他文件按路径排序，按 `sha256sum` 格式写为 `<sha256>  <path>`。未知 key 签名或未签名的软件包会被视为来自未知发布者；签名校验失败则拒绝安装（`badSignature`）。签名应用安装后，只能由相同 key 签名的软件包替换（`publisherChanged`）。只有 ServerBox 自己的 key 可以使用 `serverbox` publisher。
+- **签名。** `SIGNATURE`（`{ key, signature }`）是对软件包文件清单 SHA-256 的 FIPS 204 ML-DSA-87 签名：每个其他文件按路径排序，按 `sha256sum` 格式写为 `<sha256>  <path>`。未知 key 签名或未签名的软件包会被视为来自未知发布者；签名校验失败则拒绝安装（`badSignature`）。签名应用安装后，只能由相同 key 签名的软件包替换（`publisherChanged`）。只有 ServerBox 自己的 key 可以使用 `serverbox` publisher。`key` 也可以直接写入发布者自己的公钥（`mldsa87:<base64>`，见[插件](/docs/zh/development/plugins/#为软件包签名)）：此后该发布者的应用和更新必须使用同一密钥签名（否则返回 `publisherKeyChanged`），直到其应用全部移除。
 - **目录。** App Store 会在 Web 应用旁列出软件包仓库中的应用。从目录安装时，会在一次操作中安装并批准软件包，需要输入密码；手动上传的软件包则需要单独批准。
 
 ## 后端（`wasm`）
@@ -120,7 +122,7 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 - **跨端 Host function（`sbm:app`）**：`host.log`、`host.locale`；`shell.exec`（需要 `process`，遵守 Monitor 的命令限制）；`root.exec`（需要 `root` 和请求中的 sudo 密码，否则返回 `permission-denied("sudo")`）；`store.get`、`store.set`、`store.delete`、`store.clear-bucket`、`store.list-entries`、`store.usage`（由每个插件独立的 SQLite 数据库承载）；`metrics.publish`、`metrics.query-latest`、`metrics.query-series`（读取 `core.*` 含 `core.host.*` 需要 `status`）；`http.fetch`（需要 `network`）；在 job 中还可用 `job.line`、`job.run`（`process`）、`job.run-root`（`root`）。
 - **Monitor 专属 Host function（`sbm:monitor`）**：`agent.home`、`agent.data-dir`（应用自己的 `0700` 目录，不会由 File API 提供，移除应用时删除；二者需要 `process` 或 `root`）、`agent.private-file`（将 secret 写入 `0600` 文件，job 结束时删除）、`agent.holds-state`、`agent.stack-leftovers`、`agent.web-apps`、`agent.shared-dir`、`agent.stacks`、`agent.models-changed`、`agent.providers` 与 `agent.endpoint`（需要 `providers`）；`http.fetch-lines` 与 `http.download`（需要 `network`；`download` 另需 `process` 或 `root`）；`series.append`、`series.query`、`series.delete`（持久化 SQLite 时序表）；`notify.send`（需要 `notifications`）；`schedule.list-tasks`、`schedule.set`、`schedule.run-now`（需要 `background`）。权限会在安装期按导入检查，并在每次运行时按规则校验。
 - **限制**：64 MiB 内存；guest 自身 CPU 时间达到 10 秒后 trap（host function 的耗时不计入）；一次调用最多 60 秒；同时最多 8 次调用（超出时返回 `429`）。trap 返回 `422 { error: "trap" }`。同一类导出连续 5 次出错（trap、超出 CPU 或内存限制、超时）后应用会被停止：调用返回 `503 { error: "appStopped" }`，直到请求 `POST /api/v1/apps/{id}/resume`、重新批准或 agent 重启。
-- **生命周期 hooks（`sbm:app/hooks`）**：Monitor 对每个获批的软件包只查询一次 `subscribed`，随后通过 `on-event` 发送 `server-connected`（首次采样成功、采样失败后首次恢复，以及应用获批或更新后各一次）、`server-status`（采样之后，至多每 10 秒一次），以及采样开始失败时各一次的 `server-disconnected`（`failed`）和 `server-error`（`status`），`server-id` 为 `local`。单个事件（包括其中运行的脚本）最多运行 10 秒，失败后不重试；每个应用同时只处理一个事件，最多 4 个应用同时运行。其权限与不带 sudo 密码的调用相同，但不能修改计划任务或启动任务。
+- **生命周期 hooks（`sbm:app/hooks`）**：Monitor 对每个获批的软件包只查询一次 `subscribed`，随后通过 `on-event` 发送 `server-connected`（首次采样成功、采样失败后首次恢复，以及应用获批或更新后各一次）、`server-status`（采样之后，至多每 10 秒一次），以及采样开始失败时各一次的 `server-disconnected`（`failed`）和 `server-error`（`status`），`server-id` 为 `local`。应用自身的变化通过 `plugin-enabled`、`plugin-updated` 以及移除前的 `plugin-disabling` 通知；具有 `events` 权限的应用还会收到 `container-changed`、`stack-changed`、`alert-firing` 和 `alert-resolved`（[触发时机与内容](/docs/zh/development/plugins/#生命周期-hooks)）。单个事件（包括其中运行的脚本）最多运行 10 秒，失败后不重试；每个应用同时只处理一个事件，最多 32 个事件排队，超出的丢弃；最多 4 个应用同时运行。其权限与不带 sudo 密码的调用相同，但不能修改计划任务或启动任务。
 - **调用和 job**：`POST /api/v1/apps/{id}/call` 和 `POST /api/v1/apps/{id}/jobs` 接收 `{ function, args, sudo? }`（`sudo` 为 `{ password, remember }`；先尝试密码，错误时返回 `403 sudo_rejected`；`remember` 会在内存中保留密码 15 分钟）。每个应用一次只能运行一个 job（否则返回 `409`），直到 job 返回或调用 `POST /api/v1/apps/{id}/jobs/cancel`；通过 `GET /api/v1/apps/{id}/jobs?since=` 读取状态。需要 root 的操作和所有 job 都会以应用名记入 audit。
 
 仓库中的示例：`monitor/examples/desk-app-hello`（`web`）、`monitor/examples/desk-app-uptime`（`wasm`，带网页 UI 的 Rust component）、`monitor/examples/plugin-native-demo`（`wasm`，基于 `sbm:app/ui` 的声明式原生 UI）以及 `plugins/*` 下的第一方插件。

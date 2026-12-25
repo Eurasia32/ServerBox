@@ -12,7 +12,7 @@
 //! alone: an id of theirs elsewhere is not read. A store package replaces the shipped one whatever its
 //! version: the store is what the catalog's maintainers publish now.
 
-use crate::utils::lock::RwLockExt;
+use crate::utils::lock::{LockExt, RwLockExt};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -224,7 +224,7 @@ impl Catalog {
         let plugin_urls = self.plugin_catalog_urls.read_locked().clone();
         let primary_repo = plugin_urls.first().cloned();
         if let Some(primary) = primary_repo.clone() {
-            let fetched = fetch_plugin_index_files(&plugin_urls, &primary, fetch.clone(), self.desk.clone()).await;
+            let fetched = fetch_plugin_index_files(&plugin_urls, &primary, fetch.clone(), self.desk.clone(), Some(&self.desk.revocations)).await;
             let desk = self.desk.clone();
             let priority = vec![primary.clone()];
             if let Err(e) = tokio::task::spawn_blocking(move || desk.apply_repo_if(&primary, &fetched, &priority, || true)).await {
@@ -373,7 +373,7 @@ impl Catalog {
                     let fetched = tokio::select! {
                         res = tokio::time::timeout(
                             timeout_dur,
-                            fetch_plugin_index_files(&single, &url, fetch.clone(), desk.clone()),
+                            fetch_plugin_index_files(&single, &url, fetch.clone(), desk.clone(), None),
                         ) => match res {
                             Ok(r) => r,
                             Err(_) => {
@@ -594,12 +594,14 @@ fn accept_cached_fallback(
 /// Fetches the static plugin `index.json` catalog across [urls] in order,
 /// reusing already-cached `.fsba` bytes whenever `sha256` matches, validating
 /// newly downloaded packages with `read_package` before accepting them, and
-/// bounding total retained bytes.
+/// bounding total retained bytes. The official index's withdrawn packages go
+/// to [revocations]; another source's say nothing.
 async fn fetch_plugin_index_files(
     urls: &[String],
     primary_repo: &str,
     fetch: Arc<dyn Fetch>,
     desk: Arc<crate::apps::catalog::DeskCatalog>,
+    revocations: Option<&std::sync::Mutex<Vec<String>>>,
 ) -> Result<Vec<(String, Vec<u8>)>, ()> {
     fetch_plugin_index_files_with_budget(
         urls,
@@ -608,6 +610,7 @@ async fn fetch_plugin_index_files(
         desk,
         crate::apps::catalog::MAX_PLUGIN_CATALOG_TOTAL_BYTES,
         crate::apps::catalog::MAX_PLUGIN_PACKAGE_BYTES,
+        revocations,
     )
     .await
 }
@@ -619,18 +622,28 @@ async fn fetch_plugin_index_files_with_budget(
     desk: Arc<crate::apps::catalog::DeskCatalog>,
     total_budget: usize,
     max_package_bytes: usize,
+    revocations: Option<&std::sync::Mutex<Vec<String>>>,
 ) -> Result<Vec<(String, Vec<u8>)>, ()> {
     let mut parsed_entries = None;
     for url in urls {
         let Ok(base) = url::Url::parse(url) else { continue };
         match fetch.get(url, crate::apps::catalog::MAX_PLUGIN_INDEX_BYTES).await {
-            Ok(bytes) => match crate::apps::catalog::parse_plugin_index(&bytes, &base) {
-                Ok(entries) => {
-                    parsed_entries = Some(entries);
-                    break;
+            Ok(bytes) => {
+                // Whether or not its entries can be read: a later format of those
+                // must not keep a withdrawal from this agent.
+                if let Some(revocations) = revocations
+                    && let Some(raw) = crate::apps::catalog::revocations_in(&bytes)
+                {
+                    revocations.locked().push(raw);
                 }
-                Err(e) => tracing::debug!("plugin catalog {url}: {e}"),
-            },
+                match crate::apps::catalog::parse_plugin_index(&bytes, &base) {
+                    Ok(entries) => {
+                        parsed_entries = Some(entries);
+                        break;
+                    }
+                    Err(e) => tracing::debug!("plugin catalog {url}: {e}"),
+                }
+            }
             Err(e) => tracing::debug!("plugin catalog {url}: {e}"),
         }
     }
@@ -1019,6 +1032,7 @@ mod tests {
             desk.clone(),
             pkg_bytes.len().saturating_sub(1),
             pkg_bytes.len(),
+            None,
         )
         .await
         .unwrap();
@@ -1044,6 +1058,7 @@ mod tests {
             desk.clone(),
             pkg_bytes.len(),
             pkg_bytes.len(),
+            None,
         )
         .await
         .unwrap();
@@ -1058,6 +1073,7 @@ mod tests {
             desk,
             pkg_bytes.len(),
             pkg_bytes.len(),
+            None,
         )
         .await
         .unwrap();
@@ -1146,6 +1162,29 @@ mod tests {
         assert!(catalog.refresh(true).await);
         assert!(catalog.desk.get("serverbox.kernel").is_none_or(|o| o.source == crate::apps::catalog::Source::Bundled));
         assert!(catalog.last_extra_plugin_catalog_urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_withdrawal_is_read_from_an_index_whose_entries_are_not() {
+        let (broken, mirror) = ("https://a.example/index.json", "https://b.example/index.json");
+        let with = |plugins: serde_json::Value, list: &str| {
+            serde_json::json!({ "plugins": plugins, "revocations": { "list": list, "key": "k", "signature": "s" } }).to_string().into_bytes()
+        };
+        // Entries of a later format, which this agent cannot read.
+        let responses = HashMap::from([
+            (broken.to_string(), with(serde_json::json!([{ "v2": true }]), "newer")),
+            (mirror.to_string(), with(serde_json::json!([]), "older")),
+        ]);
+        let fetch = Arc::new(MapFetch { responses: Mutex::new(responses), pkg_hits: AtomicUsize::new(0) });
+        let read = Mutex::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let desk = Arc::new(crate::apps::catalog::DeskCatalog::new(tmp.path().join("desk")));
+        let urls = [broken.to_string(), mirror.to_string()];
+        assert_eq!(fetch_plugin_index_files(&urls, broken, fetch, desk, Some(&read)).await, Ok(vec![]));
+        let read = read.into_inner().unwrap();
+        // Both kept: which is newer is told once their signatures are checked.
+        assert_eq!(read.len(), 2);
+        assert!(read[0].contains("newer") && read[1].contains("older"), "{read:?}");
     }
 
     #[tokio::test]

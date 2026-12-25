@@ -100,7 +100,7 @@ lib/
 - `crates/sbm_cloudflare/`：原生 Cloudflare Access 客户端，无需安装 `cloudflared` 即可连接隧道后的服务。
 - `crates/sbm_fs/`：客户端与 Monitor 共用的文件系统辅助函数。
 - `crates/sbm_mcp/`：客户端与 Monitor 共用的 MCP 服务端核心（协议、HTTP 校验、token、scope 与工具目录）。
-- `crates/sbm_plugin_sdk/`：供 Wasm 插件使用的独立 Rust SDK（`UiSpec`/`UiNode` 声明式 UI 结构、`define_store!` 与 shell/文本/payload 辅助函数）。
+- `crates/sbm_plugin_sdk/`：供 Wasm 插件使用的独立 Rust SDK（`UiSpec`/`UiNode` 声明式 UI 结构、`define_store!`、`define_hooks!` 与 shell/文本/payload 辅助函数）。
 - `crates/sbm_redfish/`：共用的 Redfish 客户端，支持 BMC 发现、电源控制、传感器读取与证书固定。
 - `crates/sbm_virt/`：供 libvirt 与 Proxmox VE 共用的虚拟化模型、速率计算、错误类型与快照规则。
 - `plugins/`：内置的第一方 Wasm 插件源码（`battery`、`benchmark`、`cron`、`firewall`、`gpu`、`iperf`、`process`、`sensors`、`services`、`shares`、`storage`、`users`）。

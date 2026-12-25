@@ -49,9 +49,11 @@ it with what the publisher lists.
 | `status` | `wasm` only: reading the server's `core.*` status metrics |
 | `metrics` | `wasm` only: publishing custom server metrics |
 | `process` | `wasm` only: running programs as the Monitor's system account |
+| `exec-argv` | `wasm` only: running the programs the app lists, directly and without a shell |
 | `root` | `wasm` only: running scripts as root, each time after you confirm in the desk's dialog with sudo's password (it can be remembered for 15 minutes) |
 | `providers` | `wasm` only: accessing Agent mode's configured AI providers and their API keys |
 | `network` | `wasm` only: making outbound HTTP requests and verified downloads from the host |
+| `events` | `wasm` only: being told when containers and web apps change and when alert rules fire |
 
 What a backend may do is bounded by the permissions the app was approved with
 and by the Monitor's transport rule: `process`, `root`, `providers`, and `network` need HTTPS or a
@@ -76,6 +78,16 @@ An app that crashes, runs out of memory or CPU time, or times out 5 times in a
 row is stopped: the desk is notified, and none of its calls, probes, hooks or
 schedules run. **Resume** under **Installed** starts it again; so does approving
 an update or restarting the Monitor.
+
+An update keeps the approved version it replaced when it is still eligible and
+not withdrawn. **Go back to …** under
+**Installed** puts it back with the permissions approved for it, and asks for the
+Monitor's password; the Monitor does not install the version you left again on its
+own.
+
+ServerBox can withdraw a malicious or dangerously broken version through its
+signed catalog. The app is then blocked with the reason under **Installed**, and
+a notification says so; an approved version that is not withdrawn runs again.
 
 ## Build an app
 

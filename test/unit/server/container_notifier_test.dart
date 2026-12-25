@@ -10,11 +10,15 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/container.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/container.dart' as ffi;
+import 'package:server_box/src/rust/api/plugin.dart'
+    show PluginHookEvent, PluginHookKind;
 
+import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 
@@ -145,6 +149,43 @@ void main() {
     // The retry queued behind the command ran once the log was released.
     expect(exec.scripts.where((s) => _runs(s, 'ps')), hasLength(2));
     expect(await n.run('docker start web', refreshTarget: null), isNull);
+  });
+
+  test('plugins hear of a container once its command ran', () async {
+    final hooks = RecordingHooks(const [PluginHookKind.containerChanged]);
+    final container = ProviderContainer(
+      overrides: [
+        serverProvider(_sid).overrideWith(() => _Server(exec)),
+        ...hooks.overrides,
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(containerProvider(_sid), (_, _) {});
+    await container.read(pluginsProvider.future);
+    final n = container.read(containerProvider(_sid).notifier);
+    PluginHookEvent told(String action, {required bool ok}) =>
+        PluginHookEvent.containerChanged(
+          serverId: _sid,
+          target: 'web',
+          action: action,
+          ok: ok,
+        );
+
+    expect(await n.restart('web'), isNull);
+    expect(hooks.take(), [told('restart', ok: true)]);
+
+    exec.onRun = (script, _) => script.contains('docker rm')
+        ? const ExecResult(exitCode: 1, stdout: '', stderr: 'in use')
+        : null;
+    expect(await n.delete('web', false), isNotNull);
+    expect(hooks.take(), [told('remove', ok: false)]);
+
+    // Everything at once is no one container, and a command that never got
+    // there changed none.
+    expect(await n.pruneContainers(), isNull);
+    exec.onRun = (_, _) => throw const SocketException('lost');
+    expect(await n.stop('web'), isNotNull);
+    expect(hooks.take(), isEmpty);
   });
 
   test('a manual refresh queued behind a restarted one still runs', () async {

@@ -6755,6 +6755,11 @@ class AppLocalizationsAz extends AppLocalizations {
   String get pluginReload => 'Yenidən yüklə';
 
   @override
+  String pluginRollback(String version) {
+    return 'v$version versiyasına qayıt';
+  }
+
+  @override
   String get pluginPermissions => 'İcazələr';
 
   @override
@@ -6786,6 +6791,10 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String get pluginPermBackground =>
       'Arxa plan tapşırıqlarını və cədvəllərini icra et';
+
+  @override
+  String get pluginPermEvents =>
+      'Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)';
 
   @override
   String get pluginPermProviders =>
@@ -7042,6 +7051,16 @@ class AppLocalizationsAz extends AppLocalizations {
       'İmzalanmış plagin başqa naşirlə əvəz edilə bilməz';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return '$publisher naşirinin quraşdırılmış plaginlərinin açarı ilə imzalanmayıb. $publisher açarını həqiqətən dəyişibsə, əvvəlcə həmin quraşdırılmış plaginləri silin.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Naşir açarı $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'Manifest ID `$actual` dəyəri `$expected` ilə uyğun gəlmir';
   }
@@ -7064,6 +7083,11 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return 'Təkrarlanan xətalardan sonra söndürüldü: $reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return 'ServerBox tərəfindən bloklanıb: $reason';
   }
 
   @override

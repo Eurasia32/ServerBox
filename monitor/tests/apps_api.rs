@@ -6,15 +6,20 @@ mod common;
 use std::io::Read;
 use std::sync::Arc;
 
+use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use ntex::http::Method;
 use ntex::service::map_state_factory;
 use ntex::web::test::{self as web_test, TestServer};
 use ntex::web::{self, App};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use server_box_monitor::api::{app_backend, apps};
 use server_box_monitor::api::auth::generate_token;
 use server_box_monitor::agent_mode::config;
 use server_box_monitor::apps::hooks;
+use server_box_monitor::apps::sign::{PUBLISHER_KEY_PREFIX, listing};
 use server_box_monitor::api::server::{Agent, AppState};
 use server_box_monitor::core::config::Config;
 use server_box_monitor::utils::http::install_crypto;
@@ -60,6 +65,7 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/catalog/{id}/install").route(web::post().to(apps::install_offered)))
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
+                    .service(web::resource("/apps/{id}/rollback").route(web::post().to(apps::rollback)))
                     .service(web::resource("/apps/{id}/resume").route(web::post().to(apps::resume)))
                     .service(web::resource("/apps/{id}/launch").route(web::get().to(apps::launch)))
                     .service(web::resource("/apps/{id}/call").route(web::post().to(app_backend::call)))
@@ -436,6 +442,280 @@ async fn a_backend_is_stopped_by_its_bounds() {
 }
 
 #[ntex::test]
+async fn an_update_can_be_rolled_back_with_what_was_approved_then() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str, page: &str, permissions: &[&str]| {
+        let mut m = manifest(permissions);
+        m["version"] = json!(v);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", page.as_bytes().to_vec())])
+    };
+    let app = async || call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0].clone();
+    let rollback = async |password: &str| {
+        let body = json!({ "current_password": password }).to_string().into_bytes();
+        call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await
+    };
+    let page = async || -> Vec<u8> {
+        let sha: String = sqlx::query_scalar("SELECT sha256 FROM desk_app_file WHERE path = 'ui/index.html'").fetch_one(&state.db).await.unwrap();
+        state.blobs.read(&sha).await.unwrap().expect("the page is still there")
+    };
+
+    install(&srv, version("1.0.0", "one", &["notifications"])).await;
+    approve(&srv, &["notifications"], common::PASSWORD).await;
+    assert_eq!(rollback(common::PASSWORD).await.status, 404);
+
+    // Not approved: the version that ran is what is kept, whatever comes after.
+    install(&srv, version("2.0.0", "two", &["background"])).await;
+    install(&srv, version("3.0.0", "three", &["background"])).await;
+    assert_eq!(app().await["previous_version"], "1.0.0");
+    approve(&srv, &["background"], common::PASSWORD).await;
+    state.blobs.collect(&state.db).await.unwrap();
+
+    assert_eq!(rollback("not the password").await.status, 403);
+    // Stale expected_version is rejected with 409 versionChanged without mutating state.
+    let stale_body = json!({ "current_password": common::PASSWORD, "expected_version": "0.9.9" })
+        .to_string()
+        .into_bytes();
+    let stale = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/acme.notes/rollback",
+        Some((stale_body, "application/json")),
+    )
+    .await;
+    assert_eq!((stale.status, stale.json["error"].as_str()), (409, Some("versionChanged")));
+    assert_eq!(app().await["version"], "3.0.0");
+
+    let r = rollback(common::PASSWORD).await;
+    assert_eq!(r.status, 200, "{}", r.json);
+    let a = app().await;
+    assert_eq!(
+        (a["version"].as_str(), a["previous_version"].as_str(), a["rolled_back_from"].as_str()),
+        (Some("1.0.0"), Some("3.0.0"), Some("3.0.0"))
+    );
+    assert_eq!(a["approved_permissions"], json!(["notifications"]));
+    assert_eq!(page().await, b"one");
+
+    // Forward again, and an install by hand forgets it.
+    state.blobs.collect(&state.db).await.unwrap();
+    assert_eq!(rollback(common::PASSWORD).await.json["version"], "3.0.0");
+    assert_eq!(page().await, b"three");
+    install(&srv, version("4.0.0", "four", &["background"])).await;
+    let a = app().await;
+    assert_eq!((a["previous_version"].as_str(), &a["rolled_back_from"]), (Some("3.0.0"), &json!(null)));
+}
+
+/// A key of a publisher's own.
+fn publisher_key() -> PqdsaKeyPair {
+    PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap()
+}
+
+/// A page of [publisher]'s, signed with [key] when there is one.
+fn signed(publisher: &str, name: &str, version: &str, key: Option<&PqdsaKeyPair>) -> Vec<u8> {
+    let mut m = manifest(&[]);
+    (m["publisher"], m["name"], m["version"]) = (json!(publisher), json!(name), json!(version));
+    let mut files = std::collections::BTreeMap::from([
+        ("manifest.json".to_string(), m.to_string().into_bytes()),
+        ("ui/index.html".to_string(), b"<p>hi</p>".to_vec()),
+    ]);
+    if let Some(pair) = key {
+        let mut signature = vec![0; ML_DSA_87_SIGNING.signature_len()];
+        pair.sign(&Sha256::digest(listing(&files).as_bytes()), &mut signature).unwrap();
+        let key = format!("{PUBLISHER_KEY_PREFIX}{}", STANDARD.encode(pair.public_key().as_ref()));
+        files.insert("SIGNATURE".into(), json!({ "key": key, "signature": STANDARD.encode(signature) }).to_string().into_bytes());
+    }
+    let entries: Vec<(&str, Vec<u8>)> = files.iter().map(|(p, d)| (p.as_str(), d.clone())).collect();
+    package(&entries)
+}
+
+#[ntex::test]
+async fn an_app_does_not_go_back_from_a_signed_version_to_an_unsigned_one() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let key = publisher_key();
+    for (version, key) in [("1.0.0", None), ("2.0.0", None), ("3.0.0", Some(&key))] {
+        assert_eq!(install(&srv, signed("acme", "notes", version, key)).await.status, 200);
+        assert_eq!(approve(&srv, &[], common::PASSWORD).await.status, 200);
+    }
+    assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["previous_version"], json!(null));
+    assert_eq!(roll_back(&srv).await.status, 404);
+
+    // One left there all the same is held to what an install is.
+    assert_eq!(install(&srv, signed("acme", "notes", "4.0.0", Some(&key))).await.status, 200);
+    assert_eq!(approve(&srv, &[], common::PASSWORD).await.status, 200);
+    sqlx::query("UPDATE desk_app_previous SET publisher_key = NULL").execute(&state.db).await.unwrap();
+    let r = roll_back(&srv).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (409, Some("publisherKeyChanged")));
+}
+
+#[ntex::test]
+async fn a_publisher_goes_on_signing_with_its_first_key() {
+    let srv = server().await;
+    let (one, other) = (publisher_key(), publisher_key());
+    let first = install(&srv, signed("acme", "notes", "1.0.0", Some(&one))).await;
+    assert_eq!(first.status, 200, "{}", first.json);
+    let key = first.json["publisher_key"].as_str().unwrap().to_string();
+    assert_eq!(first.json["signed_by"], json!(null));
+    for (name, key) in [("notes", None), ("notes", Some(&other)), ("todo", None), ("todo", Some(&other))] {
+        let r = install(&srv, signed("acme", name, "2.0.0", key)).await;
+        assert_eq!((r.status, r.json["error"].as_str()), (409, Some("publisherKeyChanged")), "{name}");
+    }
+    assert_eq!(install(&srv, signed("acme", "todo", "2.0.0", Some(&one))).await.json["publisher_key"], key.as_str());
+    // A publisher whose name only begins the same is another one.
+    assert_eq!(install(&srv, signed("acme_labs", "notes", "1.0.0", None)).await.status, 200);
+
+    for name in ["notes", "todo"] {
+        let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+        let r = call(&srv, true, Method::DELETE, &format!("/api/v1/apps/acme.{name}"), Some((body, "application/json"))).await;
+        assert_eq!(r.status, 204);
+    }
+    assert_eq!(install(&srv, signed("acme", "notes", "3.0.0", Some(&other))).await.status, 200);
+}
+
+#[ntex::test]
+async fn a_withdrawn_version_neither_runs_nor_installs() {
+    use sbm_app_runtime::revocation::Revocations;
+
+    let (srv, state) = server_and_state(common::database().await).await;
+    installed_backend(&srv, &[]).await;
+    let launch = async || call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/launch", None).await.status;
+    assert_eq!(launch().await, 200);
+    start_job(&srv, "forever", json!(null)).await;
+
+    // A list ServerBox did not sign says nothing.
+    state.stacks.catalog.desk.revocations.lock().unwrap().push(
+        json!({ "list": "{\"issued\":9,\"entries\":[{\"id\":\"acme.notes\",\"reason\":\"x\"}]}", "key": "serverbox-plugin-mldsa87-2026", "signature": "AAAA" }).to_string(),
+    );
+    apps::apply_revocations(&state).await;
+    assert_eq!(launch().await, 200);
+
+    let reason = json!({ "en": "Leaks keys", "zh-CN": "泄露密钥" });
+    state.apps.set_revocations(Revocations::unsigned(1, json!([{ "id": "acme.notes", "versions": ["1.0.0"], "reason": reason }]))).unwrap();
+    apps::apply_revocations(&state).await;
+    apps::apply_revocations(&state).await;
+    let app = call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0].clone();
+    assert_eq!(app["revoked"], reason);
+    assert_eq!(launch().await, 403);
+    let r = call_fn(&srv, "refuse", json!(null)).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+    assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/jobs", None).await.status, 404, "its job was ended");
+    hooks::sampled_at(&state, true, std::time::Instant::now()).await;
+    let notices: Vec<String> = sqlx::query_scalar("SELECT kind FROM desk_notification").fetch_all(&state.db).await.unwrap();
+    assert_eq!(notices, ["app.revoked"], "told once");
+    let r = install(&srv, wasm_package(probe(), PROBE_REQUIRED_PERMS)).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+
+    // A version the list does not name takes its place and runs.
+    let mut m = manifest(PROBE_REQUIRED_PERMS);
+    (m["kind"], m["api"], m["version"]) = (json!("wasm"), json!(2), json!("1.0.1"));
+    let fixed = package(&[
+        ("manifest.json", m.to_string().into_bytes()),
+        ("ui/index.html", b"<p>fixed</p>".to_vec()),
+        ("backend.wasm", probe()),
+    ]);
+    assert_eq!(install(&srv, fixed).await.status, 200);
+    assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
+    assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
+    assert_eq!(told(&srv).await, Vec::<String>::new(), "no hook ran while it was withdrawn");
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let r = call(&srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await;
+    assert_eq!(r.status, 404, "what was withdrawn is not kept to go back to: {}", r.json);
+}
+
+/// Revocations of [version]s of acme.notes, in force.
+async fn withdraw(state: &AppState, issued: u64, versions: &[&str]) {
+    use sbm_app_runtime::revocation::Revocations;
+    let list = Revocations::unsigned(issued, json!([{ "id": "acme.notes", "versions": versions, "reason": "Leaks keys" }]));
+    state.apps.set_revocations(list).unwrap();
+    apps::check_revoked(state).await;
+}
+
+fn page_package(version: &str) -> Vec<u8> {
+    let mut m = manifest(&["notifications"]);
+    m["version"] = json!(version);
+    package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", version.as_bytes().to_vec())])
+}
+
+async fn installed_page(srv: &TestServer, version: &str) {
+    assert_eq!(install(srv, page_package(version)).await.status, 200);
+    assert_eq!(approve(srv, &["notifications"], common::PASSWORD).await.status, 200);
+}
+
+async fn roll_back(srv: &TestServer) -> Reply {
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    call(srv, true, Method::POST, "/api/v1/apps/acme.notes/rollback", Some((body, "application/json"))).await
+}
+
+async fn times_told(state: &AppState) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM desk_notification WHERE kind = 'app.revoked'").fetch_one(&state.db).await.unwrap()
+}
+
+#[ntex::test]
+async fn a_withdrawal_is_told_once_and_holds_after_a_restart() {
+    let db = common::database().await;
+    let (srv, state) = server_and_state(db.clone()).await;
+    installed_page(&srv, "1.0.0").await;
+    withdraw(&state, 1, &["1.0.0"]).await;
+    withdraw(&state, 2, &["1.0.0", "0.9.0"]).await;
+    assert_eq!(times_told(&state).await, 1);
+
+    // Another agent over the same database, with the list it kept.
+    let config = Config { jwt_secret: Some(SECRET.to_string()), ..Default::default() };
+    let again: Arc<AppState> = AppState::new(Arc::new(config), db);
+    withdraw(&again, 2, &["1.0.0", "0.9.0"]).await;
+    assert!(again.apps.halted("acme.notes"));
+    assert_eq!(times_told(&again).await, 1, "told before the restart");
+
+    // Taken back, then withdrawn after all: another withdrawal.
+    withdraw(&again, 3, &["9.9.9"]).await;
+    assert!(!again.apps.halted("acme.notes"));
+    withdraw(&again, 4, &["1.0.0"]).await;
+    assert_eq!(times_told(&again).await, 2);
+}
+
+#[ntex::test]
+async fn a_withdrawn_version_is_not_approved_and_leaves_with_its_app() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    install(&srv, page_package("1.0.0")).await;
+    withdraw(&state, 1, &["1.0.0"]).await;
+    let r = approve(&srv, &["notifications"], common::PASSWORD).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (403, Some("appRevoked")));
+
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let r = call(&srv, true, Method::DELETE, "/api/v1/apps/acme.notes", Some((body, "application/json"))).await;
+    assert_eq!(r.status, 204);
+    assert!(state.apps.revoked("acme.notes").is_none(), "a later install under the id is another package");
+}
+
+#[ntex::test]
+async fn only_a_version_that_may_run_is_kept_to_go_back_to() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let previous = async || call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["previous_version"].clone();
+    for version in ["1.0.0", "2.0.0"] {
+        installed_page(&srv, version).await;
+    }
+    assert_eq!(previous().await, "1.0.0");
+    // Withdrawn while it is only kept.
+    withdraw(&state, 1, &["1.0.0"]).await;
+    assert_eq!(previous().await, json!(null));
+    assert_eq!(roll_back(&srv).await.status, 404);
+
+    // Withdrawn while it runs, and replaced.
+    withdraw(&state, 2, &["2.0.0"]).await;
+    installed_page(&srv, "3.0.0").await;
+    assert_eq!(previous().await, json!(null));
+
+    // Kept from before the agent was updated past what it is for.
+    installed_page(&srv, "4.0.0").await;
+    sqlx::query("UPDATE desk_app_previous SET manifest = json_set(manifest, '$.maxHostVersion', json('{\"monitor\":\"0.0.1\"}'))")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let r = roll_back(&srv).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (409, Some("unsupportedHostVersion")), "{}", r.json);
+    assert_eq!(call(&srv, true, Method::GET, "/api/v1/apps", None).await.json["apps"][0]["version"], "4.0.0");
+}
+
+#[ntex::test]
 async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
     let (srv, state) = server_and_state(common::database().await).await;
     installed_backend(&srv, &[]).await;
@@ -456,7 +736,7 @@ async fn an_app_that_keeps_trapping_is_stopped_until_resumed() {
     assert_eq!(resume().await, 404, "not stopped any more");
     assert_eq!(stopped().await, json!(null));
     // No hook ran while it was stopped.
-    assert_eq!(get_fn(&srv, "events").await, "");
+    assert_eq!(told(&srv).await, Vec::<String>::new());
 
     // New code, approved, starts with a clean slate.
     for _ in 0..sbm_app_runtime::breaker::TRIP_AFTER {
@@ -504,11 +784,27 @@ async fn get_fn(srv: &TestServer, key: &str) -> String {
     call_fn(srv, "get", json!({ "key": key })).await.json["value"].as_str().unwrap_or_default().to_string()
 }
 
-/// The events the app was told of since this was last asked.
+/// The events of the machine the app was told of since this was last asked, and
+/// not of the app's own.
 async fn told(srv: &TestServer) -> Vec<String> {
-    let events = get_fn(srv, "events").await.lines().map(str::to_string).collect();
+    let events = get_fn(srv, "events").await.lines().filter(|e| !e.starts_with("HookEvent::Plugin")).map(str::to_string).collect();
     put_fn(srv, "events", "").await;
     events
+}
+
+/// What [expected] of the app's events is, once it was told of as many: some are
+/// told beside the answer to a request.
+async fn told_soon(srv: &TestServer, expected: &[&str]) {
+    let mut events = String::new();
+    for _ in 0..100 {
+        events = get_fn(srv, "events").await;
+        if events.lines().count() >= expected.len() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.lines().collect::<Vec<_>>(), expected);
+    put_fn(srv, "events", "").await;
 }
 
 #[ntex::test]
@@ -521,7 +817,9 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     assert_eq!(install(&srv, wasm_package(probe(), PROBE_REQUIRED_PERMS)).await.status, 200);
     hooks::sampled_at(&state, true, t0).await;
     assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
-    assert_eq!(told(&srv).await, Vec::<String>::new());
+    // Wait for the background PluginEnabled delivery before clearing events so
+    // it cannot race with `told()`.
+    told_soon(&srv, &[r#"HookEvent::PluginEnabled(VersionChange { previous: None, version: "1.0.0" })"#]).await;
 
     // Approved while the agent runs: told of the connection it missed.
     hooks::sampled_at(&state, true, after(1)).await;
@@ -543,6 +841,91 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     installed_backend(&srv, &["metrics"]).await;
     hooks::sampled_at(&state, true, after(15)).await;
     assert_eq!(told(&srv).await, [CONNECTED, STATUS]);
+}
+
+#[ntex::test]
+async fn an_app_is_told_of_its_own_changes_and_of_what_it_may_hear() {
+    use sbm_app_runtime::hooks::{HookEvent, RATE_MAX};
+    use server_box_monitor::monitoring::rules::Firing;
+
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str, permissions: &[&str]| {
+        let mut m = manifest(permissions);
+        (m["kind"], m["api"], m["version"]) = (json!("wasm"), json!(2), json!(v));
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    install(&srv, version("1.0.0", PROBE_REQUIRED_PERMS)).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    told_soon(&srv, &[r#"HookEvent::PluginEnabled(VersionChange { previous: None, version: "1.0.0" })"#]).await;
+
+    // What people do is not told without the permission.
+    let stopped = HookEvent::ContainerChanged(hooks::changed("web", "stop", true));
+    hooks::tell(&state, &stopped, None).await;
+    assert_eq!(told(&srv).await, Vec::<String>::new());
+
+    let granted: Vec<&str> = PROBE_REQUIRED_PERMS.iter().copied().chain(["events"]).collect();
+    install(&srv, version("2.0.0", &granted)).await;
+    approve(&srv, &granted, common::PASSWORD).await;
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("1.0.0"), version: "2.0.0" })"#]).await;
+    hooks::tell(&state, &stopped, None).await;
+    assert_eq!(
+        told(&srv).await,
+        [r#"HookEvent::ContainerChanged(TargetChange { server-id: "local", target: "web", action: "stop", ok: true })"#]
+    );
+
+    // A rule that starts firing, goes on, and stops.
+    let fired = Firing {
+        rule: "CPU".into(),
+        monitor_type: "cpu".into(),
+        matcher: "cpu".into(),
+        threshold: ">=90%".into(),
+        value: "93.20%".into(),
+        message: "secret words".into(),
+    };
+    let (started, ended) = state.desk.rules_checked(&state.db, vec![fired.clone()]).await;
+    assert_eq!((started.len(), ended.len()), (1, 0));
+    hooks::spawn_alerts(&state, started, ended);
+    let alert = r#"Alert { server-id: "local", rule: "CPU", metric: "cpu", value: "93.20%", threshold: ">=90%" }"#;
+    told_soon(&srv, &[&format!("HookEvent::AlertFiring({alert})")]).await;
+    let (started, ended) = state.desk.rules_checked(&state.db, vec![fired]).await;
+    assert_eq!((started.len(), ended.len()), (0, 0));
+    let (started, ended) = state.desk.rules_checked(&state.db, vec![]).await;
+    hooks::spawn_alerts(&state, started, ended);
+    told_soon(&srv, &[&format!("HookEvent::AlertResolved({alert})")]).await;
+
+    // A script in a loop is not an instance each: one of these was told above.
+    for _ in 0..RATE_MAX + 5 {
+        hooks::tell(&state, &stopped, None).await;
+    }
+    assert_eq!(told(&srv).await.len(), RATE_MAX - 1);
+
+    // Repeating approval on an already-approved package is idempotent and does
+    // not fire a duplicate PluginEnabled.
+    assert_eq!(approve(&srv, &granted, common::PASSWORD).await.status, 200);
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(get_fn(&srv, "events").await, "");
+
+    // Rolling back tells the app of its version change.
+    let rb_body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    let rb = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/acme.notes/rollback",
+        Some((rb_body, "application/json")),
+    )
+    .await;
+    assert_eq!(rb.status, 200);
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("2.0.0"), version: "1.0.0" })"#]).await;
+
+    // Uploading a replacement when rollback is impossible (e.g. previous version
+    // withdrawn) still preserves the lifecycle predecessor across approval, even
+    // across multiple consecutive unapproved uploads.
+    withdraw(&state, 1, &["1.0.0"]).await;
+    install(&srv, version("2.5.0", &granted)).await;
+    install(&srv, version("3.0.0", &granted)).await;
+    assert_eq!(approve(&srv, &granted, common::PASSWORD).await.status, 200);
+    told_soon(&srv, &[r#"HookEvent::PluginUpdated(VersionChange { previous: Some("1.0.0"), version: "3.0.0" })"#]).await;
 }
 
 #[ntex::test]
@@ -760,6 +1143,8 @@ async fn a_backend_must_be_a_component_of_api_2() {
 
 #[ntex::test]
 async fn a_package_brings_a_backend_only_as_wasm() {
+    // Built first: it takes longer than the server keeps an idle connection.
+    let backend = probe();
     let srv = server().await;
     let mut m = manifest(&[]);
     m["kind"] = json!("wasm");
@@ -769,7 +1154,7 @@ async fn a_package_brings_a_backend_only_as_wasm() {
     let stray = package(&[
         ("manifest.json", manifest(&[]).to_string().into_bytes()),
         ("ui/index.html", b"x".to_vec()),
-        ("backend.wasm", probe()),
+        ("backend.wasm", backend),
     ]);
     assert_eq!(install(&srv, stray).await.json["error"], "backendMismatch");
     // A web app has no backend to call.

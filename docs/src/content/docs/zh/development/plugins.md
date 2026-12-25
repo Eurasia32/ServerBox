@@ -47,7 +47,9 @@ my-plugin/
 | `api`、`kind` | 固定为 `2` 与 `"wasm"`。 |
 | `title`、`description` | 字符串或按语言索引的映射表（`{"en": "...", "zh": "..."}`；Monitor 端要求必须包含 `"en"` 键）。 |
 | `glyph`、`tone` | Material 图标名与 Monitor 白名单色调（`berry`、`soft`、`ink`、`sky`、`teal`、`violet`、`amber`、`leaf`、`pale`、`bright`、`mist`）。 |
-| `permissions` | 权限白名单：`status`、`metrics`、`process`、`root`、`network`、`notifications`、`background`、`providers`。 |
+| `permissions` | 权限白名单：`status`、`metrics`、`process`、`exec-argv`、`root`、`network`、`notifications`、`background`、`providers`、`events`。 |
+| `execAllow` | 拥有 `exec-argv` 权限时 `sbm:app/argv` 可以运行的程序：最多 64 项，为程序名（`smartctl`）或绝对路径。shell、解释器以及用于运行其他程序的命令（`env`、`sudo`、`xargs` 等）会被拒绝。 |
+| `httpAllow` | 可选，限定 `network` 可访问的范围：`public`、`loopback`、`private`、主机名或 IP，或 `*.example.com`，均可附加 `:port`。更新扩大了该字段或 `execAllow` 的范围时，需要重新批准。 |
 | `os` | 可选目标系统过滤（`linux`、`macos`、`darwin`、`windows`、`freebsd`、`bsd`、`other`）；留空表示全平台。 |
 | `hosts` | 可选目标宿主运行时数组（`"app"`、`"monitor"`）。留空或省略时保持向后兼容（`"web"` 推断支持 `"monitor"`，`"wasm"` 推断支持两者）。包含 `hosts` 或 `cardSlot` 的包需要 Monitor >= 0.6.0。 |
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的 App 版本与 Monitor 0.6.x 会忽略它；Monitor < 0.6.0 会拒绝未知 manifest 字段。 |
@@ -90,14 +92,41 @@ world sensors {
 | `server-disconnected` | 原本可响应的服务器断开 | `reason`：`closed`、`edited`、`failed` | 支持 | 仅 `failed` |
 | `server-error` | 无法连接或读取服务器；每次中断通知一次，类型变化时再次通知 | `kind`：`unreachable`、`authentication`、`verification`、`interaction`、`configuration`、`status` | 支持 | 仅 `status` |
 | `server-added`、`server-removed` | App 中新增或移除服务器，包括由同步引起的变更 | 无 | 支持 | 不触发 |
+| `session-opened`、`session-closed` * | 终端首次获得 shell，以及终端关闭；重新连接不触发 | 无 | 支持 | 不触发 |
+| `command-finished` * | 终端中的命令结束，由 shell 上报（OSC 133） | `exit-code`、`duration-ms` | 支持 | 不触发 |
+| `transfer-finished` * | 文件传输成功或失败；取消的传输不触发 | 以 `from-server`、`to-server` 代替 `server-id`，另有 `directory`、`ok` | 支持 | 不触发 |
+| `container-changed` * | 通过 ServerBox（包括其 MCP server）启动、停止、重启或删除容器 | `target`、`action`、`ok` | 支持 | 支持 |
+| `stack-changed` * | Web 应用被安装、更新或移除，停止运行或恢复 | `target`、`action`、`ok` | 不触发 | 支持 |
+| `alert-firing`、`alert-resolved` * | 告警规则开始触发，以及停止触发 | `rule`、`metric`、`value`、`threshold` | 不触发 | 支持 |
+| `app-foreground`、`app-background` | App 进入前台，以及离开前台 | 无 `server-id` | 支持 | 不触发 |
+| `plugin-enabled` | 本插件被启用、安装或批准 | `version`（无 `server-id`） | 支持 | 支持 |
+| `plugin-updated` | 本插件运行的版本发生变化，包括回退 | `previous`、`version`（无 `server-id`） | 支持 | 支持 |
+| `plugin-disabling` | 本插件即将被停用或移除，宿主最多等待 3 秒 | `version`（无 `server-id`） | 支持 | 仅移除时 |
 
-- 单个事件最多运行 10 秒，失败后不重试；使用已批准的权限，不提供 sudo 密码。App 端不同类型的事件可能同时运行。
-- payload 只包含 id 与类型，不包含地址、名称或错误文本。限定了服务器范围的插件只会收到范围内服务器的事件。
-- App 端除 `server-connected` 与 `server-status` 外，事件中的命令调用（`shell`、`argv`、`root`）均返回 `unavailable("serverNotConnected")`。`server-removed` 触发时该服务器的存储已删除，此时 `store` 为插件自身的存储，不属于任何服务器。
+\* 需要 `events` 权限，且每种类型每分钟最多发送 30 个。终端或文件位于 App 所在设备时，`server-id` 为空。
+
+- 单个事件最多运行 10 秒，失败后不重试；使用已批准的权限，不提供 sudo 密码。App 端的事件可能同时运行；Monitor 端同一应用的事件依次运行。
+- payload 只包含 id 与类型，不包含地址、名称、命令、路径或错误文本；例外为变更所涉及的容器或 Web 应用，以及告警的规则。限定了服务器范围的插件只会收到范围内服务器的事件；两台服务器之间的传输，仅在两台均允许时才会收到。
+- App 端的命令调用（`shell`、`argv`、`root`）可在 `server-connected` 与 `server-status` 中运行，也可在标有 * 的事件中于服务器已连接时运行；其余情况均返回 `unavailable("serverNotConnected")`。
+- 事件中的 `store` 为该事件所属服务器的存储；传输的两端都是服务器时，为目标服务器的存储。`server-removed` 触发时该存储已删除，不涉及服务器的事件也没有对应的存储，此时 `store` 为插件自身的存储，不属于任何服务器。
 - Monitor 上报的是自身所在机器，`server-id` 与 `transport` 均为 `local`。应用在 Monitor 运行期间获批或更新后，会再次收到 `server-connected`。
+- 早于 `events` 权限的宿主版本会拒绝申请该权限的软件包，请设置 `minHostVersion`。
 - 宿主会跳过无法识别的事件类型。早于 `server-disconnected` 的宿主版本会丢弃整个订阅；插件需要兼容这些版本时，请只订阅 `server-connected` 与 `server-status`。
 
-`monitor/examples/plugin-native-demo` 会保存最近一次收到的事件。
+使用 Rust 时，`sbm_plugin_sdk::define_hooks!` 为每种事件编写一个处理函数，并只订阅这些事件：
+
+```rust
+sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
+    ServerConnected(ev) => kv::set_json("last", &ev.server_id),
+    ContainerChanged(ev) => {
+        if ev.ok { note(&ev.target, &ev.action)?; }
+        Ok(())
+    },
+    AppBackground => flush(),
+});
+```
+
+`monitor/examples/plugin-native-demo` 用它保存最近一次收到的事件。
 
 ## 兼容性
 
@@ -136,6 +165,25 @@ python3 scripts/plugin-dev.py watch --url http://<host>:<port> --token <hex> --b
 python3 scripts/plugin-dev.py build-bundled --docker
 python3 scripts/plugin-dev.py build-desk --docker
 ```
+
+### 为软件包签名
+
+```sh
+python3 scripts/plugin-dev.py keygen -o publisher.key       # 只需执行一次；会输出密钥指纹
+python3 scripts/plugin-dev.py pack --build ./my-plugin -o my-plugin.fsba --publisher-key publisher.key
+```
+
+请在用户能够核对的位置公布指纹（`mldsa87:` 加 64 位十六进制数字，App 与 Monitor 显示前 16 位）。用户安装过使用该密钥签名的插件后，App 与 Monitor 会拒绝同一发布者未签名或使用其他密钥签名的插件和更新，直到该发布者的插件在该设备上全部移除。请妥善保管密钥，丢失后无法恢复。需要 OpenSSL 3.5 或更高版本。不支持发布者密钥的旧版宿主会将此类软件包显示为未签名。
+
+### 撤回软件包
+
+官方目录可以附带一份已签名的禁用列表。`sign-revocations` 使用第一方密钥对 `[{ "id", "versions", "publisherKey", "reason" }]` 签名（`id` 与 `publisherKey` 至少填写一项；`publisherKey` 为 `keygen` 输出的完整指纹，包含 `mldsa87:` 前缀；`versions` 为空表示全部版本），`build-store` 会将 `plugins/revocations.json` 写入索引：
+
+```sh
+python3 scripts/plugin-dev.py sign-revocations entries.json -o plugins/revocations.json
+```
+
+App 与 Monitor 会校验签名并只保留最新的列表，停用其中列出的软件包，并拒绝安装、批准或回退到这些版本。未通过校验的列表以及来自自定义目录的列表会被忽略。
 
 第一方签名通过 `--emit-listings` 与宿主机 `sign-listings` 离线完成，私钥不会进入构建容器或 CI。
 

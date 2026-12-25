@@ -149,9 +149,11 @@ Monitor's own state.
 | `status` | The backend's read of `core.*` status metrics via `metrics.query-latest` / `metrics.query-series` | — |
 | `metrics` | Publishing custom time-series metrics via `metrics.publish` | — |
 | `process` | The backend's `shell.exec` and a job's `job.run`: a script as the Monitor's account | yes |
+| `exec-argv` | The backend's `argv.exec`: a program of the manifest's `execAllow`, with no shell | yes |
 | `root` | The backend's `root.exec` and a job's `job.run-root`: a script as root, with the sudo password the desk asked for that call or job | yes |
 | `providers` | The backend's `agent.providers` and `agent.endpoint`: Agent mode's providers with an address on this machine, each one's key included | yes |
 | `network` | The backend's `http`: requests from the Monitor (loopback directly, the rest through its proxy settings; no redirect followed) and downloads checked by their SHA-256 into the app's folder (with `process` or `root`) | yes |
+| `events` | The hooks `container-changed`, `stack-changed`, `alert-firing` and `alert-resolved` | — |
 
 The owner installs an app and approves it under **Settings → Apps**. An
 approval names the package (its SHA-256) and asks for the Monitor's password
@@ -175,7 +177,10 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   signature that does not verify refuses the package (`badSignature`). Once a
   signed app is installed, it is replaced only by a package signed with the
   same key (`publisherChanged`). Only ServerBox's own key may use the
-  `serverbox` publisher.
+  `serverbox` publisher. `key` may also spell out the publisher's own public key
+  (`mldsa87:<base64>`, see [Plugins](/docs/development/plugins/#sign-your-packages)):
+  its apps and updates have to be signed with the same key from then on
+  (`publisherKeyChanged`), until none of them is installed.
 - **Catalog.** The App Store lists packages from the store's repositories
   beside the web apps. Installing one from there installs and approves it in
   one step with the password; a package uploaded by hand waits for approval.
@@ -241,10 +246,15 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   sample, the first after one failed, and once to an app approved or updated
   since), `server-status` (after a sample, at most every 10 seconds), and
   `server-disconnected` (`failed`) and `server-error` (`status`) once when
-  samples start failing. `server-id` is `local`. An event ends after 10 seconds, its
-  scripts included, and is not retried; an app handles one at a time, and at
-  most 4 apps run at once. It may do what a call with no sudo password may,
-  except change its schedules or start a task.
+  samples start failing. `server-id` is `local`. It is told of itself with
+  `plugin-enabled`, `plugin-updated` and, before a removal, `plugin-disabling`,
+  and with the `events` permission of `container-changed`, `stack-changed`,
+  `alert-firing` and `alert-resolved`
+  ([when and with what](/docs/development/plugins/#lifecycle-hooks)). An event
+  ends after 10 seconds, its scripts included, and is not retried; an app
+  handles one at a time, up to 32 waiting and the rest dropped, and at most 4
+  apps run at once. It may do what a call with no sudo password may, except
+  change its schedules or start a task.
 - **Calls and jobs**: `POST /api/v1/apps/{id}/call` and
   `POST /api/v1/apps/{id}/jobs` take `{ function, args, sudo? }` (`sudo`:
   `{ password, remember }`, tried first: `403 sudo_rejected`; `remember` keeps

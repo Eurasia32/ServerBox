@@ -88,6 +88,7 @@ final class _StubInvokeFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -377,7 +378,6 @@ void main() {
         serverId: 'srv-99',
         transport: 'ssh',
       ),
-      serverId: 'srv-99',
     );
 
     expect(ffiStub.hookTargets, ['srv-99']);

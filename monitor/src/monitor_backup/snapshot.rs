@@ -97,6 +97,8 @@ pub const LEFT_OUT: &[&str] = &[
     "desk_notification_read",
     "desk_app_package",
     "desk_app_file",
+    "desk_app_previous",
+    "desk_app_previous_file",
     "agent_flow",
     "agent_memory",
     "agent_skill",

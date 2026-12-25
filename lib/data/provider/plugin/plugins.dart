@@ -130,6 +130,9 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.generation != y.generation ||
         x.enabled != y.enabled ||
         x.tripped != y.tripped ||
+        x.revoked != y.revoked ||
+        x.previousVersion != y.previousVersion ||
+        x.rolledBackFrom != y.rolledBackFrom ||
         x.isDev != y.isDev ||
         x.hasNativeUi != y.hasNativeUi ||
         x.hasServerCard != y.hasServerCard ||
@@ -138,6 +141,7 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.hasWebUi != y.hasWebUi ||
         x.cardSlot != y.cardSlot ||
         x.signer != y.signer ||
+        x.publisherKey != y.publisherKey ||
         x.wasmDigest != y.wasmDigest ||
         x.sourcePath != y.sourcePath ||
         !listEquals(x.os, y.os) ||
@@ -180,6 +184,9 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.generation,
       p.enabled,
       p.tripped,
+      p.revoked,
+      p.previousVersion,
+      p.rolledBackFrom,
       p.isDev,
       p.hasNativeUi,
       p.hasServerCard,
@@ -188,6 +195,7 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.hasWebUi,
       p.cardSlot,
       p.signer,
+      p.publisherKey,
       p.wasmDigest,
       p.sourcePath,
       Object.hashAll(p.os),
@@ -522,6 +530,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     }
     if (!_disposed) {
       _syncCanonicalInstallOrder(initial);
+      ref.read(pluginHookDispatcherProvider).onPluginsLoaded(initial);
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
       final locale = _locale;
       scheduleMicrotask(() {
@@ -643,7 +652,16 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
         lastReloadPluginId: reloadPluginId,
       ),
     );
+    unawaited(
+      ref
+          .read(pluginHookDispatcherProvider)
+          .onPluginsChanged(container: ref.container, plugins: list),
+    );
   }
+
+  Future<void> _lastCall(String id) => ref
+      .read(pluginHookDispatcherProvider)
+      .onPluginDisabling(container: ref.container, pluginId: id);
 
   Future<void> refresh() async {
     final svc = ref.read(pluginServiceProvider);
@@ -718,6 +736,19 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     return info;
   }
 
+  /// Puts back the version the last update of [id] replaced.
+  Future<ffi.PluginInfo> rollback(String id, {String? expectedVersion}) async {
+    final svc = ref.read(pluginServiceProvider);
+    final info = await svc.rollback(
+      id,
+      locale: _locale,
+      expectedVersion: expectedVersion,
+    );
+    PluginImageCache.evictPlugin(id);
+    if (!_disposed) await _reloadList(svc, clearReloadError: true);
+    return info;
+  }
+
   Future<ffi.PluginInfo> approvePermissions(
     String id, {
     List<String>? expectedPermissions,
@@ -738,7 +769,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
 
   Future<void> setEnabled(String id, {required bool enabled}) async {
     final svc = ref.read(pluginServiceProvider);
-    await svc.setEnabled(id, enabled: enabled);
+    if (!enabled) await _lastCall(id);
+    await svc.setEnabled(id, enabled: enabled, locale: _locale);
     if (_disposed) return;
     if (!enabled) {
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
@@ -748,6 +780,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
 
   Future<void> remove(String id) async {
     final svc = ref.read(pluginServiceProvider);
+    await _lastCall(id);
     await svc.remove(id);
     PluginImageCache.evictPlugin(id);
     clearPluginTracking(id);

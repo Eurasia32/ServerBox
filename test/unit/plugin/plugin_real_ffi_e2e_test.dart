@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_dev_server.dart';
+import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
@@ -136,7 +137,6 @@ void main() {
           serverId: 'local-e2e',
           transport: 'ssh',
         ),
-        serverId: null,
       );
       expect(hookPlugins, contains('example.native_demo'));
 
@@ -175,6 +175,7 @@ void main() {
             'example.native_demo',
             'default',
             'last_server',
+            scope: 'local-e2e',
           ))!,
         ),
         '"local-e2e"',
@@ -195,19 +196,85 @@ void main() {
             ffi.PluginHookEvent.serverError(serverId: id, error: error),
             'error: ${error.name}',
           ),
+        (const ffi.PluginHookEvent.appForeground(), 'app in front'),
+        (const ffi.PluginHookEvent.appBackground(), 'app left'),
+        (
+          const ffi.PluginHookEvent.pluginEnabled(version: '1.0.0'),
+          'enabled 1.0.0',
+        ),
+        (
+          const ffi.PluginHookEvent.pluginUpdated(
+            previous: '0.9.0',
+            version: '1.0.0',
+          ),
+          'updated from 0.9.0 to 1.0.0',
+        ),
+        (
+          const ffi.PluginHookEvent.pluginDisabling(version: '1.0.0'),
+          'disabling 1.0.0',
+        ),
       ]) {
+        final isPluginOwn =
+            event is ffi.PluginHookEvent_PluginEnabled ||
+            event is ffi.PluginHookEvent_PluginUpdated ||
+            event is ffi.PluginHookEvent_PluginDisabling;
+        if (isPluginOwn) {
+          // Plugin-own lifecycle events must never broadcast without `only`.
+          expect(
+            await svc.dispatchHook(container: container, event: event),
+            isEmpty,
+            reason: '$told without only',
+          );
+        }
         expect(
-          await svc.dispatchHook(container: container, event: event),
+          await svc.dispatchHook(
+            container: container,
+            event: event,
+            only: isPluginOwn ? 'example.native_demo' : null,
+          ),
           contains('example.native_demo'),
           reason: told,
         );
         expect(
           utf8.decode(
-            (await svc.store.get('example.native_demo', 'default', 'last_event'))!,
+            (await svc.store.get(
+              'example.native_demo',
+              'default',
+              'last_event',
+              // Its server's store, while there is one.
+              scope: event is ffi.PluginHookEvent_ServerRemoved
+                  ? null
+                  : event.servers.lastOrNull,
+            ))!,
           ),
           '"$told"',
         );
       }
+      // Another plugin's own affair is not this one's, and neither is what
+      // needs a permission it was not given.
+      expect(
+        await svc.dispatchHook(
+          container: container,
+          event: const ffi.PluginHookEvent.pluginEnabled(version: '1.0.0'),
+          only: 'example.other',
+        ),
+        isEmpty,
+      );
+      final demoInfo = (await svc.list(locale: 'en')).firstWhere(
+        (p) => p.id == 'example.native_demo',
+      );
+      expect(
+        demoInfo.subscribedHooks,
+        contains(ffi.PluginHookKind.sessionOpened),
+      );
+      expect(demoInfo.approvedPermissions, isNot(contains('events')));
+      expect(
+        await svc.dispatchHook(
+          container: container,
+          event: const ffi.PluginHookEvent.sessionOpened(serverId: id),
+        ),
+        isEmpty,
+      );
 
       // 4. Push hot reload via CLI again and verify generation advances cleanly.
       final push2 = await Process.run('python3', [

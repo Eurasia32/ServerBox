@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sbm_app_runtime::breaker::{Breaker, Tripped};
+use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::runtime::{ExportKind, InvokeError};
 use serde::Serialize;
 use serde_json::Value;
@@ -207,6 +208,13 @@ pub struct Apps {
     /// Each app's faults in a row, and why it is stopped once it is. In memory:
     /// a restarted agent gives it another try.
     breakers: Mutex<HashMap<String, (Breaker, Option<Tripped>)>>,
+    /// The packages ServerBox withdrew, kept in `<apps>/revoked.json`, paired
+    /// with whether the active list has been persisted.
+    revocations: Mutex<(Revocations, bool)>,
+    /// Which installed apps that means, and why (a text, or one by locale).
+    revoked: Mutex<HashMap<String, Value>>,
+    /// One look over the installed apps at a time (`api::apps::check_revoked`).
+    pub revoking: tokio::sync::Mutex<()>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
     /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
@@ -225,6 +233,27 @@ pub struct Apps {
     data_io_lock: Mutex<()>,
     /// One pass over the shipped apps at a time (`api::apps::keep_first_party`).
     pub first_party: tokio::sync::Mutex<()>,
+    /// Per-app async lock serializing `DELETE /api/v1/apps/{id}` so concurrent
+    /// removals cannot double-fire `PluginDisabling` or delete the app while an
+    /// earlier request is still running its last-call hook.
+    removing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// RAII guard holding a per-app removal lock and pruning the map entry once idle.
+pub struct RemovingGuard {
+    apps: Arc<Apps>,
+    app_id: String,
+    _guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for RemovingGuard {
+    fn drop(&mut self) {
+        self._guard.take();
+        let mut map = self.apps.removing.locked();
+        if map.get(&self.app_id).is_some_and(|m| Arc::strong_count(m) == 1) {
+            map.remove(&self.app_id);
+        }
+    }
 }
 
 impl Apps {
@@ -258,6 +287,25 @@ impl Apps {
             background_in_flight: Mutex::default(),
             hooks: Mutex::default(),
             breakers: Mutex::default(),
+            revocations: Mutex::new((
+                match std::fs::read_to_string(dir.join("revoked.json")) {
+                    Ok(raw) => match Revocations::read(&raw) {
+                        Ok(list) => list,
+                        Err(e) => {
+                            tracing::warn!("ignoring invalid revoked.json: {e}");
+                            Revocations::default()
+                        }
+                    },
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Revocations::default(),
+                    Err(e) => {
+                        tracing::warn!("failed to read revoked.json: {e}");
+                        Revocations::default()
+                    }
+                },
+                true,
+            )),
+            revoked: Mutex::default(),
+            revoking: tokio::sync::Mutex::new(()),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
@@ -265,6 +313,7 @@ impl Apps {
             probe_running: Arc::new(AtomicBool::new(false)),
             data_io_lock: Mutex::default(),
             first_party: tokio::sync::Mutex::const_new(()),
+            removing: Mutex::default(),
         }
     }
 
@@ -335,15 +384,17 @@ impl Apps {
 
     /// Drops cached probe, background and hook state for [app_id], cancels any
     /// in-flight background runs and hooks, and bumps its epoch so finishing runs never
-    /// commit orphan state.
-    pub fn remove_plugin_probes(&self, app_id: &str) {
+    /// commit orphan state. Returns the new epoch.
+    pub fn remove_plugin_probes(&self, app_id: &str) -> u64 {
         self.probe_scheduler.locked().remove_plugin(app_id);
         self.watch_last_run.locked().retain(|(id, _), _| id != app_id);
         self.notice_limiter.locked().remove_plugin(app_id);
-        let old_cancel = {
+        let (new_epoch, old_cancel) = {
             let mut cancels = self.background_cancels.locked();
-            self.probe_app_epochs.locked().bump_app(app_id);
-            cancels.remove(app_id).map(|(_, tx)| tx)
+            let mut epochs = self.probe_app_epochs.locked();
+            epochs.bump_app(app_id);
+            let epoch = epochs.current(app_id);
+            (epoch, cancels.remove(app_id).map(|(_, tx)| tx))
         };
         if let Some(tx) = old_cancel {
             let _ = tx.send(true);
@@ -351,6 +402,7 @@ impl Apps {
         // After the epoch: a hook visit writes only while it still holds.
         self.hooks.locked().forget(app_id);
         self.breakers.locked().remove(app_id);
+        new_epoch
     }
 
     /// Why [app_id] is stopped for failing over and over, when it is: nothing of
@@ -359,12 +411,106 @@ impl Apps {
         self.breakers.locked().get(app_id).and_then(|(_, tripped)| *tripped)
     }
 
-    /// Lets [app_id] run again; false when it was not stopped.
-    pub fn resume(&self, app_id: &str) -> bool {
+    /// Whether nothing of [app_id] may run: stopped, or withdrawn.
+    pub fn halted(&self, app_id: &str) -> bool {
+        self.stopped(app_id).is_some() || self.revoked(app_id).is_some()
+    }
+
+    /// Why ServerBox withdrew [app_id]'s installed version, when it did.
+    pub fn revoked(&self, app_id: &str) -> Option<Value> {
+        self.revoked.locked().get(app_id).cloned()
+    }
+
+    /// Why a package was withdrawn, when it was, installed or not.
+    pub fn withdrawn(&self, app_id: &str, version: &str, publisher_key: Option<&str>) -> Option<Value> {
+        self.revocations
+            .locked()
+            .0
+            .find(app_id, version, publisher_key)
+            .map(|entry| entry.reason.clone())
+    }
+
+    /// Takes in [list] when it is newer than the one in force, or retries
+    /// writing `revoked.json` when the active list has not yet been persisted.
+    pub fn set_revocations(&self, list: Revocations) -> std::io::Result<()> {
+        let mut guard = self.revocations.locked();
+        let (ref mut current, ref mut persisted) = *guard;
+        let is_newer = current.is_older_than(&list);
+        if !is_newer && (*persisted || !current.is_same_as(&list)) {
+            return Ok(());
+        }
+        let kept = list.raw().map_or(Ok(()), |raw| {
+            use std::io::Write as _;
+            let dir = self.cache.parent().unwrap_or(&self.cache);
+            std::fs::create_dir_all(dir)?;
+            let part = dir.join(".revoked.json.part");
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
+            }
+            let write_res = opts
+                .open(&part)
+                .and_then(|mut file| {
+                    file.write_all(raw.as_bytes())?;
+                    file.sync_all()
+                })
+                .and_then(|()| std::fs::rename(&part, dir.join("revoked.json")));
+            if write_res.is_err() {
+                let _ = std::fs::remove_file(&part);
+            }
+            write_res
+        });
+        // In force now, also where it could not be kept.
+        if is_newer {
+            *current = list;
+        }
+        *persisted = kept.is_ok();
+        kept
+    }
+
+    /// Holds the installed apps ([id, version, publisher key]) to the list in
+    /// force: those withdrawn and why. Newly withdrawn apps have their epoch
+    /// bumped and background runs and jobs atomically cancelled.
+    pub fn check_revoked(&self, installed: &[(String, String, Option<String>)]) -> HashMap<String, Value> {
+        let now: HashMap<String, Value> = installed
+            .iter()
+            .filter_map(|(id, version, key)| Some((id.clone(), self.withdrawn(id, version, key.as_deref())?)))
+            .collect();
+        let before = std::mem::replace(&mut *self.revoked.locked(), now.clone());
+        for id in now.keys().filter(|id| !before.contains_key(*id)) {
+            self.breakers.locked().remove(id);
+            let (old_cancel, old_job) = {
+                let mut cancels = self.background_cancels.locked();
+                let mut epochs = self.probe_app_epochs.locked();
+                epochs.bump_app(id);
+                let cancel = cancels.remove(id).map(|(_, tx)| tx);
+                let job = self.jobs.locked().remove(id).and_then(|s| s.last);
+                (cancel, job)
+            };
+            if let Some(tx) = old_cancel {
+                let _ = tx.send(true);
+            }
+            if let Some(last) = old_job
+                && last.job.running()
+            {
+                last.job.cancel();
+            }
+            // After bumping epoch: drop cached subscriptions and rate state.
+            self.hooks.locked().forget(id);
+        }
+        now
+    }
+
+    /// Lets [app_id] run again and returns its new lifecycle epoch; `None` when
+    /// it was not stopped.
+    pub fn resume(&self, app_id: &str) -> Option<u64> {
         let new_epoch = {
             let mut breakers = self.breakers.locked();
             if !breakers.get(app_id).is_some_and(|(_, tripped)| tripped.is_some()) {
-                return false;
+                return None;
             }
             breakers.remove(app_id);
             let mut epochs = self.probe_app_epochs.locked();
@@ -382,7 +528,10 @@ impl Apps {
         if let Some(tx) = old_cancel {
             let _ = tx.send(true);
         }
-        true
+        // Clear cached hook discovery backoff and rate state so `PluginEnabled`
+        // emitted right after resume is not suppressed by pre-trip failures.
+        self.hooks.locked().forget(app_id);
+        Some(new_epoch)
     }
 
     /// Takes in how a call of [app_id]'s [entry] ended: the reason when this one
@@ -440,6 +589,47 @@ impl Apps {
             let _ = old_tx.send(true);
         }
         rx
+    }
+
+    /// Subscribes to the cancellation signal for [app_id]'s background runs
+    /// only if its lifecycle epoch still equals [expected_epoch], returning
+    /// `None` without inserting an orphan entry when the app was already
+    /// removed or replaced.
+    pub fn background_cancel_rx_if_epoch(
+        &self,
+        app_id: &str,
+        expected_epoch: u64,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let (rx, replaced) = {
+            let mut map = self.background_cancels.locked();
+            let epoch = self.probe_app_epoch(app_id);
+            if epoch != expected_epoch {
+                return None;
+            }
+            if let Some((ep, tx)) = map.get(app_id)
+                && *ep == epoch
+            {
+                return Some(tx.subscribe());
+            }
+            let (tx, rx) = tokio::sync::watch::channel(false);
+            let old = map.insert(app_id.to_string(), (epoch, tx)).map(|(_, tx)| tx);
+            (rx, old)
+        };
+        if let Some(old_tx) = replaced {
+            let _ = old_tx.send(true);
+        }
+        Some(rx)
+    }
+
+    /// Acquires the per-app removal lock so concurrent `DELETE` requests run
+    /// serially instead of racing past `PluginDisabling`.
+    pub async fn lock_removing(self: &Arc<Self>, app_id: &str) -> RemovingGuard {
+        let mutex = self.removing.locked().entry(app_id.to_string()).or_default().clone();
+        // Keep a cleanup guard active across `.await` so even a cancelled waiter
+        // prunes the entry once no other holder remains.
+        let mut guard = RemovingGuard { apps: self.clone(), app_id: app_id.to_string(), _guard: None };
+        guard._guard = Some(mutex.lock_owned().await);
+        guard
     }
 
     /// Returns the current lifecycle epoch for [app_id]'s probes.
@@ -605,10 +795,10 @@ mod tests {
             assert_eq!(fault(apps.probe_app_epoch(app)), None);
         }
         // Calling resume before the breaker trips must not clear the fault count.
-        assert!(!apps.resume(app));
+        assert!(apps.resume(app).is_none());
         assert!(fault(apps.probe_app_epoch(app)).is_some());
         assert!(apps.stopped(app).is_some());
-        assert!(apps.resume(app));
+        assert!(apps.resume(app).is_some());
         assert!(apps.stopped(app).is_none());
 
         // Re-trip and confirm end_all_jobs resets all breakers.
@@ -655,8 +845,8 @@ mod tests {
         assert!(apps.stopped(app).is_some());
         assert!(*old_rx.borrow());
 
-        assert!(apps.resume(app));
-        let new_epoch = apps.probe_app_epoch(app);
+        let new_epoch = apps.resume(app).expect("resumed stopped app");
+        assert_eq!(new_epoch, apps.probe_app_epoch(app));
         assert_ne!(new_epoch, old_epoch);
         let new_rx = apps.background_cancel_rx(app);
         assert!(!*new_rx.borrow());
@@ -678,5 +868,52 @@ mod tests {
         let new_rx = apps.background_cancel_rx(app);
         assert!(*old_rx.borrow());
         assert!(!*new_rx.borrow());
+    }
+
+    #[test]
+    fn check_revoked_bumps_epoch_cancels_background_and_jobs_and_blocks_stale_begin() {
+        let apps = Apps::new(None);
+        let app = "acme.test";
+        let old_epoch = apps.probe_app_epoch(app);
+        let rx = apps.background_cancel_rx(app);
+        let job = apps.begin_if_epoch(app, "run", old_epoch).unwrap();
+
+        apps.set_revocations(Revocations::unsigned(
+            1,
+            serde_json::json!([{ "id": app, "versions": ["1.0.0"], "reason": "Bad" }]),
+        ))
+        .unwrap();
+        let revoked = apps.check_revoked(&[(app.to_string(), "1.0.0".to_string(), None)]);
+        assert!(revoked.contains_key(app));
+        assert!(apps.revoked(app).is_some());
+        assert!(apps.halted(app));
+        assert!(*rx.borrow());
+        assert!(job.job.cancel_token().is_cancelled());
+        assert!(apps.job(app).is_none());
+        assert_ne!(apps.probe_app_epoch(app), old_epoch);
+        assert_eq!(
+            apps.begin_if_epoch(app, "run", old_epoch).err(),
+            Some(BeginError::StaleEpoch)
+        );
+    }
+
+    #[test]
+    fn set_revocations_retries_persistence_for_same_unpersisted_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_file = tmp.path().join("agent.db");
+        let apps = Apps::new(Some(&db_file));
+        let revoked_path = Apps::dir_beside(&db_file).join("revoked.json");
+        std::fs::create_dir_all(&revoked_path).unwrap();
+
+        let list = Revocations::unsigned(
+            1,
+            serde_json::json!([{ "id": "acme.test", "versions": ["1.0.0"], "reason": "Bad" }]),
+        );
+        assert!(apps.set_revocations(list.clone()).is_err());
+        assert!(apps.withdrawn("acme.test", "1.0.0", None).is_some());
+
+        std::fs::remove_dir_all(&revoked_path).unwrap();
+        apps.set_revocations(list).unwrap();
+        assert!(revoked_path.is_file());
     }
 }

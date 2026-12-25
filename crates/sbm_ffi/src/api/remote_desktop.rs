@@ -1693,17 +1693,39 @@ impl VncRefresh {
     }
 }
 
-/// The key a character is typed with (RFB 7.5.4, X11's keysyms): itself in
-/// Latin-1, offset past it, and a key of its own for what a text field sends as
-/// a control character.
-fn vnc_keysym(character: char) -> u32 {
+/// Converts a Unicode scalar to its RFB X11 keysym (RFC 6143 §7.5.4).
+///
+/// Unmapped C0 (`0x00..=0x1f`) and C1 (`0x80..=0x9f`) control characters return
+/// `None` so invalid keysyms are not sent to the VNC server.
+fn vnc_unicode_keysym(character: char) -> Option<u32> {
     match character {
-        '\u{8}' => 0xff08,
-        '\t' => 0xff09,
-        '\r' | '\n' => 0xff0d,
-        c if u32::from(c) > 0xff => 0x0100_0000 | u32::from(c),
-        c => u32::from(c),
+        '\n' | '\r' => Some(0xff0d),
+        '\t' => Some(0xff09),
+        '\x08' => Some(0xff08),
+        '\x1b' => Some(0xff1b),
+        '\x7f' => Some(0xffff),
+        _ => match character as u32 {
+            code @ (0x20..=0x7e | 0xa0..=0xff) => Some(code),
+            code if code > 0xff => Some(code | 0x0100_0000),
+            _ => None,
+        },
     }
+}
+
+/// Converts a Unicode string to RFB X11 keysyms, collapsing `\r\n` into a single
+/// Return key event and skipping unmapped C0/C1 control characters.
+fn vnc_unicode_keysyms(text: &str) -> Vec<u32> {
+    let mut keysyms = Vec::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+        }
+        if let Some(keycode) = vnc_unicode_keysym(character) {
+            keysyms.push(keycode);
+        }
+    }
+    keysyms
 }
 
 async fn handle_vnc_command(
@@ -1722,8 +1744,7 @@ async fn handle_vnc_command(
             Some(X11Event::KeyEvent(ClientKeyEvent { keycode: code, down }))
         }
         SessionCommand::UnicodeText(text) => {
-            for character in text.chars() {
-                let keycode = vnc_keysym(character);
+            for keycode in vnc_unicode_keysyms(&text) {
                 let _ = client.input(X11Event::KeyEvent(ClientKeyEvent { keycode, down: true })).await;
                 let _ = client.input(X11Event::KeyEvent(ClientKeyEvent { keycode, down: false })).await;
             }
@@ -2032,11 +2053,6 @@ mod tests {
     use ironrdp::pdu::nego::SecurityProtocol;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
-
-    #[test]
-    fn typed_text_is_sent_as_keysyms() {
-        assert_eq!(['a', 'é', 'я', '你', '😀', '\n'].map(vnc_keysym), [0x61, 0xe9, 0x0100_044f, 0x0100_4f60, 0x0101_f600, 0xff0d]);
-    }
 
     fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
         Rect { x, y, width, height }
@@ -2829,6 +2845,28 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("not within ten seconds");
+    }
+
+    #[test]
+    fn vnc_unicode_keysym_follows_rfc_6143() {
+        assert_eq!(vnc_unicode_keysym('a'), Some(0x61));
+        assert_eq!(vnc_unicode_keysym('é'), Some(0xe9));
+        assert_eq!(vnc_unicode_keysym('\n'), Some(0xff0d));
+        assert_eq!(vnc_unicode_keysym('\r'), Some(0xff0d));
+        assert_eq!(vnc_unicode_keysym('\t'), Some(0xff09));
+        assert_eq!(vnc_unicode_keysym('\x08'), Some(0xff08));
+        assert_eq!(vnc_unicode_keysym('\x1b'), Some(0xff1b));
+        assert_eq!(vnc_unicode_keysym('\x7f'), Some(0xffff));
+        assert_eq!(vnc_unicode_keysym('你'), Some(0x0100_4f60));
+        assert_eq!(vnc_unicode_keysym('😀'), Some(0x0101_f600));
+        assert_eq!(vnc_unicode_keysym('\0'), None);
+        assert_eq!(vnc_unicode_keysym('\x07'), None);
+        assert_eq!(vnc_unicode_keysym('\u{0085}'), None);
+        assert_eq!(vnc_unicode_keysym('\u{009f}'), None);
+        assert_eq!(
+            vnc_unicode_keysyms("a\r\nb\r\r\n\0\u{0085}你"),
+            vec![0x61, 0xff0d, 0x62, 0xff0d, 0xff0d, 0x0100_4f60]
+        );
     }
 
     #[test]

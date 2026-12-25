@@ -6828,6 +6828,11 @@ class AppLocalizationsIt extends AppLocalizations {
   String get pluginReload => 'Ricarica';
 
   @override
+  String pluginRollback(String version) {
+    return 'Torna alla v$version';
+  }
+
+  @override
   String get pluginPermissions => 'Permessi';
 
   @override
@@ -6860,6 +6865,10 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get pluginPermBackground =>
       'Eseguire attività e pianificazioni in background';
+
+  @override
+  String get pluginPermEvents =>
+      'Sapere quando i terminali si aprono e si chiudono, quando terminano i loro comandi e i trasferimenti di file e quando cambiano i container, senza il contenuto';
 
   @override
   String get pluginPermProviders =>
@@ -7118,6 +7127,16 @@ class AppLocalizationsIt extends AppLocalizations {
       'Un plugin firmato non può essere sostituito da un editore diverso';
 
   @override
+  String pluginErrPublisherKeyChanged(String publisher) {
+    return 'Non è firmato con la chiave dei plugin installati di $publisher. Se $publisher ha davvero cambiato chiave, rimuovi prima quei plugin installati.';
+  }
+
+  @override
+  String pluginPublisherKey(String key) {
+    return 'Chiave dell’editore $key';
+  }
+
+  @override
   String pluginErrIdMismatch(String actual, String expected) {
     return 'L’ID del manifest `$actual` non corrisponde a `$expected`';
   }
@@ -7140,6 +7159,11 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String pluginTripped(String reason) {
     return 'Disattivato dopo ripetuti errori: $reason';
+  }
+
+  @override
+  String pluginRevoked(String reason) {
+    return 'Bloccato da ServerBox: $reason';
   }
 
   @override

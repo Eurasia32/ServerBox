@@ -8,9 +8,12 @@ import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
+import 'package:server_box/data/provider/app_container.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 final _log = Logger('PluginBackup');
 
@@ -185,7 +188,7 @@ abstract final class PluginBackup {
           installed.add({
             'id': p.id,
             'version': p.version,
-            'enabled': p.enabled,
+            if (p.revoked == null) 'enabled': p.enabled,
             if (p.signer != null) 'signer': p.signer,
           });
         }
@@ -342,12 +345,29 @@ abstract final class PluginBackup {
               applyMeta &&
               local.enabled != enabled &&
               !local.isDev) {
-            await activeService.setEnabled(
-              id,
-              enabled: enabled,
-              touchBackup: false,
-            );
-            appliedEnabled.add(id);
+            try {
+              if (!enabled) {
+                final container = AppContainer.maybeContainer;
+                if (container != null) {
+                  try {
+                    await container
+                        .read(pluginHookDispatcherProvider)
+                        .onPluginDisabling(container: container, pluginId: id);
+                  } on StateError {
+                    // Container was disposed before the last-call hook ran.
+                  }
+                }
+              }
+              await activeService.setEnabled(
+                id,
+                enabled: enabled,
+                touchBackup: false,
+              );
+              appliedEnabled.add(id);
+            } on ffi.PluginBridgeError_Revoked {
+              // Withdrawn since: it stays off, and the others are still applied.
+              _log.info('$id is withdrawn, so not turned on');
+            }
           }
         }
       } catch (e, s) {

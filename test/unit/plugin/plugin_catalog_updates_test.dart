@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
+import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
@@ -28,7 +29,11 @@ ffi.PluginInfo _info({
   List<String> pendingPermissions = const [],
   List<String> execAllow = const [],
   List<String> httpAllow = const [],
+  String? rolledBackFrom,
   ffi.PluginTripped? tripped,
+  String? revoked,
+  String? previousVersion,
+  String? publisherKey,
 }) => ffi.PluginInfo(
   id: id,
   version: version,
@@ -45,7 +50,11 @@ ffi.PluginInfo _info({
   generation: BigInt.one,
   enabled: true,
   tripped: tripped,
+  revoked: revoked,
+  previousVersion: previousVersion,
+  publisherKey: publisherKey,
   isDev: isDev,
+  rolledBackFrom: rolledBackFrom,
   hasNativeUi: false,
   hasServerCard: false,
   hasProbes: false,
@@ -95,6 +104,16 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
   final Map<String, ffi.PluginPreview> previews;
   final List<String> installedIds = [];
   final List<bool> approvePermissionsArgs = [];
+  final List<String> revocations = [];
+
+  @override
+  Future<void> init(String rootDir) async {}
+
+  @override
+  Future<List<String>> setRevocations(String raw) async {
+    revocations.add(raw);
+    return const [];
+  }
   final List<ffi.PluginExpectedInstall?> expectedStateArgs = [];
   final Set<String> supersedeIds;
   List<ffi.PluginInfo> livePlugins;
@@ -344,6 +363,15 @@ void main() {
       hasWebUi: false,
     );
     expect(PluginCatalog.canAutoUpdatePreview(installed, samePreview), isTrue);
+    final rolledBack = _info(
+      id: 'serverbox.gpu',
+      version: '0.2.0',
+      permissions: const ['status', 'exec-argv'],
+      approvedPermissions: const ['status', 'exec-argv'],
+      execAllow: const ['nvidia-smi'],
+      rolledBackFrom: '0.3.0',
+    );
+    expect(PluginCatalog.canAutoUpdatePreview(rolledBack, samePreview), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedPerm), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedExec), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedHttp), isFalse);
@@ -784,6 +812,108 @@ void main() {
     expect(updates(entry(const {}), '1.0.1'), ['acme.notes']);
   });
 
+  test('a version someone went back from is offered, not installed unasked', () {
+    const signer = 'serverbox-plugin-mldsa87-2026';
+    PluginCatalogEntry entry(String version) => PluginCatalogEntry(
+      id: 'serverbox.gpu',
+      version: version,
+      title: 'GPU',
+      downloadUrl: 'https://official.example/gpu.fsba',
+      sha256: '0' * 64,
+      signedBy: signer,
+      isOfficial: true,
+    );
+    final back = _info(
+      id: 'serverbox.gpu',
+      version: '1.0.0',
+      rolledBackFrom: '2.0.0',
+    );
+    expect(PluginCatalog.canAutoUpdate(back, entry('2.0.0')), isFalse);
+    expect(PluginCatalog.canAutoUpdate(back, entry('2.0.1')), isTrue);
+    expect(
+      PluginCatalog.computeAvailableUpdates([back], [entry('2.0.0')]),
+      isNotEmpty,
+    );
+    // A withdrawn plugin with pending permissions still gets replacement updates,
+    // while a non-withdrawn plugin with pending permissions waits for review.
+    final pendingNormal = _info(
+      id: 'serverbox.gpu',
+      version: '1.0.0',
+      permissions: const ['status', 'metrics'],
+      approvedPermissions: const ['status'],
+      pendingPermissions: const ['metrics'],
+    );
+    final pendingRevoked = _info(
+      id: 'serverbox.gpu',
+      version: '1.0.0',
+      permissions: const ['status', 'metrics'],
+      approvedPermissions: const ['status'],
+      pendingPermissions: const ['metrics'],
+      revoked: 'Leaks keys',
+    );
+    expect(
+      PluginCatalog.computeAvailableUpdates([pendingNormal], [entry('2.0.0')]),
+      isEmpty,
+    );
+    expect(
+      PluginCatalog.computeAvailableUpdates([pendingRevoked], [entry('2.0.0')]),
+      isNotEmpty,
+    );
+
+    const def = BundledPluginDef(
+      id: 'serverbox.gpu',
+      version: '2.0.0',
+      assetPath: 'gpu.fsba',
+    );
+    bool seeds(String? rolledBackFrom) => BundledPluginTracker.shouldSeed(
+      def: def,
+      dismissed: const {},
+      installedVersion: '1.0.0',
+      installedIsDev: false,
+      installedSigner: signer,
+      bundledSigner: signer,
+      rolledBackFrom: rolledBackFrom,
+    );
+    expect(seeds('2.0.0'), isFalse);
+    expect(seeds(null), isTrue);
+  });
+
+  test('only the official catalog withdraws plugins', () async {
+    final index = utf8.encode(
+      jsonEncode({
+        'plugins': <Object?>[],
+        'revocations': {'list': '{}', 'key': 'k', 'signature': 's'},
+      }),
+    );
+    final adapter = _StubFfiAdapter(const {});
+    final service = PluginService(
+      ffiAdapter: adapter,
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          'https://official.example/index.json': index,
+          'https://custom.example/index.json': index,
+        }),
+    );
+    final tmp = await Directory.systemTemp.createTemp('sbm_revocations_');
+    addTearDown(() => tmp.delete(recursive: true));
+    await service.init(rootDir: tmp);
+    await PluginCatalog.fetchAll(
+      service,
+      officialUrls: const [],
+      customUrls: const ['https://custom.example/index.json'],
+    );
+    expect(adapter.revocations, isEmpty);
+    await PluginCatalog.fetchAll(
+      service,
+      officialUrls: const ['https://official.example/index.json'],
+    );
+    expect(adapter.revocations, [
+      '{"list":"{}","key":"k","signature":"s"}',
+    ]);
+    expect(PluginCatalog.revocationsIn(utf8.encode('[]')), isNull);
+    expect(PluginCatalog.revocationsIn(utf8.encode('not json')), isNull);
+  });
+
   test('the catalog offers only what this app can run', () {
     final index = utf8.encode(
       jsonEncode([
@@ -855,17 +985,39 @@ void main() {
     );
   });
 
-  test('a plugin turned off for failing is another state of the bars', () {
+  test('what is shown of a plugin is another state once it changes', () {
     const why = ffi.PluginTripped(
       entry: ffi.PluginExportKind.ui,
       fault: ffi.PluginFaultKind.trap,
     );
-    RunnableUiPlugins bar(ffi.PluginTripped? tripped) => RunnableUiPlugins([
-      _info(id: 'acme.notes', version: '1.0.0', tripped: tripped),
+    RunnableUiPlugins bar({
+      ffi.PluginTripped? tripped,
+      String? revoked,
+      String? previousVersion,
+      String? rolledBackFrom,
+      String? publisherKey,
+    }) => RunnableUiPlugins([
+      _info(
+        id: 'acme.notes',
+        version: '1.0.0',
+        tripped: tripped,
+        revoked: revoked,
+        previousVersion: previousVersion,
+        rolledBackFrom: rolledBackFrom,
+        publisherKey: publisherKey,
+      ),
     ]);
-    expect(bar(null), bar(null));
-    expect(bar(why), isNot(bar(null)));
-    expect(bar(why).hashCode, isNot(bar(null).hashCode));
+    expect(bar(), bar());
+    for (final other in [
+      bar(tripped: why),
+      bar(revoked: 'Leaks keys'),
+      bar(previousVersion: '0.9.0'),
+      bar(rolledBackFrom: '1.1.0'),
+      bar(publisherKey: 'mldsa87:aa'),
+    ]) {
+      expect(other, isNot(bar()));
+      expect(other.hashCode, isNot(bar().hashCode));
+    }
   });
 
   test('this app names the version pubspec.yaml does', () {

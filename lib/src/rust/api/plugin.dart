@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
@@ -98,6 +98,25 @@ Future<PluginInfo> pluginMountDevDir({
 Future<PluginInfo> pluginReload({required String id, required String locale}) =>
     RustLib.instance.api.crateApiPluginPluginReload(id: id, locale: locale);
 
+/// Takes in the official catalog's `revocations` ([raw], its JSON): turns off
+/// what it withdraws, whose ids are answered. One that is not signed by
+/// ServerBox, or no newer than the one in force, changes nothing.
+Future<List<String>> pluginSetRevocations({required String raw}) =>
+    RustLib.instance.api.crateApiPluginPluginSetRevocations(raw: raw);
+
+/// Puts back the version the last update replaced, with what was approved for it.
+/// When [expected_version] is given, refuses with `Superseded` if the retained
+/// version changed in the meantime.
+Future<PluginInfo> pluginRollback({
+  required String id,
+  required String locale,
+  String? expectedVersion,
+}) => RustLib.instance.api.crateApiPluginPluginRollback(
+  id: id,
+  locale: locale,
+  expectedVersion: expectedVersion,
+);
+
 /// Explicitly approves permissions for [id], rejecting if the manifest changed
 /// since [expected_permissions] was reviewed by the user.
 Future<PluginInfo> pluginApprovePermissions({
@@ -114,11 +133,15 @@ Future<PluginInfo> pluginApprovePermissions({
   expectedHttpAllow: expectedHttpAllow,
 );
 
-Future<void> pluginSetEnabled({required String id, required bool enabled}) =>
-    RustLib.instance.api.crateApiPluginPluginSetEnabled(
-      id: id,
-      enabled: enabled,
-    );
+Future<void> pluginSetEnabled({
+  required String id,
+  required bool enabled,
+  required String locale,
+}) => RustLib.instance.api.crateApiPluginPluginSetEnabled(
+  id: id,
+  enabled: enabled,
+  locale: locale,
+);
 
 Future<void> pluginRemove({required String id}) =>
     RustLib.instance.api.crateApiPluginPluginRemove(id: id);
@@ -163,15 +186,18 @@ Future<String> pluginInvokeCancellable({
 );
 
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
-/// to `event`'s kind. Returns the list of plugin IDs that succeeded.
+/// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
+/// the list of plugin IDs that succeeded.
 Future<List<String>> pluginDispatchHook({
   required PluginHookEvent event,
+  String? only,
   String? targetId,
   List<String>? excludedPlugins,
   String? locale,
   required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
 }) => RustLib.instance.api.crateApiPluginPluginDispatchHook(
   event: event,
+  only: only,
   targetId: targetId,
   excludedPlugins: excludedPlugins,
   locale: locale,
@@ -389,6 +415,15 @@ sealed class PluginBridgeError
       PluginBridgeError_ReservedPublisher;
   const factory PluginBridgeError.publisherChanged() =
       PluginBridgeError_PublisherChanged;
+
+  /// Not signed with the key [publisher]'s installed plugins are.
+  const factory PluginBridgeError.publisherKeyChanged({
+    required String publisher,
+  }) = PluginBridgeError_PublisherKeyChanged;
+
+  /// ServerBox withdrew this version.
+  const factory PluginBridgeError.revoked({required String reason}) =
+      PluginBridgeError_Revoked;
   const factory PluginBridgeError.idMismatch({
     required String expected,
     required String actual,
@@ -502,6 +537,39 @@ sealed class PluginHookEvent with _$PluginHookEvent {
       PluginHookEvent_ServerAdded;
   const factory PluginHookEvent.serverRemoved({required String serverId}) =
       PluginHookEvent_ServerRemoved;
+
+  /// No [server_id] for a shell on this device.
+  const factory PluginHookEvent.sessionOpened({String? serverId}) =
+      PluginHookEvent_SessionOpened;
+  const factory PluginHookEvent.sessionClosed({String? serverId}) =
+      PluginHookEvent_SessionClosed;
+  const factory PluginHookEvent.commandFinished({
+    String? serverId,
+    int? exitCode,
+    int? durationMs,
+  }) = PluginHookEvent_CommandFinished;
+  const factory PluginHookEvent.transferFinished({
+    String? fromServer,
+    String? toServer,
+    required bool directory,
+    required bool ok,
+  }) = PluginHookEvent_TransferFinished;
+  const factory PluginHookEvent.containerChanged({
+    required String serverId,
+    required String target,
+    required String action,
+    required bool ok,
+  }) = PluginHookEvent_ContainerChanged;
+  const factory PluginHookEvent.appForeground() = PluginHookEvent_AppForeground;
+  const factory PluginHookEvent.appBackground() = PluginHookEvent_AppBackground;
+  const factory PluginHookEvent.pluginEnabled({required String version}) =
+      PluginHookEvent_PluginEnabled;
+  const factory PluginHookEvent.pluginUpdated({
+    required String previous,
+    required String version,
+  }) = PluginHookEvent_PluginUpdated;
+  const factory PluginHookEvent.pluginDisabling({required String version}) =
+      PluginHookEvent_PluginDisabling;
 }
 
 enum PluginHookKind {
@@ -511,6 +579,19 @@ enum PluginHookKind {
   serverError,
   serverAdded,
   serverRemoved,
+  sessionOpened,
+  sessionClosed,
+  commandFinished,
+  transferFinished,
+  containerChanged,
+  stackChanged,
+  alertFiring,
+  alertResolved,
+  appForeground,
+  appBackground,
+  pluginEnabled,
+  pluginUpdated,
+  pluginDisabling,
 }
 
 @freezed
@@ -645,10 +726,22 @@ class PluginInfo {
   final List<String> approvedPermissions;
   final List<String> pendingPermissions;
   final String? signer;
+
+  /// Fingerprint of the publisher's own key, when it signed the package.
+  final String? publisherKey;
   final String wasmDigest;
   final BigInt generation;
   final bool enabled;
   final PluginTripped? tripped;
+
+  /// Why ServerBox withdrew this version, when it did: it cannot be turned on.
+  final String? revoked;
+
+  /// The version the last update replaced, which [`plugin_rollback`] puts back.
+  final String? previousVersion;
+
+  /// The version it was rolled back from: not installed again unless asked.
+  final String? rolledBackFrom;
   final bool isDev;
   final bool hasNativeUi;
   final bool hasServerCard;
@@ -675,10 +768,14 @@ class PluginInfo {
     required this.approvedPermissions,
     required this.pendingPermissions,
     this.signer,
+    this.publisherKey,
     required this.wasmDigest,
     required this.generation,
     required this.enabled,
     this.tripped,
+    this.revoked,
+    this.previousVersion,
+    this.rolledBackFrom,
     required this.isDev,
     required this.hasNativeUi,
     required this.hasServerCard,
@@ -707,10 +804,14 @@ class PluginInfo {
       approvedPermissions.hashCode ^
       pendingPermissions.hashCode ^
       signer.hashCode ^
+      publisherKey.hashCode ^
       wasmDigest.hashCode ^
       generation.hashCode ^
       enabled.hashCode ^
       tripped.hashCode ^
+      revoked.hashCode ^
+      previousVersion.hashCode ^
+      rolledBackFrom.hashCode ^
       isDev.hashCode ^
       hasNativeUi.hashCode ^
       hasServerCard.hashCode ^
@@ -741,10 +842,14 @@ class PluginInfo {
           approvedPermissions == other.approvedPermissions &&
           pendingPermissions == other.pendingPermissions &&
           signer == other.signer &&
+          publisherKey == other.publisherKey &&
           wasmDigest == other.wasmDigest &&
           generation == other.generation &&
           enabled == other.enabled &&
           tripped == other.tripped &&
+          revoked == other.revoked &&
+          previousVersion == other.previousVersion &&
+          rolledBackFrom == other.rolledBackFrom &&
           isDev == other.isDev &&
           hasNativeUi == other.hasNativeUi &&
           hasServerCard == other.hasServerCard &&
@@ -900,6 +1005,9 @@ class PluginPreview {
   final List<String> os;
   final String? cardSlot;
   final String? signer;
+
+  /// Fingerprint of the publisher's own key, when it signed the package.
+  final String? publisherKey;
   final bool hasWebUi;
 
   const PluginPreview({
@@ -918,6 +1026,7 @@ class PluginPreview {
     required this.os,
     this.cardSlot,
     this.signer,
+    this.publisherKey,
     required this.hasWebUi,
   });
 
@@ -938,6 +1047,7 @@ class PluginPreview {
       os.hashCode ^
       cardSlot.hashCode ^
       signer.hashCode ^
+      publisherKey.hashCode ^
       hasWebUi.hashCode;
 
   @override
@@ -960,6 +1070,7 @@ class PluginPreview {
           os == other.os &&
           cardSlot == other.cardSlot &&
           signer == other.signer &&
+          publisherKey == other.publisherKey &&
           hasWebUi == other.hasWebUi;
 }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/generated/l10n/lib_l10n.dart';
@@ -90,6 +92,7 @@ Widget _wrap({
 
 UptimerApi _mockApi({
   void Function(Map<String, dynamic>)? onCreate,
+  Future<void>? createHeld,
 }) {
   return UptimerApi(
     call: (method, path, {query, body}) async {
@@ -222,6 +225,7 @@ UptimerApi _mockApi({
       if (method == 'POST' && path == '/api/v1/me/monitors') {
         final payload = (body as Map).cast<String, dynamic>();
         onCreate?.call(payload);
+        await createHeld;
         return {
           'monitor': {
             'id': 9,
@@ -344,6 +348,51 @@ void main() {
       find.widgetWithText(FilledButton, libL10n.save),
     );
     expect(saveBtn.onPressed, isNull);
+  });
+
+  testWidgets('a one-time push URL is shown after its page was left', (
+    tester,
+  ) async {
+    final user = ValueNotifier<LkcUser?>(_user);
+    addTearDown(user.dispose);
+    final held = Completer<void>();
+    Map<String, dynamic>? created;
+    final api = _mockApi(
+      onCreate: (b) => created = b,
+      createHeld: held.future,
+    );
+    await tester.pumpWidget(
+      _wrap(
+        user: user,
+        api: api,
+        child: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => UptimerEditPage.route.go(context),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Heartbeat'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Nightly Backup');
+    await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+    await tester.pump();
+    expect(created, isNotNull);
+
+    Navigator.of(tester.element(find.byType(UptimerEditPage))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(UptimerEditPage), findsNothing);
+    held.complete();
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('https://up.lolli.tech/api/v1/push/tok_secret_once'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('UptimerEditPage creates heartbeat monitor and shows one-time push URL', (

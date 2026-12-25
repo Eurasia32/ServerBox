@@ -111,6 +111,16 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
       throw UnimplementedError();
 
   @override
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<List<String>> setRevocations(String raw) async => const [];
+
+  @override
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
@@ -120,7 +130,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   }) => throw UnimplementedError();
 
   @override
-  Future<void> setEnabled(String id, bool enabled) async {}
+  Future<void> setEnabled(String id, bool enabled, String locale) async {}
 
   @override
   Future<void> remove(String id) async {}
@@ -178,6 +188,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
+    String? only,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -442,6 +453,14 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       ),
     );
     return next;
+  }
+
+  final List<String> rolledBackIds = [];
+
+  @override
+  Future<ffi.PluginInfo> rollback(String id, {String? expectedVersion}) async {
+    rolledBackIds.add(id);
+    return state.asData!.value.byId(id)!;
   }
 
   @override
@@ -887,6 +906,7 @@ void main() {
               entry: ffi.PluginExportKind.probe,
               fault: ffi.PluginFaultKind.timeout,
             ),
+            previousVersion: '0.9.0',
             isDev: false,
             hasNativeUi: true,
             hasServerCard: false,
@@ -919,6 +939,9 @@ void main() {
     await tester.pumpAndSettle();
     final en = AppLocalizationsEn();
     expect(find.text(en.pluginTripped(en.pluginFaultTimeout)), findsOneWidget);
+    await tester.tap(find.text(en.pluginRollback('0.9.0')));
+    await tester.pumpAndSettle();
+    expect(notifier.rolledBackIds, ['example.native_demo']);
     await tester.tap(find.text(en.enable));
     await tester.pumpAndSettle();
     expect(notifier.setEnabledCalls, [('example.native_demo', true)]);
@@ -3068,6 +3091,287 @@ void main() {
     },
   );
 
+  // A restart that takes seconds, and the page pulled to refresh meanwhile.
+  testWidgets('an action that a refresh overtook still says how it went', (
+    tester,
+  ) async {
+    final answers = <String, List<Completer<PluginUiActionResult>>>{};
+    final controller = PluginReactiveController();
+    final spec = PluginUiSpec(
+      refreshAction: 'refresh',
+      initialState: const {'state': 'running'},
+      root: const PluginUiColumn(
+        children: [
+          PluginUiText(text: '', textKey: 'state'),
+          PluginUiButton(
+            id: 'restart',
+            label: 'Restart',
+            action: PluginUiActionRemote(action: 'restart'),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => ToastHost(child: child!),
+          home: Scaffold(
+            body: PluginReactiveView(
+              sessionId: 'overtaken',
+              spec: spec,
+              controller: controller,
+              onRemoteAction: (action, _, {required isPoll}) {
+                final answer = Completer<PluginUiActionResult>();
+                answers.putIfAbsent(action, () => []).add(answer);
+                return answer.future;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Future<void> restartOvertaken() async {
+      await tester.tap(find.text('Restart'));
+      await tester.pump();
+      unawaited(controller.refresh());
+      await tester.pump();
+      answers['refresh']!.removeAt(0).complete(
+        const PluginUiActionResult(patch: {'state': 'fresh'}),
+      );
+      await tester.pump();
+    }
+
+    await restartOvertaken();
+    answers['restart']!.removeAt(0).completeError('unit is masked');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('unit is masked'), findsOneWidget);
+    Toast.dismissAll();
+    await tester.pumpAndSettle();
+
+    await restartOvertaken();
+    answers['restart']!.removeAt(0).complete(
+      const PluginUiActionResult(
+        patch: {'state': 'restarting'},
+        effects: [
+          PluginUiEffectToast(
+            message: 'Restarted',
+            tone: PluginUiTone.success,
+          ),
+          PluginUiEffectTrigger(action: 'refresh'),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Restarted'), findsOneWidget);
+    expect(find.text('restarting'), findsOneWidget);
+    // What it asked for next is the newest reading there is.
+    answers['refresh']!.removeAt(0).complete(
+      const PluginUiActionResult(patch: {'state': 'after the restart'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('after the restart'), findsOneWidget);
+    Toast.dismissAll();
+    await tester.pumpAndSettle();
+  });
+
+  // The sheet draws what the answer brought, so the two go together: a
+  // confirmation with the plan of the row before it would delete that one.
+  testWidgets('a confirmation opens with its own action in it, or not at all', (
+    tester,
+  ) async {
+    final answers = <String, Completer<PluginUiActionResult>>{};
+    final controller = PluginReactiveController();
+    final spec = PluginUiSpec(
+      refreshAction: 'refresh',
+      initialState: const {
+        'plan': 'delete the rule before',
+        'rows': [
+          {'id': 'a', 'rule': 'rule A'},
+          {'id': 'b', 'rule': 'rule B'},
+        ],
+      },
+      root: const PluginUiDataTable(
+        id: 'rules',
+        itemsKey: 'rows',
+        itemKey: 'id',
+        columns: [PluginUiDataColumn(key: 'rule', label: 'Rule')],
+        rowAction: PluginUiActionRemote(
+          action: 'plan',
+          fromRow: {'id': 'id'},
+        ),
+      ),
+      sheets: const {
+        'confirm': PluginUiSheetSpec(
+          title: 'Delete rule',
+          body: PluginUiText(text: '', textKey: 'plan'),
+        ),
+      },
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => ToastHost(child: child!),
+          home: Scaffold(
+            body: PluginReactiveView(
+              sessionId: 'own-plan',
+              spec: spec,
+              controller: controller,
+              onRemoteAction: (action, payload, {required isPoll}) =>
+                  (answers['$action ${payload['id'] ?? ''}'.trim()] =
+                          Completer<PluginUiActionResult>())
+                      .future,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    PluginUiActionResult plan(String rule) => PluginUiActionResult(
+      patch: {'plan': 'delete $rule'},
+      effects: const [PluginUiEffectOpenSheet(sheet: 'confirm')],
+    );
+
+    // Overtaken by a refresh only.
+    await tester.tap(find.text('rule B'));
+    await tester.pump();
+    unawaited(controller.refresh());
+    await tester.pump();
+    answers['refresh']!.complete(const PluginUiActionResult());
+    await tester.pump();
+    answers['plan b']!.complete(plan('B'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete rule'), findsOneWidget);
+    expect(find.text('delete B'), findsOneWidget);
+    await tester.tap(find.text(libL10n.cancel));
+    await tester.pumpAndSettle();
+
+    // Overtaken by the next row: that one's confirmation stays the only one.
+    await tester.tap(find.text('rule A'));
+    await tester.pump();
+    final first = answers['plan a']!;
+    await tester.tap(find.text('rule B'));
+    await tester.pump();
+    answers['plan b']!.complete(plan('B'));
+    await tester.pumpAndSettle();
+    first.complete(plan('A'));
+    await tester.pumpAndSettle();
+    expect(find.text('delete B'), findsOneWidget);
+    expect(find.text('delete A'), findsNothing);
+    expect(find.text('Delete rule'), findsOneWidget);
+  });
+
+  testWidgets(
+    'PluginReactiveView drops stale response across A->B->A session switch and ignores late refresh after user patch',
+    (tester) async {
+      final controller = PluginReactiveController();
+      addTearDown(controller.dispose);
+      final answers = <String, Completer<PluginUiActionResult>>{};
+      var callSeq = 0;
+      final spec = PluginUiSpec(
+        refreshAction: 'refresh',
+        initialState: const {
+          'status': 'idle',
+          'rows': [
+            {'id': 'a', 'rule': 'rule A'},
+          ],
+        },
+        root: const PluginUiColumn(
+          children: [
+            PluginUiText(text: '', textKey: 'status'),
+            PluginUiDataTable(
+              id: 'rules',
+              itemsKey: 'rows',
+              itemKey: 'id',
+              columns: [PluginUiDataColumn(key: 'rule', label: 'Rule')],
+              rowAction: PluginUiActionRemote(
+                action: 'plan',
+                fromRow: {'id': 'id'},
+              ),
+            ),
+          ],
+        ),
+      );
+      final session = ValueNotifier<String>('sess-a');
+      addTearDown(session.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (_, child) => ToastHost(child: child!),
+            home: Scaffold(
+              body: session.listenVal(
+                (sid) => PluginReactiveView(
+                  sessionId: sid,
+                  spec: spec,
+                  controller: controller,
+                  onRemoteAction: (action, payload, {required isPoll}) =>
+                      (answers['${++callSeq}:$action'] =
+                              Completer<PluginUiActionResult>())
+                          .future,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Start user action in sess-a, switch A -> B -> A, start a new call in
+      // reopened sess-a, then finish the stale call from the earlier visit.
+      await tester.tap(find.text('rule A'));
+      await tester.pump();
+      final oldCall = answers['1:plan']!;
+
+      session.value = 'sess-b';
+      await tester.pump();
+      session.value = 'sess-a';
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('rule A'));
+      await tester.pump();
+      final newCall = answers['2:plan']!;
+      expect(controller.busyListenable.value, isTrue);
+
+      oldCall.complete(
+        const PluginUiActionResult(patch: {'status': 'from-old-a'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('from-old-a'), findsNothing);
+      expect(find.text('idle'), findsOneWidget);
+      // Stale finally must not decrement the reopened session's busy counter.
+      expect(controller.busyListenable.value, isTrue);
+
+      // While user action `newCall` is still in flight, start a refresh, then
+      // finish `newCall` first: the late refresh started before `newCall`
+      // answered must not overwrite the user action's patch.
+      unawaited(controller.refresh());
+      await tester.pump();
+      final lateRefresh = answers['3:refresh']!;
+      newCall.complete(
+        const PluginUiActionResult(patch: {'status': 'user-applied'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('user-applied'), findsOneWidget);
+
+      lateRefresh.complete(
+        const PluginUiActionResult(patch: {'status': 'stale-refresh'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('user-applied'), findsOneWidget);
+      expect(find.text('stale-refresh'), findsNothing);
+      expect(controller.busyListenable.value, isFalse);
+    },
+  );
+
   testWidgets(
     'PluginReactiveView shows centered circular LoadingRing during initAction with zero bare LinearProgressIndicator',
     (tester) async {
@@ -3415,6 +3719,47 @@ void main() {
       expect(unsignedFinder, findsOneWidget);
       expect(tester.widget<Text>(unsignedFinder).style?.color, warnColor);
       expect(find.text(AppLocalizationsEn().pluginBuiltIn), findsNothing);
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
+      // Its publisher's own key says who, not that anyone vouches for it.
+      unawaited(
+        showPluginPermissionSheet(
+          ctx,
+          title: 'ThirdParty',
+          id: 'thirdparty.tool',
+          version: '1.0.0',
+          permissions: const ['process'],
+          publisherKey: 'mldsa87:${'0123456789abcdef' * 4}',
+          readOnly: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final keyFinder = find.text(
+        AppLocalizationsEn().pluginPublisherKey('0123456789abcdef'),
+      );
+      expect(keyFinder, findsOneWidget);
+      expect(tester.widget<Text>(keyFinder).style?.color, warnColor);
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
+      // One of another length is shown as far as it goes.
+      unawaited(
+        showPluginPermissionSheet(
+          ctx,
+          title: 'ThirdParty',
+          id: 'thirdparty.tool',
+          version: '1.0.0',
+          permissions: const ['process'],
+          publisherKey: 'mldsa87:ab',
+          readOnly: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppLocalizationsEn().pluginPublisherKey('ab')),
+        findsOneWidget,
+      );
       await tester.tap(find.text(libL10n.ok));
       await tester.pumpAndSettle();
 

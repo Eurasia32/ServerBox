@@ -513,6 +513,11 @@ final class PluginCatalog {
       timeout: timeout,
     );
     final baseUri = resolveBaseUri(initialUri, res.finalUri);
+    if (isOfficial) {
+      if (revocationsIn(res.bytes) case final raw?) {
+        await service.applyRevocations(raw);
+      }
+    }
     return parseBytes(
       res.bytes,
       baseUri,
@@ -651,6 +656,18 @@ final class PluginCatalog {
     return bytes;
   }
 
+  /// The `revocations` of a catalog, as the JSON Rust reads
+  /// (`sbm_app_runtime::revocation`).
+  static String? revocationsIn(List<int> bytes) {
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      final revocations = decoded is Map ? decoded['revocations'] : null;
+      return revocations is Map ? jsonEncode(revocations) : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// The plugins of a catalog index that this app ([appVersion]) can run.
   static List<PluginCatalogEntry> parseBytes(
     List<int> bytes,
@@ -714,7 +731,9 @@ final class PluginCatalog {
   static const hostVersion = '1.0.${BuildData.build}';
 
   /// Returns catalog entries with strictly newer SemVer versions for eligible
-  /// installed plugins (non-dev, no pending permissions) that run on this app.
+  /// installed plugins (non-dev, and either approved or withdrawn so a
+  /// withdrawn plugin with pending permissions can still be replaced) that run
+  /// on this app.
   static Map<String, PluginCatalogEntry> computeAvailableUpdates(
     List<ffi.PluginInfo> installed,
     List<PluginCatalogEntry> catalog, {
@@ -727,7 +746,9 @@ final class PluginCatalog {
     }
     final out = <String, PluginCatalogEntry>{};
     for (final p in installed) {
-      if (p.isDev || p.pendingPermissions.isNotEmpty) continue;
+      if (p.isDev || (p.pendingPermissions.isNotEmpty && p.revoked == null)) {
+        continue;
+      }
       final entry = catalogById[p.id];
       if (entry == null) continue;
       if (entry.updates(p.version, appVersion: appVersion)) {
@@ -754,6 +775,8 @@ final class PluginCatalog {
       return false;
     }
     if (installed.id != entry.id) return false;
+    // Someone went back from it: offered, not installed unasked.
+    if (installed.rolledBackFrom == entry.version) return false;
     return entry.updates(installed.version);
   }
 
@@ -775,6 +798,9 @@ final class PluginCatalog {
       return false;
     }
     if (!isUpdateAvailable(preview.version, installed.version)) {
+      return false;
+    }
+    if (installed.rolledBackFrom == preview.version) {
       return false;
     }
     final approvedPerms = installed.approvedPermissions.toSet();
