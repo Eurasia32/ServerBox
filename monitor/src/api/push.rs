@@ -402,8 +402,7 @@ fn test_subject(push: &PushConfig) -> String {
 
 /// Paces `POST /push/test` across every caller.
 ///
-/// Its own limiter rather than a reserved name in `PushRateLimiter::global()`,
-/// whose keys are user-chosen channel names and so cannot be reserved.
+/// Its own limiter: a channel's counts what that channel was sent.
 struct TestLimiter(PushRateLimiter);
 
 impl TestLimiter {

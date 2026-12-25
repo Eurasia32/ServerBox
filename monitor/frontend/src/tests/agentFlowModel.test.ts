@@ -105,9 +105,30 @@ describe('a task read from its session', () => {
   })
 
   it('shows why the model failed', () => {
-    const failed = entry({ role: 'assistant', content: [], stopReason: 'error', errorMessage: '401 Unauthorized' })
-    const { steps } = deriveSteps([user('hi'), failed], 'failed', null, null)
-    expect(steps[0].error).toBe('401 Unauthorized')
+    const failed = () => entry({ role: 'assistant', content: [], stopReason: 'error', errorMessage: '401 Unauthorized' })
+    const { steps } = deriveSteps([user('hi'), failed()], 'failed', null, null)
+    expect(steps.map((s) => [s.state, s.error])).toEqual([['failed', '401 Unauthorized']])
+
+    // After a command, which did not fail itself; and not once it was asked again.
+    const ran = [
+      user('hi'),
+      say('', { id: 'a', name: 'run_command', arguments: { command: 'ls', title: 'A', area: 'files', effect: 'read' } }),
+      result('a', { exitCode: 0, lines: [] }),
+      entry({ role: 'assistant', content: [], stopReason: 'error', errorMessage: 'overloaded' }),
+    ]
+    const after = deriveSteps(ran, 'failed', null, null).steps
+    expect(after.map((s) => [s.state, s.error])).toEqual([['done', null], ['failed', 'overloaded']])
+    expect(currentStep(after)).toBe(1)
+    expect(deriveSteps([...ran, user('again'), say('Done.')], 'done', null, null).steps).toHaveLength(1)
+
+    // User cancellation with stopReason 'aborted' must not render as a failed step.
+    const cancelled = [user('hi'), entry({ role: 'assistant', content: [], stopReason: 'aborted', errorMessage: 'Request was aborted' })]
+    expect(deriveSteps(cancelled, 'cancelled', null, null).steps).toEqual([])
+    expect(deriveSteps(cancelled, 'failed', null, null).steps.map((s) => [s.state, s.error])).toEqual([['failed', 'Request was aborted']])
+
+    // An error stopReason with no errorMessage still creates a failed step so Retry is offered.
+    const bareErr = [user('hi'), entry({ role: 'assistant', content: [], stopReason: 'error' })]
+    expect(deriveSteps(bareErr, 'failed', null, null).steps.map((s) => [s.state, s.error])).toEqual([['failed', '']])
   })
 })
 

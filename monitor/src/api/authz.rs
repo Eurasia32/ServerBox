@@ -124,16 +124,12 @@ pub async fn acting_caller(req: &HttpRequest, state: &AppState) -> Result<Caller
 /// The account, if [claims] are one of its tokens issued after its password
 /// was last set. Earlier ones were paid for by a password that has since been
 /// replaced — the reason to replace one is that somebody else may have it.
-///
-/// To the second, which is all a token's `iat` says: one issued in the same
-/// second as the change still counts, so signing in again right after
-/// changing a password works.
 async fn caller_of(state: &AppState, claims: &auth::Claims) -> Option<Caller> {
     if claims.sub != SUBJECT {
         return None;
     }
     let caller = caller(state).await?;
-    (claims.iat as i64 >= caller.since.div_euclid(1000)).then_some(caller)
+    (!claims.is_older_than(caller.since)).then_some(caller)
 }
 
 /// The account behind a request's API token (#1681), and what the token may

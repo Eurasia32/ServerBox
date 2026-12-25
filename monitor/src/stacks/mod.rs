@@ -903,7 +903,11 @@ async fn redeploy(
         job.finish(JobState::Failed, Some(r.error.into()));
         return Err(r);
     }
-    store::rewrite(&state.db, id, &package.manifest.version, &settings).await.map_err(db_failed)?;
+    if let Err(e) = store::rewrite(&state.db, id, &package.manifest.version, &settings).await {
+        let r = db_failed(e);
+        job.finish(JobState::Failed, Some(r.error.into()));
+        return Err(r);
+    }
     audit(state, Action::Open, Outcome::Ok, format!("{verb} {id} {}", package.manifest.version)).await;
     let stack = compose(runtime, id, &state.stacks.dir(id), package);
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());

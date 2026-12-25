@@ -200,7 +200,7 @@
   })
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented) return
+    if (locked || e.defaultPrevented) return
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       desk.panel = null
@@ -217,7 +217,7 @@
       desk.spotlight = false
       desk.panel = null
       desk.menu = null
-    } else if (!locked) {
+    } else {
       // The session's shortcuts, then the front app's menus by theirs.
       const item = menuItemFor(e, [
         { label: '', items: session() },
@@ -330,6 +330,7 @@
       bind:this={agentView}
       onexit={() => desk.toggleAgent(false)}
       store={desk.agent}
+      {locked}
       onsettings={() => {
         desk.toggleAgent(false)
         desk.open('serverbox.settings', { appState: { section: 'agent' } })

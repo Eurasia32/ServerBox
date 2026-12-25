@@ -5,6 +5,7 @@ import { render } from '@testing-library/svelte'
 import WindowHandleHarness from './fixtures/WindowHandleHarness.svelte'
 import { Desk } from '../desk/deskState.svelte'
 import { registerApp } from '../desk/sys'
+import type { DeskNotification } from '../desk/deskApi'
 import type { WindowHandle } from '../desk/sys/window.svelte'
 
 let off: (() => void) | null = null
@@ -182,5 +183,24 @@ describe('a window with panes', () => {
     first.panes!.close()
     expect(desk.windows.get(id)).toBeUndefined()
     expect(desk.windows.wasClosed(id)).toBe(true)
+  })
+})
+
+describe('a window chosen over Agent mode', () => {
+  it('is brought forward in its place', () => {
+    off = registerApp({
+      publisher: 'acme', name: 'single',
+      title: 'Single',
+      glyph: 'folder',
+      tone: 'soft',
+      load: () => import('./fixtures/AppSettingsPage.svelte'),
+    })
+    const desk = new Desk({ id: 'local', url: '', token: 't' })
+    const id = desk.open('acme.single')!
+    desk.agentMode = true
+    desk.noticeWindows.set(7, id)
+    desk.openNotice({ id: 7, source: 'app:acme.single' } as DeskNotification)
+    expect(desk.agentMode).toBe(false)
+    expect(desk.windows.active?.id).toBe(id)
   })
 })

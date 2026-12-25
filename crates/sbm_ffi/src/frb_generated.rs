@@ -28,14 +28,14 @@
 // Section: imports
 
 use crate::api::bmc::*;
-use crate::api::mosh::*;
 use crate::api::ssh_crypto::*;
 use crate::api::cloudflare::*;
-use crate::api::pve::*;
 use crate::api::control_master::*;
-use crate::api::remote_desktop::*;
+use crate::api::mosh::*;
 use crate::api::agent_pipe::*;
 use crate::api::virt::*;
+use crate::api::pve::*;
+use crate::api::remote_desktop::*;
 use crate::api::plugin::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};
@@ -23978,14 +23978,14 @@ crate::api::virt_libvirt::VirtResourceOp::NetDelete{name} => { <i32>::sse_encode
 // Section: imports
 
 use crate::api::bmc::*;
-use crate::api::mosh::*;
 use crate::api::ssh_crypto::*;
 use crate::api::cloudflare::*;
-use crate::api::pve::*;
 use crate::api::control_master::*;
-use crate::api::remote_desktop::*;
+use crate::api::mosh::*;
 use crate::api::agent_pipe::*;
 use crate::api::virt::*;
+use crate::api::pve::*;
+use crate::api::remote_desktop::*;
 use crate::api::plugin::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
@@ -24214,14 +24214,14 @@ flutter_rust_bridge::frb_generated_boilerplate_io!();
 // Section: imports
 
 use crate::api::bmc::*;
-use crate::api::mosh::*;
 use crate::api::ssh_crypto::*;
 use crate::api::cloudflare::*;
-use crate::api::pve::*;
 use crate::api::control_master::*;
-use crate::api::remote_desktop::*;
+use crate::api::mosh::*;
 use crate::api::agent_pipe::*;
 use crate::api::virt::*;
+use crate::api::pve::*;
+use crate::api::remote_desktop::*;
 use crate::api::plugin::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;

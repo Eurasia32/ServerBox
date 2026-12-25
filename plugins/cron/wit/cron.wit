@@ -10,8 +10,9 @@ interface api {
 interface jobs {
     use sbm:app/types@0.1.0.{error};
 
-    /// Runs a crontab command immediately and streams stdout/stderr lines.
-    run-task: func(command: string) -> result<s32, error>;
+    /// Runs the task of `id` immediately, as cron would, and streams
+    /// stdout/stderr lines.
+    run-task: func(id: string) -> result<s32, error>;
 }
 
 

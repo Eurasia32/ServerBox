@@ -34,7 +34,7 @@ final class BundledPluginDef {
 const kBundledPlugins = <BundledPluginDef>[
   BundledPluginDef(
     id: 'serverbox.cron',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.cron.fsba',
   ),
   BundledPluginDef(
@@ -49,12 +49,12 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.firewall',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.firewall.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.storage',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.storage.fsba',
   ),
   BundledPluginDef(
@@ -84,7 +84,7 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.process',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.process.fsba',
   ),
   BundledPluginDef(

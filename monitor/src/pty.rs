@@ -257,6 +257,7 @@ impl LocalShell {
 
         let (tx, rx) = mpsc::channel(64);
         let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(64);
+        let pid = child.process_id();
         let child = Arc::new(Mutex::new(child));
         struct ReaderProgress {
             done: bool,
@@ -384,7 +385,7 @@ impl LocalShell {
                 let _ = tx.blocking_send(ShellEvent::Exit(status));
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            until_exit(pid);
         });
 
         Ok((
@@ -429,6 +430,27 @@ impl LocalShell {
             .locked()
             .kill();
     }
+}
+
+/// Returns when process [pid] may have exited, without reaping it: that is
+/// `try_wait`'s, under the lock `kill` takes, so that a signal never goes to a
+/// process that has its number since.
+fn until_exit(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid.filter(|&p| p > 0) {
+        // SAFETY: `info` is only written to, and all zeros is a valid one.
+        let ended = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if ended == 0 {
+            return;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+    // Interrupted, not to be waited for, or Windows: asked again soon.
+    std::thread::sleep(std::time::Duration::from_millis(10));
 }
 
 /// The agent user's home directory: `HOME`, or the passwd entry's when the

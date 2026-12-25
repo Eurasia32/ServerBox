@@ -19,6 +19,10 @@ use shell_quote_unix as q;
 pub const LSBLK_COMMAND: &str = "lsblk -J -b -o NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS,FSSIZE,FSAVAIL,FSUSED 2>/dev/null || lsblk -J -b -o NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINT,FSSIZE,FSAVAIL,FSUSED";
 pub const ZPOOL_LIST_COMMAND: &str = "zpool list -Hp -o name,size,alloc,free,health";
 pub const ZPOOL_STATUS_COMMAND: &str = "zpool status -P";
+/// The device each path in the pools is a link to, tab separated: a pool made of
+/// `/dev/disk/by-id/…`, as Proxmox VE makes them, names no path lsblk has. One of
+/// the device mapper (LUKS) goes by its name there.
+const ZPOOL_LINKS_COMMAND: &str = "zpool status -P 2>/dev/null | awk '$1 ~ /^\\// { print $1 }' | while read -r p; do d=$(readlink -f \"$p\" 2>/dev/null); case $d in /dev/dm-*) n=$(cat \"/sys/block/${d#/dev/}/dm/name\" 2>/dev/null) && [ -n \"$n\" ] && [ -e \"/dev/mapper/$n\" ] && d=/dev/mapper/$n ;; esac; printf '%s\\t%s\\n' \"$p\" \"$d\"; done";
 pub const TOOLS_COMMAND: &str = "for t in mdadm zpool smartctl mkfs.ext4 mkfs.xfs mkfs.btrfs sfdisk wipefs cryptsetup; do command -v $t >/dev/null 2>&1 && echo $t; done; true";
 
 /// Non-root SMART probe across all non-zram physical disks. Emits
@@ -39,7 +43,7 @@ pub const SMART_PROBE_LINUX_COMMAND: &str = HEALTH_COMMAND;
 /// `smartctl -n standby -a -j` requires no root on macOS).
 pub const SMART_PROBE_DARWIN_COMMAND: &str = r####"SMARTCTL=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(diskutil list 2>/dev/null | awk '/\(internal, physical\)|\(external, physical\)/{print $1}'); do echo "### $d"; "$SMARTCTL" -n standby -a -j "$d" 2>/dev/null; done; true"####;
 
-/// Full non-root storage probe script (`os`, `lsblk`, `mdstat`, `zpool`, `zstatus`, `tools`, `user`).
+/// Full non-root storage probe script (`os`, `lsblk`, `mdstat`, `zpool`, `zstatus`, `zlinks`, `tools`, `user`).
 pub fn probe_script() -> String {
     format!(
         "LC_ALL=C; export LC_ALL\n\
@@ -50,6 +54,7 @@ pub fn probe_script() -> String {
          echo '### mdstat'; cat /proc/mdstat 2>/dev/null\n\
          echo '### zpool'; {ZPOOL_LIST_COMMAND} 2>/dev/null\n\
          echo '### zstatus'; {ZPOOL_STATUS_COMMAND} 2>/dev/null\n\
+         echo '### zlinks'; {ZPOOL_LINKS_COMMAND}\n\
          echo '### tools'; {TOOLS_COMMAND}\n\
          true"
     )
@@ -233,7 +238,8 @@ impl Held {
                 .collect(),
             pool_devices: pools
                 .iter()
-                .flat_map(|p| p.vdevs.iter().map(|v| v.name.clone()))
+                .flat_map(|p| p.vdevs.iter().flat_map(|v| [Some(v.name.clone()), v.device.clone()]))
+                .flatten()
                 .filter(|n| n.starts_with('/'))
                 .collect(),
         }
@@ -471,6 +477,9 @@ pub struct Vdev {
     pub errors: u64,
     #[serde(default)]
     pub section: Option<String>,
+    /// What `name`, which `zpool` knows it by, is a link to.
+    #[serde(default)]
+    pub device: Option<String>,
     #[serde(default)]
     pub actions: VdevActions,
 }
@@ -579,6 +588,7 @@ pub fn merge_zpool_status(pools: &mut [Pool], stdout: &str) {
                 depth,
                 errors,
                 section: section.clone(),
+                device: None,
                 actions: VdevActions::default(),
             });
         }
@@ -587,6 +597,17 @@ pub fn merge_zpool_status(pools: &mut [Pool], stdout: &str) {
         for i in 0..pool.vdevs.len() {
             pool.vdevs[i].actions = vdev_actions(&pool.vdevs, i);
         }
+    }
+}
+
+/// Reads [`ZPOOL_LINKS_COMMAND`] into the vdevs.
+fn merge_zpool_links(pools: &mut [Pool], stdout: &str) {
+    let links: HashMap<&str, &str> = stdout.lines().filter_map(|l| l.split_once('\t')).collect();
+    for vdev in pools.iter_mut().flat_map(|p| &mut p.vdevs) {
+        vdev.device = links
+            .get(vdev.name.as_str())
+            .filter(|device| !device.is_empty() && **device != vdev.name)
+            .map(|device| device.to_string());
     }
 }
 
@@ -1361,10 +1382,13 @@ impl StorageAction {
                     ));
                 }
                 if *persist {
+                    // In place of a line for this mountpoint, and of the one written here
+                    // for this disk elsewhere. Any other line for the disk is a person's:
+                    // another subvolume, or one that is not mounted by itself.
                     s.push_str(&format!(
                         " && uuid=$(blkid -s UUID -o value {d}) && fst=$(blkid -s TYPE -o value {d}) && [ -n \"$uuid\" ] && [ -n \"$fst\" ] \
                          && cp /etc/fstab /etc/fstab.sbm-bak \
-                         && awk -v u=\"UUID=$uuid\" -v m={mp} '$1 != u && $2 != m' /etc/fstab > /etc/fstab.sbm \
+                         && awk -v u=\"UUID=$uuid\" -v m={mp} '/^[ \\t]*#/ || !($2 == m || $1 == u && $4 == \"defaults,nofail\")' /etc/fstab > /etc/fstab.sbm \
                          && printf 'UUID=%s %s %s defaults,nofail 0 2\\n' \"$uuid\" {mp} \"$fst\" >> /etc/fstab.sbm \
                          && mv /etc/fstab.sbm /etc/fstab",
                         d = q(device)
@@ -1375,7 +1399,7 @@ impl StorageAction {
             Self::Unmount { mountpoint } => {
                 let mp = q(mountpoint.trim_end_matches('/'));
                 format!(
-                    "umount {mp} && if [ -f /etc/fstab ]; then cp /etc/fstab /etc/fstab.sbm-bak && awk -v m={mp} '$2 != m' /etc/fstab > /etc/fstab.sbm && mv /etc/fstab.sbm /etc/fstab; fi"
+                    "umount {mp} && if [ -f /etc/fstab ]; then cp /etc/fstab /etc/fstab.sbm-bak && awk -v m={mp} '/^[ \\t]*#/ || $2 != m' /etc/fstab > /etc/fstab.sbm && mv /etc/fstab.sbm /etc/fstab; fi"
                 )
             }
             Self::CreateRaid {
@@ -1623,6 +1647,7 @@ pub fn parse_probe(stdout: &str) -> ProbeOutcome {
     let mut pools = parse_zpool_list(section("zpool"));
     if !pools.is_empty() {
         merge_zpool_status(&mut pools, section("zstatus"));
+        merge_zpool_links(&mut pools, section("zlinks"));
     }
     let held = Held::of(&arrays, &pools);
     let busy: HashMap<String, String> = disks
@@ -2291,6 +2316,62 @@ md127 : inactive sdg[0](S)\n      976630488 blocks super 1.2\n\nunused devices: 
         assert_eq!(pools[0].vdevs[2].errors, 4);
         assert!(pools[0].vdevs[3].actions.remove);
         assert!(pools[0].vdevs[1].actions.replace && pools[0].vdevs[1].actions.attach);
+    }
+
+    /// A pool made of links in `/dev/disk/by-id`.
+    #[test]
+    fn a_disk_of_a_pool_that_names_it_by_a_link_is_in_use() {
+        let by_id = "/dev/disk/by-id/ata-DISK_1-part3";
+        let out = format!(
+            "### os\nLinux\n### user\nroot\n### lsblk\n{{\"blockdevices\":[\
+             {{\"name\":\"sda\",\"path\":\"/dev/sda\",\"type\":\"disk\",\"size\":100,\"children\":[\
+             {{\"name\":\"sda3\",\"path\":\"/dev/sda3\",\"type\":\"part\",\"size\":90,\"fstype\":\"zfs_member\"}}]}},\
+             {{\"name\":\"sdb\",\"path\":\"/dev/sdb\",\"type\":\"disk\",\"size\":100}}]}}\n\
+             ### zpool\nrpool\t90\t10\t80\tONLINE\n### zstatus\n  pool: rpool\nconfig:\n\n\
+             \tNAME  STATE READ WRITE CKSUM\n\trpool  ONLINE 0 0 0\n\t  {by_id}  ONLINE 0 0 0\n\n\
+             ### zlinks\n{by_id}\t/dev/sda3\n### tools\n"
+        );
+        let ProbeOutcome::Ready { view, .. } = parse_probe(&out) else {
+            panic!("{out}");
+        };
+        assert_eq!(view.busy.get("/dev/sda3").map(String::as_str), Some("poolMember"));
+        assert_eq!(view.busy.get("/dev/sda").map(String::as_str), Some("poolMember"));
+        assert_eq!(view.free, ["/dev/sdb"]);
+        // The name `zpool` takes stays.
+        assert_eq!(view.pools[0].vdevs[0].name, by_id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mount_keeps_the_other_lines_of_its_disk() {
+        let dir = std::env::temp_dir().join(format!("sbm-fstab-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fstab = dir.join("fstab");
+        let kept = "# /srv/data on the old disk\n\
+                    UUID=1-2 /mnt/snapshots btrfs subvol=@snapshots,noauto 0 0\n\
+                    UUID=9-9 / ext4 defaults 0 1\n";
+        let moved = "UUID=1-2 /srv/old btrfs defaults,nofail 0 2\nUUID=7-7 /srv/data ext4 defaults 0 2\n";
+        std::fs::write(&fstab, format!("{kept}{moved}")).unwrap();
+
+        let script = StorageAction::Mount {
+            device: "/dev/sdb1".into(),
+            mountpoint: "/srv/data".into(),
+            persist: true,
+            own: false,
+        }
+        .script()
+        .unwrap();
+        // Only the part that writes the file, on a copy.
+        let edit = &script[script.find("cp /etc/fstab").unwrap()..];
+        let edit = edit.replace("/etc/fstab", fstab.to_str().unwrap());
+        let ok = std::process::Command::new("sh")
+            .args(["-ec", &format!("uuid=1-2; fst=btrfs; {edit}")])
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let written = std::fs::read_to_string(&fstab).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(written, format!("{kept}UUID=1-2 /srv/data btrfs defaults,nofail 0 2\n"));
     }
 
     #[test]

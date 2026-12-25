@@ -828,7 +828,9 @@ async fn told_soon(srv: &TestServer, expected: &[&str]) {
 #[ntex::test]
 async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     let (srv, state) = server_and_state(common::database().await).await;
-    let t0 = std::time::Instant::now();
+    // Ahead of the clock: a delivery counts from the later of its sample and the
+    // real time, and installing and approving may take more than a second.
+    let t0 = std::time::Instant::now() + std::time::Duration::from_secs(3600);
     let after = |secs: u64| t0 + std::time::Duration::from_secs(secs);
 
     // Installed and not approved: told nothing.

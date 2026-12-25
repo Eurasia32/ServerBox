@@ -1062,6 +1062,17 @@ impl PluginManager {
         Ok(())
     }
 
+    /// `file` of a record, where `packages/` is now. A record names its whole
+    /// path, and iOS gives an app another container with every update.
+    fn relocate(&self, file: &mut PathBuf) {
+        if let Some(name) = file.file_name() {
+            let here = self.packages_dir().join(name);
+            if here.is_file() {
+                *file = here;
+            }
+        }
+    }
+
     fn restore_from_disk(&self) {
         let Ok(raw) = std::fs::read(self.registry_path()) else { return };
         let disk = match serde_json::from_slice::<RegistryDisk>(&raw) {
@@ -1079,7 +1090,13 @@ impl PluginManager {
         let mut eager_records = Vec::new();
         let cache_dir = self.cache_dir();
 
-        for rec in disk.plugins {
+        for mut rec in disk.plugins {
+            if let PluginSource::Installed { file } = &mut rec.source {
+                self.relocate(file);
+            }
+            if let Some(previous) = &mut rec.previous {
+                self.relocate(&mut previous.file);
+            }
             if let PluginSource::Installed { ref file } = rec.source
                 && let Some(meta) = rec.cached_meta.as_ref()
                 && meta.schema_version == CACHED_META_SCHEMA_VERSION

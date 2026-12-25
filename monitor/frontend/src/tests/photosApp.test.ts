@@ -6,6 +6,7 @@ import StackDetail from '../components/stack/StackDetail.svelte'
 import StackHost from '../components/stack/StackHost.svelte'
 import StackWindowHarness from './fixtures/StackWindowHarness.svelte'
 import { Desk } from '../desk/deskState.svelte'
+import { WindowChrome } from '../desk/window/chrome.svelte'
 import { enterUrl, pick } from '../components/stack/text'
 import { stackDeployed, stackOf } from '../components/stack/apps'
 import { LL } from '../i18n/i18n-svelte'
@@ -23,6 +24,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     reconfigureStack: vi.fn(),
     checkStack: vi.fn(),
     enterStack: vi.fn(),
+    stackAction: vi.fn(),
     stackJob: vi.fn(),
   },
 }))
@@ -196,6 +198,38 @@ describe('the Immich frame in a window', () => {
     const front = render(StackWindowHarness, { desk, id, state: 'active' })
     await vi.waitFor(() => expect(front.container.querySelector('iframe')).not.toBeNull())
     expect(shield(front.container)).toBeNull()
+  })
+})
+
+describe('what is refused while Immich runs', () => {
+  it('is said over it, and the app goes on', async () => {
+    capabilitiesStore.byServer = { local: caps(true) }
+    mocked.listStacks.mockResolvedValue({ apps: [app({ state: 'installed', version: '3.3.1' }, true)] })
+    mocked.enterStack.mockResolvedValue({ ticket: 'abc.def', port: 3780, tls: false, path: '/', enter: '/__sbm/enter' })
+    const { ApiError } = await import('../lib/api')
+    mocked.stackAction.mockRejectedValue(Object.assign(new ApiError('busy', 409), { body: { error: 'busy' } }))
+    const desk = new Desk({ id: 'local', url: '', token: 't' })
+    const id = desk.open('serverbox.photos', {}) ?? 'w'
+    const chrome = new WindowChrome()
+    const { container } = render(StackWindowHarness, { desk, id, state: 'active', chrome })
+    await vi.waitFor(() => expect(container.querySelector('iframe')).not.toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    const restart = chrome.menus.flatMap((m) => m.items).find((i) => 'label' in i && i.label === ll.stackRestart())
+    ;(restart as { action: () => void }).action()
+    expect(await screen.findByRole('alert')).toHaveTextContent(ll.stackBusy())
+    expect(container.querySelector('iframe')).not.toBeNull()
+  })
+
+  it('is said also when it could not be opened again', async () => {
+    capabilitiesStore.byServer = { local: caps(false) }
+    mocked.listStacks.mockResolvedValue({ apps: [app({ state: 'installed', version: '3.3.1' }, true)] })
+    mocked.enterStack.mockResolvedValueOnce({ ticket: 'abc.def', port: 3780, tls: false, path: '/', enter: '/__sbm/enter' })
+    mocked.enterStack.mockRejectedValue(new Error('unreachable'))
+    const { container } = render(StackHost, { stackId: 'futo.immich' })
+    await vi.waitFor(() => expect(container.querySelector('iframe')).not.toBeNull())
+    await fireEvent.click(screen.getByRole('button', { name: ll.refresh() }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('unreachable')
   })
 })
 

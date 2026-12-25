@@ -160,6 +160,13 @@ const _kRuleTypes = [
 /// list links to, and `check_disk_rule` / `check_temperature_rule`.
 const _kIgnoresMatcher = {'disk', 'temperature', 'temp'};
 
+/// What a new rule of [type] compares with, in a unit the type is measured in.
+String _defaultThreshold(String type) => switch (type) {
+  'network' || 'net' => '>=10m/s',
+  'temperature' || 'temp' => '>=70c',
+  _ => '>=80%',
+};
+
 // --- Alert rules ---
 
 final class MonitorRulesArgs {
@@ -258,8 +265,10 @@ final class _MonitorRulesPageState extends ConsumerState<MonitorRulesPage> {
     final rules = ref.read(_rulesProvider(_stateKey));
     final rule = idx == null ? null : rules[idx];
     final name = TextEditingController(text: rule?.name ?? '');
-    final threshold = TextEditingController(text: rule?.threshold ?? '>=80%');
-    final matcher = TextEditingController(text: rule?.matcher ?? 'cpu');
+    final threshold = TextEditingController(
+      text: rule?.threshold ?? _defaultThreshold(_kRuleTypes.first),
+    );
+    final matcher = TextEditingController(text: rule?.matcher ?? '');
     final typeKey = _RuleTypeKey(rule?.monitorType ?? _kRuleTypes.first);
 
     final edited = await context.showSheet<MonitorRule>(
@@ -291,9 +300,22 @@ final class _MonitorRulesPageState extends ConsumerState<MonitorRulesPage> {
                           ContextMenuAction(
                             text: e,
                             checked: e == type,
-                            onTap: () => sheetRef
-                                .read(_ruleTypeProvider(typeKey).notifier)
-                                .select(e),
+                            onTap: () {
+                              // What it picked is a reading of the old type,
+                              // and the agent refuses it of another. Blank is
+                              // the whole of any. The same goes for a unit
+                              // the new type is not measured in.
+                              if (e != type) {
+                                matcher.clear();
+                                if (threshold.text.trim() ==
+                                    _defaultThreshold(type)) {
+                                  threshold.text = _defaultThreshold(e);
+                                }
+                              }
+                              sheetRef
+                                  .read(_ruleTypeProvider(typeKey).notifier)
+                                  .select(e);
+                            },
                           ),
                       ],
                       child: ContextMenuButton.value(Text(type)),

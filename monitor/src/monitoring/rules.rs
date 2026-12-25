@@ -18,6 +18,18 @@ pub struct Firing {
     pub message: String,
 }
 
+impl Firing {
+    /// Whether [other] is the same configured rule at another check. By all of
+    /// it: names are the operator's, and may be empty or given twice.
+    pub fn is_of(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+
+    pub fn key(&self) -> (&str, &str, &str, &str) {
+        (&self.rule, &self.monitor_type, &self.matcher, &self.threshold)
+    }
+}
+
 /// Checks every rule and answers the rules firing now: the monitoring loop
 /// pushes them, and they make the desk's notifications and `/alerts`
 /// (`api::desk`).
@@ -75,6 +87,78 @@ impl RuleKind {
             _ => None,
         }
     }
+
+    /// The kinds of threshold a reading of this type is compared with.
+    fn thresholds(self) -> &'static [ThresholdType] {
+        match self {
+            Self::Cpu | Self::Memory | Self::Swap | Self::Disk => PERCENT,
+            Self::Temperature => TEMPERATURE,
+            Self::Network => SPEED,
+        }
+    }
+}
+
+const PERCENT: &[ThresholdType] = &[ThresholdType::Percent];
+const TEMPERATURE: &[ThresholdType] = &[ThresholdType::Temperature];
+const SPEED: &[ThresholdType] = &[ThresholdType::Speed, ThresholdType::Size];
+
+/// What a memory or swap rule compares, by its matcher: blank is the share in
+/// use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemoryPart {
+    Used,
+    Free,
+    /// What the kernel could still hand out, which for swap is what is free.
+    Available,
+}
+
+impl MemoryPart {
+    fn parse(kind: RuleKind, matcher: &str) -> Option<Self> {
+        match (kind, matcher) {
+            (_, "" | "used") | (RuleKind::Memory, "memory") | (RuleKind::Swap, "swap") => Some(Self::Used),
+            (_, "free") => Some(Self::Free),
+            (_, "avail") => Some(Self::Available),
+            _ => None,
+        }
+    }
+}
+
+/// Which core a CPU rule compares: `None` is all of them together, by `cpu` or
+/// blank.
+fn cpu_core(matcher: &str) -> std::result::Result<Option<usize>, String> {
+    match matcher {
+        "" | "cpu" => Ok(None),
+        _ => matcher
+            .strip_prefix("cpu")
+            .and_then(|core| core.parse().ok())
+            .map(Some)
+            .ok_or_else(|| format!("Invalid CPU matcher: {matcher}")),
+    }
+}
+
+fn memory_part(kind: RuleKind, matcher: &str) -> std::result::Result<MemoryPart, String> {
+    let label = match kind {
+        RuleKind::Swap => "swap",
+        _ => "memory",
+    };
+    MemoryPart::parse(kind, matcher).ok_or_else(|| format!("Invalid {label} matcher: {matcher}"))
+}
+
+/// Whether the check below can compare [rule]: a threshold it reads, in a unit
+/// its metric is measured in, and a matcher that names one of its readings. A
+/// rule that fails this never fires.
+pub fn validate(rule: &MonitoringRule) -> std::result::Result<(), String> {
+    let threshold = Threshold::parse(&rule.threshold).map_err(|_| format!("Invalid threshold format: {}", rule.threshold))?;
+    let kind = RuleKind::parse(&rule.monitor_type).ok_or_else(|| format!("Unknown monitor type: {}", rule.monitor_type))?;
+    if !kind.thresholds().contains(&threshold.threshold_type) {
+        return Err(format!("Threshold {} has a unit {} is not measured in", rule.threshold, rule.monitor_type));
+    }
+    match kind {
+        RuleKind::Cpu => cpu_core(&rule.matcher).map(drop),
+        RuleKind::Memory | RuleKind::Swap => memory_part(kind, &rule.matcher).map(drop),
+        // Anything but a direction is both of them together.
+        RuleKind::Network | RuleKind::Disk | RuleKind::Temperature => Ok(()),
+    }
 }
 
 async fn check_enhanced_rule(
@@ -100,7 +184,8 @@ async fn check_enhanced_rule(
         let message = format!(
             "Alert: {} - {} {} (threshold: {})",
             rule.name,
-            rule.matcher,
+            // A blank one is the whole of what the type names.
+            if rule.matcher.is_empty() { &rule.monitor_type } else { &rule.matcher },
             formatted_value,
             rule.threshold
         );
@@ -120,14 +205,12 @@ async fn check_enhanced_rule(
 }
 
 
-/// Percentage/temperature threshold check, Go-compatible format (e.g. ">=77%", ">=70c")
-fn should_trigger_alert(threshold: &str, value: f64) -> Result<bool> {
+/// Evaluates [threshold] against [value] only when its unit applies to [kind].
+fn should_trigger(kind: RuleKind, threshold: &str, value: f64) -> Result<bool> {
     match Threshold::parse(threshold) {
-        Ok(t) if matches!(t.threshold_type, ThresholdType::Percent | ThresholdType::Temperature) => {
-            Ok(t.is_true(value))
-        }
+        Ok(t) if kind.thresholds().contains(&t.threshold_type) => Ok(t.is_true(value)),
         Ok(t) => {
-            warn!("Threshold type {:?} not applicable here: {}", t.threshold_type, threshold);
+            warn!("Threshold type {:?} not applicable for {:?}: {}", t.threshold_type, kind, threshold);
             Ok(false)
         }
         Err(_) => {
@@ -138,44 +221,31 @@ fn should_trigger_alert(threshold: &str, value: f64) -> Result<bool> {
 }
 
 async fn check_cpu_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Result<(bool, f64, String)> {
-    let matcher = &rule.matcher;
-    
-    if matcher == "cpu" || matcher.is_empty() {
-        let cpu_usage = metrics.cpu_usage as f64;
-        let should_alert = should_trigger_alert(&rule.threshold, cpu_usage)?;
-        let formatted = format!("{:.2}%", cpu_usage);
-        Ok((should_alert, cpu_usage, formatted))
-    } else if matcher.starts_with("cpu") {
-        let core_index_str = matcher.strip_prefix("cpu").unwrap_or("0");
-        if let Ok(core_index) = core_index_str.parse::<usize>() {
-            if core_index < metrics.cpu_cores.len() {
-                // adapt_cpu already resolved this per platform; deriving it from
-                // used/total here would be the since-boot average on Linux
-                let Some(usage) = metrics.cpu_cores[core_index].usage_percent else {
-                    // No baseline yet (first Linux cycle) — no reading to judge
-                    return Ok((false, 0.0, "--".to_string()));
-                };
-                let usage = usage as f64;
-                let should_alert = should_trigger_alert(&rule.threshold, usage)?;
-                let formatted = format!("{:.2}%", usage);
-                Ok((should_alert, usage, formatted))
-            } else {
-                warn!("CPU core {} not found", core_index);
-                Ok((false, 0.0, "0.00%".to_string()))
-            }
-        } else {
-            warn!("Invalid CPU core index in matcher: {}", matcher);
-            Ok((false, 0.0, "0.00%".to_string()))
+    let usage = match cpu_core(&rule.matcher) {
+        Ok(None) => metrics.cpu_usage as f64,
+        Ok(Some(index)) => {
+            let Some(core) = metrics.cpu_cores.get(index) else {
+                warn!("CPU core {} not found", index);
+                return Ok((false, 0.0, "0.00%".to_string()));
+            };
+            // adapt_cpu already resolved this per platform; deriving it from
+            // used/total here would be the since-boot average on Linux
+            let Some(usage) = core.usage_percent else {
+                // No baseline yet (first Linux cycle) — no reading to judge
+                return Ok((false, 0.0, "--".to_string()));
+            };
+            usage as f64
         }
-    } else {
-        warn!("Invalid CPU matcher: {}", matcher);
-        Ok((false, 0.0, "0.00%".to_string()))
-    }
+        Err(e) => {
+            warn!("{e}");
+            return Ok((false, 0.0, "0.00%".to_string()));
+        }
+    };
+    let should_alert = should_trigger(RuleKind::Cpu, &rule.threshold, usage)?;
+    Ok((should_alert, usage, format!("{usage:.2}%")))
 }
 
 async fn check_memory_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Result<(bool, f64, String)> {
-    let matcher = &rule.matcher;
-
     // `adapt_memory` reports an absent sample as zeros, so a total of 0 means
     // /proc/meminfo (or its platform equivalent) could not be read — no machine
     // has no memory. Judged as a reading it is 0% used, which silences a "high
@@ -186,53 +256,30 @@ async fn check_memory_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Re
         return Ok((false, 0.0, "--".to_string()));
     }
 
-    match matcher.as_str() {
-        "used" | "memory" | "" => {
-            let usage = metrics.memory.usage_percent as f64;
-            let should_alert = should_trigger_alert(&rule.threshold, usage)?;
-            let formatted = format!("{:.2}%", usage);
-            Ok((should_alert, usage, formatted))
+    let value = match memory_part(RuleKind::Memory, &rule.matcher) {
+        Ok(MemoryPart::Used) => metrics.memory.usage_percent as f64,
+        Ok(MemoryPart::Free) => 100.0 - metrics.memory.usage_percent as f64,
+        Ok(MemoryPart::Available) => metrics.memory.free as f64 / metrics.memory.total as f64 * 100.0,
+        Err(e) => {
+            warn!("{e}");
+            return Ok((false, 0.0, "0.00%".to_string()));
         }
-        "free" => {
-            let usage = 100.0 - metrics.memory.usage_percent as f64;
-            let should_alert = should_trigger_alert(&rule.threshold, usage)?;
-            let formatted = format!("{:.2}%", usage);
-            Ok((should_alert, usage, formatted))
-        }
-        "avail" => {
-            let avail_percent = (metrics.memory.free as f64 / metrics.memory.total as f64) * 100.0;
-            let should_alert = should_trigger_alert(&rule.threshold, avail_percent)?;
-            let formatted = format!("{:.2}%", avail_percent);
-            Ok((should_alert, avail_percent, formatted))
-        }
-        _ => {
-            warn!("Invalid memory matcher: {}", matcher);
-            Ok((false, 0.0, "0.00%".to_string()))
-        }
-    }
+    };
+    let should_alert = should_trigger(RuleKind::Memory, &rule.threshold, value)?;
+    Ok((should_alert, value, format!("{value:.2}%")))
 }
 
 async fn check_swap_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Result<(bool, f64, String)> {
-    let matcher = &rule.matcher;
-    
-    match matcher.as_str() {
-        "used" | "swap" | "" => {
-            let usage = metrics.swap.usage_percent as f64;
-            let should_alert = should_trigger_alert(&rule.threshold, usage)?;
-            let formatted = format!("{:.2}%", usage);
-            Ok((should_alert, usage, formatted))
+    let value = match memory_part(RuleKind::Swap, &rule.matcher) {
+        Ok(MemoryPart::Used) => metrics.swap.usage_percent as f64,
+        Ok(MemoryPart::Free | MemoryPart::Available) => 100.0 - metrics.swap.usage_percent as f64,
+        Err(e) => {
+            warn!("{e}");
+            return Ok((false, 0.0, "0.00%".to_string()));
         }
-        "free" => {
-            let free_percent = 100.0 - metrics.swap.usage_percent as f64;
-            let should_alert = should_trigger_alert(&rule.threshold, free_percent)?;
-            let formatted = format!("{:.2}%", free_percent);
-            Ok((should_alert, free_percent, formatted))
-        }
-        _ => {
-            warn!("Invalid swap matcher: {}", matcher);
-            Ok((false, 0.0, "0.00%".to_string()))
-        }
-    }
+    };
+    let should_alert = should_trigger(RuleKind::Swap, &rule.threshold, value)?;
+    Ok((should_alert, value, format!("{value:.2}%")))
 }
 
 async fn check_disk_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Result<(bool, f64, String)> {
@@ -247,7 +294,7 @@ async fn check_disk_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Resu
     }
 
     let usage = metrics.disk.usage_percent as f64;
-    let should_alert = should_trigger_alert(&rule.threshold, usage)?;
+    let should_alert = should_trigger(RuleKind::Disk, &rule.threshold, usage)?;
     let formatted = format!("{:.2}%", usage);
     Ok((should_alert, usage, formatted))
 }
@@ -276,7 +323,7 @@ async fn check_network_rule(
             return Ok((false, 0.0, "--".to_string()));
         };
 
-        let should_alert = should_trigger_speed_alert(&rule.threshold, value)?;
+        let should_alert = should_trigger(RuleKind::Network, &rule.threshold, value)?;
         let formatted = format_network_speed(value);
 
         Ok((should_alert, value, formatted))
@@ -288,28 +335,11 @@ async fn check_network_rule(
 async fn check_temperature_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Result<(bool, f64, String)> {
     if let Some(temp) = metrics.temperature {
         let temp_value = temp as f64;
-        let should_alert = should_trigger_alert(&rule.threshold, temp_value)?;
+        let should_alert = should_trigger(RuleKind::Temperature, &rule.threshold, temp_value)?;
         let formatted = format!("{:.1}°C", temp_value);
         Ok((should_alert, temp_value, formatted))
     } else {
         Ok((false, 0.0, "N/A".to_string()))
-    }
-}
-
-/// Speed/size threshold check, Go-compatible format (e.g. ">10m/s", "<100m", base-1024 lowercase units)
-fn should_trigger_speed_alert(threshold: &str, value: f64) -> Result<bool> {
-    match Threshold::parse(threshold) {
-        Ok(t) if matches!(t.threshold_type, ThresholdType::Speed | ThresholdType::Size) => {
-            Ok(t.is_true(value))
-        }
-        Ok(t) => {
-            warn!("Threshold type {:?} not applicable for network: {}", t.threshold_type, threshold);
-            Ok(false)
-        }
-        Err(_) => {
-            warn!("Invalid speed threshold format: {}", threshold);
-            Ok(false)
-        }
     }
 }
 
@@ -339,17 +369,20 @@ mod tests {
     #[tokio::test]
     async fn test_threshold_parsing() {
         // Test various threshold formats
-        assert!(should_trigger_alert(">=77%", 80.0).unwrap());
-        assert!(!should_trigger_alert(">=77%", 70.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, ">=77%", 80.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, ">=77%", 70.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, ">=70c", 80.0).unwrap());
+        assert!(should_trigger(RuleKind::Temperature, ">=70c", 80.0).unwrap());
+        assert!(!should_trigger(RuleKind::Temperature, ">=80%", 90.0).unwrap());
         
-        assert!(should_trigger_alert(">77%", 78.0).unwrap());
-        assert!(!should_trigger_alert(">77%", 77.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, ">77%", 78.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, ">77%", 77.0).unwrap());
         
-        assert!(should_trigger_alert("<=10%", 5.0).unwrap());
-        assert!(!should_trigger_alert("<=10%", 15.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, "<=10%", 5.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "<=10%", 15.0).unwrap());
         
-        assert!(should_trigger_alert("<10%", 9.0).unwrap());
-        assert!(!should_trigger_alert("<10%", 10.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, "<10%", 9.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "<10%", 10.0).unwrap());
     }
 
     #[tokio::test]
@@ -599,9 +632,9 @@ mod tests {
     #[test]
     fn test_invalid_threshold_format() {
         // Test invalid threshold formats
-        assert!(!should_trigger_alert("invalid", 50.0).unwrap());
-        assert!(!should_trigger_alert("", 50.0).unwrap());
-        assert!(!should_trigger_alert("50", 60.0).unwrap()); // Missing operator
+        assert!(!should_trigger(RuleKind::Cpu, "invalid", 50.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "", 50.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "50", 60.0).unwrap()); // Missing operator
     }
 
     /// The spellings a migrated Go `config.json` arrives with. Each one that
@@ -626,6 +659,42 @@ mod tests {
                 "'{spelling}' should evaluate as {expected:?}",
             );
         }
+    }
+
+    #[test]
+    fn a_rule_that_could_never_fire_is_refused() {
+        for (kind, matcher, threshold) in [
+            ("cpu", "", ">=80%"),
+            ("cpu", "cpu", ">=80%"),
+            ("cpu", "cpu12", ">=80%"),
+            ("memory", "", ">=80%"),
+            ("mem", "avail", "<10%"),
+            ("swap", "avail", "<10%"),
+            ("swap", "swap", ">=80%"),
+            // What the app and the panel offer for these two.
+            ("network", "", ">=10m/s"),
+            ("temperature", "", ">=70c"),
+            ("disk", "whatever it says", ">=90%"),
+        ] {
+            assert_eq!(validate(&rule(kind, matcher, threshold)), Ok(()), "{kind} {matcher}");
+        }
+        for (kind, matcher, threshold) in [
+            // What a new rule used to be left with once its type was changed.
+            ("memory", "cpu", ">=80%"),
+            ("swap", "cpu", ">=80%"),
+            ("swap", "memory", ">=80%"),
+            ("cpu", "used", ">=80%"),
+            ("cpu", "cpux", ">=80%"),
+            ("cpu", "", ">10m/s"),
+            ("cpu", "", ">=70c"),
+            ("disk", "", ">=85c"),
+            ("temperature", "", ">=80%"),
+            ("nonsense", "", ">=80%"),
+        ] {
+            assert!(validate(&rule(kind, matcher, threshold)).is_err(), "{kind} {matcher} {threshold}");
+        }
+        let swap_err = validate(&rule("swap", "cpu", ">=80%")).unwrap_err();
+        assert!(swap_err.contains("swap"), "{swap_err}");
     }
 
     #[test]
