@@ -68,7 +68,10 @@ pub const LINUX: &[CommandSpec] = &[
     CommandSpec { key: TIME, cmd: "date +%s" },
     CommandSpec {
         key: NET,
-        cmd: r#"cat /proc/net/dev; echo __SBM_LINK_SPEED__; for d in /sys/class/net/*; do s=$(cat "$d/speed" 2>/dev/null); [ -n "$s" ] && [ "$s" -gt 0 ] 2>/dev/null && printf '%s %s\n' "${d##*/}" "$s"; done || true"#,
+        // `read` rather than `$(cat …)`, here and for the sensors: a process
+        // for every interface, on every poll, is most of what this costs a
+        // machine with a few dozen containers.
+        cmd: r#"cat /proc/net/dev; echo __SBM_LINK_SPEED__; for d in /sys/class/net/*; do s=; { read -r s < "$d/speed"; } 2>/dev/null; [ -n "$s" ] && [ "$s" -gt 0 ] 2>/dev/null && printf '%s %s\n' "${d##*/}" "$s"; done || true"#,
     },
     CommandSpec {
         key: SYS,
@@ -96,12 +99,16 @@ pub const LINUX: &[CommandSpec] = &[
         // command is cut at the *last* `) `, since it may hold either. Each
         // file by `getline`: a process gone since the glob is skipped, where
         // gawk stops at an input file it cannot open.
-        cmd: r#"cat /proc/stat | grep cpu; echo __SBM_PROCS__ $(getconf PAGESIZE 2>/dev/null); awk 'BEGIN{for(i=1;i<ARGC;i++){if((getline s < ARGV[i])>0){o=index(s,"("); r=s; sub(/.*\) /,"",r); split(r,f," "); print substr(s,1,index(s," ")-1), f[12]+f[13], f[22], substr(s,o+1,length(s)-length(r)-o-2)} close(ARGV[i])}}' /proc/[0-9]*/stat 2>/dev/null || true"#,
+        cmd: r#"grep cpu /proc/stat; echo __SBM_PROCS__ $(getconf PAGESIZE 2>/dev/null); awk 'BEGIN{for(i=1;i<ARGC;i++){if((getline s < ARGV[i])>0){o=index(s,"("); r=s; sub(/.*\) /,"",r); split(r,f," "); print substr(s,1,index(s," ")-1), f[12]+f[13], f[22], substr(s,o+1,length(s)-length(r)-o-2)} close(ARGV[i])}}' /proc/[0-9]*/stat 2>/dev/null || true"#,
     },
     CommandSpec { key: UPTIME, cmd: "uptime" },
     CommandSpec {
         key: CONN,
-        cmd: "cat /proc/net/snmp; echo __SBM_TCP_STATES__; ss -tanH 2>/dev/null | awk '{c[$1]++} END {for (k in c) print k, c[k]}' || true",
+        // The sockets by state, as the kernel numbers them (`tcp_state_name`):
+        // `ss` prints the names, takes several times as long, and is not on
+        // OpenWrt or a minimal Alpine. Through `cat`, since mawk stops at a
+        // file it cannot open and a kernel without IPv6 has no `tcp6`.
+        cmd: "cat /proc/net/snmp; echo __SBM_TCP_STATES__; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4 ~ /^0[1-9A-F]$/ {c[$4]++} END {for (k in c) print k, c[k]}' || true",
     },
     CommandSpec {
         key: DISK,
@@ -115,7 +122,7 @@ pub const LINUX: &[CommandSpec] = &[
         cmd: r#"lsblk --bytes --json --output FSTYPE,PATH,NAME,KNAME,MOUNTPOINT,FSSIZE,FSUSED,FSAVAIL,FSUSE%,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null; echo __SBM_DF__; d=$(df -kT 2>/dev/null); case "$d" in *Type*) printf '%s\n' "$d" ;; *) df -k ;; esac"#,
     },
     // `/proc/swaps` after the totals: each swap area on its own (#1829).
-    CommandSpec { key: MEM, cmd: "cat /proc/meminfo | grep -E 'Mem|Swap'; echo __SBM_SWAPS__; cat /proc/swaps 2>/dev/null" },
+    CommandSpec { key: MEM, cmd: "grep -E 'Mem|Swap' /proc/meminfo; echo __SBM_SWAPS__; cat /proc/swaps 2>/dev/null" },
     // Quiet on purpose, unlike most of this table. The status function no
     // longer discards stderr — a command that could not run says so in its own
     // segment, and the page prints that where the reading would be (see
@@ -126,21 +133,22 @@ pub const LINUX: &[CommandSpec] = &[
     //
     // The hwmon half is where a CPU's own sensor lives on AMD (k10temp) and
     // some Intel (coretemp) — machines that may expose nothing but a static
-    // `acpitz` zone (#1957). Both commands walk the same directories under
-    // the same content gate — a device whose two readings do not both hold a
-    // non-whitespace character contributes no line to either stream, so the
-    // two stay line-aligned — and keep the same-named-device tradeoff the
-    // table always had: two drives both called `nvme` leave one reading.
-    // `case` rather than `[ -n ]` for the gate: `parse_temps` drops a blank
-    // line from one stream and not the other, and a file reading as
-    // whitespace alone must not become that.
+    // `acpitz` zone (#1957). It keeps the same-named-device tradeoff the table
+    // always had: two drives both called `nvme` leave one reading.
+    //
+    // Each sensor is read once: `TEMP_TYPE` prints the names and leaves the
+    // comma-delimited values in `$_sbm_t` for `TEMP_VAL`, which the script runs
+    // next in the same shell. Two passes read every sensor twice, some of them
+    // milliseconds each, and one that answered only one of the passes left
+    // lists that do not match. A sensor missing its name or its number is on
+    // neither.
     CommandSpec {
         key: TEMP_TYPE,
-        cmd: "for z in /sys/class/thermal/thermal_zone*; do n=$(cat \"$z/type\" 2>/dev/null) && t=$(cat \"$z/temp\" 2>/dev/null) && case \"$n\" in *[![:space:]]*) case \"$t\" in *[![:space:]]*) printf '%s\\n' \"$n\";; esac;; esac; done; for d in /sys/class/hwmon/hwmon*; do n=$(cat \"$d/name\" 2>/dev/null) && t=$(cat \"$d/temp1_input\" 2>/dev/null) && case \"$n\" in *[![:space:]]*) case \"$t\" in *[![:space:]]*) printf '%s\\n' \"$n\";; esac;; esac; done",
+        cmd: r#"_sbm_t=; for p in /sys/class/thermal/thermal_zone*/type /sys/class/hwmon/hwmon*/name; do case "$p" in */type) f=temp ;; *) f=temp1_input ;; esac; n=; t=; { read -r n < "$p"; read -r t < "${p%/*}/$f"; } 2>/dev/null; case "$t" in ''|*[!0-9.-]*) continue ;; esac; case "$n" in *[![:space:]]*) ;; *) continue ;; esac; printf '%s\n' "$n"; _sbm_t="${_sbm_t}${t},"; done"#,
     },
     CommandSpec {
         key: TEMP_VAL,
-        cmd: "for z in /sys/class/thermal/thermal_zone*; do n=$(cat \"$z/type\" 2>/dev/null) && t=$(cat \"$z/temp\" 2>/dev/null) && case \"$n\" in *[![:space:]]*) case \"$t\" in *[![:space:]]*) printf '%s\\n' \"$t\";; esac;; esac; done; for d in /sys/class/hwmon/hwmon*; do n=$(cat \"$d/name\" 2>/dev/null) && t=$(cat \"$d/temp1_input\" 2>/dev/null) && case \"$n\" in *[![:space:]]*) case \"$t\" in *[![:space:]]*) printf '%s\\n' \"$t\";; esac;; esac; done",
+        cmd: r#"while [ -n "$_sbm_t" ]; do printf '%s\n' "${_sbm_t%%,*}"; _sbm_t="${_sbm_t#*,}"; done"#,
     },
     // `/etc/hostname` first: in a container it can be the machine's own name
     // where the kernel's is the container's. OpenWrt, Gentoo's OpenRC and
