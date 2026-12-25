@@ -58,6 +58,9 @@ fn each_sensor_is_read_by_the_shell_alone() {
     write(root, "sys/class/hwmon/hwmon4/temp1_input", "1000\n");
     write(root, "sys/class/hwmon/hwmon5/name", "words\n");
     write(root, "sys/class/hwmon/hwmon5/temp1_input", "not a number\n");
+    // Carriage-return-only name must be rejected just like `parse_temps` trims it.
+    write(root, "sys/class/hwmon/hwmon6/name", "\r\n");
+    write(root, "sys/class/hwmon/hwmon6/temp1_input", "42000\n");
 
     let (names, values) = sensors(root);
     assert_eq!(names, "acpitz\nk10temp\nCore Sensor\n");

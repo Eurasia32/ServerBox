@@ -137,15 +137,19 @@ pub const LINUX: &[CommandSpec] = &[
     // always had: two drives both called `nvme` leave one reading.
     //
     // Each sensor is read once: `TEMP_TYPE` prints the names and leaves the
-    // values in `$sbt` for `TEMP_VAL`, which the script runs next in the same
-    // shell. Two passes read every sensor twice, some of them milliseconds
-    // each, and one that answered only one of the passes left lists that do
-    // not match. A sensor missing its name or its number is on neither.
+    // comma-delimited values in `$_sbm_t` for `TEMP_VAL`, which the script runs
+    // next in the same shell. Two passes read every sensor twice, some of them
+    // milliseconds each, and one that answered only one of the passes left
+    // lists that do not match. A sensor missing its name or its number is on
+    // neither.
     CommandSpec {
         key: TEMP_TYPE,
-        cmd: r#"sbt=; for p in /sys/class/thermal/thermal_zone*/type /sys/class/hwmon/hwmon*/name; do case "$p" in */type) f=temp ;; *) f=temp1_input ;; esac; n=; t=; { read -r n < "$p"; read -r t < "${p%/*}/$f"; } 2>/dev/null; case "$t" in ''|*[!0-9.-]*) continue ;; esac; [ -n "$n" ] || continue; printf '%s\n' "$n"; sbt="$sbt $t"; done"#,
+        cmd: r#"_sbm_t=; for p in /sys/class/thermal/thermal_zone*/type /sys/class/hwmon/hwmon*/name; do case "$p" in */type) f=temp ;; *) f=temp1_input ;; esac; n=; t=; { read -r n < "$p"; read -r t < "${p%/*}/$f"; } 2>/dev/null; case "$t" in ''|*[!0-9.-]*) continue ;; esac; case "$n" in *[![:space:]]*) ;; *) continue ;; esac; printf '%s\n' "$n"; _sbm_t="${_sbm_t}${t},"; done"#,
     },
-    CommandSpec { key: TEMP_VAL, cmd: r#"[ -z "$sbt" ] || printf '%s\n' $sbt"# },
+    CommandSpec {
+        key: TEMP_VAL,
+        cmd: r#"while [ -n "$_sbm_t" ]; do printf '%s\n' "${_sbm_t%%,*}"; _sbm_t="${_sbm_t#*,}"; done"#,
+    },
     // `/etc/hostname` first: in a container it can be the machine's own name
     // where the kernel's is the container's. OpenWrt, Gentoo's OpenRC and
     // Termux have no such file, so then the kernel's (`uname -n`, in BusyBox

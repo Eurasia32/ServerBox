@@ -907,6 +907,7 @@ case \"$(uname -s 2>/dev/null)\" in
   Darwin|*BSD|DragonFly) isBsd=1 ;;
   *) isBsd= ;;
 esac
+_sbm_t=
 
 "
     )

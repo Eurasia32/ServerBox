@@ -467,8 +467,8 @@ fn tcp_state_name(st: &str) -> Option<&'static str> {
         "07" => "CLOSE",
         "08" => "CLOSE_WAIT",
         "09" => "LAST_ACK",
-        "0A" => "LISTEN",
-        "0B" => "CLOSING",
+        "0A" | "0a" => "LISTEN",
+        "0B" | "0b" => "CLOSING",
         _ => return None,
     })
 }
