@@ -1308,6 +1308,30 @@ def _select_package_names(
     return available
 
 
+_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+class _LfsPointerError(RuntimeError):
+    pass
+
+
+def _assert_not_lfs_pointer(path: Path) -> None:
+    try:
+        st = path.stat()
+    except OSError:
+        return
+    if st.st_size > 1024:
+        return
+    with path.open("rb") as f:
+        head = f.read(len(_LFS_POINTER_PREFIX) + 2)
+    if head.startswith(_LFS_POINTER_PREFIX + b"\n") or head.startswith(
+        _LFS_POINTER_PREFIX + b"\r\n"
+    ):
+        raise _LfsPointerError(
+            f"Git LFS pointer found in prebuilt inputs: {path} (run `git lfs pull`)"
+        )
+
+
 def _hash_input_tree(
     repo_root: Path,
     root: Path,
@@ -1320,8 +1344,10 @@ def _hash_input_tree(
 ) -> None:
     def digest_of(path: Path) -> str:
         if digests is None:
+            _assert_not_lfs_pointer(path)
             return _blake3_file_hex(path)
         if path not in digests:
+            _assert_not_lfs_pointer(path)
             digests[path] = _blake3_file_hex(path)
         return digests[path]
 
@@ -1781,6 +1807,22 @@ def _check_registration(
                 )
 
 
+def _warn_stale_prebuilt(stale_packages: list[str]) -> None:
+    """Emits a single GitHub Actions warning on `main` or tags when any pinned
+    prebuilt package is missing or out of date."""
+    if not stale_packages:
+        return
+    ref = os.environ.get("GITHUB_REF", "")
+    if ref != "refs/heads/main" and not ref.startswith("refs/tags/"):
+        return
+    print(
+        "::warning title=Prebuilt packages out of date::"
+        f"{', '.join(stale_packages)} built from source; "
+        "run `scripts/release/release-plugins.sh --write-prebuilt` to refresh pins",
+        flush=True,
+    )
+
+
 def _try_fetch_prebuilt_packages(
     repo_root: Path,
     plugins_dir: Path,
@@ -1792,6 +1834,7 @@ def _try_fetch_prebuilt_packages(
     toolchain: str | None = None,
     builder_image: str = DEFAULT_BUILDER_IMAGE,
     ui_builder_image: str = DEFAULT_UI_BUILDER_IMAGE,
+    emit_stale_warning: bool = True,
 ) -> tuple[list[str], set[Path]]:
     """Attempts to satisfy selected packages from git-pinned `prebuilt.json` + remote URL.
 
@@ -1807,6 +1850,7 @@ def _try_fetch_prebuilt_packages(
     base_url = (base_url_override or default_base).rstrip("/") + "/"
     _validate_prebuilt_url(base_url)
     missing: list[str] = []
+    stale_packages: list[str] = []
     expected_outputs: set[Path] = set()
     seen_ids: set[str] = set()
     digests: dict[Path, str] = {}
@@ -1822,6 +1866,7 @@ def _try_fetch_prebuilt_packages(
         entry = entries.get(plugin_id)
         if not isinstance(entry, dict):
             print(f"[prebuilt] miss {plugin_id}: not listed in {plugins_dir.name}/prebuilt.json", flush=True)
+            stale_packages.append(f"{plugin_id} v{version} (not listed)")
             missing.append(name)
             continue
         pinned_ver = str(entry.get("version", "")).strip()
@@ -1849,6 +1894,8 @@ def _try_fetch_prebuilt_packages(
             or not HEX64_RE.fullmatch(pinned_inputs)
         ):
             print(f"[prebuilt] miss {plugin_id}: version or entry metadata mismatch", flush=True)
+            if pinned_ver != version:
+                stale_packages.append(f"{plugin_id} v{version} (pinned {pinned_ver or 'none'})")
             missing.append(name)
             continue
         try:
@@ -1861,21 +1908,15 @@ def _try_fetch_prebuilt_packages(
                 ui_builder_image=ui_builder_image,
                 digests=digests,
             )
+        except _LfsPointerError:
+            raise
         except Exception as exc:
             print(f"[prebuilt] miss {plugin_id}: input scan failed ({exc})", flush=True)
             missing.append(name)
             continue
         if live_inputs != pinned_inputs:
             print(f"[prebuilt] miss {plugin_id}: local inputs changed ({live_inputs[:12]} != {pinned_inputs[:12]})", flush=True)
-            # A pull request may well change a package; on what it is merged
-            # into, the published one is out of date until it is written again.
-            ref = os.environ.get("GITHUB_REF", "")
-            if ref == "refs/heads/main" or ref.startswith("refs/tags/"):
-                print(
-                    f"::warning title=Prebuilt package out of date::{plugin_id} v{version} is built from source; "
-                    "release-plugins.sh --write-prebuilt publishes it again",
-                    flush=True,
-                )
+            stale_packages.append(f"{plugin_id} v{version} (inputs changed)")
             missing.append(name)
             continue
 
@@ -1933,6 +1974,9 @@ def _try_fetch_prebuilt_packages(
         except Exception as exc:
             print(f"[prebuilt] miss {plugin_id}: {exc}", flush=True)
             missing.append(name)
+
+    if emit_stale_warning:
+        _warn_stale_prebuilt(stale_packages)
 
     return missing, expected_outputs
 
@@ -3380,6 +3424,7 @@ jobs:
                     toolchain=args.toolchain,
                     builder_image=args.builder_image,
                     ui_builder_image=getattr(args, "ui_builder_image", DEFAULT_UI_BUILDER_IMAGE),
+                    emit_stale_warning=not args.prebuilt_only,
                 )
                 prebuilt_expected_outputs = expected_outputs
                 if args.prebuilt_only:

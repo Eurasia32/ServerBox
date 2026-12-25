@@ -110,6 +110,15 @@ if [ "$DRY_RUN" -eq 0 ]; then
   fi
 fi
 
+if [ "$INCLUDE_DESK" -eq 1 ] && [ -f "$REPO_ROOT/scripts/check-lfs.sh" ]; then
+  # Ensure LFS assets under desk app inputs are materialized before computing
+  # `inputsBlake3` pins.
+  bash "$REPO_ROOT/scripts/check-lfs.sh" \
+    monitor/apps \
+    monitor/frontend/src/desk/lk \
+    monitor/sdk/serverbox-desk
+fi
+
 # Run preflight Git checks BEFORE invoking 1Password or compiling.
 if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
   dirty_paths=(

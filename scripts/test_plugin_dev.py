@@ -247,7 +247,7 @@ class PrebuiltTests(unittest.TestCase):
         )
         return base_dir, pkg_dir
 
-    def test_inputs_blake3_tracks_sources_toolchain_script_and_missing_required(self) -> None:
+    def test_inputs_blake3_tracks_sources_toolchain_recipe_and_missing_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             base_dir, pkg_dir = self._make_fake_repo(root, is_desk=True)
@@ -275,21 +275,56 @@ class PrebuiltTests(unittest.TestCase):
                 h0,
             )
 
-            # Nor what no package is made of: this script's text, and what a shared
-            # crate's tests read.
+            # Nor what no package is made of: this script's text, and shared crate
+            # tests / benches / examples.
             (root / "scripts" / "plugin-dev.py").write_text("# modified build script\n", encoding="utf-8")
-            (root / "crates" / "sbm_plugin_sdk" / "tests").mkdir()
-            (root / "crates" / "sbm_plugin_sdk" / "tests" / "a.rs").write_text("// test\n", encoding="utf-8")
+            for ignored_dir in ("tests", "benches", "examples"):
+                d = root / "crates" / "sbm_plugin_sdk" / ignored_dir
+                d.mkdir()
+                (d / "a.rs").write_text("// ignored\n", encoding="utf-8")
             self.assertEqual(pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True), h0)
             with mock.patch.object(pd, "BUILD_RECIPE", pd.BUILD_RECIPE + 1):
                 self.assertNotEqual(pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True), h0)
 
-            # Files read once for all packages give the same digest.
+            # Files read once for all packages give the same digest and hit cache on reuse.
             digests: dict[Path, str] = {}
-            for _ in range(2):
+            self.assertEqual(
+                pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True, digests=digests), h0
+            )
+            self.assertGreater(len(digests), 0)
+            with mock.patch.object(pd, "_blake3_file_hex", side_effect=AssertionError("re-hashed cached file")):
                 self.assertEqual(
                     pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True, digests=digests), h0
                 )
+
+            # A Git LFS pointer (LF or CRLF) in prebuilt inputs must fail loudly
+            # instead of pinning pointer text or falling back to a broken source build.
+            lfs_font = root / "monitor" / "frontend" / "src" / "desk" / "lk" / "font.woff2"
+            for eol in ("\n", "\r\n"):
+                lfs_font.write_bytes(
+                    f"version https://git-lfs.github.com/spec/v1{eol}oid sha256:0000{eol}size 123{eol}".encode(
+                        "utf-8"
+                    )
+                )
+                with self.assertRaisesRegex(pd._LfsPointerError, r"git lfs pull"):
+                    pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
+            pd._write_prebuilt_manifest(
+                base_dir,
+                {
+                    "serverbox.alpha": {
+                        "version": "1.0.0",
+                        "url": "serverbox.alpha-1.0.0.fsba",
+                        "blake3": "a" * 64,
+                        "inputsBlake3": h0,
+                    }
+                },
+            )
+            with self.assertRaisesRegex(pd._LfsPointerError, r"git lfs pull"):
+                pd._try_fetch_prebuilt_packages(
+                    root, base_dir, root / "out", ["alpha"], is_desk=True
+                )
+            lfs_font.unlink()
+            (base_dir / "prebuilt.json").write_text("{}", encoding="utf-8")
 
             # Editing UI, shared SDK, or SIGNATURE MUST invalidate inputsBlake3.
             (pkg_dir / "ui" / "App.svelte").write_text("<span/>\n", encoding="utf-8")
@@ -311,19 +346,27 @@ class PrebuiltTests(unittest.TestCase):
 
     def test_a_change_to_the_code_that_builds_packages_is_looked_at(self) -> None:
         built_by = [
+            pd._rustc_sysroot,
+            pd._rustc_commit_hash,
+            pd._inherited_encoded_rustflags,
             pd._copy_stage_tree,
             pd._reproducible_stage,
             pd.build_wasm,
             pd._normalize_tarinfo,
+            pd._canonical_listing_digest,
+            pd._sign_digest,
+            pd._sign_package_files,
             pd._build_desk_ui_local,
             pd._run_build_desk_ui_in_docker,
+            pd._run_build_in_docker,
             pd._collect_package_files,
             pd.pack_fsba,
         ]
-        source = "".join(inspect.getsource(f) for f in built_by)
+        constants = f"{pd.DEFAULT_BUILDER_PLATFORM}\n{pd.REPRODUCIBLE_STAGE_ROOT}\n"
+        source = constants + "".join(inspect.getsource(f) for f in built_by)
         self.assertEqual(
             (pd.BUILD_RECIPE, pd._blake3_hex(source.encode("utf-8"))[:16]),
-            (1, "4f53220bf73f5259"),
+            (1, "25c7267ea167a966"),
             "The code that builds packages changed. If a package comes out different, raise BUILD_RECIPE and "
             "write the prebuilt pins again; then record the new pair here.",
         )
@@ -333,9 +376,45 @@ class PrebuiltTests(unittest.TestCase):
         for workflow in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
             jobs = re.split(r"(?m)^(?=  [A-Za-z][\w-]*:$)", workflow.read_text(encoding="utf-8"))
             for job in jobs:
-                if re.search(r"plugin-dev\.py build-desk\b|actions/build-desk-apps\b", job):
+                uses_desk_inputs = bool(
+                    re.search(
+                        r"plugin-dev\.py build-desk\b|actions/build-desk-apps\b|scripts/build-desk-app\.sh\b",
+                        job,
+                    )
+                ) or bool(re.search(r"plugin-dev\.py build-store\b(?![^\n]*--no-desk\b)", job))
+                if uses_desk_inputs:
                     name = job.split(":", 1)[0].strip()
-                    self.assertTrue("lfs: true" in job, f"{workflow.name}: {name} checks out without `lfs: true`")
+                    has_lfs_checkout = bool(
+                        re.search(
+                            r"uses:\s*actions/checkout@[^\n]+\n(?:(?![ \t]*- )[ \t]+[^\n]*\n)*?[ \t]+lfs:\s*true\b",
+                            job,
+                        )
+                    )
+                    self.assertTrue(
+                        has_lfs_checkout,
+                        f"{workflow.name}: {name} checks out without `lfs: true`",
+                    )
+
+    def test_stale_prebuilt_warning_emits_once_on_main_and_tags_only(self) -> None:
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/123/merge"}):
+            with mock.patch("sys.stdout", buf):
+                pd._warn_stale_prebuilt(["serverbox.alpha v0.1.0 (not listed)"])
+        self.assertEqual(buf.getvalue(), "")
+
+        for ref in ("refs/heads/main", "refs/tags/v1.0.2210"):
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, {"GITHUB_REF": ref}):
+                with mock.patch("sys.stdout", buf):
+                    pd._warn_stale_prebuilt([
+                        "serverbox.alpha v0.2.0 (pinned 0.1.0)",
+                        "serverbox.beta v0.1.0 (inputs changed)",
+                    ])
+            out = buf.getvalue()
+            self.assertEqual(out.count("::warning title=Prebuilt packages out of date::"), 1, ref)
+            self.assertIn("serverbox.alpha v0.2.0 (pinned 0.1.0)", out)
+            self.assertIn("serverbox.beta v0.1.0 (inputs changed)", out)
+            self.assertIn("scripts/release/release-plugins.sh --write-prebuilt", out)
 
     def test_validate_prebuilt_url_rel_url_and_redirects(self) -> None:
         pd._validate_prebuilt_url("https://serverbox.lollipopkit.com/plugins/a.fsba")

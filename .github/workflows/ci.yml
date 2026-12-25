@@ -140,7 +140,7 @@ jobs:
           # files the crates read from outside themselves: the catalogs and
           # themes the agent embeds or tests, sbm_virt's fixtures, and the
           # clients `protocol_clients.rs` holds to the protocol number.
-          rust="$shared|^crates/|^third_party/|^monitor/|^plugins/|^scripts/(plugin-dev\.py|test_plugin_dev\.py|build-desk-app\.sh)$|^Cargo\.(toml|lock)$|^\.config/nextest\.toml$"
+          rust="$shared|^\.github/workflows/(monitor-release|dual-transport-e2e)\.yml$|^crates/|^third_party/|^monitor/|^plugins/|^scripts/(plugin-dev\.py|test_plugin_dev\.py|build-desk-app\.sh)$|^Cargo\.(toml|lock)$|^\.config/nextest\.toml$"
           rust_exclude='^monitor/(frontend|sdk)/'
           rust_reads='^store/|^test/fixtures/(pve|virt_tls)/|^assets/catalog/|^docs/examples/|^ios/(StatusWidget|WatchApp)/|^android/app/src/main/kotlin/tech/lolli/toolbox/widget/|^monitor/frontend/src/lib/protocol\.ts$'
           rust_files="$({ covered "$rust" "$rust_exclude"; covered "$rust_reads"; } | sort -u)"
