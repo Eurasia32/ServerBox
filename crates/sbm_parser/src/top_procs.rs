@@ -26,19 +26,7 @@ pub fn parse_sample(raw: &str) -> Option<ProcSample> {
         .filter(|&p| p > 0)
         .unwrap_or(4096);
 
-    let mut total_ticks = 0;
-    let mut cores = 0;
-    for line in stat.lines() {
-        let mut fields = line.split_whitespace();
-        match fields.next() {
-            // user..steal: `guest` and `guest_nice` after them are already
-            // inside `user` and `nice`, and summed again they count twice.
-            Some("cpu") => total_ticks = fields.take(8).filter_map(|f| f.parse::<u64>().ok()).sum(),
-            Some(id) if id.starts_with("cpu") => cores += 1,
-            _ => {}
-        }
-    }
-
+    let (total_ticks, cores) = machine_ticks(stat);
     let procs = lines
         .filter_map(|line| {
             let mut parts = line.trim().splitn(4, ' ');
@@ -55,6 +43,23 @@ pub fn parse_sample(raw: &str) -> Option<ProcSample> {
         })
         .collect();
     Some(ProcSample { total_ticks, cores, procs })
+}
+
+/// [`ProcSample::total_ticks`] and [`ProcSample::cores`] out of `/proc/stat`.
+pub fn machine_ticks(stat: &str) -> (u64, u32) {
+    let mut total_ticks = 0;
+    let mut cores = 0;
+    for line in stat.lines() {
+        let mut fields = line.split_whitespace();
+        match fields.next() {
+            // user..steal: `guest` and `guest_nice` after them are already
+            // inside `user` and `nice`, and summed again they count twice.
+            Some("cpu") => total_ticks = fields.take(8).filter_map(|f| f.parse::<u64>().ok()).sum(),
+            Some(id) if id.starts_with("cpu") => cores += 1,
+            _ => {}
+        }
+    }
+    (total_ticks, cores)
 }
 
 /// The busiest processes between [prev] and [cur], as a percentage of one

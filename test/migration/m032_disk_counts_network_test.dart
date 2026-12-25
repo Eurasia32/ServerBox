@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m032_disk_counts_network.dart';
+import 'package:server_box/data/store/migrations/m057_temp_unit.dart';
 import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/tables.dart';
 
@@ -71,6 +72,7 @@ void main() {
     );
 
     await const DiskCountsNetworkMigration().apply();
+    await const TempUnitMigration().apply();
 
     final spi = ServerStore().fetchOneRaw('s1');
     expect(spi, isNotNull);

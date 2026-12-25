@@ -73,6 +73,21 @@ void main() {
     });
   });
 
+  test('a change is sent at once, the same again only to stay in date', () {
+    final at = DateTime.utc(2026, 1, 1, 12);
+    bool sends(String payload, Duration later) => sendsLiveActivity(
+      payload,
+      last: (payload: 'web-01', at: at),
+      now: at.add(later),
+    );
+    expect(sendsLiveActivity('web-01', last: null, now: at), isTrue);
+    expect(sends('web-01', const Duration(seconds: 5)), isFalse);
+    expect(sends('web-02', const Duration(seconds: 5)), isTrue);
+    expect(sends('web-01', liveActivityRefresh), isTrue);
+    // The clock set back an hour must not keep it from being sent for one.
+    expect(sends('web-01', const Duration(hours: -1)), isTrue);
+  });
+
   testWidgets('the iOS settings page offers the switch', (tester) async {
     // Off `IosSettingsPage` rather than a tile built here, so a switch dropped
     // from the page fails this. Everything else on that page reads a store or a

@@ -136,6 +136,38 @@ void main() {
     expect(result.spi.disabledCmdTypes, [firstDisplay]);
   });
 
+  testWidgets('environment variables opened again are those just written', (
+    tester,
+  ) async {
+    final saved = await pumpEditor(tester);
+    final tile = find.text(app_locale.l10n.envVars);
+
+    Future<void> add(String key) async {
+      await tester.ensureVisible(tile);
+      await tester.tap(tile);
+      await settle(tester);
+      await tester.tap(find.byIcon(Icons.add));
+      await settle(tester);
+      final fields = find.descendant(
+        of: find.byType(PromptSheet),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.at(0), key);
+      await tester.enterText(fields.at(1), '1');
+      await tester.tap(find.text(libL10n.ok));
+      await settle(tester);
+      await tester.tap(find.byIcon(Icons.save));
+      await settle(tester);
+    }
+
+    await add('FOO');
+    await add('BAR');
+    expect(find.text('FOO,BAR'), findsOneWidget);
+    await tester.tap(find.text(libL10n.save));
+    await settle(tester);
+    expect(saved()!.spi.envs, {'FOO': '1', 'BAR': '1'});
+  });
+
   testWidgets(
     'private key supports ordered multi-select, warns on too many keys, and shows selection on tile',
     (tester) async {

@@ -94,7 +94,9 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
                   value: keyId,
                   label: ctx.l10n.agentAuthMethod,
                   items: [null, for (final key in keys) key.id],
-                  itemText: (id) => id ?? libL10n.pwd,
+                  itemText: (id) => id == null
+                      ? libL10n.pwd
+                      : keys.firstWhere((key) => key.id == id).name,
                   onChanged: (value) {
                     if (!context.mounted) return;
                     ref

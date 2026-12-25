@@ -15,11 +15,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/identities.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -468,6 +471,59 @@ void main() {
 
       expect(client.identities, isNull);
       expect(await client.onPasswordRequest?.call(), 'secret');
+      // Refused, it is not sent again.
+      expect(await client.onPasswordRequest?.call(), isNull);
+    });
+
+    test('the stored password fills one prompt, and the person is asked after it', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((socket) => addTearDown(socket.destroy));
+
+      final spi = seedSshServer(
+        name: 'pam',
+        id: 'pam',
+        host: server.address.address,
+        port: server.port,
+        pwd: 'secret',
+      );
+      var asked = 0;
+      Future<SSHClient> connect({NonInteractiveSsh? unattended}) async {
+        final client = await RouteDialService.buildSshClient(
+          spi,
+          onKeyboardInteractive: (spi, request, cancel) =>
+              KeyboardInteractiveAuth.handle(
+                spi,
+                request,
+                cancel: cancel,
+                onInteractionRequired: () => asked++,
+              ),
+          unattended: unattended,
+        );
+        addTearDown(client.close);
+        return client;
+      }
+
+      var client = await connect();
+      Future<List<String>?> answer(String prompt) async =>
+          await client.onUserInfoRequest!(
+            SSHUserInfoRequest('', '', [SSHUserInfoPrompt(prompt, false)]),
+          );
+      // One that does not ask for it leaves it for the one that does.
+      expect(await answer('Verification code: '), isNull);
+      expect(await answer('Password: '), ['secret']);
+      expect(asked, 1);
+      expect(await answer('Password: '), isNull);
+      expect(asked, 2);
+
+      // With nobody there, a sign-in that failed: one that needs a person
+      // would not be counted, and be tried again with the same password.
+      client = await connect(unattended: NonInteractiveSsh());
+      expect(await answer('Password: '), ['secret']);
+      expect(await answer('Password: '), isNull);
+      expect(asked, 2);
+      expect(await answer('Verification code: '), isNull);
+      expect(asked, 3);
     });
 
     test('a key it cannot read does not leave the socket open', () async {

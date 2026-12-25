@@ -579,7 +579,7 @@ enum WidgetStore {
     /// Removes the stored credential for [id] only if it still matches
     /// [rejected].
     ///
-    /// Prevents a delayed 401/403 from a widget fetch started with an older
+    /// Prevents a delayed 401 from a widget fetch started with an older
     /// token from deleting a replacement token written concurrently by the
     /// app. Tagged items (`kSecAttrGeneric == SHA256(token)`) are deleted
     /// atomically by `SecItemDelete`; legacy untagged items fall back to a
