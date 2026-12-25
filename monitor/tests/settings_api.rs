@@ -165,9 +165,21 @@ async fn a_rule_is_saved_when_its_threshold_can_fire() {
         assert_eq!(read_config().get_monitoring().rules[0].threshold, threshold);
     }
 
-    for (monitor_type, threshold) in
-        [("cpu", ">80"), ("cpu", "==80%"), ("cpu", "!=80%"), ("cpu", ">nan%"), ("cpu", ">10m/s"), ("network", ">=80%"), ("cpu", "")]
-    {
+    for (monitor_type, threshold) in [
+        ("cpu", ">80"),
+        ("cpu", "==80%"),
+        ("cpu", "!=80%"),
+        ("cpu", ">nan%"),
+        ("cpu", ">10m/s"),
+        ("cpu", ">=70c"),
+        ("temperature", ">=80%"),
+        ("network", ">=80%"),
+        ("network", ">nanm/s"),
+        ("network", ">-5m/s"),
+        ("network", ">infm/s"),
+        ("network", ">10bb/s"),
+        ("cpu", ""),
+    ] {
         let resp = srv
             .put("/api/v1/settings")
             .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())

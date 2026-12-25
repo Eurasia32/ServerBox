@@ -391,7 +391,13 @@ async fn answering_server() -> (String, mpsc::UnboundedReceiver<String>) {
             // The body is the JSON object of `body_template`.
             while !request.ends_with('}') {
                 let read = socket.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
                 request.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
+            }
+            if !request.ends_with('}') {
+                continue;
             }
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
             tx.send(request.lines().last().unwrap().to_string()).unwrap();
@@ -436,11 +442,56 @@ async fn a_check_waits_for_no_channel_and_every_rule_is_told() {
     let firing = [fired("first"), fired("second")];
     let mut heard = Vec::new();
     for _ in 0..3 {
-        push_firing(&state, &firing);
-        let message = tokio::time::timeout(Duration::from_secs(5), told.recv()).await.expect("held up by the silent one").unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let message = loop {
+            push_firing(&state, &firing);
+            match tokio::time::timeout(Duration::from_millis(250), told.recv()).await {
+                Ok(Some(msg)) => break msg,
+                Ok(None) => panic!("answering server closed"),
+                Err(_) => {
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "held up by the silent one"
+                    );
+                }
+            }
+        };
         heard.push(message);
-        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     assert_eq!(heard, [r#"{"text":"Alert: first"}"#, r#"{"text":"Alert: second"}"#, r#"{"text":"Alert: first"}"#]);
     assert_eq!(asked.load(Ordering::SeqCst), 1, "one request waits, no other is added to it");
+}
+
+/// Concurrent `push_all` calls cannot burst past `push_rate` via a check/acquire race.
+#[ntex::test]
+async fn concurrent_push_all_respects_push_rate() {
+    use server_box_monitor::api::desk::Level;
+    use server_box_monitor::monitoring::push::{Alert, push_all};
+
+    ensure_crypto_provider();
+    let (answering, mut told) = answering_server().await;
+    let mut config = Config {
+        jwt_secret: Some(SECRET.to_string()),
+        push: Some(vec![webhook("answering", &answering)]),
+        ..Default::default()
+    };
+    config.monitoring.get_or_insert_default().push_rate = Some("1/10s".into());
+    let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    sqlx::migrate!("./migrations").run(&db).await.unwrap();
+    let state = AppState::new(Arc::new(config), db);
+
+    let a1 = Alert { message: "one", level: Level::Warning, thread: "t1" };
+    let a2 = Alert { message: "two", level: Level::Warning, thread: "t2" };
+    let a3 = Alert { message: "three", level: Level::Warning, thread: "t3" };
+    futures::join!(
+        push_all(&state, a1),
+        push_all(&state, a2),
+        push_all(&state, a3),
+    );
+    let first = tokio::time::timeout(Duration::from_secs(2), told.recv()).await.unwrap().unwrap();
+    assert!(!first.is_empty());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), told.recv()).await.is_err(),
+        "second concurrent push bypassed 1/10s rate limit"
+    );
 }

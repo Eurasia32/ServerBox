@@ -91,13 +91,15 @@ impl RuleKind {
     /// The kinds of threshold a reading of this type is compared with.
     fn thresholds(self) -> &'static [ThresholdType] {
         match self {
-            Self::Cpu | Self::Memory | Self::Swap | Self::Disk | Self::Temperature => LEVEL,
+            Self::Cpu | Self::Memory | Self::Swap | Self::Disk => PERCENT,
+            Self::Temperature => TEMPERATURE,
             Self::Network => SPEED,
         }
     }
 }
 
-const LEVEL: &[ThresholdType] = &[ThresholdType::Percent, ThresholdType::Temperature];
+const PERCENT: &[ThresholdType] = &[ThresholdType::Percent];
+const TEMPERATURE: &[ThresholdType] = &[ThresholdType::Temperature];
 const SPEED: &[ThresholdType] = &[ThresholdType::Speed, ThresholdType::Size];
 
 /// What a memory or swap rule compares, by its matcher: blank is the share in
@@ -135,7 +137,11 @@ fn cpu_core(matcher: &str) -> std::result::Result<Option<usize>, String> {
 }
 
 fn memory_part(kind: RuleKind, matcher: &str) -> std::result::Result<MemoryPart, String> {
-    MemoryPart::parse(kind, matcher).ok_or_else(|| format!("Invalid memory matcher: {matcher}"))
+    let label = match kind {
+        RuleKind::Swap => "swap",
+        _ => "memory",
+    };
+    MemoryPart::parse(kind, matcher).ok_or_else(|| format!("Invalid {label} matcher: {matcher}"))
 }
 
 /// Whether the check below can compare [rule]: a threshold it reads, in a unit
@@ -199,14 +205,12 @@ async fn check_enhanced_rule(
 }
 
 
-/// Percentage/temperature threshold check, Go-compatible format (e.g. ">=77%", ">=70c")
-fn should_trigger_alert(threshold: &str, value: f64) -> Result<bool> {
+/// Evaluates [threshold] against [value] only when its unit applies to [kind].
+fn should_trigger(kind: RuleKind, threshold: &str, value: f64) -> Result<bool> {
     match Threshold::parse(threshold) {
-        Ok(t) if LEVEL.contains(&t.threshold_type) => {
-            Ok(t.is_true(value))
-        }
+        Ok(t) if kind.thresholds().contains(&t.threshold_type) => Ok(t.is_true(value)),
         Ok(t) => {
-            warn!("Threshold type {:?} not applicable here: {}", t.threshold_type, threshold);
+            warn!("Threshold type {:?} not applicable for {:?}: {}", t.threshold_type, kind, threshold);
             Ok(false)
         }
         Err(_) => {
@@ -237,7 +241,7 @@ async fn check_cpu_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Resul
             return Ok((false, 0.0, "0.00%".to_string()));
         }
     };
-    let should_alert = should_trigger_alert(&rule.threshold, usage)?;
+    let should_alert = should_trigger(RuleKind::Cpu, &rule.threshold, usage)?;
     Ok((should_alert, usage, format!("{usage:.2}%")))
 }
 
@@ -261,7 +265,7 @@ async fn check_memory_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Re
             return Ok((false, 0.0, "0.00%".to_string()));
         }
     };
-    let should_alert = should_trigger_alert(&rule.threshold, value)?;
+    let should_alert = should_trigger(RuleKind::Memory, &rule.threshold, value)?;
     Ok((should_alert, value, format!("{value:.2}%")))
 }
 
@@ -274,7 +278,7 @@ async fn check_swap_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Resu
             return Ok((false, 0.0, "0.00%".to_string()));
         }
     };
-    let should_alert = should_trigger_alert(&rule.threshold, value)?;
+    let should_alert = should_trigger(RuleKind::Swap, &rule.threshold, value)?;
     Ok((should_alert, value, format!("{value:.2}%")))
 }
 
@@ -290,7 +294,7 @@ async fn check_disk_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Resu
     }
 
     let usage = metrics.disk.usage_percent as f64;
-    let should_alert = should_trigger_alert(&rule.threshold, usage)?;
+    let should_alert = should_trigger(RuleKind::Disk, &rule.threshold, usage)?;
     let formatted = format!("{:.2}%", usage);
     Ok((should_alert, usage, formatted))
 }
@@ -319,7 +323,7 @@ async fn check_network_rule(
             return Ok((false, 0.0, "--".to_string()));
         };
 
-        let should_alert = should_trigger_speed_alert(&rule.threshold, value)?;
+        let should_alert = should_trigger(RuleKind::Network, &rule.threshold, value)?;
         let formatted = format_network_speed(value);
 
         Ok((should_alert, value, formatted))
@@ -331,28 +335,11 @@ async fn check_network_rule(
 async fn check_temperature_rule(rule: &MonitoringRule, metrics: &SystemMetrics) -> Result<(bool, f64, String)> {
     if let Some(temp) = metrics.temperature {
         let temp_value = temp as f64;
-        let should_alert = should_trigger_alert(&rule.threshold, temp_value)?;
+        let should_alert = should_trigger(RuleKind::Temperature, &rule.threshold, temp_value)?;
         let formatted = format!("{:.1}°C", temp_value);
         Ok((should_alert, temp_value, formatted))
     } else {
         Ok((false, 0.0, "N/A".to_string()))
-    }
-}
-
-/// Speed/size threshold check, Go-compatible format (e.g. ">10m/s", "<100m", base-1024 lowercase units)
-fn should_trigger_speed_alert(threshold: &str, value: f64) -> Result<bool> {
-    match Threshold::parse(threshold) {
-        Ok(t) if SPEED.contains(&t.threshold_type) => {
-            Ok(t.is_true(value))
-        }
-        Ok(t) => {
-            warn!("Threshold type {:?} not applicable for network: {}", t.threshold_type, threshold);
-            Ok(false)
-        }
-        Err(_) => {
-            warn!("Invalid speed threshold format: {}", threshold);
-            Ok(false)
-        }
     }
 }
 
@@ -382,17 +369,20 @@ mod tests {
     #[tokio::test]
     async fn test_threshold_parsing() {
         // Test various threshold formats
-        assert!(should_trigger_alert(">=77%", 80.0).unwrap());
-        assert!(!should_trigger_alert(">=77%", 70.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, ">=77%", 80.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, ">=77%", 70.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, ">=70c", 80.0).unwrap());
+        assert!(should_trigger(RuleKind::Temperature, ">=70c", 80.0).unwrap());
+        assert!(!should_trigger(RuleKind::Temperature, ">=80%", 90.0).unwrap());
         
-        assert!(should_trigger_alert(">77%", 78.0).unwrap());
-        assert!(!should_trigger_alert(">77%", 77.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, ">77%", 78.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, ">77%", 77.0).unwrap());
         
-        assert!(should_trigger_alert("<=10%", 5.0).unwrap());
-        assert!(!should_trigger_alert("<=10%", 15.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, "<=10%", 5.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "<=10%", 15.0).unwrap());
         
-        assert!(should_trigger_alert("<10%", 9.0).unwrap());
-        assert!(!should_trigger_alert("<10%", 10.0).unwrap());
+        assert!(should_trigger(RuleKind::Cpu, "<10%", 9.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "<10%", 10.0).unwrap());
     }
 
     #[tokio::test]
@@ -642,9 +632,9 @@ mod tests {
     #[test]
     fn test_invalid_threshold_format() {
         // Test invalid threshold formats
-        assert!(!should_trigger_alert("invalid", 50.0).unwrap());
-        assert!(!should_trigger_alert("", 50.0).unwrap());
-        assert!(!should_trigger_alert("50", 60.0).unwrap()); // Missing operator
+        assert!(!should_trigger(RuleKind::Cpu, "invalid", 50.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "", 50.0).unwrap());
+        assert!(!should_trigger(RuleKind::Cpu, "50", 60.0).unwrap()); // Missing operator
     }
 
     /// The spellings a migrated Go `config.json` arrives with. Each one that
@@ -696,10 +686,15 @@ mod tests {
             ("cpu", "used", ">=80%"),
             ("cpu", "cpux", ">=80%"),
             ("cpu", "", ">10m/s"),
+            ("cpu", "", ">=70c"),
+            ("disk", "", ">=85c"),
+            ("temperature", "", ">=80%"),
             ("nonsense", "", ">=80%"),
         ] {
             assert!(validate(&rule(kind, matcher, threshold)).is_err(), "{kind} {matcher} {threshold}");
         }
+        let swap_err = validate(&rule("swap", "cpu", ">=80%")).unwrap_err();
+        assert!(swap_err.contains("swap"), "{swap_err}");
     }
 
     #[test]

@@ -27,21 +27,28 @@ impl fmt::Display for Size {
 }
 
 impl Size {
-    /// Go `ParseToSize()`: case-insensitive, finds the first suffix in b/k/m/g/t
-    /// order, strips that suffix character and scales by 1024^n; `"0"` special-cased to 0
+    /// Go `ParseToSize()`: case-insensitive, strips a single trailing b/k/m/g/t
+    /// suffix and scales by 1024^n; `"0"` special-cased to 0.
     pub fn parse(s: &str) -> Result<Size> {
         let s = s.to_lowercase();
         if s == "0" {
             return Ok(Size(0));
         }
-        let Some(nth) = SUFFIXES.iter().position(|suf| s.contains(suf)) else {
+        let Some((nth, num_str)) = SUFFIXES
+            .iter()
+            .enumerate()
+            .find_map(|(i, suf)| s.strip_suffix(suf).map(|prefix| (i, prefix)))
+        else {
             return Err(MonitorError::Monitoring(format!("invalid size: {}", s)));
         };
-        let number: f64 = s
-            .replace(SUFFIXES[nth], "")
+        let number: f64 = num_str
             .parse()
             .map_err(|_| MonitorError::Monitoring(format!("invalid size: {}", s)))?;
-        Ok(Size((number * KILO.powi(nth as i32)) as u64))
+        let scaled = number * KILO.powi(nth as i32);
+        if !number.is_finite() || number < 0.0 || !scaled.is_finite() || scaled >= u64::MAX as f64 {
+            return Err(MonitorError::Monitoring(format!("invalid size: {}", s)));
+        }
+        Ok(Size(scaled as u64))
     }
 }
 
@@ -56,9 +63,10 @@ mod tests {
             Size::parse("1.5g").unwrap(),
             Size((1.5 * 1024.0 * 1024.0 * 1024.0) as u64)
         );
-        // Go: no suffix / invalid characters → error
-        assert!(Size::parse("100").is_err());
-        assert!(Size::parse("abc").is_err());
+        // Go: no suffix / invalid characters / non-finite / negative / overflow → error
+        for bad in ["100", "abc", "nanb", "infm", "-5m", "1e30t", "16777216t", "10bb", "1b0"] {
+            assert!(Size::parse(bad).is_err(), "expected error for {bad}");
+        }
     }
 
     #[test]

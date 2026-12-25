@@ -3,7 +3,7 @@ import type { MonitoringRule } from '../../../types'
 /// What a new rule of a type compares with: a threshold in a unit its metric
 /// is measured in, which the agent refuses to do without.
 export function defaultThreshold(type: string): string {
-  switch (type) {
+  switch (type.trim()) {
     case 'network':
     case 'net':
       return '>=10m/s'
@@ -23,6 +23,6 @@ export function afterTypeChange(rule: MonitoringRule): MonitoringRule {
   return {
     ...rule,
     matcher: '',
-    threshold: DEFAULTS.includes(rule.threshold) ? defaultThreshold(rule.monitor_type) : rule.threshold,
+    threshold: DEFAULTS.includes(rule.threshold.trim()) ? defaultThreshold(rule.monitor_type) : rule.threshold,
   }
 }
