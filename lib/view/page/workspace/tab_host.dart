@@ -45,6 +45,9 @@ final class WsTabRuntime {
   final key = GlobalKey();
   final focus = FocusNode();
 
+  /// The navigator of the tab: what is pushed on it goes with the tab.
+  final navigator = GlobalKey<NavigatorState>();
+
   /// Whether the tab is what the user is looking at: its workspace current,
   /// its pane laid out, and it the pane's active tab.
   final visible = ValueNotifier(false);
@@ -200,6 +203,7 @@ class WsTabHost extends ConsumerWidget {
     return _ActionsOwner(
       runtime: runtime,
       child: NestedNavigator(
+        navigatorKey: runtime.navigator,
         rootId: tab.id,
         observers: [AgentScreen.workspaceObserver(tab.id)],
         rootBuilder: (_) => _page(ref, spi),
