@@ -13,6 +13,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/src/rust/api/desktop.dart' as ffi;
 import 'package:server_box/view/page/ssh/present_server.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 
 /// One profile's form: the fields, and the ways out of it.
@@ -143,6 +144,20 @@ class _RemoteDesktopProfileEditPageState
   /// session for one profile.
   late final String _id = widget.args.profile?.id ?? ShortId.generate();
 
+  late final _inputs = [_name, _host, _port, _username, _domain, _password];
+  late final _fieldChanges = Listenable.merge(_inputs);
+  late final _baseline = EditBaseline(() {
+    final form = ref.read(_profileFormProvider(_formKey));
+    return [
+      ...fieldValues(_inputs),
+      form.serverId,
+      form.protocol,
+      form.viewOnly,
+      form.shared,
+      form.savePassword,
+    ];
+  });
+
   @override
   void initState() {
     super.initState();
@@ -168,6 +183,7 @@ class _RemoteDesktopProfileEditPageState
     _domain = TextEditingController(text: existing?.domain ?? '');
     _password = TextEditingController(text: existing?.password ?? '');
     _storedPassword = existing?.password?.isNotEmpty ?? false;
+    _baseline.mark();
   }
 
   @override
@@ -183,12 +199,23 @@ class _RemoteDesktopProfileEditPageState
 
   @override
   Widget build(BuildContext context) {
+    return EditGuard(
+      listenable: _fieldChanges,
+      isDirty: () => _baseline.isDirty,
+      ownRoute: false,
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     return Scaffold(
       appBar: CustomAppBar(
         leading: Btn.icon(
           text: MaterialLocalizations.of(context).backButtonTooltip,
           icon: const Icon(Icons.arrow_back),
-          onTap: _leave,
+          onTap: () async {
+            if (await EditGuard.mayReplace(this.context) && mounted) _leave();
+          },
         ),
         title: Text(
           widget.args.profile == null

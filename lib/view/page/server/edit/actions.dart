@@ -16,7 +16,9 @@ extension _Tags on _ServerEditPageState {
   }
 
   void _onTagRegistryChanged(TagRegistryState? prev, TagRegistryState next) {
-    syncTagSelectionOnRegistryChange(_tags, prev, next);
+    _baseline.unlessEdited(
+      () => syncTagSelectionOnRegistryChange(_tags, prev, next),
+    );
     final baseline = spi;
     if (baseline == null) return;
     final expectedTags = applyTagRegistryChangeToList(

@@ -60,6 +60,16 @@ final class PveSectionState {
     tokenSecretCtrl,
   ];
 
+  /// What the user can change here.
+  List<Listenable> get fields => [
+    addrCtrl,
+    pwdCtrl,
+    tokenIdCtrl,
+    tokenSecretCtrl,
+    useToken,
+    cert,
+  ];
+
   void init(PveConfig? pve) {
     _certForgot = false;
     if (pve == null) return;
@@ -201,6 +211,9 @@ final class BmcSectionState {
   final cert = ValueNotifier<String?>(null);
   String? _certAddr;
 
+  /// What the user can change here.
+  List<Listenable> get fields => [addrCtrl, credId, cert];
+
   String? get pinnedCertForCurrentAddr =>
       _certAddr?.trim() == addrCtrl.text.trim() ? cert.value : null;
 
@@ -258,6 +271,9 @@ final class MonitorSectionState {
   Listenable get certListenable => _certRouteNotifier;
 
   Iterable<TextEditingController> get secretControllers => [pwdCtrl];
+
+  /// What the user can change here.
+  List<Listenable> get fields => [addrCtrl, pwdCtrl, cert, allowInsecure];
 
   /// The Monitor URL when it uses `https://`.
   String? get tlsAddr {
@@ -322,6 +338,9 @@ final class WolSectionState {
   final pwdCtrl = TextEditingController();
 
   Iterable<TextEditingController> get secretControllers => [pwdCtrl];
+
+  /// What the user can change here.
+  List<Listenable> get fields => [macCtrl, ipCtrl, pwdCtrl];
 
   void init(WakeOnLanCfg? wol) {
     if (wol == null) return;
