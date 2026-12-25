@@ -703,15 +703,14 @@ async fn attach_ifaces(
              WHERE start <= ?1 AND end >= ?2",
             |row, start, end| {
                 let (name, rx, tx): (&str, f64, f64) = (row.get("key"), row.get("rx_bytes_per_sec"), row.get("tx_bytes_per_sec"));
-                for i in ends.partition_point(|e| *e <= start).max(kept_from)..=last {
-                    let ms = (end.min(ends[i]) - start.max(from(i))).num_milliseconds();
+                let busy = ifaces.entry(name.to_owned()).or_default();
+                let first = ends.partition_point(|e| *e <= start).max(kept_from);
+                for (i, &until) in ends.iter().enumerate().skip(first) {
+                    let ms = (end.min(until) - start.max(from(i))).num_milliseconds();
                     if ms <= 0 {
                         break;
                     }
-                    if !ifaces.contains_key(name) {
-                        ifaces.insert(name.to_owned(), BTreeMap::new());
-                    }
-                    let moved = ifaces.get_mut(name).expect("just put there").entry(i).or_default();
+                    let moved = busy.entry(i).or_default();
                     moved.rx += rx * ms as f64;
                     moved.tx += tx * ms as f64;
                 }
@@ -722,7 +721,8 @@ async fn attach_ifaces(
     let Some(since) = window.since.get() else { return Ok(()) };
     // The first point some of whose time is known about.
     let first = ends.partition_point(|end| *end <= since).max(kept_from);
-    for (name, mut busy) in ifaces {
+    // One whose stretch only touches the window was not busy in it.
+    for (name, mut busy) in ifaces.into_iter().filter(|(_, busy)| !busy.is_empty()) {
         let beside: Vec<usize> =
             busy.keys().flat_map(|&i| [i.saturating_sub(1).max(first), (i + 1).min(last)]).chain([first, last]).collect();
         for i in beside {
