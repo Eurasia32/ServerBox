@@ -276,10 +276,10 @@ async fn libvirt_listing(
         Change::AddCdrom { media } | Change::SetMedia { media, .. } => media.as_ref(),
         _ => None,
     };
-    if let Some(path) = lh::volume_deleted(info, change) {
+    if let Some(source) = lh::volume_deleted(info, change) {
         // With whoever else has it, in any pool: a pool that cannot be read
         // may hold one, and refuses the change.
-        let holds = |p: &&libvirt::VirtPool| p.volumes.iter().flatten().any(|v| v.path.as_deref() == Some(path.as_str()));
+        let holds = |p: &&libvirt::VirtPool| p.volumes.iter().flatten().any(|v| lh::is_volume(&source, &p.name, &v.name, v.path.as_deref()));
         let volumes = match storage.pools.iter().find(holds).map(|p| p.name.clone()) {
             Some(pool_name) => libvirt_volumes_with_storage(state, pw, storage, &pool_name, true).await?,
             None => Vec::new(),
@@ -287,10 +287,25 @@ async fn libvirt_listing(
         return Ok((pools, networks, volumes));
     }
     let volumes = match named {
+        // What is made on it too, in any pool: a guest writing to a base
+        // image corrupts each of those.
+        Some(r) if matches!(change, Change::AttachVolume { .. }) && pools.iter().any(|p| p.id == r.pool) => {
+            libvirt_volumes_with_storage(state, pw, storage, &r.pool, true).await?.into_iter().filter(|v| v.id == r.volume).collect()
+        }
         Some(r) if pools.iter().any(|p| p.id == r.pool) => {
             read_volumes(state, pw, &storage, &r.pool).await?.0.into_iter().filter(|v| v.id == r.volume).collect()
         }
-        _ => Vec::new(),
+        _ => match change {
+            // The names a new one cannot have.
+            Change::AddDisk { pool, .. } => storage
+                .pools
+                .iter()
+                .filter(|p| &p.name == pool)
+                .flat_map(|p| p.volumes.iter().flatten())
+                .map(|v| Volume { id: v.name.clone(), name: v.name.clone(), path: v.path.clone(), ..Volume::default() })
+                .collect(),
+            _ => Vec::new(),
+        },
     };
     Ok((pools, networks, volumes))
 }

@@ -583,6 +583,7 @@ const ja = {
 	virtPoolRefresh: '再スキャン',
 	virtPoolDelete: 'ストレージを削除',
 	virtPoolDeleteConfirm: '{name} を削除しますか？中のボリュームは元の場所に残ります。',
+	virtPoolClusterWide: 'この変更は、このストレージを持つクラスタ内のすべてのノードに適用されます。',
 	virtPoolDeleteStorage: 'ストレージのディレクトリも削除 (空の場合のみ)',
 	virtPoolCreate: '新しいストレージ',
 	virtPoolName: '名前',

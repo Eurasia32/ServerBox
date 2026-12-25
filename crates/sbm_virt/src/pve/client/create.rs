@@ -223,16 +223,23 @@ impl Client {
     }
 
     /// `DELETE` with `purge=1` (out of backup jobs, replication and HA) and
-    /// `destroy-unreferenced-disks=1` (volumes of its VMID no configuration
-    /// names). PVE deletes a guest's own disks whatever is asked: they
+    /// `destroy-unreferenced-disks=1` (volumes of its VMID its configuration
+    /// does not name). PVE deletes a guest's own disks whatever is asked: they
     /// cannot be kept here ([`crate::model::Capabilities::delete_keeps_disks`]).
+    ///
+    /// The second only once every other guest's configuration says that none
+    /// has such a volume: PVE does not ask, and would take it from under one.
+    /// What is left over then shows as unused on its storage.
     pub async fn delete(&self, guest: &Guest) -> Result<()> {
-        let (guest, _, _) = self.fresh(guest).await?;
+        let (guest, guests, _) = self.fresh(guest).await?;
         let guest = &guest;
         if let Some(issue) = create::delete_issue(guest) {
             return Err(create::refusal(issue));
         }
-        let path = format!("{}?purge=1&destroy-unreferenced-disks=1", guest_path(guest)?);
+        let others = guests.iter().filter(|g| g.id != guest.id);
+        let (users, unread) = self.config_users(others, resources::volume_users).await?;
+        let given_away = unread.is_some() || users.keys().any(|v| resources::volume_owner(v) == guest.vmid);
+        let path = format!("{}?purge=1&destroy-unreferenced-disks={}", guest_path(guest)?, u8::from(!given_away));
         self.task(guest, Method::Delete, &path, None).await.map_err(|e| self.manage_err(e))
     }
 

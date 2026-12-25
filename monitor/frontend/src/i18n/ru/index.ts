@@ -583,6 +583,7 @@ const ru = {
 	virtPoolRefresh: 'Пересканировать',
 	virtPoolDelete: 'Убрать хранилище',
 	virtPoolDeleteConfirm: 'Удалить хранилище {name}? Его тома останутся на месте.',
+	virtPoolClusterWide: 'Это относится ко всем узлам кластера, где есть это хранилище.',
 	virtPoolDeleteStorage: 'Также удалить каталог хранилища, только если он пуст.',
 	virtPoolCreate: 'Новое хранилище',
 	virtPoolName: 'Имя',

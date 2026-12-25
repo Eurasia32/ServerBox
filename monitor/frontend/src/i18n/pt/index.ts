@@ -583,6 +583,7 @@ const pt = {
 	virtPoolRefresh: 'Verificar novamente',
 	virtPoolDelete: 'Remover armazenamento',
 	virtPoolDeleteConfirm: 'Remover {name}? Os volumes permanecem no local atual.',
+	virtPoolClusterWide: 'Isto se aplica a todos os nós do cluster que têm este armazenamento.',
 	virtPoolDeleteStorage: 'Excluir também o diretório de armazenamento (apenas se estiver vazio)',
 	virtPoolCreate: 'Novo armazenamento',
 	virtPoolName: 'Nome',

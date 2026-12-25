@@ -598,6 +598,7 @@ const zh_CN = {
 	virtPoolRefresh: '重新扫描',
 	virtPoolDelete: '移除存储',
 	virtPoolDeleteConfirm: '移除存储 {name}？其中的卷会保留在原处。',
+	virtPoolClusterWide: '这会作用于集群中所有配置了该存储的节点。',
 	virtPoolDeleteStorage: '同时删除存储目录（仅当目录为空时）',
 	virtPoolCreate: '新建存储',
 	virtPoolName: '名称',

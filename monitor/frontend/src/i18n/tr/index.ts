@@ -583,6 +583,7 @@ const tr = {
 	virtPoolRefresh: 'Yeniden tara',
 	virtPoolDelete: 'Depolamayı kaldır',
 	virtPoolDeleteConfirm: '{name} depolaması kaldırılsın mı? İçindeki birimler yerinde kalır.',
+	virtPoolClusterWide: 'Bu, kümede bu depolamaya sahip her düğüm için geçerlidir.',
 	virtPoolDeleteStorage: 'Depolama dizinini de sil (yalnızca boşsa)',
 	virtPoolCreate: 'Yeni depolama',
 	virtPoolName: 'Ad',

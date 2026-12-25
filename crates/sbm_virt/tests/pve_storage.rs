@@ -168,6 +168,9 @@ async fn a_volume_whose_guest_is_gone_is_used_by_nothing() {
         ]))
     });
     fake.route("DELETE /nodes/pve/storage/local/content/local%3A9999%2Fvm-9999-disk-0.qcow2", |_| ok(json!(UPID)));
+    for guest in ["lxc/100", "qemu/101", "qemu/104"] {
+        fake.route(&format!("GET /nodes/pve/{guest}/config"), |_| ok(json!({})));
+    }
     let pve = fake.client();
     let pool = pve.storage_pools().await.unwrap().into_iter().find(|p| p.name == "local").unwrap();
     let vols = pve.volumes(&pool).await.unwrap();
@@ -181,6 +184,70 @@ async fn a_volume_whose_guest_is_gone_is_used_by_nothing() {
     fake.route("GET /cluster/resources", |_| ok(json!({})));
     assert_eq!(err(pve.volumes(&pool)).await.kind, ErrorKind::InvalidResponse);
     assert_eq!(err(pve.manage(&delete("local:101/vm-101-disk-0.qcow2"), None)).await.kind, ErrorKind::InvalidResponse);
+}
+
+#[tokio::test]
+async fn a_volume_a_guest_it_is_not_named_for_has_is_in_use() {
+    let fake = Fake::new();
+    storages(&fake);
+    fake.route("GET /cluster/resources", |_| ok(resources_fixture()));
+    fake.route("GET /nodes/pve/storage/local/content", |_| {
+        ok(json!([
+            {"volid": "local:101/vm-101-disk-0.qcow2", "content": "images", "format": "qcow2", "size": 1, "vmid": 101},
+            {"volid": "local:iso/a.iso", "content": "iso", "format": "iso", "size": 1},
+        ]))
+    });
+    let pve = fake.client();
+    let pool = pve.storage_pools().await.unwrap().into_iter().find(|p| p.name == "local").unwrap();
+    // Each volume's guest is there: no configuration is read.
+    pve.volumes(&pool).await.unwrap();
+    assert!(!fake.paths().iter().any(|p| p.ends_with("/config")));
+
+    fake.route("GET /nodes/pve/storage/local/content", |_| {
+        ok(json!([{"volid": "local:9999/vm-9999-disk-0.qcow2", "content": "images", "format": "qcow2", "size": 1, "vmid": 9999}]))
+    });
+    fake.route("GET /nodes/pve/lxc/100/config", |_| ok(json!({"mp3": "volume=local:1/x.raw,mp=/a"})));
+    fake.route("GET /nodes/pve/qemu/101/config", |_| ok(json!({"virtio2": "file=local:9999/vm-9999-disk-0.qcow2,size=1G"})));
+    fake.route("GET /nodes/pve/qemu/104/config", |_| status(403, "Permission check failed (/vms/104, VM.Audit)"));
+    let user = GuestRef { guest_id: Some("qemu/101".into()), vmid: Some(101), device: Some("virtio2".into()), ..Default::default() };
+    assert_eq!(pve.volumes(&pool).await.unwrap()[0].users, [user]);
+    // A storage of its own on another node: not this one's volume.
+    assert!(!fake.paths().iter().any(|p| p.contains("/300/")));
+
+    let delete = Change::VolumeDelete { pool: "pve/local".into(), volume: "local:9999/vm-9999-disk-0.qcow2".into() };
+    assert_eq!(refused(&err(pve.manage(&delete, None)).await), Some(Issue::InUse));
+    // Not on the word of a list with a guest left out either.
+    fake.route("GET /nodes/pve/qemu/101/config", |_| ok(json!({})));
+    assert!(pve.volumes(&pool).await.unwrap()[0].users.is_empty());
+    assert_eq!(err(pve.manage(&delete, None)).await.kind, ErrorKind::PermissionDenied);
+    assert!(!fake.paths().iter().any(|p| p.starts_with("DELETE ")));
+}
+
+#[tokio::test]
+async fn a_storage_is_turned_off_only_where_no_node_uses_it() {
+    let fake = Fake::new();
+    storages(&fake);
+    fake.route("GET /nodes", |_| ok(json!([{"node": "pve", "status": "online"}, {"node": "pve2", "status": "online"}])));
+    fake.route("GET /nodes/pve2/storage", |_| ok(fixture("node_storage.json")));
+    fake.route("GET /cluster/resources", |_| ok(json!([{"type": "qemu", "node": "pve2", "vmid": 300, "id": "qemu/300", "name": "d", "status": "stopped"}])));
+    fake.route("GET /nodes/pve/storage/local-lvm/content", |_| ok(json!([])));
+    fake.route("GET /nodes/pve2/storage/local-lvm/content", |_| {
+        ok(json!([{"volid": "local-lvm:vm-300-disk-0", "content": "images", "format": "raw", "size": 1, "vmid": 300}]))
+    });
+    let pve = fake.client();
+    for change in [
+        Change::PoolSetActive { pool: "pve/local-lvm".into(), active: false },
+        Change::PoolDelete { pool: "pve/local-lvm".into(), delete_storage: false },
+    ] {
+        assert_eq!(refused(&err(pve.manage(&change, None)).await), Some(Issue::InUse));
+        // Nor while the other node's listing cannot be read.
+        fake.route("GET /nodes/pve2/storage/local-lvm/content", |_| status(500, "command 'lvs' failed"));
+        assert!(refused(&err(pve.manage(&change, None)).await).is_none());
+        fake.route("GET /nodes/pve2/storage/local-lvm/content", |_| {
+            ok(json!([{"volid": "local-lvm:vm-300-disk-0", "content": "images", "format": "raw", "size": 1, "vmid": 300}]))
+        });
+    }
+    assert!(!fake.paths().iter().any(|p| p.starts_with("PUT ") || p.starts_with("DELETE ")));
 }
 
 #[tokio::test]

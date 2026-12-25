@@ -583,6 +583,7 @@ const id = {
 	virtPoolRefresh: 'Pindai ulang',
 	virtPoolDelete: 'Lepas penyimpanan',
 	virtPoolDeleteConfirm: 'Hapus {name}? Volume di dalamnya tetap berada di lokasi semula.',
+	virtPoolClusterWide: 'Ini berlaku untuk setiap node di klaster yang memiliki penyimpanan ini.',
 	virtPoolDeleteStorage: 'Hapus juga direktori penyimpanan (hanya jika kosong)',
 	virtPoolCreate: 'Penyimpanan baru',
 	virtPoolName: 'Nama',

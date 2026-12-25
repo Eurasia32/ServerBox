@@ -583,6 +583,7 @@ const ko = {
 	virtPoolRefresh: '다시 스캔',
 	virtPoolDelete: '스토리지 제거',
 	virtPoolDeleteConfirm: '{name}을(를) 제거할까요? 내부 볼륨은 원래 위치에 그대로 남습니다.',
+	virtPoolClusterWide: '이 저장소가 있는 클러스터의 모든 노드에 적용됩니다.',
 	virtPoolDeleteStorage: '스토리지 디렉터리도 삭제 (비어 있는 경우에만)',
 	virtPoolCreate: '새 스토리지',
 	virtPoolName: '이름',

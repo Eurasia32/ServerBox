@@ -583,6 +583,7 @@ const fr = {
 	virtPoolRefresh: 'Réanalyser',
 	virtPoolDelete: 'Retirer le stockage',
 	virtPoolDeleteConfirm: 'Supprimer {name} ? Ses volumes resteront en place.',
+	virtPoolClusterWide: "Cela s'applique à chaque nœud du cluster qui a ce stockage.",
 	virtPoolDeleteStorage: 'Supprimer aussi le répertoire de stockage (uniquement s’il est vide)',
 	virtPoolCreate: 'Nouveau stockage',
 	virtPoolName: 'Nom',

@@ -624,6 +624,38 @@ pub fn owned_by(volumes: &mut [crate::resource::Volume], guests: &[Guest]) {
     }
 }
 
+/// The volumes a guest's configuration names, with the disk each is. What a
+/// volume is called says whose it was made for, not who has it: PVE attaches
+/// one to any guest.
+pub fn volume_users(guest: &Guest, config: &serde_json::Map<String, Value>) -> BTreeMap<String, Vec<crate::resource::GuestRef>> {
+    let mut out: BTreeMap<String, Vec<crate::resource::GuestRef>> = BTreeMap::new();
+    for (key, value) in config {
+        let disk = if guest.kind == GuestKind::Lxc { lxc_disk(key) } else { qemu_disk_bus(key).is_some() };
+        let Some(volume) = value.as_str().filter(|_| disk).and_then(volume_of) else { continue };
+        out.entry(volume).or_default().push(crate::resource::GuestRef {
+            guest_id: Some(guest.id.clone()),
+            vmid: guest.vmid,
+            device: Some(key.clone()),
+            ..Default::default()
+        });
+    }
+    out
+}
+
+/// The VMID a volume is PVE's to delete with: the directory it is in on a
+/// storage of files (`local:100/vm-100-disk-0.qcow2`), else the one in its
+/// name (`vm-100-disk-0`, `base-…`, `subvol-…`, `basevol-…`).
+pub fn volume_owner(volid: &str) -> Option<u32> {
+    let (_, path) = volid.split_once(':')?;
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let dir = dir.rsplit('/').next().unwrap_or_default();
+    let in_name = || {
+        let rest = ["vm-", "base-", "subvol-", "basevol-"].iter().find_map(|p| name.strip_prefix(p))?;
+        rest.split_once('-')?.0.parse().ok()
+    };
+    dir.parse().ok().or_else(in_name)
+}
+
 /// `GET /nodes/{node}/network`, with `users` by bridge name. An interface in
 /// `management` is not editable ([`super::net::management_ifaces`]).
 pub fn parse_networks(

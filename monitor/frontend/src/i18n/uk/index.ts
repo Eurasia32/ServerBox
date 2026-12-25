@@ -583,6 +583,7 @@ const uk = {
 	virtPoolRefresh: 'Пересканувати',
 	virtPoolDelete: 'Прибрати сховище',
 	virtPoolDeleteConfirm: 'Видалити сховище {name}? Томи в ньому залишаться на місці.',
+	virtPoolClusterWide: 'Це стосується кожного вузла кластера, де є це сховище.',
 	virtPoolDeleteStorage: 'Також видалити каталог сховища, лише якщо він порожній',
 	virtPoolCreate: 'Нове сховище',
 	virtPoolName: 'Назва',

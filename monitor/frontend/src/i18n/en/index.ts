@@ -598,6 +598,7 @@ const en = {
 	virtPoolRefresh: 'Rescan',
 	virtPoolDelete: 'Remove storage',
 	virtPoolDeleteConfirm: 'Remove {name}? Its volumes will remain in place.',
+	virtPoolClusterWide: 'This applies to every node of the cluster that has this storage.',
 	virtPoolDeleteStorage: 'Also delete its directory (only if empty)',
 	virtPoolCreate: 'New storage',
 	virtPoolName: 'Name',

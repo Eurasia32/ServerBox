@@ -583,6 +583,7 @@ const nl = {
 	virtPoolRefresh: 'Opnieuw scannen',
 	virtPoolDelete: 'Opslag verwijderen',
 	virtPoolDeleteConfirm: '{name} verwijderen? De volumes blijven op hun huidige locatie staan.',
+	virtPoolClusterWide: 'Dit geldt voor elke node van het cluster die deze opslag heeft.',
 	virtPoolDeleteStorage: 'Ook de opslagmap verwijderen (alleen als deze leeg is)',
 	virtPoolCreate: 'Nieuwe opslag',
 	virtPoolName: 'Naam',

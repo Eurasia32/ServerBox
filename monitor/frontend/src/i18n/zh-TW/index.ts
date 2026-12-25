@@ -583,6 +583,7 @@ const zh_TW = {
 	virtPoolRefresh: '重新掃描',
 	virtPoolDelete: '移除儲存',
 	virtPoolDeleteConfirm: '移除儲存 {name}？其中的卷會保留在原處。',
+	virtPoolClusterWide: '這會作用於叢集中所有設定了該儲存的節點。',
 	virtPoolDeleteStorage: '同時刪除儲存目錄（僅當目錄為空時）',
 	virtPoolCreate: '新增儲存',
 	virtPoolName: '名稱',

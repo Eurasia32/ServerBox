@@ -2,6 +2,7 @@ use crate::{
     api::access_log::RedactedAccessLog,
     api::authz::{self, Caller, Reader},
     api::cors::Cors,
+    api::virt::to_the_end,
     api::ws::{
         self,
         audit::{self, Action, Event, Kind, Outcome},
@@ -153,28 +154,28 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
             )
             .service(web::resource("/bmc/probe").route(web::post().to(crate::api::bmc::probe)))
             .service(web::resource("/virt").route(web::post().to(crate::api::virt::load)))
-            .service(web::resource("/virt/power").route(web::post().to(crate::api::virt::power)))
+            .service(web::resource("/virt/power").route(web::post().to(to_the_end(crate::api::virt::power))))
             .service(web::resource("/virt/detail").route(web::post().to(crate::api::virt::detail)))
             .service(web::resource("/virt/history").route(web::post().to(crate::api::virt::history)))
             .service(web::resource("/virt/console").route(web::post().to(crate::api::virt::console)))
             .service(web::resource("/virt/snapshots").route(web::post().to(crate::api::virt::snapshots)))
-            .service(web::resource("/virt/snapshot").route(web::post().to(crate::api::virt::snapshot)))
+            .service(web::resource("/virt/snapshot").route(web::post().to(to_the_end(crate::api::virt::snapshot))))
             .service(web::resource("/virt/snapshot/diff").route(web::post().to(crate::api::virt::snapshot_diff)))
             .service(web::resource("/virt/storage").route(web::post().to(crate::api::virt_resources::storage)))
             .service(web::resource("/virt/volumes").route(web::post().to(crate::api::virt_resources::volumes)))
             .service(web::resource("/virt/networks").route(web::post().to(crate::api::virt_resources::networks)))
-            .service(web::resource("/virt/manage").route(web::post().to(crate::api::virt_resources::manage)))
+            .service(web::resource("/virt/manage").route(web::post().to(to_the_end(crate::api::virt_resources::manage))))
             .service(web::resource("/virt/create/form").route(web::post().to(crate::api::virt_guests::create_form)))
-            .service(web::resource("/virt/create").route(web::post().to(crate::api::virt_guests::create)))
-            .service(web::resource("/virt/delete").route(web::post().to(crate::api::virt_guests::delete)))
+            .service(web::resource("/virt/create").route(web::post().to(to_the_end(crate::api::virt_guests::create))))
+            .service(web::resource("/virt/delete").route(web::post().to(to_the_end(crate::api::virt_guests::delete))))
             .service(web::resource("/virt/clone/form").route(web::post().to(crate::api::virt_guests::clone_form)))
-            .service(web::resource("/virt/clone").route(web::post().to(crate::api::virt_guests::clone)))
-            .service(web::resource("/virt/template").route(web::post().to(crate::api::virt_guests::template)))
+            .service(web::resource("/virt/clone").route(web::post().to(to_the_end(crate::api::virt_guests::clone))))
+            .service(web::resource("/virt/template").route(web::post().to(to_the_end(crate::api::virt_guests::template))))
             .service(web::resource("/virt/hardware").route(web::post().to(crate::api::virt_hardware::hardware)))
-            .service(web::resource("/virt/hardware/change").route(web::post().to(crate::api::virt_hardware::change)))
-            .service(web::resource("/virt/hardware/revert").route(web::post().to(crate::api::virt_hardware::revert)))
+            .service(web::resource("/virt/hardware/change").route(web::post().to(to_the_end(crate::api::virt_hardware::change))))
+            .service(web::resource("/virt/hardware/revert").route(web::post().to(to_the_end(crate::api::virt_hardware::revert))))
             .service(web::resource("/virt/cloud-init").route(web::post().to(crate::api::virt_hardware::cloud_init)))
-            .service(web::resource("/virt/cloud-init/set").route(web::post().to(crate::api::virt_hardware::set_cloud_init)))
+            .service(web::resource("/virt/cloud-init/set").route(web::post().to(to_the_end(crate::api::virt_hardware::set_cloud_init))))
             .service(web::resource("/virt/host-devices").route(web::post().to(crate::api::virt_hardware::host_devices)))
             .service(web::resource("/virt/backups").route(web::post().to(crate::api::virt_backups::backups)))
             .service(web::resource("/virt/backup").route(web::post().to(crate::api::virt_backups::backup)))

@@ -49,6 +49,7 @@ fn host() -> Fake {
     fake.route("GET /nodes/pve/storage/local/content/local%3Aimport%2Fdebian-13.qcow2", |_| ok(json!({"size": 3u64 << 30})));
     fake.route("GET /nodes/pve/storage/local/content/local%3Aimport%2Fx.raw", |_| ok(json!({})));
     fake.route("GET /nodes/pve/network", |_| ok(json!([{"iface": "vmbr0", "type": "bridge", "active": 1}])));
+    fake.route("GET /nodes/pve/qemu/100/config", |_| ok(json!({"scsi0": "local-lvm:vm-100-disk-0,size=20G"})));
     fake
 }
 
@@ -419,6 +420,28 @@ async fn delete_stopped_only_purged_unreferenced_disks_too() {
     assert_eq!(refused(&e), Some(Issue::NotStopped));
     listing(&fake, vec![]);
     assert_eq!(refused(&client.delete(&off).await.unwrap_err()), Some(Issue::NotFound));
+}
+
+#[tokio::test]
+async fn a_volume_of_its_vmid_that_another_guest_has_outlives_it() {
+    let fake = host();
+    fake.route("DELETE /nodes/pve/qemu/101", |_| ok(json!(UPID)));
+    let client = fake.client();
+    let off = guest("qemu/101", "off", GuestKind::Qemu, GuestState::Stopped);
+    let other = guest("lxc/102", "ct", GuestKind::Lxc, GuestState::Running);
+    listing(&fake, vec![listed(&off), listed(&other)]);
+    for (config, query) in [
+        (ok(json!({"mp0": "local-lvm:vm-101-disk-1,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        (ok(json!({"mp0": "local:101/subvol-101-disk-1.subvol,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        // Whether it has one is what this account may not read.
+        (status(403, "Permission check failed (/vms/102, VM.Audit)"), "purge=1&destroy-unreferenced-disks=0"),
+        (ok(json!({"rootfs": "local-lvm:vm-102-disk-0,size=4G"})), "purge=1&destroy-unreferenced-disks=1"),
+    ] {
+        fake.route("GET /nodes/pve/lxc/102/config", move |_| config.clone());
+        client.delete(&off).await.unwrap();
+        let i = fake.paths().iter().rposition(|p| p == "DELETE /nodes/pve/qemu/101").unwrap();
+        assert_eq!(fake.0.lock().unwrap().queries[i], query);
+    }
 }
 
 #[tokio::test]

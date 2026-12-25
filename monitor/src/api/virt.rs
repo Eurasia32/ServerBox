@@ -32,6 +32,7 @@ use crate::api::WebError;
 use crate::db::sealed::{self, Sealer};
 use crate::utils::lock::LockExt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ntex::http::StatusCode;
 use ntex::web::{self, HttpRequest, HttpResponse};
@@ -72,7 +73,7 @@ pub struct VirtState {
 
 /// How long a resolved console waits for its websocket: the ticket's own
 /// lifetime.
-const CONSOLE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const CONSOLE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) struct PendingConsole {
     pub(crate) target: ConsoleTarget,
@@ -904,8 +905,35 @@ async fn libvirt_view(state: &AppState, password: Option<&str>) -> Result<HostVi
     Ok(lv::view_of(&overview, &mut lv_state.rates, at, pool_types.as_deref(), false))
 }
 
+/// How long a script that changes something may take. The disk of a copy, a
+/// snapshot's memory and a merged overlay go through one `virsh` call, so
+/// this is a disk's time and not `[remote_access.exec]`'s: 2 TB at 100 MB/s.
+/// Ended before that, the script stops half way, its clean-up with it, while
+/// libvirt goes on with what it was asked.
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
+
+/// `handler`, run to its end whatever becomes of the request. Over HTTP/2
+/// (what a browser speaks to an agent with TLS) ntex drops the handler of a
+/// stream that was reset or whose connection closed, as when the page is
+/// closed: a change of several steps would stop between two of them, and a
+/// script be killed in the middle.
+pub(crate) fn to_the_end<B: 'static>(
+    handler: impl AsyncFn(HttpRequest, B, Arc<AppState>) -> Result<HttpResponse, WebError> + Clone + 'static,
+) -> impl AsyncFn(HttpRequest, B, Arc<AppState>) -> Result<HttpResponse, WebError> + 'static {
+    async move |req, body, state| {
+        let handler = handler.clone();
+        ntex::rt::spawn(async move { handler(req, body, state).await }).await.unwrap_or_else(|e| {
+            tracing::error!("virt: a change did not end: {e:?}");
+            Ok(HttpResponse::InternalServerError().build())
+        })
+    }
+}
+
 /// Runs a libvirt script and parses it: as this account, and through sudo
 /// once libvirt has refused it (from then on, every time).
+///
+/// A definition holds the passwords of its consoles, and a seed the hash of
+/// its user's: through sudo the script is a private file.
 pub(crate) async fn run_libvirt<T>(
     state: &AppState,
     script: &str,
@@ -913,10 +941,20 @@ pub(crate) async fn run_libvirt<T>(
     action: bool,
     parse: impl Fn(&str) -> Result<T, libvirt::VirtError>,
 ) -> Result<T, VirtError> {
-    let limits = &state.remote_access.exec;
+    let mut limits = state.remote_access.exec.clone();
+    if action {
+        limits.timeout = limits.timeout.max(CHANGE_TIMEOUT);
+    }
+    let late = || {
+        let kind = if action { ErrorKind::ActionFailed } else { ErrorKind::Unreachable };
+        VirtError::msg(kind, format!("virsh did not answer in {} s", limits.timeout.as_secs()))
+    };
     let mut refused = None;
     if !state.virt.libvirt.lock().await.via_sudo {
-        let out = machine::as_self(script, limits).await.map_err(unreachable)?;
+        let out = machine::as_self(script, &limits).await.map_err(unreachable)?;
+        if out.timed_out {
+            return Err(late());
+        }
         match parse(&combined(&out)) {
             Err(libvirt::VirtError::PermissionDenied { message }) => {
                 refused = Some(message);
@@ -925,7 +963,10 @@ pub(crate) async fn run_libvirt<T>(
             other => return other.map_err(|e| lv::error_of(&e, action)),
         }
     }
-    let out = machine::as_root(script, password, limits).await.map_err(unreachable)?;
+    let out = machine::as_root_private(script, password, &limits).await.map_err(unreachable)?;
+    if out.timed_out {
+        return Err(late());
+    }
     if let Some(e) = lv::sudo_refusal(&out.stderr, password.is_some()) {
         return Err(e);
     }
@@ -1286,6 +1327,25 @@ async fn store(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[ntex::test]
+    async fn a_change_goes_on_when_its_request_is_dropped() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let state = AppState::new(Arc::new(Default::default()), db);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let set = done.clone();
+        let change = to_the_end(async move |_, (): (), _| {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            set.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(HttpResponse::Ok().build())
+        });
+        let req = || web::test::TestRequest::default().to_http_request();
+        let dropped = tokio::time::timeout(Duration::from_millis(10), change(req(), (), state.clone())).await;
+        assert!(dropped.is_err());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(done.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(change(req(), (), state).await.unwrap().status(), StatusCode::OK);
+    }
 
     #[tokio::test]
     async fn a_kept_secret_stays_with_its_address() {

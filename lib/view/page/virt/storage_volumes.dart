@@ -491,10 +491,11 @@ mixin VirtPoolVolumesMixin<W extends ConsumerStatefulWidget>
     required bool disk,
     required bool locked,
   }) {
-    // A disk is attached only where nothing owns it — the same check
-    // `virtHwIssue` makes. A PVE volume whose VMID has no guest is left over
-    // ([poolVolumeUsers] drops it) but still that VMID's: a guest created with
-    // it later would free the volume with itself.
+    // A disk is attached only where nothing has it — the same check
+    // `virtHwIssue` makes. On PVE one made for a guest that is gone may have
+    // been given to another, which the listing says. It keeps that VMID in its
+    // name, and a guest created with it later is deleted without the volume
+    // (`sbm_virt::pve::Client::delete`).
     // A base image is not attached either: a guest writing to it would
     // corrupt every volume made on it.
     if (!iso && !(disk && !v.inUse)) return const [];

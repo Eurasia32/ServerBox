@@ -583,6 +583,7 @@ const de = {
 	virtPoolRefresh: 'Neu einlesen',
 	virtPoolDelete: 'Speicher entfernen',
 	virtPoolDeleteConfirm: '{name} entfernen? Die Volumes bleiben an ihrem bisherigen Speicherort.',
+	virtPoolClusterWide: 'Das gilt für jeden Knoten des Clusters, der diesen Speicher hat.',
 	virtPoolDeleteStorage: 'Auch das Verzeichnis löschen (nur wenn es leer ist)',
 	virtPoolCreate: 'Neuer Speicher',
 	virtPoolName: 'Bezeichnung',

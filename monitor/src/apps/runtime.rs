@@ -1140,8 +1140,7 @@ fn private_script_invocation(
 ) -> Result<(crate::api::machine::PrivateScript, String), AppError> {
     let file = crate::api::machine::PrivateScript::write(script)
         .map_err(|e| AppError::Internal(e.to_string()))?;
-    let path = file.path().to_string_lossy();
-    let cmd = format!("sh {}", sbm_parser::script::shell_quote_unix(&path));
+    let cmd = file.command();
     Ok((file, cmd))
 }
 

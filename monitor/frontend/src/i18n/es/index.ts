@@ -583,6 +583,7 @@ const es = {
 	virtPoolRefresh: 'Volver a escanear',
 	virtPoolDelete: 'Quitar almacenamiento',
 	virtPoolDeleteConfirm: '¿Quitar {name}? Sus volúmenes permanecerán donde están.',
+	virtPoolClusterWide: 'Se aplica a todos los nodos del clúster que tienen este almacenamiento.',
 	virtPoolDeleteStorage: 'Eliminar también su directorio (solo si está vacío)',
 	virtPoolCreate: 'Nuevo almacenamiento',
 	virtPoolName: 'Nombre',
