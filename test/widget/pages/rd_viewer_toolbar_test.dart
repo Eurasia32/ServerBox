@@ -324,6 +324,65 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.done);
       expect(sent, ['你', '하', 'ok', '<enter>']);
     });
+
+    testWidgets('resets unsettled composition on blur and viewOnly', (
+      tester,
+    ) async {
+      await field(tester);
+      final idle = held(tester);
+      type(tester, 'ni', composing: 2);
+      expect(held(tester).text, '${idle.text}ni');
+
+      focus.unfocus();
+      await tester.pump();
+      expect(held(tester), idle);
+      expect(sent, isEmpty);
+
+      focus.requestFocus();
+      await tester.pump();
+      type(tester, 'ha', composing: 2);
+      expect(held(tester).text, '${idle.text}ha');
+
+      await field(tester, viewOnly: true);
+      expect(held(tester), idle);
+      expect(sent, isEmpty);
+
+      // Composing while viewOnly stays discarded when leaving viewOnly.
+      type(tester, 'zz', composing: 2);
+      expect(held(tester), idle);
+      await field(tester, viewOnly: false);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      expect(sent, ['<enter>']);
+    });
+
+    testWidgets('preserves trailing space and strips mid-sentinel spaces', (
+      tester,
+    ) async {
+      await field(tester);
+      // IME replaced one leading sentinel space and appended a trailing space.
+      const replaced = ' hello ';
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: replaced,
+          selection: TextSelection.collapsed(offset: replaced.length),
+        ),
+      );
+      // Inserted between the two sentinel spaces (caret before trailing space).
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: ' a ',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      // Non-collapsed selection covering a trailing space typed by IME.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: ' hi ',
+          selection: TextSelection(baseOffset: 1, extentOffset: 4),
+        ),
+      );
+      expect(sent, ['hello ', 'a', 'hi ']);
+    });
   });
 
   testWidgets('toggleRemoteDesktopFullScreen pushes when false and pops when true', (

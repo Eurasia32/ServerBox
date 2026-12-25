@@ -418,14 +418,47 @@ class _RemoteDesktopImeFieldState extends State<RemoteDesktopImeField> {
     ..addListener(_onChanged);
 
   @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant RemoteDesktopImeField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChanged);
+      widget.focusNode.addListener(_onFocusChanged);
+      if (!widget.focusNode.hasFocus) _reset();
+    }
+    if (widget.viewOnly != oldWidget.viewOnly) {
+      _reset();
+    }
+  }
+
+  @override
   void dispose() {
+    widget.focusNode.removeListener(_onFocusChanged);
+    _controller.removeListener(_onChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (!widget.focusNode.hasFocus) _reset();
+  }
+
+  void _reset() {
+    if (_controller.value != _idle) _controller.value = _idle;
   }
 
   /// By the controller and not `onChanged`, which is not called when a
   /// composition ends in the text it had.
   void _onChanged() {
+    if (widget.viewOnly) {
+      _reset();
+      return;
+    }
     final value = _controller.value;
     // Still being composed (pinyin, kana, jamo): the text is not known yet.
     if (value.isComposingRangeValid && !value.composing.isCollapsed) return;
@@ -433,25 +466,32 @@ class _RemoteDesktopImeFieldState extends State<RemoteDesktopImeField> {
   }
 
   void _take() {
-    if (_controller.value == _idle) return;
-    final text = _controller.text;
+    final value = _controller.value;
+    if (value == _idle) return;
     _controller.value = _idle;
-    if (widget.viewOnly || text == _idle.text) return;
-    final typed = _typedIn(text);
+    if (widget.viewOnly || value.text == _idle.text) return;
+    final typed = _typedIn(value);
     typed.isEmpty ? widget.onBackspace() : widget.onText(typed);
   }
 
-  /// [text] without what is left of [_idle] around it.
-  static String _typedIn(String text) {
+  /// [value]'s text without what is left of [_idle] around it.
+  static String _typedIn(TextEditingValue value) {
+    final text = value.text;
     final idle = _idle.text;
+    if (text.startsWith(idle)) return text.substring(idle.length);
     var start = 0;
     while (start < idle.length &&
         start < text.length &&
         text[start] == idle[start]) {
       start++;
     }
+    final selection = value.selection;
+    final maxTrailing = selection.isValid
+        ? text.length - selection.end
+        : idle.length - start;
     var end = 0;
     while (end < idle.length - start &&
+        end < maxTrailing &&
         end < text.length - start &&
         text[text.length - 1 - end] == idle[idle.length - 1 - end]) {
       end++;
@@ -472,6 +512,8 @@ class _RemoteDesktopImeFieldState extends State<RemoteDesktopImeField> {
         controller: _controller,
         autocorrect: false,
         enableSuggestions: widget.enableSuggestions,
+        smartQuotesType: SmartQuotesType.disabled,
+        smartDashesType: SmartDashesType.disabled,
         // In place of the default, which gives up the focus and the keyboard.
         onEditingComplete: () {
           _take();

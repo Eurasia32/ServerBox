@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
@@ -118,6 +120,82 @@ void main() {
         for (final (code, down) in sent)
           if (down) code,
       ], [0xffe3, 0x63, 0xffe1, 0x43, 0x63, 0xffe9, 0x66]);
+    });
+
+    testWidgets('ignores CapsLock for shortcuts', (tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.capsLock);
+      try {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: '\x03');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: '\x03');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      } finally {
+        // Turn CapsLock back off so HardwareKeyboard state stays clean.
+        await tester.sendKeyEvent(LogicalKeyboardKey.capsLock);
+      }
+      expect([
+        for (final (code, down) in sent)
+          if (down) code,
+      ], [0xffe5, 0xffe3, 0x63, 0xffe1, 0x43, 0xffe5]);
+    });
+
+    testWidgets('sends AltGr characters on non-Apple layouts only', (
+      tester,
+    ) async {
+      // Linux Right Alt acts as AltGr; Left Ctrl + Right Alt stays a shortcut.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyQ, character: '@');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: 'с');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // Windows AltGr synthesizes Left Ctrl + Right Alt.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyE, character: '€');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // macOS/iOS Right Option keeps the shortcut logical key.
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF, character: 'ƒ');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      expect(
+        [
+          for (final (code, down) in sent)
+            if (down) code,
+        ],
+        [
+          0xffea,
+          0x40,
+          0xffe3,
+          0x63,
+          0xffe3,
+          0xffea,
+          0x010020ac,
+          0xffea,
+          0x66,
+        ],
+      );
     });
   });
 

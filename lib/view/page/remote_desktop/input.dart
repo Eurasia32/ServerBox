@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 
@@ -248,8 +250,21 @@ RemoteDesktopKey? _vncKey(KeyEvent event) {
 /// lets go of Shift for an `a`.
 int? _typed(KeyEvent event) {
   final keyboard = HardwareKeyboard.instance;
-  // With Alt or Meta, a character of its own (`å`) in place of the key's.
-  if (!keyboard.isAltPressed && !keyboard.isMetaPressed) {
+  final pressed = keyboard.logicalKeysPressed;
+  // On non-Apple keyboards, AltGr (Right Alt, or Left Ctrl + Right Alt on
+  // Windows) produces printable layout characters rather than a shortcut.
+  final isAltGr =
+      defaultTargetPlatform != TargetPlatform.macOS &&
+      defaultTargetPlatform != TargetPlatform.iOS &&
+      pressed.contains(LogicalKeyboardKey.altRight) &&
+      !pressed.contains(LogicalKeyboardKey.altLeft) &&
+      !keyboard.isMetaPressed &&
+      (defaultTargetPlatform == TargetPlatform.windows
+          ? !pressed.contains(LogicalKeyboardKey.controlRight)
+          : !keyboard.isControlPressed);
+  // With Alt or Meta (except AltGr), keep the logical key rather than the
+  // composed character (`å`) so shortcuts remain intact.
+  if ((!keyboard.isAltPressed && !keyboard.isMetaPressed) || isAltGr) {
     final runes = event.character?.runes;
     if (runes != null && runes.length == 1) {
       final rune = runes.single;
@@ -257,13 +272,19 @@ int? _typed(KeyEvent event) {
       // on others, where the logical key says which shortcut it is: Ctrl and `с`
       // on a Russian one is Ctrl+C.
       final shortcut =
+          !isAltGr &&
           keyboard.isControlPressed &&
           rune > 0x7e &&
           event.logicalKey.keyId <= 0x7e;
       if (rune >= 0x20 && rune != 0x7f && !shortcut) return rune;
     }
   }
-  final caps = keyboard.lockModesEnabled.contains(KeyboardLockMode.capsLock);
+  final shortcut =
+      keyboard.isControlPressed ||
+      keyboard.isAltPressed ||
+      keyboard.isMetaPressed;
+  final caps =
+      !shortcut && keyboard.lockModesEnabled.contains(KeyboardLockMode.capsLock);
   if (keyboard.isShiftPressed == caps) return null;
   final upper = String.fromCharCode(event.logicalKey.keyId).toUpperCase().runes;
   return upper.length == 1 ? upper.single : null;

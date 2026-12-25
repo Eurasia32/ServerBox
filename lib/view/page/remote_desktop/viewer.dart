@@ -155,9 +155,6 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
   late final RemoteDesktopFrameDecoder _frame;
   late final FocusNode _keyboardFocus;
   late final FocusNode _imeFocus;
-
-  /// Whether the soft keyboard is an ordinary one, as in the terminal.
-  late final _composes = Stores.setting.letterCache.fetch();
   RemoteDesktopInputController? _input;
   int _buttons = 0;
   int _touches = 0;
@@ -584,20 +581,23 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
                   _clickAtCurrentPointer(session, buttons),
               onDismissKeyboard: keyboardOpen ? _hideKeyboard : null,
             ),
-          RemoteDesktopImeField(
-            focusNode: _imeFocus,
-            viewOnly: session.viewOnly,
-            enableSuggestions: _composes,
-            onText: (text) => _sendImeText(session, keybarScopeKey, text),
-            onBackspace: () => _sendImeKey(
-              session,
-              keybarScopeKey,
-              RemoteDesktopKey.backspace(session.profile.protocol),
-            ),
-            onEnter: () => _sendImeKey(
-              session,
-              keybarScopeKey,
-              RemoteDesktopKey.enter(session.profile.protocol),
+          Stores.setting.letterCache.listenable().listenVal(
+            (composes) => RemoteDesktopImeField(
+              key: ValueKey(session.id),
+              focusNode: _imeFocus,
+              viewOnly: session.viewOnly,
+              enableSuggestions: composes,
+              onText: (text) => _sendImeText(session, keybarScopeKey, text),
+              onBackspace: () => _sendImeKey(
+                session,
+                keybarScopeKey,
+                RemoteDesktopKey.backspace(session.profile.protocol),
+              ),
+              onEnter: () => _sendImeKey(
+                session,
+                keybarScopeKey,
+                RemoteDesktopKey.enter(session.profile.protocol),
+              ),
             ),
           ),
         ],
