@@ -381,8 +381,28 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('message 41.'), findsNothing);
     final at = tester.widget<ListView>(list).controller!.offset;
-    sse.add(jsonEncode({'type': 'output', 'flow': 'f1', 'line': 'more'}));
-    await pumpUntil(tester, () => false);
+    final beforeCount =
+        tester.widget<ListView>(list).childrenDelegate.estimatedChildCount!;
+    sse.add(
+      jsonEncode({
+        'type': 'output',
+        'id': 'f1',
+        'lines': [
+          [1, 'more'],
+        ],
+      }),
+    );
+    await pumpUntil(
+      tester,
+      () =>
+          tester.widget<ListView>(list).childrenDelegate.estimatedChildCount! >
+          beforeCount,
+    );
+    expect(
+      tester.widget<ListView>(list).childrenDelegate.estimatedChildCount!,
+      greaterThan(beforeCount),
+    );
+    await tester.pump();
     expect(tester.widget<ListView>(list).controller!.offset, at);
 
     // A message of the person's brings it back.

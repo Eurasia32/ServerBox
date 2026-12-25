@@ -80,6 +80,8 @@ class _FakeSettingsHost extends VirtHostNotifier {
 
   /// Until the host has taken a change.
   Future<void>? ciSaving;
+  Object? ciRefreshError;
+  var ciReads = 0;
   final cloneRequests = <VirtCloneRequest>[];
   var madeTemplate = false;
 
@@ -119,7 +121,13 @@ class _FakeSettingsHost extends VirtHostNotifier {
   }
 
   @override
-  Future<VirtCloudInitState> cloudInit(String guestId) async => ci;
+  Future<VirtCloudInitState> cloudInit(String guestId) async {
+    ciReads++;
+    if (ciReads > 1 && ciRefreshError != null) {
+      throw ciRefreshError!;
+    }
+    return ci;
+  }
 
   @override
   Future<void> setCloudInit(
@@ -129,6 +137,13 @@ class _FakeSettingsHost extends VirtHostNotifier {
   ) async {
     await ciSaving;
     ciEdits.add(edit);
+    if (ref.mounted) {
+      ref
+          .read(
+            virtRevisionProvider(_serverId, VirtRevision.ci(guestId)).notifier,
+          )
+          .bump();
+    }
   }
 
   @override
@@ -272,6 +287,7 @@ void main() {
   });
 
   testWidgets('cloud-init saved after its page was left is not said to have failed', (tester) async {
+    addTearDown(Toast.dismissAll);
     final saving = Completer<void>();
     final host = _FakeSettingsHost()..ciSaving = saving.future;
     await pumpSettings(tester, host: host);
@@ -291,6 +307,28 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    expect(find.text(app_locale.l10n.virtCiSaved), findsOneWidget);
+    expect(find.text(libL10n.fail), findsNothing);
+    Toast.dismissAll();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('cloud-init refresh error after save does not show failure toast', (
+    tester,
+  ) async {
+    addTearDown(Toast.dismissAll);
+    final host = _FakeSettingsHost()..ciRefreshError = StateError('boom');
+    await pumpSettings(tester, host: host);
+    await tester.enterText(find.byKey(const ValueKey('ci:user')), 'admin');
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('ci:save')));
+    await tester.tap(find.byKey(const ValueKey('ci:save')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(host.ciEdits.length, 1);
+    expect(host.ciReads, 2);
+    expect(find.byKey(const ValueKey('ci:retry')), findsOneWidget);
     expect(find.text(app_locale.l10n.virtCiSaved), findsOneWidget);
     expect(find.text(libL10n.fail), findsNothing);
     Toast.dismissAll();

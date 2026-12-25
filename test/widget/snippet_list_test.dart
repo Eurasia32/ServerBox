@@ -160,6 +160,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('opening the same snippet on a narrow window clears the offstage draft', (
+    tester,
+  ) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+    await pump(tester, width: 1200);
+    Future<void> frames() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('deploy'));
+    await frames();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'echo hi'),
+      'stale draft',
+    );
+    await frames();
+
+    // Narrow the window, then open the same snippet in its pushed editor.
+    tester.view.physicalSize = const Size(500, 900);
+    await frames();
+    await tester.tap(find.text('deploy'));
+    await frames();
+    expect(find.widgetWithText(TextField, 'echo hi'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'stale draft'), findsNothing);
+
+    // Returning and widening does not resurrect the stale offstage draft.
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await frames();
+    tester.view.physicalSize = const Size(1200, 900);
+    await frames();
+    expect(find.widgetWithText(TextField, 'stale draft'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('one added right after another starts empty', (tester) async {
     await pump(tester, width: 1200);
     Future<void> frames() async {

@@ -660,6 +660,7 @@ class RemoteTaskView extends ConsumerWidget {
     }
 
     return _FollowedThread(
+      key: ValueKey(task),
       state: st,
       builder: (context, cons, scroll) {
         final side = (cons.maxWidth * 0.04).clamp(13.0, 26.0);
@@ -768,7 +769,7 @@ class RemoteTaskView extends ConsumerWidget {
 /// (`Conversation`): opened there, and moved along by what is added while it is
 /// there, or by a message of the person's from anywhere.
 class _FollowedThread extends StatefulWidget {
-  const _FollowedThread({required this.state, required this.builder});
+  const _FollowedThread({super.key, required this.state, required this.builder});
 
   final _RemoteTaskState state;
   final Widget Function(BuildContext context, BoxConstraints constraints, ScrollController scroll) builder;
@@ -784,12 +785,18 @@ class _FollowedThreadState extends State<_FollowedThread> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(() {
-      if (!_scroll.hasClients) return;
-      final p = _scroll.position;
-      _follows = p.pixels >= p.maxScrollExtent - 8;
-    });
-    if (LlmUi.scrollAfterSwitch() || widget.state.pending != null) _jumpToEnd(force: true);
+    _scroll.addListener(_syncFollows);
+    if (LlmUi.scrollAfterSwitch() || widget.state.pending != null) {
+      _jumpToEnd(force: true);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncFollows());
+    }
+  }
+
+  void _syncFollows() {
+    if (!mounted || !_scroll.hasClients) return;
+    final p = _scroll.position;
+    _follows = p.pixels >= p.maxScrollExtent - 8;
   }
 
   @override
@@ -806,6 +813,7 @@ class _FollowedThreadState extends State<_FollowedThread> {
 
   @override
   void dispose() {
+    _scroll.removeListener(_syncFollows);
     _scroll.dispose();
     super.dispose();
   }
@@ -819,8 +827,10 @@ class _FollowedThreadState extends State<_FollowedThread> {
       p.jumpTo(p.maxScrollExtent);
       // Rows not built yet are guessed at: the end may be further once they are.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scroll.hasClients || _scroll.position.isScrollingNotifier.value) return;
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        if (!mounted || !_scroll.hasClients) return;
+        final p2 = _scroll.position;
+        if (!force && (!_follows || p2.isScrollingNotifier.value)) return;
+        p2.jumpTo(p2.maxScrollExtent);
       });
     });
   }

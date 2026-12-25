@@ -32,26 +32,38 @@ class SnippetListPage extends ConsumerStatefulWidget {
 /// What the editor pane is on when it is not on a saved snippet.
 const _newSnippet = #newSnippet;
 
-final class _SnippetEditingNotifier extends Notifier<Object?> {
+/// An active split-pane editing session, paired with a stable [GlobalKey] so
+/// the editor keeps its unsaved draft across wide/narrow transitions without
+/// colliding with a closing detail route.
+typedef _SnippetEditingSession = ({Object target, GlobalKey key});
+
+final class _SnippetEditingNotifier extends Notifier<_SnippetEditingSession?> {
   _SnippetEditingNotifier(this._key);
 
   // ignore: unused_field
   final Object _key;
 
   @override
-  Object? build() => null;
+  _SnippetEditingSession? build() => null;
 
-  void edit(Object? target) => state = target;
+  void edit(Object? target) {
+    if (target == null) {
+      state = null;
+      return;
+    }
+    if (state?.target == target) return;
+    state = (target: target, key: GlobalKey());
+  }
 
   void close() => state = null;
 
   void clearIf(Object expected) {
-    if (ref.mounted && state == expected) state = null;
+    if (ref.mounted && state?.target == expected) state = null;
   }
 }
 
 final _snippetEditingProvider = NotifierProvider.autoDispose
-    .family<_SnippetEditingNotifier, Object?, Object>(
+    .family<_SnippetEditingNotifier, _SnippetEditingSession?, Object>(
       _SnippetEditingNotifier.new,
     );
 
@@ -66,21 +78,10 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
   bool _multiMode = false;
   final _selectedIds = <String>[];
 
-  /// The editor and what it holds, moved between the pane and, where there is
-  /// no room for one, out of sight: a draft outlives the window's width.
-  Object? _editorTarget;
-  GlobalKey _editorKey = GlobalKey();
-
-  Widget _editor(Object target, Snippet? editing) {
-    if (_editorTarget != target) {
-      _editorTarget = target;
-      _editorKey = GlobalKey();
-    }
-    return SnippetEditPage(
-      key: _editorKey,
-      args: SnippetEditPageArgs(snippet: editing),
-    );
-  }
+  Widget _editor(GlobalKey key, Snippet? editing) => SnippetEditPage(
+    key: key,
+    args: SnippetEditPageArgs(snippet: editing),
+  );
 
   void _toggleMultiMode({String? initialId}) {
     setState(() {
@@ -169,17 +170,19 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
         setState(() => _selectedIds.removeWhere((id) => !liveIds.contains(id)));
       }
     });
-    final editingKey = ref.watch(_snippetEditingProvider(_stateKey));
+    final session = ref.watch(_snippetEditingProvider(_stateKey));
+    final editingKey = session?.target;
     final snippets = ref.watch(snippetProvider).snippets;
     final tagRegistry = ref.watch(tagRegistryProvider(TagScope.snippet));
     final editing = switch (editingKey) {
       final String id => snippets.firstWhereOrNull((e) => e.id == id),
       _ => null,
     };
-    final hasDetail = editingKey == _newSnippet || editing != null;
-    // The next one is another, also of the same target: a closed pane is still
-    // on its way out with this one.
-    if (!hasDetail) _editorTarget = null;
+    final activeSession =
+        session != null && (editingKey == _newSnippet || editing != null)
+        ? session
+        : null;
+    final hasDetail = activeSession != null;
     final byId = {for (final s in snippets) s.id: s};
     final selectedSnippets = [for (final id in _selectedIds) ?byId[id]];
     // A snippet deleted from under the pane. Cleared next frame rather than
@@ -199,7 +202,7 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
           onCollapsedChanged: PaneSettings.saveCollapsed,
           collapseTooltip: libL10n.fold,
           expandTooltip: libL10n.open,
-          detailId: hasDetail ? editingKey : null,
+          detailId: activeSession?.key,
           onCloseDetail: _multiMode
               ? () => _toggleMultiMode()
               : (hasDetail ? _closeDetail : null),
@@ -211,9 +214,9 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
             children: [
               ExcludeFocus(
                 excluding: _multiMode,
-                child: !hasDetail
+                child: activeSession == null
                     ? _SnippetEmptyCanvas(onCreate: () => _edit(null, true))
-                    : _editor(editingKey!, editing),
+                    : _editor(activeSession.key, editing),
               ),
               ExcludeFocus(
                 excluding: !_multiMode,
@@ -243,13 +246,16 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
             return Stack(
               children: [
                 list,
-                if (!split && hasDetail)
+                if (!split && activeSession != null)
                   Offstage(
-                    child: ExcludeFocus(
-                      child: SizedBox(
-                        width: 600,
-                        height: 600,
-                        child: _editor(editingKey!, editing),
+                    child: TickerMode(
+                      enabled: false,
+                      child: ExcludeFocus(
+                        child: SizedBox(
+                          width: 600,
+                          height: 600,
+                          child: _editor(activeSession.key, editing),
+                        ),
                       ),
                     ),
                   ),
@@ -487,10 +493,14 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
   /// Opens [snippet] — or a new one when null — beside the list, or over it
   /// when there is no room for a second column.
   void _edit(Snippet? snippet, bool split) {
+    final target = snippet?.id ?? _newSnippet;
     if (split) {
-      _editingNotifier.edit(snippet?.id ?? _newSnippet);
+      _editingNotifier.edit(target);
       return;
     }
+    // Discard any offstage draft for the same target so saving in the pushed
+    // editor cannot be overwritten by stale state if the window widens later.
+    _editingNotifier.clearIf(target);
     SnippetEditPage.route.go(
       context,
       args: snippet == null ? null : SnippetEditPageArgs(snippet: snippet),
