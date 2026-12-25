@@ -1882,6 +1882,7 @@ const pt = {
 	containerBackupDestinationNotWritable: 'O Monitor não pode escrever nessa pasta.',
 	containerBackupNotEnoughSpace: 'Não há espaço livre suficiente no destino das cópias de segurança.',
 	containerBackupDiskMissing: 'O disco de cópias de segurança não está montado. Monte-o em Armazenamento ou escolha outra pasta.',
+	containerBackupRemovedWhenStopped: 'Um contentor foi iniciado com --rm: ao pará-lo, seria removido.',
 	containerBackupSchedules: 'Agendadas',
 	containerBackupDaily: 'Todos os dias às {at}',
 	containerBackupWeekly: 'Todas as {day} às {at}',

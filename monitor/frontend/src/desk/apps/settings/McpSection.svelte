@@ -21,7 +21,7 @@
   } from '../../../lib/api'
   import { DATE_TIME, fmtDate } from '../../../lib/format'
   import { useScope } from '../../../lib/scope.svelte'
-  import { servers } from '../../../lib/servers.svelte'
+  import { servers, sessionOf } from '../../../lib/servers.svelte'
   import ReauthDialog from '../../../components/ReauthDialog.svelte'
   import SettingsPage from './SettingsPage.svelte'
 
@@ -239,7 +239,7 @@
 
   function openMint() {
     if (minting || !name.trim() || newScopes.length === 0 || !daysValid) return
-    const entry = servers.current ? { ...servers.current } : undefined
+    const entry = servers.current ? sessionOf(servers.current) : undefined
     const serverId = entry?.id ?? servers.currentId
     const body = {
       name: name.trim(),

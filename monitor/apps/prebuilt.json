@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "baseUrl": "https://serverbox.lollipopkit.com/plugins/",
+  "packages": {
+    "serverbox.agent_tools": {
+      "version": "1.2.1",
+      "url": "serverbox.agent_tools-1.2.1.fsba",
+      "blake3": "a9d2f3b169caf1ab8ff687912aa3de8bfe327f32eb5503a68991e2264f8d3943",
+      "inputsBlake3": "7df05835ad1f6f6a3565487fef02dbe90e77e6ced3abcaac78cb7e9eeb755b9d"
+    },
+    "serverbox.cleanup": {
+      "version": "1.3.0",
+      "url": "serverbox.cleanup-1.3.0.fsba",
+      "blake3": "6d0da2721d6c023163d43e421adaddfde052e65fad78228817119cc9b48ceee5",
+      "inputsBlake3": "8c3fd5b8d5acd044f456ea887bac483e1a7ab5536f024d5d77ada9401a389c4d"
+    },
+    "serverbox.inference": {
+      "version": "1.2.0",
+      "url": "serverbox.inference-1.2.0.fsba",
+      "blake3": "7d1ae82fdcce177916be098d87c570444a70589435388d9b4403356b6f503da6",
+      "inputsBlake3": "7060b09ea2970bf6ef60304259a2075fa64ee7a2d912bf4d373c7de6d09d93a4"
+    },
+    "serverbox.kernel": {
+      "version": "1.3.0",
+      "url": "serverbox.kernel-1.3.0.fsba",
+      "blake3": "d7127afa09efe52a7228a8c3c89726fc255f8497634da258d482bc5ad055809f",
+      "inputsBlake3": "85ab7105becd771c2c89530b8458fbde8b11af8b996649b3bc9563657a9885da"
+    },
+    "serverbox.proxy": {
+      "version": "1.3.1",
+      "url": "serverbox.proxy-1.3.1.fsba",
+      "blake3": "fbb36f3aad207e255a5d676836dfe724be9581adf3e2f3011241d600f939a32b",
+      "inputsBlake3": "10e85bee68654b3f46a76cbaada4bfc1bbe7b65b1d72bd658415efe56f18014e"
+    },
+    "serverbox.tailscale": {
+      "version": "1.4.0",
+      "url": "serverbox.tailscale-1.4.0.fsba",
+      "blake3": "0b7111bf7a9747674feb269bc4f51d77a669e494bc905a44950a9d9d86d49ff7",
+      "inputsBlake3": "9a6619bd819087cf392dee6655d86a74b27c875e4548f00e85c2d34ae10a852c"
+    },
+    "serverbox.ubuntu_pro": {
+      "version": "1.2.0",
+      "url": "serverbox.ubuntu_pro-1.2.0.fsba",
+      "blake3": "7e1a9414d49ec77ad44c11b098378a1c4ba447e461901ebe1b398a88abada45c",
+      "inputsBlake3": "b92bcdb3550dda687593a0f0e7dd4d98af39a46da4305ea1658650ef77720f7a"
+    }
+  }
+}

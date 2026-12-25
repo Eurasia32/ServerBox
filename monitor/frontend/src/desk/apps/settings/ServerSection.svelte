@@ -6,6 +6,7 @@
   import { Badge, Button, Checkbox, Group, IconButton, Input, Row, Spinner, Textarea } from '../../lk'
   import { afterTypeChange, defaultThreshold } from './ruleDefaults'
   import { errorText } from '../../../lib/errorText'
+  import { numberOf, type NumberField } from '../../../lib/numberField'
   import SettingsPage from './SettingsPage.svelte'
   import PowerModal from '../../../components/PowerModal.svelte'
   import { machineAccess, whyText } from '../../../lib/access'
@@ -56,10 +57,10 @@
   // Editable copies, kept as strings for the optional numeric fields so an
   // empty input can mean "unset" (falls back to the backend default) instead
   // of coercing to 0
-  let intervalSeconds = $state('')
-  let extendedIntervalSecs = $state('')
+  let intervalSeconds = $state<NumberField>('')
+  let extendedIntervalSecs = $state<NumberField>('')
   let idlePauseEnabled = $state(true)
-  let idlePauseThresholdSecs = $state('')
+  let idlePauseThresholdSecs = $state<NumberField>('')
   /// `undefined` where the agent is older than the setting: not shown, not sent.
   let diskCountsNetwork = $state<boolean | undefined>(undefined)
   let rules = $state<MonitoringRule[]>([])
@@ -69,10 +70,10 @@
   // a switch with four numbers behind it, and the numbers it starts from when
   // it is switched on come from the agent (`data_retention_defaults`).
   let retentionEnabled = $state(false)
-  let retentionMetricsDays = $state('')
-  let retentionAlertsDays = $state('')
-  let retentionCleanupHours = $state('')
-  let retentionMaxDbSizeMb = $state('')
+  let retentionMetricsDays = $state<NumberField>('')
+  let retentionAlertsDays = $state<NumberField>('')
+  let retentionCleanupHours = $state<NumberField>('')
+  let retentionMaxDbSizeMb = $state<NumberField>('')
 
   // Its own endpoint and its own save: these are files in a directory, not a
   // field of the config file, and a failure to write one should not read as
@@ -216,11 +217,11 @@
   /// The label of the first retention field the agent would refuse, or null.
   ///
   /// The agent checks three of these itself and answers a clear 400 — but
-  /// `max_db_size_mb` accepts 0, and 0 is what `Number('')` gives, so a blank
-  /// box would quietly switch the size cap off rather than being reported.
+  /// `max_db_size_mb` accepts 0, and 0 is what a blank box is as a number, so it
+  /// would quietly switch the size cap off rather than being reported.
   function retentionError(): string | null {
     if (!retentionEnabled) return null
-    const fields: [string, string, number][] = [
+    const fields: [string, NumberField, number][] = [
       [$LL.retentionMetricsDays(), retentionMetricsDays, 1],
       [$LL.retentionAlertsDays(), retentionAlertsDays, 1],
       [$LL.retentionCleanupHours(), retentionCleanupHours, 1],
@@ -228,8 +229,8 @@
       [$LL.retentionMaxDbSizeMb(), retentionMaxDbSizeMb, 0],
     ]
     for (const [label, raw, min] of fields) {
-      const value = Number(raw)
-      if (raw.trim() === '' || !Number.isInteger(value) || value < min) {
+      const value = numberOf(raw)
+      if (value === null || !Number.isInteger(value) || value < min) {
         return `${label} ${$LL.retentionInvalid()}`
       }
     }
@@ -250,10 +251,10 @@
     saveError = null
     saveOk = false
     const payload: SettingsPayload = {
-      interval_seconds: Number(intervalSeconds) || settings.interval_seconds,
-      extended_interval_secs: extendedIntervalSecs.trim() ? Number(extendedIntervalSecs) : null,
+      interval_seconds: numberOf(intervalSeconds) || settings.interval_seconds,
+      extended_interval_secs: numberOf(extendedIntervalSecs),
       idle_pause_enabled: idlePauseEnabled,
-      idle_pause_threshold_secs: idlePauseThresholdSecs.trim() ? Number(idlePauseThresholdSecs) : null,
+      idle_pause_threshold_secs: numberOf(idlePauseThresholdSecs),
       rules,
       data_retention: retentionPayload(),
       cors_allowed_origins: corsOrigins,
@@ -262,9 +263,10 @@
     try {
       await api.updateSettings(payload)
       saveOk = true
-      // Not the commands: they are saved by a button of their own, and may be
-      // halfway through an edit.
-      await loadSettings()
+      // As stored now, under what is drawn: the push channels and the commands
+      // are saved by buttons of their own, and may be halfway through an edit.
+      const stored = await api.getSettings().catch(() => null)
+      if (stored) applyLoaded(stored)
     } catch (e) {
       saveError = errorText(e)
     } finally {

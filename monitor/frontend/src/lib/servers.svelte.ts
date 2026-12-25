@@ -11,6 +11,7 @@ export interface ServerEntry {
   token: string | null
 }
 
+import { untrack } from 'svelte'
 import { probe } from './probe'
 import { readPref, removePref, writePref } from './prefs'
 import { isSecureAgentUrl, normalizeAgentUrl } from './agentUrl'
@@ -43,12 +44,42 @@ function newId(): string {
   return typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now())
 }
 
+/// [entry] for what outlives one request (a desk, its storage): the address it
+/// was made with, and the newest token its server was given. A sign-out takes
+/// none away: what is saved as the desk closes is still sent. Read outside of
+/// what is tracked, or a renewed token would run again every effect that asks
+/// the agent something.
+export function sessionOf({ id, url, token }: ServerEntry): ServerEntry {
+  return {
+    id,
+    url,
+    get token() {
+      untrack(() => {
+        const now = servers.list.find((s) => s.id === id)
+        if (now?.token && now.url === url) token = now.token
+      })
+      return token
+    },
+  }
+}
+
 class ServersStore {
   list = $state<ServerEntry[]>([])
   currentId = $state('')
   /// Why a session ended, per server, said on the sign-in screen until the
   /// next sign-in (a restored backup changed the password). This tab only.
   notices = $state<Record<string, string>>({})
+
+  /// Servers whose session ran out (not signed out of): their desk is kept,
+  /// under the lock screen, for the sign-in that goes on with it.
+  expired = $state<Record<string, boolean>>({})
+  /// Those that answered in this session: one that never did has no desk worth
+  /// keeping.
+  #answered = new Set<string>()
+  /// The server whose `<Desk>` is currently mounted in `DeskRoot`. Only a
+  /// mounted desk can enter `expired` so background 401s or switched-away
+  /// servers never leave a half-initialized desk behind.
+  #mountedDeskId: string | null = null
 
   /// Whether this panel is the agent's own: whether the origin the page came
   /// from is an agent that serves it.
@@ -158,9 +189,13 @@ class ServersStore {
     this.#persist()
   }
 
-  get authenticated(): boolean {
-    return !!this.current?.token
-  }
+  /// Whether the server on screen has a token.
+  readonly signedIn = $derived(!!this.current?.token)
+
+  /// Whether its desk is there: it is signed in to, or its session ran out and
+  /// the desk is kept for the next. Derived, so that a renewed token does not
+  /// have a page load again what is being edited on it.
+  readonly authenticated = $derived(this.signedIn || !!this.expired[this.current?.id ?? ''])
 
   /// Adds a server and selects it.
   ///
@@ -175,6 +210,7 @@ class ServersStore {
       url: normalizeAgentUrl(url),
       token: null,
     }
+    if (this.currentId) delete this.expired[this.currentId]
     this.list.push(entry)
     this.currentId = entry.id
     this.#persist()
@@ -188,7 +224,7 @@ class ServersStore {
     if (!entry) return
     const normalized = normalizeAgentUrl(url)
     if (normalized !== entry.url) {
-      entry.token = null
+      this.#over(entry)
       delete this.lastOnline[id]
     }
     entry.url = normalized
@@ -198,6 +234,8 @@ class ServersStore {
   /// Takes a server away, with its session.
   remove(id: string) {
     this.list = this.list.filter((s) => s.id !== id)
+    delete this.expired[id]
+    this.#answered.delete(id)
     if (this.currentId === id) this.currentId = this.list[0]?.id ?? ''
     delete this.lastOnline[id]
     this.#persist()
@@ -212,9 +250,23 @@ class ServersStore {
 
   select(id: string) {
     if (this.list.some((s) => s.id === id)) {
+      if (this.currentId && this.currentId !== id) {
+        delete this.expired[this.currentId]
+      }
       this.currentId = id
       this.#persist()
     }
+  }
+
+  /// Tracks which server currently owns the mounted `<Desk>` and discards any
+  /// stale `expired` marker belonging to unmounted servers.
+  setMountedDesk(id: string | null) {
+    this.#mountedDeskId = id
+    untrack(() => {
+      for (const key of Object.keys(this.expired)) {
+        if (key !== id) delete this.expired[key]
+      }
+    })
   }
 
   login(token: string) {
@@ -227,6 +279,34 @@ class ServersStore {
     if (!entry) return
     entry.token = token
     delete this.notices[id]
+    delete this.expired[id]
+    this.#persist()
+  }
+
+  /// [entry]'s session has the token [token] from here on, unless it ended or
+  /// was signed in to anew since [entry] was read.
+  renewed(entry: ServerEntry, token: string) {
+    const now = this.list.find((s) => s.id === entry.id)
+    if (!now || now.url !== entry.url || now.token !== entry.token) return
+    now.token = token
+    this.#persist()
+  }
+
+  /// [entry] took its token while it is still the active session for that server.
+  answered(entry: Pick<ServerEntry, 'id' | 'url' | 'token'>) {
+    if (!entry.token) return
+    const now = this.list.find((s) => s.id === entry.id)
+    if (!now || now.url !== entry.url || now.token !== entry.token || this.expired[entry.id]) return
+    this.#answered.add(entry.id)
+  }
+
+  /// The session on [entry] ran out, if it is still the one it was asked with.
+  expire(entry: ServerEntry) {
+    const now = this.list.find((s) => s.id === entry.id)
+    if (!now?.token || now.url !== entry.url || now.token !== entry.token) return
+    const keep = this.#mountedDeskId === entry.id && this.#answered.has(entry.id)
+    this.#over(now)
+    if (keep) this.expired[entry.id] = true
     this.#persist()
   }
 
@@ -237,8 +317,14 @@ class ServersStore {
     if (!entry) return
     if (notice) this.notices[id] = notice
     if (expected && (entry.url !== expected.url || entry.token !== expected.token)) return
-    entry.token = null
+    this.#over(entry)
     this.#persist()
+  }
+
+  #over(entry: ServerEntry) {
+    entry.token = null
+    delete this.expired[entry.id]
+    this.#answered.delete(entry.id)
   }
 
   #persist() {

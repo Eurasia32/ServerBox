@@ -61,4 +61,15 @@ describe('push channels', () => {
     await waitFor(() => expect(mocked.updatePush).toHaveBeenCalledTimes(2))
     expect(mocked.updatePush.mock.calls[1][0].pushes[0].config).toMatchObject({ subtitle: 'on {{name}}' })
   })
+
+  it('leaves out a number that was typed and taken back', async () => {
+    render(PushChannels)
+    const badge = await screen.findByLabelText('badge')
+    await fireEvent.input(badge, { target: { value: '3' } })
+    await fireEvent.input(badge, { target: { value: '' } })
+    await fireEvent.input(screen.getByLabelText('volume'), { target: { value: '5' } })
+    await fireEvent.click(screen.getByRole('button', { name: (n) => n.includes(ll.save()) }))
+    await waitFor(() => expect(mocked.updatePush).toHaveBeenCalledTimes(1))
+    expect(mocked.updatePush.mock.calls[0][0].pushes[0].config).toEqual({ key: null, server: 'https://api.day.app', volume: 5 })
+  })
 })

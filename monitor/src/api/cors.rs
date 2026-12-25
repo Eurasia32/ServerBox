@@ -92,15 +92,42 @@ where
         {
             let headers = res.headers_mut();
             headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
-            headers.insert(header::VARY, header::HeaderValue::from_static("Origin"));
+            append_vary(headers, "Origin");
         }
         Ok(res)
     }
 }
 
+pub(crate) fn append_vary(headers: &mut header::HeaderMap, token: &'static str) {
+    let present = headers
+        .get_all(header::VARY)
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|item| item.trim().eq_ignore_ascii_case(token));
+    if !present {
+        headers.append(header::VARY, header::HeaderValue::from_static(token));
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ALLOW_HEADERS, ALLOW_METHODS};
+    use super::{ALLOW_HEADERS, ALLOW_METHODS, append_vary};
+    use ntex::http::header::{self, HeaderMap, HeaderValue};
+
+    #[test]
+    fn append_vary_preserves_existing_vary_tokens_without_duplicates() {
+        let mut headers = HeaderMap::new();
+        headers.append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        append_vary(&mut headers, "Origin");
+        append_vary(&mut headers, "Origin");
+        let tokens: Vec<String> = headers
+            .get_all(header::VARY)
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(|s| s.trim().to_ascii_lowercase())
+            .collect();
+        assert_eq!(tokens, vec!["accept-encoding", "origin"]);
+    }
 
     #[test]
     fn allow_headers_carry_the_protocol() {

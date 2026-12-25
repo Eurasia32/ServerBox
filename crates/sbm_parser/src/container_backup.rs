@@ -60,6 +60,9 @@ pub struct Inspected {
     pub image: String,
     pub project: Option<String>,
     pub running: bool,
+    /// Started with `--rm`: stopping it removes it, and its unnamed volumes
+    /// with it.
+    pub auto_remove: bool,
     pub mounts: Vec<Mount>,
 }
 
@@ -115,7 +118,7 @@ impl Mount {
 /// by [`parse_inspect`].
 pub fn inspect_command(runtime: ContainerType, ids: &[String]) -> String {
     let mut out = format!(
-        "{} inspect --format '{{{{.Id}}}}\t{{{{.Name}}}}\t{{{{.Config.Image}}}}\t{{{{index .Config.Labels \"com.docker.compose.project\"}}}}\t{{{{.State.Running}}}}\t{{{{json .Mounts}}}}'",
+        "{} inspect --format '{{{{.Id}}}}\t{{{{.Name}}}}\t{{{{.Config.Image}}}}\t{{{{index .Config.Labels \"com.docker.compose.project\"}}}}\t{{{{.State.Running}}}}\t{{{{.HostConfig.AutoRemove}}}}\t{{{{json .Mounts}}}}'",
         runtime.name()
     );
     for id in ids {
@@ -144,8 +147,9 @@ pub fn parse_inspect(stdout: &str) -> Vec<Inspected> {
     stdout
         .lines()
         .filter_map(|line| {
-            let mut f = line.splitn(6, '\t');
-            let (id, name, image, project, running, mounts) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+            let mut f = line.splitn(7, '\t');
+            let (id, name, image, project, running, auto_remove, mounts) =
+                (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
             let raw: Vec<RawMount> = serde_json::from_str(mounts.trim()).ok()?;
             let mounts = raw
                 .into_iter()
@@ -161,13 +165,15 @@ pub fn parse_inspect(stdout: &str) -> Vec<Inspected> {
                 image: image.to_string(),
                 project: Some(project.to_string()).filter(|p| !p.is_empty() && p != "<no value>"),
                 running: running == "true",
+                auto_remove: auto_remove == "true",
                 mounts,
             })
         })
         .collect()
 }
 
-/// The ids of compose project [project]'s containers, stopped ones included.
+/// The ids of compose project [project]'s containers, stopped ones included,
+/// the newest first.
 pub fn project_command(runtime: ContainerType, project: &str) -> String {
     format!("{} ps -aq --filter {}", runtime.name(), shell_quote_unix(&format!("label=com.docker.compose.project={project}")))
 }
@@ -291,18 +297,18 @@ mod tests {
     #[test]
     fn inspect_reads_volumes_and_binds() {
         let out = concat!(
-            "abc\t/sbm-futo-immich-database-1\tpostgres:14\tsbm-futo-immich\ttrue\t",
+            "abc\t/sbm-futo-immich-database-1\tpostgres:14\tsbm-futo-immich\ttrue\tfalse\t",
             r#"[{"Type":"volume","Name":"pgdata","Source":"/var/lib/docker/volumes/pgdata/_data","Destination":"/var/lib/postgresql/data"},"#,
             r#"{"Type":"bind","Source":"/srv/photos","Destination":"/data"},{"Type":"tmpfs","Destination":"/tmp"}]"#,
             "\n",
-            "def\t/plain\tnginx\t<no value>\tfalse\t[]\n",
+            "def\t/plain\tnginx\t<no value>\tfalse\ttrue\t[]\n",
             "garbage\n",
         );
         let found = parse_inspect(out);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].name, "sbm-futo-immich-database-1");
         assert_eq!(found[0].project.as_deref(), Some("sbm-futo-immich"));
-        assert!(found[0].running);
+        assert!(found[0].running && !found[0].auto_remove);
         assert_eq!(
             found[0].mounts,
             vec![
@@ -311,7 +317,7 @@ mod tests {
             ]
         );
         assert_eq!(found[1].project, None);
-        assert!(!found[1].running);
+        assert!(!found[1].running && found[1].auto_remove);
     }
 
     #[test]

@@ -124,6 +124,18 @@
     }
   }
 
+  function scheduleErrorText(code: string): string {
+    return code === 'removedWhenStopped'
+      ? $LL.containerBackupRemovedWhenStopped()
+      : code === 'busy'
+        ? $LL.containerBackupBusy()
+        : code === 'notEnoughSpace'
+          ? $LL.containerBackupNotEnoughSpace()
+          : code === 'destinationMissing'
+            ? $LL.containerBackupDiskMissing()
+            : code
+  }
+
   function when(s: ContainerBackupSchedule): string {
     if (s.every === 'daily') return $LL.containerBackupDaily({ at: s.at })
     const days = [$LL.weekdayMon(), $LL.weekdayTue(), $LL.weekdayWed(), $LL.weekdayThu(), $LL.weekdayFri(), $LL.weekdaySat(), $LL.weekdaySun()]
@@ -144,7 +156,12 @@
     } catch (e) {
       const code = e instanceof ApiError ? (e.body as { error?: string } | undefined)?.error : undefined
       if (code === 'reauth' || code === 'throttled') throw e
-      error = code === 'busy' ? $LL.containerBackupBusy() : errorText(e)
+      error =
+        code === 'busy'
+          ? $LL.containerBackupBusy()
+          : code === 'removedWhenStopped'
+            ? $LL.containerBackupRemovedWhenStopped()
+            : errorText(e)
       asking = null
     }
   }
@@ -187,7 +204,7 @@
         <Row
           label={s.project ? $LL.containerBackUpProject({ project: s.label }) : s.label}
           value={when(s)}
-          sub={s.last_error ? $LL.containerBackupLastFailed({ error: s.last_error }) : s.last_run ? $LL.containerBackupLastRun({ at: fmtDate(new Date(s.last_run), DATE_TIME) }) : undefined}
+          sub={s.last_error ? $LL.containerBackupLastFailed({ error: scheduleErrorText(s.last_error) }) : s.last_run ? $LL.containerBackupLastRun({ at: fmtDate(new Date(s.last_run), DATE_TIME) }) : undefined}
         >
           <IconButton icon="delete" size="sm" label={$LL.containerBackupRemove()} onclick={() => void removeSchedule(s)} />
         </Row>
