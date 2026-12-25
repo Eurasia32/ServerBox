@@ -28,17 +28,27 @@ pub struct Claims {
     pub sub: String,  // always [`SUBJECT`]
     pub exp: usize,   // expiration time
     pub iat: usize,   // issued at
-    /// [iat](Self::iat) to the millisecond. None in a token of an agent from
-    /// before it was kept. TODO: required once those have expired (an hour).
+    /// [iat](Self::iat) to the millisecond. Absent in legacy tokens from older
+    /// agents that recorded only whole seconds.
     #[serde(default)]
     pub iat_ms: Option<i64>,
+    /// Owner's `password_changed_ms` epoch when this token was minted, used for
+    /// exact revocation even if a password change happens in the same ms.
+    #[serde(default)]
+    pub pwd_since: Option<i64>,
 }
 
 impl Claims {
-    /// Whether it was issued before [since], in milliseconds; one that says only
-    /// the second counts as issued at the end of it.
+    /// Whether this token predates the account's current password epoch [since]
+    /// (in milliseconds). Tokens carrying `pwd_since` match the epoch directly;
+    /// older tokens fall back to millisecond/second `iat` comparison.
     pub fn is_older_than(&self, since: i64) -> bool {
-        self.iat_ms.unwrap_or(self.iat as i64 * 1000 + 999) < since
+        if let Some(pwd_since) = self.pwd_since {
+            return pwd_since != since;
+        }
+        self.iat_ms
+            .unwrap_or_else(|| (self.iat as i64).saturating_mul(1000).saturating_add(999))
+            < since
     }
 }
 
@@ -61,13 +71,27 @@ pub fn sign_token(claims: &Claims, secret: &str) -> Result<String> {
 }
 
 pub fn generate_token(secret: &str) -> Result<String> {
+    generate_token_with_since(secret, None)
+}
+
+/// Signs a panel token bound to the owner's current `password_changed_ms` epoch.
+pub fn generate_token_for_owner(secret: &str, pwd_since: i64) -> Result<String> {
+    generate_token_with_since(secret, Some(pwd_since))
+}
+
+fn generate_token_with_since(secret: &str, pwd_since: Option<i64>) -> Result<String> {
     let now = Utc::now();
     let expiration = now
         .checked_add_signed(Duration::hours(1))
         .expect("valid timestamp")
         .timestamp() as usize;
-    let claims =
-        Claims { sub: SUBJECT.to_string(), exp: expiration, iat: now.timestamp() as usize, iat_ms: Some(now.timestamp_millis()) };
+    let claims = Claims {
+        sub: SUBJECT.to_string(),
+        exp: expiration,
+        iat: now.timestamp() as usize,
+        iat_ms: Some(now.timestamp_millis()),
+        pwd_since,
+    };
     sign_token(&claims, secret)
 }
 
@@ -131,16 +155,31 @@ mod tests {
 
     fn claims(exp_in: i64) -> Claims {
         let now = Utc::now().timestamp();
-        Claims { sub: SUBJECT.into(), exp: (now + exp_in) as usize, iat: now as usize, iat_ms: None }
+        Claims {
+            sub: SUBJECT.into(),
+            exp: (now + exp_in) as usize,
+            iat: now as usize,
+            iat_ms: None,
+            pwd_since: None,
+        }
     }
 
     #[test]
     fn a_token_ends_with_a_password_changed_in_the_same_second() {
-        let issued = |iat_ms| Claims { sub: SUBJECT.into(), exp: 0, iat: 5, iat_ms };
-        assert!(issued(Some(5200)).is_older_than(5500));
-        assert!(!issued(Some(5500)).is_older_than(5500));
-        assert!(!issued(None).is_older_than(5500));
-        assert!(issued(None).is_older_than(6000));
+        let issued = |iat_ms, pwd_since| Claims {
+            sub: SUBJECT.into(),
+            exp: 0,
+            iat: 5,
+            iat_ms,
+            pwd_since,
+        };
+        assert!(issued(Some(5200), None).is_older_than(5500));
+        assert!(!issued(Some(5500), None).is_older_than(5500));
+        assert!(!issued(None, None).is_older_than(5500));
+        assert!(issued(None, None).is_older_than(6000));
+        // Bound to password epoch: even a same-ms increment revokes the token.
+        assert!(!issued(Some(5500), Some(5500)).is_older_than(5500));
+        assert!(issued(Some(5500), Some(5500)).is_older_than(5501));
     }
 
     #[test]

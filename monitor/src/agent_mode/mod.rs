@@ -310,6 +310,8 @@ pub(crate) struct Flow {
     steps: Mutex<Vec<StepBrief>>,
     session: Mutex<Option<Arc<Session>>>,
     cancel: Mutex<Cancel>,
+    /// Notified once this flow leaves `Manager::flows`.
+    done: tokio::sync::Notify,
 }
 
 impl Flow {
@@ -1072,6 +1074,7 @@ impl AgentMode {
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
+            done: tokio::sync::Notify::new(),
         });
         self.flows.locked().insert(id.clone(), flow.clone());
         self.queue.locked().push_back((id.clone(), text, images));
@@ -1156,7 +1159,7 @@ impl AgentMode {
             return Err(FlowError::Invalid("unknownFile"));
         }
         self.check_choice(&choice).await?;
-        self.closed(id).await;
+        self.closed(user, id).await;
         // What the run that was ending no longer took.
         let mut refused = None;
         if let Some(flow) = self.active(user, id) {
@@ -1166,23 +1169,27 @@ impl AgentMode {
             if matches!(kind, Some((k, _)) if !matches!(k, "confirm" | "danger" | "clarify")) {
                 return Err(FlowError::Busy);
             }
-            let attached = self.attach(user, id, &file_ids).await?;
-            // An answer is a tool's result, which carries no images.
-            let (text, images) = files::compose(&text, &attached, kind.is_none()).await;
-            match kind {
-                Some(("confirm", pid)) | Some(("danger", pid)) => {
-                    self.answer_flow(&flow, Answer { id: pid, action: "edit".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+            // Only consume uploaded files while the flow is still accepting
+            // answers or queued replies; otherwise let it finish first.
+            if kind.is_some() || flow.replies.locked().is_some() {
+                let attached = self.attach(user, id, &file_ids).await?;
+                // An answer is a tool's result, which carries no images.
+                let (text, images) = files::compose(&text, &attached, kind.is_none()).await;
+                match kind {
+                    Some(("confirm", pid)) | Some(("danger", pid)) => {
+                        self.answer_flow(&flow, Answer { id: pid, action: "edit".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+                    }
+                    Some(("clarify", pid)) => {
+                        self.answer_flow(&flow, Answer { id: pid, action: "text".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+                    }
+                    Some(_) => return Err(FlowError::Busy),
+                    None => refused = flow.queue_reply((text, images)).err(),
                 }
-                Some(("clarify", pid)) => {
-                    self.answer_flow(&flow, Answer { id: pid, action: "text".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+                if refused.is_none() {
+                    return Ok(flow.view());
                 }
-                Some(_) => return Err(FlowError::Busy),
-                None => refused = flow.queue_reply((text, images)).err(),
             }
-            if refused.is_none() {
-                return Ok(flow.view());
-            }
-            self.closed(id).await;
+            self.closed(user, id).await;
         }
         let Some(view) = self.row(user, id).await? else { return Err(FlowError::NotFound) };
         if config::load(&self.db).await?.model.is_none() {
@@ -1217,6 +1224,7 @@ impl AgentMode {
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
+            done: tokio::sync::Notify::new(),
         });
         {
             let mut flows = self.flows.locked();
@@ -1260,13 +1268,22 @@ impl AgentMode {
 
     /// Waits for [id]'s run to be over once it takes no more replies: what is
     /// said then starts the next.
-    async fn closed(&self, id: &str) {
-        for _ in 0..500 {
-            if !self.flows.locked().get(id).is_some_and(|f| f.replies.locked().is_none()) {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    async fn closed(&self, user: i64, id: &str) {
+        let closing = self
+            .flows
+            .locked()
+            .get(id)
+            .filter(|f| f.user_id == user && f.replies.locked().is_none())
+            .cloned();
+        let Some(flow) = closing else { return };
+        let notified = flow.done.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        // Re-check after registering the waiter so we can never miss a notify.
+        if !self.flows.locked().get(id).is_some_and(|cur| Arc::ptr_eq(cur, &flow)) {
+            return;
         }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), notified).await;
     }
 
     /// Stops [id]: what it waits on is cancelled, the command running is
@@ -1285,6 +1302,7 @@ impl AgentMode {
         if queued {
             self.finish(&flow, Status::Cancelled, None).await;
             self.flows.locked().remove(id);
+            flow.done.notify_waiters();
             self.schedule(state);
             return Ok(());
         }
@@ -1381,6 +1399,7 @@ impl AgentMode {
             Err(e) => self.finish(&flow, Status::Failed, Some(e.to_string())).await,
         }
         self.flows.locked().remove(&flow.id);
+        flow.done.notify_waiters();
         self.schedule(&state);
     }
 
@@ -1437,7 +1456,8 @@ impl AgentMode {
             let outcome = match session.prompt(&text, images.take()).await {
                 Ok(result) => match result["status"].as_str() {
                     Some("failed") => Outcome::Failed(result["error"]["message"].as_str().unwrap_or("failed").to_string()),
-                    Some("aborted") => return Ok(Outcome::Done),
+                    Some("aborted") if flow.cancel_token().is_cancelled() => return Ok(Outcome::Done),
+                    Some("aborted") => Outcome::Failed("aborted".to_string()),
                     _ => Outcome::Done,
                 },
                 Err(e) => Outcome::Failed(e.to_string()),
@@ -2044,6 +2064,7 @@ mod tests {
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
+            done: tokio::sync::Notify::new(),
         }
     }
 

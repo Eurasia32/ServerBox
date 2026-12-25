@@ -437,7 +437,7 @@ impl LocalShell {
 /// process that has its number since.
 fn until_exit(pid: Option<u32>) {
     #[cfg(unix)]
-    if let Some(pid) = pid {
+    if let Some(pid) = pid.filter(|&p| p > 0) {
         // SAFETY: `info` is only written to, and all zeros is a valid one.
         let ended = unsafe {
             let mut info: libc::siginfo_t = std::mem::zeroed();

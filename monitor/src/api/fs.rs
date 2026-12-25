@@ -165,53 +165,72 @@ async fn starting_points(state: &Arc<AppState>) -> Vec<String> {
 }
 
 /// The staged copy of a write to [path], beside it, removed again unless it is
-/// kept. Readable by nobody else where it is to replace a file, whose owner and
-/// mode it takes when it does ([`carry_over`]): its contents may not be theirs
-/// to read. A new file has the mode the umask gives.
+/// kept. Always created `0o600` on Unix so uploads are never world-readable
+/// while staged; replacing an existing file carries over its owner and safe
+/// permission bits via [`carry_over`].
 async fn stage(path: &Path) -> std::io::Result<(tokio::fs::File, Staged)> {
     let staging = staging_path(path);
     let mut opts = tokio::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    if tokio::fs::try_exists(path).await.unwrap_or(true) {
-        opts.mode(0o600);
-    }
+    opts.mode(0o600);
     let file = opts.open(&staging).await?;
     Ok((file, Staged::new(staging)))
 }
 
-/// Gives the staged [file] the owner and the permissions of the one at [path]
-/// it is about to replace; nothing where there is none. The file that is open,
-/// not what its name leads to by now: whoever may write the folder may have put
-/// a link there, and would be given what it leads to.
+/// Gives the staged [file] the owner and safe permission bits of the regular
+/// file at [path] it is about to replace; nothing where there is none. The
+/// open file descriptor is modified, never the staging path, so a symlink
+/// swapped in by another writer in the directory cannot be affected.
 ///
-/// The owner as far as the account may: root's alone to give away, so an agent
-/// that is not root replaces another's file with one of its own, as any editor
-/// does. A mode that cannot be carried over fails the write rather than
-/// replacing a restricted file with an open one.
+/// Setuid/setgid bits (`0o6000`) are always stripped so rewriting a file can
+/// never preserve or mint a set-id binary. If the original group cannot be
+/// preserved by `fchown`, group permission bits (`0o0070`) are cleared so the
+/// agent's primary group does not gain access meant for another group.
 async fn carry_over(path: &Path, file: tokio::fs::File) -> std::io::Result<()> {
     let (path, file) = (path.to_path_buf(), file.into_std().await);
     tokio::task::spawn_blocking(move || {
-        // [path] is resolved: a link there was put there since.
+        // [path] is resolved: only carry over from a regular file (never a link).
         let existing = match std::fs::symlink_metadata(&path) {
-            Ok(existing) if !existing.is_symlink() => existing,
+            Ok(existing) if existing.is_file() => existing,
             _ => return Ok(()),
         };
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{MetadataExt, fchown};
+            use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
             let (uid, gid, made) = (existing.uid(), existing.gid(), file.metadata()?);
-            if (made.uid(), made.gid()) != (uid, gid)
-                // The group alone, which one of its members may give.
-                && let Err(e) = fchown(&file, Some(uid), Some(gid)).or_else(|_| fchown(&file, None, Some(gid)))
-            {
-                tracing::debug!("{path:?} keeps its permissions, not its owner: {e}");
+            let mut kept_gid = made.gid() == gid;
+            if (made.uid(), made.gid()) != (uid, gid) {
+                match fchown(&file, Some(uid), Some(gid)).or_else(|_| fchown(&file, None, Some(gid))) {
+                    Ok(()) => kept_gid = file.metadata()?.gid() == gid,
+                    Err(e) => {
+                        tracing::debug!("{path:?} keeps safe permissions, not its owner: {e}");
+                    }
+                }
             }
+            // Strip setuid/setgid/sticky bits; also clear group permissions if
+            // the original group could not be preserved on the staged file.
+            let mut mode = existing.permissions().mode() & 0o0777;
+            if !kept_gid {
+                mode &= !0o0070;
+            }
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
         }
-        // After the owner: changing it clears the set-id bits.
-        file.set_permissions(existing.permissions())
+        #[cfg(not(unix))]
+        {
+            file.set_permissions(existing.permissions())
+        }
     })
     .await?
+}
+
+/// Runs `FsRoots::check_mutable` on the blocking pool because it probes
+/// virtual-filesystem mount metadata (`statfs`).
+async fn check_mutable(state: &Arc<AppState>, path: &Path) -> Result<(), FsDenied> {
+    let (state, path) = (state.clone(), path.to_path_buf());
+    tokio::task::spawn_blocking(move || state.remote_access.fs.roots.check_mutable(&path))
+        .await
+        .map_err(|_| FsDenied::OutsideRoots)?
 }
 
 /// Turns a refusal into a response.
@@ -578,7 +597,7 @@ pub async fn remove(
         Err(e) => return Ok(denied(e)),
     };
     // Nor is a directory the agent's own state is in — see `Protected`.
-    if let Err(e) = state.remote_access.fs.roots.check_mutable(&path) {
+    if let Err(e) = check_mutable(&state, &path).await {
         return Ok(denied(e));
     }
 
@@ -645,7 +664,7 @@ pub async fn rename(
     // Moving a directory the agent's state is in would carry that state to a
     // name nothing protects — see `Protected`.
     for end in [&from, &to] {
-        if let Err(e) = roots.check_mutable(end) {
+        if let Err(e) = check_mutable(&state, end).await {
             return Ok(denied(e));
         }
     }
@@ -699,7 +718,7 @@ pub async fn chmod(
     };
     // A directory the agent's state is in keeps its mode: opening it up is
     // handing the state to whoever else is on the machine.
-    if let Err(e) = state.remote_access.fs.roots.check_mutable(&path) {
+    if let Err(e) = check_mutable(&state, &path).await {
         return Ok(denied(e));
     }
     set_mode(&path, body.mode).await
@@ -1212,13 +1231,11 @@ mod tests {
         let path = dir.path().join("app.env");
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
 
-        // New: nobody's yet, and as the umask has it.
+        // New: always staged privately at 0o600 regardless of umask.
         let (file, staged) = stage(&path).await.unwrap();
-        let plain = dir.path().join("plain");
-        std::fs::write(&plain, "").unwrap();
-        assert_eq!(mode(&staged.path), mode(&plain));
+        assert_eq!(mode(&staged.path), 0o600);
         carry_over(&path, file).await.unwrap();
-        assert_eq!(mode(&staged.path), mode(&plain));
+        assert_eq!(mode(&staged.path), 0o600);
 
         std::fs::write(&path, "SECRET=1").unwrap();
         // Another group this account is in, as a web server's; the owner takes root.
@@ -1234,11 +1251,13 @@ mod tests {
         // Its name put on something else meanwhile.
         let (moved, victim) = (dir.path().join("moved"), dir.path().join("victim"));
         std::fs::write(&victim, "").unwrap();
+        let victim_mode = mode(&victim);
         std::fs::rename(&staged.path, &moved).unwrap();
         std::os::unix::fs::symlink(&victim, &staged.path).unwrap();
         carry_over(&path, file).await.unwrap();
-        assert_eq!(mode(&victim), mode(&plain));
-        assert_eq!(mode(&moved), 0o2640);
+        assert_eq!(mode(&victim), victim_mode);
+        // Set-id bits (0o2000) are stripped while preserving regular rwx mode.
+        assert_eq!(mode(&moved), 0o0640);
         assert_eq!(std::fs::metadata(&moved).unwrap().gid(), other.unwrap_or(own));
     }
 

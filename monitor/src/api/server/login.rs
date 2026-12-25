@@ -135,18 +135,17 @@ pub(super) async fn login(
         }
     };
 
-    // Made before the password is looked at again: one changed since it was
-    // read above ends this sign-in, and one changed from here on ends the token.
-    let token = auth::generate_token(&app_state.config.get_jwt_secret())?;
-    let unchanged = match &owner {
+    // Re-read the account after password verification so a password change that
+    // landed while bcrypt ran invalidates this sign-in, and bind the minted JWT
+    // directly to the verified password epoch (`since`).
+    let confirmed_owner = match &owner {
         Some(owner) if password_matches => crate::db::accounts::owner(&app_state.db)
             .await?
-            .is_some_and(|now| now.password_hash == owner.password_hash),
-        _ => false,
+            .filter(|now| now.password_hash == owner.password_hash && now.since == owner.since),
+        _ => None,
     };
-    if let Some(owner) = owner
-        && unchanged
-    {
+    if let Some(owner) = confirmed_owner {
+        let token = auth::generate_token_for_owner(&app_state.config.get_jwt_secret(), owner.since)?;
         app_state.login_throttle.record_success(attempt);
         crate::db::accounts::record_login(&app_state.db, owner.id).await?;
         let seen = if known_device.is_some() { "device known" } else { "new device" };
