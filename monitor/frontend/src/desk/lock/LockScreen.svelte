@@ -44,8 +44,41 @@
   let busy = $state(false)
   let success = $state(false)
   let editing = $state(false)
+  let lockEl = $state<HTMLDivElement | null>(null)
   /// The way the last switch went, for the content's slide.
   let dir = $state(1)
+
+  // Keep Escape, Tab, and focusin from reaching document-level listeners
+  // (e.g. Dialog.svelte) owned by the inert desk mounted underneath.
+  $effect(() => {
+    const el = lockEl
+    const isModalKey = (e: KeyboardEvent) => e.key === 'Escape' || e.key === 'Tab'
+    const stopBubbleKey = (e: KeyboardEvent) => {
+      if (isModalKey(e)) e.stopPropagation()
+    }
+    const stopBubbleFocus = (e: FocusEvent) => {
+      e.stopPropagation()
+    }
+    const guardDocKey = (e: KeyboardEvent) => {
+      if (!isModalKey(e)) return
+      if (el && e.target instanceof Node && el.contains(e.target)) return
+      e.stopPropagation()
+    }
+    const guardDocFocus = (e: FocusEvent) => {
+      if (el && e.target instanceof Node && el.contains(e.target)) return
+      e.stopPropagation()
+    }
+    el?.addEventListener('keydown', stopBubbleKey)
+    el?.addEventListener('focusin', stopBubbleFocus)
+    document.addEventListener('keydown', guardDocKey, true)
+    document.addEventListener('focusin', guardDocFocus, true)
+    return () => {
+      el?.removeEventListener('keydown', stopBubbleKey)
+      el?.removeEventListener('focusin', stopBubbleFocus)
+      document.removeEventListener('keydown', guardDocKey, true)
+      document.removeEventListener('focusin', guardDocFocus, true)
+    }
+  })
 
   const list = $derived(servers.list)
   const single = $derived(list.length <= 1)
@@ -251,7 +284,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="lk desk-root lock fixed inset-0 z-[200000] overflow-hidden" data-icon-shape={shellPrefs.iconShape} role="main">
+<div bind:this={lockEl} class="lk desk-root lock fixed inset-0 z-[200000] overflow-hidden" data-icon-shape={shellPrefs.iconShape} role="main">
   {#key wallpaper?.key}
     <div class="absolute inset-0" transition:fade={{ duration: 700 }}>
       {#if wallpaper?.preset}
@@ -378,6 +411,11 @@
                         {retrying ? $LL.lockConnecting() : $LL.lockRetry()}
                       </Button>
                     </div>
+                  {/if}
+                  {#if !success && inst && servers.expired[inst.id]}
+                    <button type="button" class="link link--quiet mx-auto mt-[7px] block" disabled={busy} onclick={() => servers.logout(inst.id)}>
+                      {$LL.deskLogOut()}
+                    </button>
                   {/if}
                 </div>
               {/key}

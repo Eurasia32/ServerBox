@@ -15,6 +15,11 @@ App 和 Monitor 使用同一个协议版本号（`sbm_parser::protocol`）。只
 - App 登录前先读取 `/health`。Monitor 的协议版本过旧时，App 会提示更新 Monitor；如果 Monitor 要求更高版本的协议，则会提示更新 App。
 - Monitor 按旧一个协议版本的客户端的格式回应它，除非该变更收紧了权限而无法保留旧格式：协议 5 要求修改 token 或全局 MCP 策略时重新输入密码，协议 4 客户端不会发送该字段，因此 `min_client_protocol` 为 5，这些客户端会被提示更新。App 不读取协议 2 以下的 Monitor，会提示更新 Monitor。
 
+## 连接
+
+- 客户端发送 `Accept-Encoding: gzip` 时，1 KiB 及以上的 JSON 响应会被压缩。文件和事件流按原样发送。
+- 空闲连接保留 75 秒；没有 `keep_alive` feature 的 Monitor 只保留 5 秒。复用连接的客户端必须在此之前停止使用该连接：如果请求发出时 Monitor 正好关闭连接，请求会失败。
+
 ## Capability discovery
 
 App 通过 `GET /api/v1/capabilities` 查询 Monitor 支持的功能，以及当前调用者能否使用它们。返回内容包括：
@@ -65,6 +70,7 @@ Monitor 只有一个账号，只用密码登录；它可以做 Monitor 运行所
 | Endpoint | 请求体 |
 |---|---|
 | `POST /api/v1/login` | `password`、`device`（可选）、`name`（可选）；`username` 字段会被忽略。返回 `token`；如果 Monitor 不认识该设备，还会返回新的 `device` token |
+| `POST /api/v1/login/renew` | 无需请求体（`session_renew` feature）。用当前有效的面板 JWT 换取新 `token`，最长可续期至最近一次密码登录后的 12 小时；修改密码会立即使其失效 |
 | `PUT /api/v1/me/password` | `current_password`、`new_password`（至少 8 个字符）；返回 `204` |
 
 客户端会按 Monitor 保存 `device` token（App 保存在 Keychain 或 Keystore，面板保存在 `localStorage`），并在之后每次登录时发送。`name` 是设备在 `GET /live` 中显示的名称；未提供时使用 User-Agent，最多 80 个字符，并会丢弃控制字符。每次登录，无论成功或被拒绝，都会写入 audit（`login`、地址，以及 `device known`、`new device`、`wrong password` 或 `throttled`）；其中不保存密码或 token。

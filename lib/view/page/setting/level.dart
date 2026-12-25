@@ -423,12 +423,14 @@ final class SettingsPages extends StatefulWidget {
   final List<SettingsNode> leaves;
   final String selectedId;
   final void Function(SettingsNode node) onChanged;
+  final Future<bool> Function(SettingsNode node)? canChange;
 
   const SettingsPages({
     super.key,
     required this.leaves,
     required this.selectedId,
     required this.onChanged,
+    this.canChange,
   });
 
   @override
@@ -467,11 +469,7 @@ class _SettingsPagesState extends State<SettingsPages> {
     return index < 0 ? 0 : index;
   }
 
-  @override
-  void didUpdateWidget(SettingsPages oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.selectedId == oldWidget.selectedId) return;
-    final target = _indexOf(widget.selectedId);
+  void _moveTo(int target) {
     if (!_controller.hasClients || _controller.page?.round() == target) return;
 
     final animation = ++_animation;
@@ -501,9 +499,34 @@ class _SettingsPagesState extends State<SettingsPages> {
           if (landed != null &&
               landed != target &&
               landed < widget.leaves.length) {
-            widget.onChanged(widget.leaves[landed]);
+            _handlePageChanged(landed);
           }
         });
+  }
+
+  Future<void> _handlePageChanged(int index) async {
+    final leaf = widget.leaves[index];
+    if (leaf.id == widget.selectedId) return;
+    final canChange = widget.canChange;
+    if (canChange == null) {
+      widget.onChanged(leaf);
+      return;
+    }
+    final generation = ++_animation;
+    final allowed = await canChange(leaf);
+    if (!mounted || generation != _animation) return;
+    if (allowed) {
+      widget.onChanged(leaf);
+    } else {
+      _moveTo(_indexOf(widget.selectedId));
+    }
+  }
+
+  @override
+  void didUpdateWidget(SettingsPages oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedId == oldWidget.selectedId) return;
+    _moveTo(_indexOf(widget.selectedId));
   }
 
   @override
@@ -514,22 +537,57 @@ class _SettingsPagesState extends State<SettingsPages> {
 
   @override
   Widget build(BuildContext context) {
+    final selectedIndex = _indexOf(widget.selectedId);
     return PageView.builder(
       controller: _controller,
       // Told rather than inferred: a drag that lands on another page has picked
       // it, and the tabs have to say so. Pages passed through on the way to a
       // tapped one are not landings — see [_animatingTo].
       onPageChanged: (index) {
-        if (_jumping) return;
-        if (_animatingTo != null && index != _animatingTo) return;
-        widget.onChanged(widget.leaves[index]);
+        if (_jumping || _animatingTo != null) return;
+        _handlePageChanged(index);
       },
       itemCount: widget.leaves.length,
       // Built as it is reached. Every page change rebuilds this widget — that
       // is how the tabs hear about a swipe — and a `children` list builds all
       // of a group's pages again each time, including the ones no drag can
       // reach without passing through the neighbour first.
-      itemBuilder: (_, index) => widget.leaves[index].builder!(),
+      itemBuilder: (_, index) => _KeepSelectedPageAlive(
+        keepAlive: index == selectedIndex,
+        child: widget.leaves[index].builder!(),
+      ),
     );
+  }
+}
+
+/// Keeps the active settings leaf alive across a swipe until confirmation
+/// resolves, so cancelling a discard sheet never drops its unsaved state.
+final class _KeepSelectedPageAlive extends StatefulWidget {
+  const _KeepSelectedPageAlive({required this.keepAlive, required this.child});
+
+  final bool keepAlive;
+  final Widget child;
+
+  @override
+  State<_KeepSelectedPageAlive> createState() => _KeepSelectedPageAliveState();
+}
+
+class _KeepSelectedPageAliveState extends State<_KeepSelectedPageAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => widget.keepAlive;
+
+  @override
+  void didUpdateWidget(covariant _KeepSelectedPageAlive oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.keepAlive != widget.keepAlive) {
+      updateKeepAlive();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

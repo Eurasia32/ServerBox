@@ -8,6 +8,7 @@ import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/provider/bmc/bmc_credential.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 
 final class BmcCredentialEditPageArgs {
@@ -144,8 +145,16 @@ class _BmcCredentialEditPageState extends ConsumerState<BmcCredentialEditPage> {
     super.dispose();
   }
 
+  late final _fields = Listenable.merge([_nameCtrl, _userCtrl, _pwdCtrl]);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => EditGuard(
+    listenable: _fields,
+    isDirty: () => _hasUnsavedEdits,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final existing = cred;
     final pwdRevision = ref.watch(_pwdRevisionProvider(_stateKey));
     final targetsState = ref.watch(bmcTargetsProvider);

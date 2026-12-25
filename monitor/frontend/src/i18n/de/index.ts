@@ -1877,6 +1877,7 @@ const de = {
 	containerBackupDestinationNotWritable: 'Der Monitor kann nicht in diesen Ordner schreiben.',
 	containerBackupNotEnoughSpace: 'Am Speicherort der Sicherungen ist nicht genug freier Speicherplatz.',
 	containerBackupDiskMissing: 'Das Sicherungs-Laufwerk ist nicht eingehängt. Hänge es unter Speicher ein oder wähle einen anderen Ordner.',
+	containerBackupRemovedWhenStopped: 'Ein Container hier wurde mit --rm gestartet: Beim Stoppen würde er entfernt.',
 	containerBackupSchedules: 'Zeitpläne',
 	containerBackupDaily: 'Jeden Tag um {at}',
 	containerBackupWeekly: 'Jeden {day} um {at}',

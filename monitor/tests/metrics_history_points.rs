@@ -23,6 +23,7 @@ use ntex::service::map_state_factory;
 use ntex::web::App;
 use ntex::web::test::{self as web_test, TestServer};
 use server_box_monitor::api::auth::generate_token;
+use server_box_monitor::api::cors::Cors;
 use server_box_monitor::api::server::{Agent, AppState, configure_api};
 use server_box_monitor::core::config::Config;
 use server_box_monitor::utils::http::install_crypto;
@@ -145,6 +146,185 @@ async fn history(srv: &TestServer, query: &str) -> Vec<serde_json::Value> {
         .unwrap();
     assert!(resp.status().is_success(), "GET ?{query} failed");
     resp.json().await.unwrap()
+}
+
+/// GET [path] taking [encoding]: what the answer says it is encoded as, and its
+/// body as sent.
+async fn get_encoded(srv: &TestServer, path: &str, encoding: &str) -> (Option<String>, Vec<u8>) {
+    let token = generate_token(SECRET).unwrap();
+    let resp = srv
+        .get(path)
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept-Encoding", encoding)
+        .no_decompress()
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "GET {path}: {}", resp.status());
+    let encoded = resp.headers().get("content-encoding").map(|v| v.to_str().unwrap().to_string());
+    (encoded, resp.body().limit(4 << 20).await.unwrap().to_vec())
+}
+
+#[ntex::test]
+async fn a_long_json_answer_is_compressed_for_a_client_that_takes_it() {
+    let srv = test_server(state_with_samples(60).await).await;
+    let path = "/api/v1/metrics/history?minutes=60";
+    let (encoded, packed) = get_encoded(&srv, path, "gzip, br").await;
+    assert_eq!(encoded.as_deref(), Some("gzip"));
+    let mut json = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(packed.as_slice()), &mut json).unwrap();
+    assert!(packed.len() * 4 < json.len(), "{} of {}", packed.len(), json.len());
+    assert!(serde_json::from_slice::<Vec<serde_json::Value>>(&json).unwrap().len() > 290);
+
+    // Not asked for, refused, or too short to be worth it.
+    for (path, offered) in [(path, "identity"), (path, "gzip;q=0"), ("/api/v1/health", "gzip")] {
+        let (encoded, body) = get_encoded(&srv, path, offered).await;
+        assert_eq!(encoded, None, "{path} {offered}");
+        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
+    }
+}
+
+#[ntex::test]
+async fn a_file_is_sent_as_it_is() {
+    let srv = test_server(state_with_samples(1).await).await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.json");
+    let text = format!("[{}0]", "0,".repeat(4096));
+    std::fs::write(&file, &text).unwrap();
+    let path = format!("/api/v1/fs/read?path={}", file.display());
+    assert_eq!(get_encoded(&srv, &path, "gzip").await, (None, text.into_bytes()));
+}
+
+#[ntex::test]
+async fn cors_and_compress_preserve_both_vary_tokens() {
+    let state = state_with_samples(60).await;
+    let srv = web_test::server(async move |_| {
+        let state = state.clone();
+        map_state_factory(
+            Agent(state),
+            App::<Agent>::new()
+                .middleware(Cors::new(vec!["https://panel.example".to_string()]))
+                .configure(configure_api),
+        )
+    });
+    let token = generate_token(SECRET).unwrap();
+    let resp = srv
+        .get("/api/v1/metrics/history?minutes=60")
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Origin", "https://panel.example")
+        .header("Accept-Encoding", "gzip")
+        .no_decompress()
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+    assert_eq!(
+        resp.headers().get("content-encoding").and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    assert_eq!(
+        resp.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()),
+        Some("https://panel.example")
+    );
+    let vary_tokens: Vec<String> = resp
+        .headers()
+        .get_all("vary")
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    assert!(vary_tokens.iter().any(|t| t == "accept-encoding"), "vary={vary_tokens:?}");
+    assert!(vary_tokens.iter().any(|t| t == "origin"), "vary={vary_tokens:?}");
+}
+
+#[ntex::test]
+async fn gpu_stretches_pick_latest_name_and_memory_total_out_of_order() {
+    let base_secs = 1_700_000_000i64 - (1_700_000_000i64 % 600) + 600;
+    let base = DateTime::from_timestamp(base_secs, 0).unwrap();
+    let state = state_with(&[base + Duration::seconds(60)]).await;
+    // Insert newest first, oldest second, middle third to ensure result does
+    // not depend on SQLite scan order.
+    for (start, end, name, mem_total) in [
+        (400, 500, "GPU v2", None),
+        (0, 200, "GPU v1", Some(8192i64)),
+        (200, 400, "GPU v1.5", Some(16384i64)),
+    ] {
+        sqlx::query(
+            "INSERT INTO metrics_gpu (id, start, end, name, usage_percent, memory_used, memory_total)
+             VALUES ('card0', ?1, ?2, ?3, 50.0, 1024, ?4)",
+        )
+        .bind(base + Duration::seconds(start))
+        .bind(base + Duration::seconds(end))
+        .bind(name)
+        .bind(mem_total)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    }
+    let srv = test_server(state).await;
+    let points = history(
+        &srv,
+        &format!("from={}&to={}&max_points=2", base.timestamp(), (base + Duration::seconds(1200)).timestamp()),
+    )
+    .await;
+    assert_eq!(points.len(), 1);
+    let gpus = points[0]["gpus"].as_array().unwrap();
+    assert_eq!(gpus.len(), 1);
+    assert_eq!(gpus[0]["name"], "GPU v2");
+    assert_eq!(gpus[0]["memory_total"], 16384);
+}
+
+#[ntex::test]
+async fn wide_explicit_window_clamps_bucket_end_and_includes_to_sample() {
+    let to_ts = 1_700_000_000i64;
+    let to = DateTime::from_timestamp(to_ts, 0).unwrap();
+    let state = state_with(&[to]).await;
+    let srv = test_server(state).await;
+    let points = history(&srv, &format!("from=-1000000000000&to={to_ts}&max_points=2")).await;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0]["timestamp"], to.to_rfc3339());
+}
+
+/// Every stretch of the window was read into memory first: a week of a busy
+/// container host took the agent from 50 MiB to over 400, and more at each
+/// request.
+#[cfg(target_os = "linux")]
+#[ntex::test]
+async fn a_long_window_does_not_cost_memory() {
+    fn anonymous_mib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find_map(|l| l.strip_prefix("RssAnon:")).unwrap();
+        line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() / 1024
+    }
+
+    let state = state_with_samples_every(7 * 24 * 3600, 600).await;
+    // 20 interfaces, a stretch a minute for a week.
+    sqlx::query(
+        "WITH RECURSIVE m(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM m WHERE i < 10079),
+                        n(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM n WHERE k < 20)
+         INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         SELECT 'veth' || k,
+                strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '-' || i || ' minutes'),
+                strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '-' || (i - 1) || ' minutes'),
+                100000 + i, 200000 + i
+         FROM m, n",
+    )
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let srv = test_server(state).await;
+    let before = anonymous_mib();
+    for _ in 0..2 {
+        let (_, body) = get_encoded(&srv, "/api/v1/metrics/history?minutes=10080", "identity").await;
+        let points: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        let ifaces = points[150]["ifaces"].as_array().unwrap();
+        assert_eq!(ifaces.len(), 20);
+        assert!(ifaces.is_sorted_by_key(|i| i["name"].as_str().unwrap().to_string()));
+    }
+    let grown = anonymous_mib().saturating_sub(before);
+    assert!(grown < 64, "{grown} MiB for two charts");
 }
 
 /// A stretch is drawn in every bucket it overlaps, with the value it held —

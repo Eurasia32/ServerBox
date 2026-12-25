@@ -84,7 +84,11 @@
     {/if}
     <div class="min-w-0 flex-1">
       <p class="text-[15px] font-semibold text-(--text-primary)">{title}</p>
-      {#if job.state === 'running'}<p class="text-[12px] text-(--text-secondary)">{$LL.stackProgressHint()}</p>{/if}
+      {#if job.state === 'running'}
+        <p class="text-[12px] text-(--text-secondary)">{$LL.stackProgressHint()}</p>
+      {:else if job.error}
+        <p class="text-[12px] text-(--color-danger)">{job.error}</p>
+      {/if}
     </div>
     {#if job.state === 'running' && stop}
       <Button variant="secondary" size="sm" disabled={cancelling} onclick={() => void cancel()}>{$LL.cancel()}</Button>

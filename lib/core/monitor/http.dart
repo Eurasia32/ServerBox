@@ -129,7 +129,23 @@ class MonitorHttpClient {
   /// How long opening a connection may take, hops included.
   final Duration connectTimeout;
 
+  /// How long an idle connection is offered to the next request: less than the
+  /// agent keeps it (75s; 5s without [MonitorFeature.keepAlive]) and below
+  /// common 60s reverse-proxy idle timeouts, or a request can go out as the
+  /// agent or proxy closes it, and fail.
+  @visibleForTesting
+  static ({Duration legacy, Duration current}) idleTimeouts = (
+    legacy: const Duration(seconds: 4),
+    current: const Duration(seconds: 50),
+  );
+
+  Duration get _idleTimeout =>
+      _keepsAlive ? idleTimeouts.current : idleTimeouts.legacy;
+
   Dio? _dio;
+
+  /// The client [_dio] sends through. An upgrade opens one of its own.
+  HttpClient? _http;
   String? _token;
 
   /// Whether `/health` said the two of us understand each other; asked once,
@@ -179,7 +195,7 @@ class MonitorHttpClient {
             ),
           )
           ..httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: _httpClient,
+            createHttpClient: () => _http = _httpClient(),
           );
     _dio = dio;
     return dio;
@@ -196,6 +212,7 @@ class MonitorHttpClient {
   /// one, accepted by the user once (`sbm_redfish`'s `cert_pin_accepts`).
   HttpClient _httpClient() {
     final client = HttpClient()
+      ..idleTimeout = _idleTimeout
       ..badCertificateCallback = (cert, _, _) {
         if (certPinAccepts(pin: node.certSha256, der: cert.der)) return true;
         _refusedCert = cert;
@@ -356,6 +373,9 @@ class MonitorHttpClient {
   bool get supportsStreamHalfClose => _supportsStreamHalfClose;
   bool _supportsStreamHalfClose = false;
 
+  /// Whether this agent has advertised [MonitorFeature.keepAlive].
+  bool _keepsAlive = false;
+
   bool get supportsTmuxControl => _supportsTmuxControl;
   bool _supportsTmuxControl = false;
 
@@ -381,6 +401,11 @@ class MonitorHttpClient {
 
   Future<void> _loginImpl() async {
     if (_disposed) return;
+    // Re-authentication may follow an agent restart or version change; reset
+    // keep-alive before sending `/login` so its pooled connection uses the
+    // conservative timeout immediately.
+    _keepsAlive = false;
+    _http?.idleTimeout = _idleTimeout;
     final pwd = this.pwd ?? '';
     try {
       await _checkProtocol();
@@ -1719,6 +1744,8 @@ class MonitorHttpClient {
           caps.features.contains(MonitorFeature.streamHalfClose);
       _supportsTmuxControl =
           caps.features.contains(MonitorFeature.tmuxControl);
+      _keepsAlive = caps.features.contains(MonitorFeature.keepAlive);
+      _http?.idleTimeout = _idleTimeout;
       _capabilitiesRead = true;
       return caps;
     });
@@ -1752,12 +1779,14 @@ class MonitorHttpClient {
     // query, so the URL came out with a bare `?` on the end — the same
     // cosmetic half of the bug the empty fragment used to be.
     final base = Uri.parse(addr);
+    // Behind a proxy that serves the agent under a path, as `baseUrl` has it.
+    final under = base.path.replaceFirst(RegExp(r'/+$'), '');
     return Uri(
       scheme: addr.toLowerCase().startsWith('https') ? 'wss' : 'ws',
       userInfo: base.userInfo,
       host: base.host,
       port: base.hasPort ? base.port : null,
-      path: path,
+      path: '$under$path',
     );
   }
 
@@ -1853,6 +1882,7 @@ class MonitorHttpClient {
     if (!_abandoned.isCompleted) _abandoned.complete();
     _dio?.close(force: true);
     _dio = null;
+    _http = null;
     _token = null;
     _loginFuture = null;
   }

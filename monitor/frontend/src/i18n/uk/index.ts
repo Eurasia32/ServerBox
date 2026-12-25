@@ -1877,6 +1877,7 @@ const uk = {
 	containerBackupDestinationNotWritable: 'Monitor не може записувати в цю теку.',
 	containerBackupNotEnoughSpace: 'У місці зберігання резервних копій недостатньо вільного місця.',
 	containerBackupDiskMissing: 'Диск для резервних копій не змонтовано. Змонтуйте його в розділі «Сховище» або виберіть іншу теку.',
+	containerBackupRemovedWhenStopped: 'Один із контейнерів запущено з --rm: після зупинки його буде видалено.',
 	containerBackupSchedules: 'Розклад',
 	containerBackupDaily: 'Щодня о {at}',
 	containerBackupWeekly: 'Що {day} о {at}',

@@ -3,7 +3,7 @@
 /// can load.
 
 import { ApiError } from '../lib/api'
-import type { ServerEntry } from '../lib/servers.svelte'
+import { sessionOf, type ServerEntry } from '../lib/servers.svelte'
 import { crossfade, theme as appearance } from '../lib/theme.svelte'
 import { deskApi, type InstalledTheme, type PackageTheme, type StoreItem, type ThemeStoreView } from './deskApi'
 import type { DeskPrefs } from './prefs.svelte'
@@ -22,8 +22,7 @@ export class DeskThemes {
   #backgroundFor: string | null = null
 
   constructor(entry: ServerEntry, prefs: DeskPrefs) {
-    // A copy: the session token it was made with is the one it keeps using.
-    this.#entry = { ...entry }
+    this.#entry = sessionOf(entry)
     this.#prefs = prefs
   }
 

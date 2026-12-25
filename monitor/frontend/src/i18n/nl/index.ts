@@ -1877,6 +1877,7 @@ const nl = {
 	containerBackupDestinationNotWritable: 'De Monitor kan niet naar die map schrijven.',
 	containerBackupNotEnoughSpace: 'Er is niet genoeg vrije ruimte op de back-uplocatie.',
 	containerBackupDiskMissing: 'De back-upschijf is niet aangekoppeld. Koppel deze aan via Opslag of kies een andere map.',
+	containerBackupRemovedWhenStopped: 'Een container is gestart met --rm: bij het stoppen wordt deze verwijderd.',
 	containerBackupSchedules: 'Gepland',
 	containerBackupDaily: 'Elke dag om {at}',
 	containerBackupWeekly: 'Elke {day} om {at}',

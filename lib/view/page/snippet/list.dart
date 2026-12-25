@@ -15,6 +15,7 @@ import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/page/snippet/edit.dart';
 import 'package:server_box/view/widget/app_link.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/search_pill.dart';
@@ -492,16 +493,32 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
 
   /// Opens [snippet] — or a new one when null — beside the list, or over it
   /// when there is no room for a second column.
-  void _edit(Snippet? snippet, bool split) {
+  Future<void> _edit(Snippet? snippet, bool split) async {
     final target = snippet?.id ?? _newSnippet;
+    final session = ref.read(_snippetEditingProvider(_stateKey));
+    final open = session?.target;
     if (split) {
+      if (target == open) return;
+      // Scope the check to the active session's editor so a closing route
+      // animating out cannot answer for it.
+      if (open != null &&
+          !await EditGuard.mayReplace(session?.key.currentContext)) {
+        return;
+      }
+      if (!mounted) return;
       _editingNotifier.edit(target);
       return;
     }
-    // Discard any offstage draft for the same target so saving in the pushed
-    // editor cannot be overwritten by stale state if the window widens later.
-    _editingNotifier.clearIf(target);
-    SnippetEditPage.route.go(
+    // Two editors of one snippet would overwrite each other, the one kept out
+    // of sight once the window widens again. It goes, if it may.
+    if (target == open) {
+      if (!await EditGuard.mayReplace(session?.key.currentContext) ||
+          !mounted) {
+        return;
+      }
+      _editingNotifier.clearIf(target);
+    }
+    await SnippetEditPage.route.go(
       context,
       args: snippet == null ? null : SnippetEditPageArgs(snippet: snippet),
     );
@@ -985,6 +1002,9 @@ final class _SnippetBatchOrderPane extends StatelessWidget {
     final hairline = Hairline.color(context);
     return Scaffold(
       appBar: CustomAppBar(
+        // Exits batch mode directly rather than through PaneScope.closeDetailOf,
+        // which would ask the hidden editor's PopGuard in the IndexedStack.
+        leading: BackButton(onPressed: onClose),
         title: Text(
           '${l10n.snippetBatchOrder} (${snippets.length})',
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),

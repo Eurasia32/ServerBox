@@ -373,7 +373,8 @@ extension _SettingsLayout on _SettingsPageState {
         key: ValueKey('pages_${leaves.firstOrNull?.id ?? 'none'}'),
         leaves: leaves,
         selectedId: selected.id,
-        onChanged: _onSelect,
+        canChange: _canSelect,
+        onChanged: _applySelect,
       );
     }
 

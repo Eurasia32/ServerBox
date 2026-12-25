@@ -9,6 +9,7 @@ macro_rules! require {
     }};
 }
 
+pub mod access_log;
 pub mod lkc;
 pub mod api_tokens;
 pub mod mcp;
@@ -44,6 +45,7 @@ pub mod app_backend;
 pub mod app_settings;
 pub mod apps;
 pub mod live;
+pub mod compress;
 pub mod containers;
 pub mod monitor_backup;
 pub mod container_backups;
