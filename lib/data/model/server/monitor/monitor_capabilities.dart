@@ -120,4 +120,7 @@ abstract final class MonitorFeature {
 
   /// Control-mode (`-CC`) tmux attach and window targeting on `/terminal/ws`.
   static const tmuxControl = 'tmux_control';
+
+  /// An idle connection outlives the 5 seconds earlier agents kept one for.
+  static const keepAlive = 'keep_alive';
 }
