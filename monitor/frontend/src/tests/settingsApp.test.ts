@@ -129,6 +129,56 @@ describe('settings app', () => {
     expect(await screen.findByLabelText(ll.customCmdName())).toHaveValue('disks of this box')
   })
 
+  it('saves the numbers typed into it, and none for a field that was emptied', async () => {
+    const stored = settingsView()
+    mocked.getSettings.mockResolvedValue({
+      ...stored,
+      extended_interval_secs: 60,
+      idle_pause_threshold_secs: 40,
+      data_retention: { ...stored.data_retention_defaults },
+    })
+    mocked.updateSettings.mockResolvedValue(undefined as never)
+    const { desk, id } = deskWith({ section: 'server' })
+    render(SettingsWindowHarness, { desk, id })
+    const page = () => screen.getAllByRole('button', { name: ll.save() })[0]
+    const type = async (was: string, value: string) =>
+      fireEvent.input(await screen.findByDisplayValue(was), { target: { value } })
+
+    await type('5', '7')
+    await type('60', '90')
+    await type('40', '')
+    await type('30', '14')
+    await fireEvent.click(page())
+    await waitFor(() => expect(mocked.updateSettings).toHaveBeenCalledTimes(1))
+    expect(mocked.updateSettings.mock.calls[0][0]).toMatchObject({
+      interval_seconds: 7,
+      extended_interval_secs: 90,
+      idle_pause_threshold_secs: null,
+      data_retention: { metrics_days: 7, alerts_days: 14, cleanup_interval_hours: 24, max_db_size_mb: 0 },
+    })
+    expect(await screen.findByText(ll.settingsSaved())).toBeInTheDocument()
+
+    // An emptied size cap is an error, not a cap of none.
+    await fireEvent.input(screen.getByDisplayValue('0'), { target: { value: '' } })
+    await fireEvent.click(page())
+    expect(await screen.findByText(ll.retentionInvalid(), { exact: false })).toBeInTheDocument()
+    expect(mocked.updateSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a push channel being added when the settings around it are saved', async () => {
+    mocked.updateSettings.mockResolvedValue(undefined as never)
+    const { desk, id } = deskWith({ section: 'server' })
+    render(SettingsWindowHarness, { desk, id })
+
+    await fireEvent.click(await screen.findByRole('button', { name: ll.addPush() }))
+    await fireEvent.input(await screen.findByLabelText('url'), { target: { value: 'https://hook.example/x' } })
+    await fireEvent.click(screen.getAllByRole('button', { name: ll.save() })[0])
+
+    expect(await screen.findByText(ll.settingsSaved())).toBeInTheDocument()
+    await waitFor(() => expect(mocked.getSettings).toHaveBeenCalledTimes(2))
+    expect(screen.getByLabelText('url')).toHaveValue('https://hook.example/x')
+  })
+
   it('writes the chosen section to the window and shows its panel', async () => {
     const { desk, id } = deskWith({ section: 'general' })
     render(SettingsWindowHarness, { desk, id })

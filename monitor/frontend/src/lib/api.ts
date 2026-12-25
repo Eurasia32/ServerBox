@@ -1,3 +1,4 @@
+import { untrack } from 'svelte'
 import { get } from 'svelte/store'
 import { LL } from '../i18n/i18n-svelte'
 import type {
@@ -162,10 +163,10 @@ function unreachable(): ApiError {
   return new ApiError(get(LL).agentUnreachable(), undefined, 'unreachable')
 }
 
-/// The session of [entry] is over: dropped, so the panel goes back to login.
+/// The session of [entry] is over: dropped, so the panel asks for the password.
 function sessionExpired(entry: ServerEntry | undefined): ApiError {
-  if (entry) servers.logout(entry.id, entry)
-  return new ApiError(get(LL).agentSessionExpired(), 401)
+  if (entry) servers.expire(entry)
+  return signedOut()
 }
 
 /// [entry]'s bearer and the protocol this panel speaks, over [headers].
@@ -183,9 +184,15 @@ export async function fetchFor(
   init: RequestInit,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const server = entry ? { ...entry } : undefined
+  // Not tracked: an effect that asks for something is not one of the token,
+  // which is renewed while it is in use.
+  const server = entry ? untrack(() => ({ ...entry })) : undefined
+  // What the desk kept under the lock screen goes on asking waits for the
+  // sign-in.
+  if (server && untrack(() => servers.expired[server.id])) throw signedOut()
   const res = await fetchAt(server?.url ?? '', path, { ...init, headers: authHeaders(server, init.headers as Record<string, string> | undefined) }, signal)
   if (res.status === 401 && path !== '/login') throw sessionExpired(server)
+  if (server?.token) servers.answered(server.id)
   return res
 }
 
@@ -441,6 +448,13 @@ export async function loginTo(url: string, credentials: LoginRequest): Promise<L
   const answer = (await res.json()) as LoginResponse
   if (answer.device) rememberDevice(url, answer.device)
   return answer
+}
+
+/// Gives [entry]'s session a new token, before the one it has runs out.
+export async function renewSession(entry: ServerEntry, signal?: AbortSignal): Promise<void> {
+  const asked = { ...entry }
+  const { token } = await requestFor<LoginResponse>(asked, '/login/renew', { method: 'POST' }, signal)
+  servers.renewed(asked, token)
 }
 
 /// Every scope an API token or the global MCP policy can hold (`db::api_tokens::Scope`).

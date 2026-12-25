@@ -140,7 +140,12 @@ endpoint answers it `401`.
 | Endpoint | Body |
 |---|---|
 | `POST /api/v1/login` | `password`, `device` (optional), `name` (optional); a `username` field is ignored. Answers `token` and, for a device the Monitor does not know, a new `device` token |
+| `POST /api/v1/login/renew` (`session_renew`) | None; the `token` still good is the bearer. Answers a new `token` for the same session |
 | `PUT /api/v1/me/password` | `current_password`, `new_password` (at least 8 characters); answers `204` |
+
+A `token` is good for an hour. Renewing it keeps a session in use signed in for
+at most 12 hours after its password was given; a password change ends it at
+once.
 
 A client keeps the `device` token per Monitor (the App in the Keychain or
 Keystore, the panel in `localStorage`) and sends it with every later sign-in.

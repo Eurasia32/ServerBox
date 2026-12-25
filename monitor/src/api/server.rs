@@ -77,6 +77,7 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
             // the body too.
             .middleware(crate::api::unread_body::CloseUnreadBody)
             .route("/login", web::post().to(login))
+            .route("/login/renew", web::post().to(renew))
             .service(
                 web::resource("/watch-token")
                     .route(web::post().to(issue_watch_token))

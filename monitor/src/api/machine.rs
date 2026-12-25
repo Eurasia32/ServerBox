@@ -83,6 +83,9 @@ pub const FEATURES: &[&str] = &[
     // `halfClose` on the stream relay's `open` / `accept` (`api::ws::stream`):
     // an older agent ignores the field and ends the relay at the first EOF.
     "stream_half_close",
+    // `POST /login/renew`: a new token for the session in use, so a panel is not
+    // signed out an hour after its sign-in.
+    "session_renew",
     // Admin-managed third-party plugin catalog sources (`/apps/catalog/sources`,
     // `api::apps`).
     "catalog_sources",

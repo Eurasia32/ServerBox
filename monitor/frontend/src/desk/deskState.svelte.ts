@@ -9,7 +9,7 @@ import { SvelteMap } from 'svelte/reactivity'
 import { stackAppId } from '../components/stack/apps'
 import { machineAccess } from '../lib/access'
 import { capabilitiesStore } from '../lib/capabilities.svelte'
-import type { ServerEntry } from '../lib/servers.svelte'
+import { sessionOf, type ServerEntry } from '../lib/servers.svelte'
 import type { Capabilities } from '../types'
 import './apps'
 import { app, availableApps } from './registry.svelte'
@@ -117,7 +117,7 @@ export class Desk {
   #intents = new SvelteMap<string, Intent[]>()
 
   constructor(entry: ServerEntry) {
-    this.entry = { ...entry }
+    this.entry = sessionOf(entry)
   }
 
   get caps(): Capabilities | undefined {

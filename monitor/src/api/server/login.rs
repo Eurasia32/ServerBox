@@ -173,6 +173,18 @@ pub(super) async fn login(
     }))
 }
 
+/// `POST /login/renew`: a new token for the session the request's own is of, so
+/// a panel in use is not signed out in the middle of it. The password bounds
+/// it: how long a session lasts ([`auth::renew_token`]), and its end when the
+/// password changes.
+pub(super) async fn renew(req: HttpRequest, app_state: Arc<AppState>) -> Result<HttpResponse> {
+    let caller = require_jwt!(&req, &app_state);
+    let secret = app_state.config.get_jwt_secret();
+    let claims = auth::verify_token(bearer_token(&req)?, &secret)?;
+    let token = auth::renew_token(&claims, caller.since, &secret)?;
+    Ok(HttpResponse::Ok().json(&LoginResponse { token, device: None }))
+}
+
 /// A sign-in for the audit log: where from and what became of it, never the
 /// password or the device token.
 pub(super) fn login_event(req: &HttpRequest, action: Action, outcome: Outcome, detail: &str) -> Event {
