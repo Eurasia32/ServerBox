@@ -403,15 +403,9 @@ async fn store_ifaces(
                     at,
                     prev_at,
                 ) {
-                    Decision::ExtendKeep => {
-                        sqlx::query("UPDATE metrics_iface SET end = ? WHERE name = ? AND start = ?")
-                            .bind(at)
-                            .bind(name)
-                            .bind(start)
-                            .execute(&mut **tx)
-                            .await?;
-                    }
-                    Decision::ExtendBlend => {
+                    // The mean rate, near the one before it or not: what a
+                    // stretch moved is its rate times its length.
+                    Decision::ExtendKeep | Decision::ExtendBlend => {
                         let blended_rx = blend_f64(start, end, at, rx, reading.rx);
                         let blended_tx = blend_f64(start, end, at, tx_, reading.tx);
                         sqlx::query(

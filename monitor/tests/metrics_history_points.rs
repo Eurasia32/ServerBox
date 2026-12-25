@@ -215,17 +215,17 @@ async fn a_stretch_appears_in_every_bucket_it_covers() {
         assert_eq!(temps[0]["device"], "coretemp");
         assert_eq!(temps[0]["celsius"], 41.5);
     }
-    // The interface moved only in the last minute, so earlier buckets omit
-    // `ifaces` completely while the trailing bucket carries it once.
-    let with_ifaces = points.iter().filter(|p| p.get("ifaces").is_some()).count();
-    assert!(
-        with_ifaces >= 1 && with_ifaces < points.len(),
-        "an idle interface is absent in earlier buckets and present where active, got {with_ifaces} of {}",
-        points.len()
-    );
+    // The interface moved only in the last minute: it is at zero where its line
+    // starts and just before it moved, and left out in between.
+    let rates: Vec<Option<f64>> = points
+        .iter()
+        .map(|p| p.get("ifaces").map(|i| i[0]["rx_bytes_per_sec"].as_f64().unwrap()))
+        .collect();
+    assert_eq!(rates[..3], [Some(0.0), None, Some(0.0)]);
     let last_ifaces = points.last().unwrap()["ifaces"].as_array().unwrap();
     assert_eq!(last_ifaces.len(), 1);
     assert_eq!(last_ifaces[0]["name"], "eth0");
+    assert!(rates[3].unwrap() > 0.0);
 }
 
 #[ntex::test]
@@ -319,10 +319,122 @@ async fn multiple_stretches_in_one_bucket_merge_to_one_entry_per_device() {
     let mounts1 = b1["mounts"].as_array().unwrap();
     assert_eq!(mounts1.len(), 1);
     assert_eq!(mounts1[0]["used"], 90);
-    assert!(
-        b1.get("ifaces").is_none(),
+    let ifaces1 = b1["ifaces"].as_array().unwrap();
+    assert_eq!(ifaces1.len(), 1, "one that was busy only before the window is not in it");
+    assert_eq!(
+        ifaces1[0]["rx_bytes_per_sec"], 0.0,
         "iface ending at bucket boundary does not leak into idle next bucket"
     );
+}
+
+/// What a client adds up from the points of an interface: each rate over the
+/// time since the point before.
+fn moved(points: &[serde_json::Value], name: &str) -> f64 {
+    let mut before: Option<DateTime<Utc>> = None;
+    let mut sum = 0.0;
+    for p in points {
+        let at: DateTime<Utc> = p["timestamp"].as_str().unwrap().parse().unwrap();
+        let found = p["ifaces"].as_array().and_then(|l| l.iter().find(|i| i["name"] == name));
+        if let (Some(i), Some(before)) = (found, before) {
+            sum += i["rx_bytes_per_sec"].as_f64().unwrap() * (at - before).num_milliseconds() as f64 / 1000.0;
+        }
+        before = Some(at);
+    }
+    sum
+}
+
+/// A busy minute an hour is that minute's bytes, not a day at its rate nor a
+/// bucket of it; and the idle time between is a line at zero.
+#[ntex::test]
+async fn an_interface_that_is_mostly_idle_adds_up_to_what_it_moved() {
+    let state = state_with_samples_every(86_400, 20).await;
+    let now = Utc::now();
+    let day = now - Duration::hours(24);
+    sqlx::query("INSERT INTO metrics_disk_usage (mount, start, end, used, total) VALUES ('/', ?1, ?2, 40, 100)")
+        .bind(day)
+        .bind(now)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    for hour in 0..24 {
+        let start = day + Duration::minutes(60 * hour + 30);
+        sqlx::query(
+            "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+             VALUES ('wg0', ?1, ?2, 80e6, 1e6)",
+        )
+        .bind(start)
+        .bind(start + Duration::seconds(60))
+        .execute(&state.db)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         VALUES ('eth0', ?1, ?2, 5e6, 5e6)",
+    )
+    .bind(day)
+    .bind(now)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let srv = test_server(state).await;
+    let points = history(&srv, "minutes=1440&max_points=300").await;
+    // As near as the distance of two points, which are samples, is to a bucket.
+    let near = |got: f64, want: f64| (got / want - 1.0).abs() < 0.03;
+    assert!(near(moved(&points, "wg0"), 24.0 * 60.0 * 80e6), "{}", moved(&points, "wg0"));
+    assert!(near(moved(&points, "eth0"), 86_400.0 * 5e6), "{}", moved(&points, "eth0"));
+
+    let line: Vec<Option<f64>> = points
+        .iter()
+        .map(|p| {
+            let i = p["ifaces"].as_array()?.iter().find(|i| i["name"] == "wg0")?;
+            i["rx_bytes_per_sec"].as_f64()
+        })
+        .collect();
+    assert_eq!((line[0], *line.last().unwrap()), (Some(0.0), Some(0.0)));
+    let mut busy = 0;
+    for (i, v) in line.iter().enumerate() {
+        if v.is_some_and(|v| v > 0.0) {
+            busy += 1;
+            assert!(v.unwrap() < 20e6, "a minute of a bucket is not all of it: {v:?}");
+            assert!(line[i - 1].is_some() && line[i + 1].is_some(), "point {i} has no neighbour to fall to");
+        }
+    }
+    assert!((24..=48).contains(&busy), "{busy}");
+    assert!(line.iter().filter(|v| v.is_none()).count() > 150, "idle points are left out");
+}
+
+/// Before the agent kept detail nothing is known, which is no zero.
+#[ntex::test]
+async fn an_interface_is_not_said_to_be_idle_before_detail_was_kept() {
+    let now = Utc::now();
+    let at: Vec<_> = (0..120).map(|i| now - Duration::seconds((120 - i) * 30)).collect();
+    let state = state_with(&at).await;
+    let since = now - Duration::minutes(30);
+    sqlx::query("INSERT INTO metrics_disk_usage (mount, start, end, used, total) VALUES ('/', ?1, ?2, 40, 100)")
+        .bind(since)
+        .bind(now)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec) VALUES ('eth0', ?1, ?2, 1e6, 1e6)",
+    )
+    .bind(now - Duration::minutes(10))
+    .bind(now - Duration::minutes(9))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let srv = test_server(state).await;
+    let points = history(&srv, "minutes=60&max_points=60").await;
+    for p in &points {
+        let at: DateTime<Utc> = p["timestamp"].as_str().unwrap().parse().unwrap();
+        if at < since - Duration::minutes(1) {
+            assert!(p.get("ifaces").is_none(), "{p}");
+        }
+    }
+    assert!(points.iter().any(|p| p["ifaces"][0]["rx_bytes_per_sec"] == 0.0));
 }
 
 #[ntex::test]
