@@ -1716,7 +1716,13 @@ pub fn storage_script() -> String {
     s.push_str(&each(
         "list --all --uuid",
         "d",
-        &item_section(KEY_BLKLIST, "d", "domblklist --details --domain \"$d\""),
+        &format!(
+            "{}{}",
+            item_section(KEY_BLKLIST, "d", "domblklist --details --domain \"$d\""),
+            // Also read persistent definitions of running domains so pending
+            // `--config` attachments are counted as volume users.
+            item_section(KEY_BLKLIST, "d", "domblklist --inactive --details --domain \"$d\""),
+        ),
     ));
     s
 }
@@ -1934,10 +1940,15 @@ pub fn parse_storage(raw: &str) -> Result<VirtStorage, VirtError> {
         .collect();
 
     let mut disks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for sec in all_items(&secs, KEY_BLKLIST) {
         let (domain, _) = split_item(&sec.body);
         if let Ok(body) = sec.ok() {
-            disks.extend(parse_blklist(&domain.to_ascii_lowercase(), split_item(body).1));
+            for disk in parse_blklist(&domain.to_ascii_lowercase(), split_item(body).1) {
+                if seen.insert((disk.domain.clone(), disk.target.clone(), disk.source.clone())) {
+                    disks.push(disk);
+                }
+            }
         }
     }
     Ok(VirtStorage { pools, disks })
@@ -4772,7 +4783,7 @@ impl VirtHwChange {
                             && child(nic, "mac").and_then(|m| m.attribute("address")).is_some_and(|m| m.eq_ignore_ascii_case(mac))
                     })
                 };
-                if !is_mac(mac) || !config.iter().chain(live).all(is_it) {
+                if !is_mac(mac) || (config.is_none() && live.is_none()) || !config.iter().chain(live).all(is_it) {
                     return bad("interface");
                 }
             }
@@ -6254,6 +6265,38 @@ mod tests {
         let raw = format!("{}\n", script::cmd_marker(KEY_MISSING));
         assert_eq!(parse_overview(&raw), Err(VirtError::NotInstalled));
         assert_eq!(parse_action(&raw), Err(VirtError::NotInstalled));
+    }
+
+    #[test]
+    fn storage_script_and_parse_storage_merge_and_dedup_inactive_blklist() {
+        let s = storage_script();
+        assert!(s.contains("domblklist --details --domain \"$d\""));
+        assert!(s.contains("domblklist --inactive --details --domain \"$d\""));
+
+        let raw = format!(
+            "{}\ndefault\n{RC_PREFIX}0\n{}\ndefault\n{RC_PREFIX}0\n{}\n{RC_PREFIX}0\n{}\nuuid-1\n{RC_PREFIX}0\n{}\nuuid-1\n file   disk     vda      /var/lib/libvirt/images/a.qcow2\n{RC_PREFIX}0\n{}\nuuid-1\n file   disk     vda      /var/lib/libvirt/images/a.qcow2\n file   disk     vdb      /var/lib/libvirt/images/pending.qcow2\n{RC_PREFIX}0\n",
+            script::cmd_marker(KEY_POOLS),
+            script::cmd_marker(KEY_POOLS_ACTIVE),
+            script::cmd_marker(KEY_POOLS_AUTOSTART),
+            script::cmd_marker(KEY_DOMAINS),
+            script::cmd_marker(KEY_BLKLIST),
+            script::cmd_marker(KEY_BLKLIST),
+        );
+        let st = parse_storage(&raw).unwrap();
+        assert_eq!(st.disks.len(), 2);
+        assert_eq!(st.disks[0].target, "vda");
+        assert_eq!(st.disks[1].target, "vdb");
+        assert_eq!(st.disks[1].source.as_deref(), Some("/var/lib/libvirt/images/pending.qcow2"));
+    }
+
+    #[test]
+    fn update_nic_rejects_empty_config_and_live() {
+        let change = VirtHwChange::UpdateNic {
+            mac: "52:54:00:11:22:33".to_owned(),
+            config: None,
+            live: None,
+        };
+        assert!(hardware_change_script("vm1", true, None, &change).is_err());
     }
 
     #[test]

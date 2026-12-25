@@ -18,14 +18,33 @@ mixin _Hardware on _LibvirtCore, _Storage {
     return hw.virtLibvirtHardware(info: info, name: guest.name).virt;
   }
 
-  /// What [change] to [base] is checked against and made with: the host's
+  /// Mirrors `sbm_virt::libvirt::hardware::volume_deleted` so Flutter checks
+  /// live-only disks as well as persistent disks and skips non-deletable media.
+  String? _volumeDeletedPath(vl.VirtHardwareInfo info, VirtHwChange change) {
+    if (change case VirtHwRemoveDisk(:final key, deleteVolume: true)) {
+      vl.VirtHwDisk? diskIn(vl.VirtHwConfig config) =>
+          config.disks.firstWhereOrNull((d) => d.target == key);
+      final disk =
+          diskIn(info.config) ?? (info.live == null ? null : diskIn(info.live!));
+      if (disk != null &&
+          disk.device == 'disk' &&
+          !disk.readonly &&
+          disk.sourceType == 'file') {
+        return disk.source;
+      }
+    }
+    return null;
+  }
+
+  /// What [change] to [info] is checked against and made with: the host's
   /// pools, its networks where a NIC is named, and the volume it names, or
   /// deletes, as its pool lists it now.
   Future<(List<VirtStoragePool>, List<VirtNetwork>, List<VirtVolume>)> _hwListing(
-    VirtHardware base,
+    vl.VirtHardwareInfo info,
     VirtHwChange change,
   ) async {
-    final pools = await storagePools();
+    final storage = await _listStorage();
+    final pools = res.virtLibvirtPools(storage: storage).virt;
     final networks = switch (change) {
       VirtHwAddNic() || VirtHwUpdateNic() => await this.networks(),
       _ => const <VirtNetwork>[],
@@ -36,21 +55,25 @@ mixin _Hardware on _LibvirtCore, _Storage {
       _ => (null, null),
     };
     final volumes = <VirtVolume>[];
-    if (change case VirtHwRemoveDisk(:final key, deleteVolume: true)) {
-      final path = base.disks.firstWhereOrNull((d) => d.key == key)?.source;
-      final holds = (_storage ?? await _listStorage()).pools
-          .firstWhereOrNull((p) => p.volumes?.any((v) => v.path == path) ?? false);
+    if (_volumeDeletedPath(info, change) case final path?) {
+      final holds = storage.pools.firstWhereOrNull(
+        (p) => p.volumes?.any((v) => v.path == path) ?? false,
+      );
       final pool = pools.firstWhereOrNull((p) => p.id == holds?.name);
       // With whoever else has it, in any pool: one that cannot be read may hold
       // it, and refuses the change.
-      if (path != null && pool != null) {
-        volumes.addAll(await _volumesWithPolicy(pool, strictPeers: true));
+      if (pool != null) {
+        volumes.addAll(
+          await _volumesWithPolicy(pool, strictPeers: true, storage: storage),
+        );
       }
     }
     if (named case (final p?, final v?)) {
       final pool = pools.firstWhereOrNull((x) => x.id == p.id);
       if (pool != null) {
-        volumes.addAll((await _volumes(pool)).$1.where((x) => x.id == v.id));
+        volumes.addAll(
+          (await _volumes(pool, storage: storage)).$1.where((x) => x.id == v.id),
+        );
       }
     }
     return (pools, networks, volumes);
@@ -69,7 +92,7 @@ mixin _Hardware on _LibvirtCore, _Storage {
     VirtHwChange change,
   ) async {
     final info = await _hardwareRead(guest);
-    final (pools, networks, volumes) = await _hwListing(base, change);
+    final (pools, networks, volumes) = await _hwListing(info, change);
     final made = _rule(
       () => hw.virtLibvirtHwChange(
         info: info,

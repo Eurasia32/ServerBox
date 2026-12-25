@@ -37,7 +37,7 @@ use super::machine;
 use super::server::AppState;
 use super::virt::{Backend, PowerResponse, answer, backend, guest_of, run_libvirt};
 use super::virt_guests::Audit;
-use super::virt_resources::{libvirt_networks, libvirt_storage, libvirt_volumes_with_policy, password, read_volumes};
+use super::virt_resources::{libvirt_networks, libvirt_storage, libvirt_volumes_with_storage, password, read_volumes};
 
 #[derive(Deserialize)]
 pub struct GuestBody {
@@ -280,8 +280,8 @@ async fn libvirt_listing(
         // With whoever else has it, in any pool: a pool that cannot be read
         // may hold one, and refuses the change.
         let holds = |p: &&libvirt::VirtPool| p.volumes.iter().flatten().any(|v| v.path.as_deref() == Some(path.as_str()));
-        let volumes = match storage.pools.iter().find(holds) {
-            Some(p) => libvirt_volumes_with_policy(state, pw, &p.name, true).await?,
+        let volumes = match storage.pools.iter().find(holds).map(|p| p.name.clone()) {
+            Some(pool_name) => libvirt_volumes_with_storage(state, pw, storage, &pool_name, true).await?,
             None => Vec::new(),
         };
         return Ok((pools, networks, volumes));

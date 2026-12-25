@@ -42,9 +42,11 @@ mixin _Storage on _LibvirtCore {
   Future<List<VirtVolume>> _volumesWithPolicy(
     VirtStoragePool pool, {
     required bool strictPeers,
+    vl.VirtStorage? storage,
   }) async {
-    var pools = await _pools();
-    var (read, missing) = await _volumes(pool);
+    var cur = storage ?? _storage ?? await _listStorage();
+    var pools = res.virtLibvirtPools(storage: cur).virt;
+    var (read, missing) = await _volumes(pool, storage: cur);
     if (missing && pool.active) {
       await _run(
         _script(
@@ -53,8 +55,9 @@ mixin _Storage on _LibvirtCore {
         _parseResource,
         action: true,
       );
-      pools = await storagePools();
-      (read, _) = await _volumes(pool);
+      cur = await _listStorage();
+      pools = res.virtLibvirtPools(storage: cur).virt;
+      (read, _) = await _volumes(pool, storage: cur);
     }
     // What is made on each: a base image is attached to nothing, and its
     // clones may be in another pool. Read at once: the listing above settled
@@ -63,8 +66,8 @@ mixin _Storage on _LibvirtCore {
       for (final p in pools)
         if (p.id != pool.id && p.active)
           strictPeers
-              ? _volumes(p)
-              : _volumes(p).catchError((Object e, StackTrace s) {
+              ? _volumes(p, storage: cur)
+              : _volumes(p, storage: cur).catchError((Object e, StackTrace s) {
                   Loggers.app.warning(
                     'Skipping unreadable peer libvirt storage pool ${p.id} while listing ${pool.id}',
                     e,
@@ -80,20 +83,18 @@ mixin _Storage on _LibvirtCore {
     ).virt;
   }
 
-  /// The pools as the last listing has them, listed when there is none.
-  Future<List<VirtStoragePool>> _pools() async {
-    return res.virtLibvirtPools(storage: _storage ?? await _listStorage()).virt;
-  }
-
   /// [pool]'s volumes as the last listing has them, and whether one of them
   /// did not read.
-  Future<(List<VirtVolume>, bool)> _volumes(VirtStoragePool pool) async {
-    final storage = _storage ?? await _listStorage();
-    final listed = storage.pools.firstWhereOrNull((p) => p.name == pool.id)?.volumes;
+  Future<(List<VirtVolume>, bool)> _volumes(
+    VirtStoragePool pool, {
+    vl.VirtStorage? storage,
+  }) async {
+    final cur = storage ?? _storage ?? await _listStorage();
+    final listed = cur.pools.firstWhereOrNull((p) => p.name == pool.id)?.volumes;
     if (listed == null || listed.isEmpty) return (const <VirtVolume>[], false);
     final read = (await _run(
       ffi.virtVolumesScript(pool: pool.id, names: [for (final v in listed) v.name]),
-      ({required String raw}) async => res.virtLibvirtVolumes(raw: raw, pool: pool.id, storage: storage),
+      ({required String raw}) async => res.virtLibvirtVolumes(raw: raw, pool: pool.id, storage: cur),
     )).virt;
     return (read, read.length < listed.length);
   }

@@ -264,7 +264,17 @@ pub(crate) async fn libvirt_volumes_with_policy(
     pool: &str,
     strict_peers: bool,
 ) -> Result<Vec<Volume>, VirtError> {
-    let mut storage = libvirt_storage(state, password).await?;
+    let storage = libvirt_storage(state, password).await?;
+    libvirt_volumes_with_storage(state, password, storage, pool, strict_peers).await
+}
+
+pub(crate) async fn libvirt_volumes_with_storage(
+    state: &AppState,
+    password: Option<&str>,
+    mut storage: libvirt::VirtStorage,
+    pool: &str,
+    strict_peers: bool,
+) -> Result<Vec<Volume>, VirtError> {
     let Some(active) = storage.pools.iter().find(|p| p.name == pool).map(|p| p.active) else {
         return Err(not_found(pool));
     };

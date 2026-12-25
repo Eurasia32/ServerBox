@@ -339,7 +339,9 @@ fn is_shared(info: &VirtHardwareInfo, name: &str, key: &str, path: &str, volumes
     let uuid = roxmltree::Document::parse(&info.config_xml).ok().and_then(|doc| {
         doc.root_element().children().find(|n| n.has_tag_name("uuid")).and_then(|n| n.text()).map(|t| t.trim().to_owned())
     });
-    let ours = |id: Option<&str>| id.is_some() && (id == Some(name) || id == uuid.as_deref());
+    let ours = |id: Option<&str>| {
+        id.is_some_and(|id| id == name || uuid.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(id)))
+    };
     volumes.iter().filter(|v| v.path.as_deref() == Some(path)).any(|v| {
         !v.backs.is_empty() || v.users.iter().any(|u| !ours(u.guest_id.as_deref()) || u.device.as_deref() != Some(key))
     })
@@ -609,5 +611,32 @@ pub fn host_devices_of(d: &VirtHostDevices) -> HostDevices {
                 ..HostDevice::default()
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resource::{GuestRef, Volume};
+
+    #[test]
+    fn is_shared_matches_domain_uuid_case_insensitively() {
+        let info = VirtHardwareInfo {
+            config_xml: "<domain><uuid>AA-BB-CC</uuid></domain>".to_owned(),
+            ..VirtHardwareInfo::default()
+        };
+        let volumes = vec![Volume {
+            id: "v1".to_owned(),
+            name: "a.qcow2".to_owned(),
+            path: Some("/images/a.qcow2".to_owned()),
+            users: vec![GuestRef {
+                guest_id: Some("aa-bb-cc".to_owned()),
+                device: Some("vda".to_owned()),
+                ..GuestRef::default()
+            }],
+            ..Volume::default()
+        }];
+        assert!(!is_shared(&info, "vm1", "vda", "/images/a.qcow2", &volumes));
+        assert!(is_shared(&info, "vm1", "vdb", "/images/a.qcow2", &volumes));
     }
 }
