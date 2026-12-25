@@ -231,6 +231,7 @@ void main() {
         jsonEncode(switch (req.uri.path) {
           '/api/v1/login' => {'token': 't1'},
           '/api/v1/capabilities' => {'features': features},
+          '/api/v1/ws-ticket' => {'ticket': 'k1'},
           _ => {'roots': const ['/']},
         }),
       );
