@@ -58,6 +58,27 @@ pub enum JobState {
     Cancelled,
 }
 
+/// Typed outcome of running one or more [`Job`] steps so callers branch on
+/// cancellation structurally instead of matching error text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepError {
+    Cancelled,
+    Failed(String),
+}
+
+impl StepError {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled)
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::Cancelled => "cancelled".into(),
+            Self::Failed(msg) => msg.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Line {
     pub seq: u64,
@@ -237,12 +258,21 @@ impl Job {
     /// Runs [steps] in order, each a shell command; stops at the first that
     /// fails. `Err` carries the summary kept as the stack's `last_error`.
     pub async fn run_steps(&self, steps: &[String]) -> Result<(), String> {
+        self.run_steps_typed(steps).await.map_err(|e| e.message())
+    }
+
+    /// Runs [steps] in order, returning a typed [`StepError`] so callers can
+    /// distinguish cancellation from command failure without matching text.
+    pub async fn run_steps_typed(&self, steps: &[String]) -> Result<(), StepError> {
         if self.cancel.is_cancelled() {
-            return Err("cancelled".into());
+            return Err(StepError::Cancelled);
         }
         for (i, step) in steps.iter().enumerate() {
             if let Err(err) = self.run_one(step, STEP_TIMEOUT, &self.cancel).await {
-                return Err(if err == "cancelled" { err } else { format!("step {} {err}", i + 1) });
+                return Err(match err {
+                    StepError::Cancelled => StepError::Cancelled,
+                    StepError::Failed(msg) => StepError::Failed(format!("step {} {msg}", i + 1)),
+                });
             }
         }
         Ok(())
@@ -251,13 +281,13 @@ impl Job {
     /// Runs a single command that must finish even when the job is cancelled
     /// (such as stopping or restarting containers around a backup), bounded by
     /// an explicit [timeout] instead of the multi-hour [`STEP_TIMEOUT`].
-    pub async fn run_after_step(&self, step: &str, timeout: Duration) -> Result<(), String> {
+    pub async fn run_after_step_typed(&self, step: &str, timeout: Duration) -> Result<(), StepError> {
         self.run_one(step, timeout, &Cancel::new()).await
     }
 
-    async fn run_one(&self, step: &str, timeout: Duration, cancel: &Cancel) -> Result<(), String> {
+    async fn run_one(&self, step: &str, timeout: Duration, cancel: &Cancel) -> Result<(), StepError> {
         if cancel.is_cancelled() {
-            return Err("cancelled".into());
+            return Err(StepError::Cancelled);
         }
         self.push(format!("$ {step}"));
         let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
@@ -269,12 +299,13 @@ impl Job {
         };
         let (finished, ()) = tokio::join!(run, drain);
         match finished {
-            Err(e) => Err(format!("failed: {e}")),
-            Ok(f) if f.cancelled => Err("cancelled".into()),
-            Ok(f) if f.timed_out => Err("timed out".into()),
-            Ok(f) if f.exit_code != Some(0) => {
-                Err(format!("exited with {}", f.exit_code.map_or("a signal".into(), |c| c.to_string())))
-            }
+            Err(e) => Err(StepError::Failed(format!("failed: {e}"))),
+            Ok(f) if f.cancelled => Err(StepError::Cancelled),
+            Ok(f) if f.timed_out => Err(StepError::Failed("timed out".into())),
+            Ok(f) if f.exit_code != Some(0) => Err(StepError::Failed(format!(
+                "exited with {}",
+                f.exit_code.map_or("a signal".into(), |c| c.to_string())
+            ))),
             Ok(_) => Ok(()),
         }
     }

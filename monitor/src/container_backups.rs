@@ -21,6 +21,7 @@ use crate::utils::lock::{LockExt, RwLockExt};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -31,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
 use crate::stacks::Refusal;
-use crate::stacks::job::{Job, JobKind, JobState};
+use crate::stacks::job::{Job, JobKind, JobState, StepError};
 
 const META: &str = "meta.json";
 const MAX_META_BYTES: u64 = 4 << 20;
@@ -44,6 +45,13 @@ const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// The same for a stop, which waits for as long as the containers are given to
 /// end (`stop_grace_period`: minutes, for a database).
 const STOP_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Stable per-instance owner tag derived from `default_root` so helper
+/// containers from separate Monitor instances or parallel tests never collide.
+fn owner_tag(dir: &Path) -> String {
+    let hash = blake3::hash(dir.to_string_lossy().as_bytes());
+    hash.to_hex()[..12].to_string()
+}
 
 fn valid_container_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -160,6 +168,9 @@ pub struct Skipped {
 struct Activity {
     job: Option<Arc<Job>>,
     exclusive: bool,
+    /// Backup folder currently being created or written by the active job,
+    /// excluded from background `remove_left` cleanup.
+    active_dir: Option<PathBuf>,
 }
 
 impl Activity {
@@ -168,16 +179,32 @@ impl Activity {
     }
 }
 
-/// Ensures a claimed [`Job`] never stays `Running` if the request future is
-/// dropped before `tokio::spawn` or if the spawned task panics.
-struct FinishOnDrop(Arc<Job>);
+/// Ensures a claimed [`Job`] never stays `Running` and clears `active_dir`
+/// (only if this job still owns the activity slot) when the request future is
+/// dropped before `tokio::spawn` or if the task panics.
+struct FinishOnDrop {
+    job: Arc<Job>,
+    backups: Arc<ContainerBackups>,
+}
 
 impl Drop for FinishOnDrop {
     fn drop(&mut self) {
-        if self.0.running() {
-            self.0.finish(JobState::Failed, Some("aborted".into()));
+        self.backups.clear_active_dir(&self.job);
+        if self.job.running() {
+            self.job.finish(JobState::Failed, Some("aborted".into()));
         }
     }
+}
+
+/// Recovery tracking protected by a single mutex alongside `.underway.json`
+/// rewrites.
+#[derive(Default)]
+struct RecoveryState {
+    attempts: HashMap<String, Attempts>,
+    /// Container IDs whose restart obligation could not be persisted to disk
+    /// (e.g. `ENOSPC` after restore), kept in memory so `left_stopped` still
+    /// retries them and the next successful write persists them.
+    unpersisted_stopped: Vec<String>,
 }
 
 /// Held during recovery, unfinished-backup cleanup, or backup deletion so no
@@ -197,12 +224,18 @@ pub struct ContainerBackups {
     default_root: PathBuf,
     /// Where backups go now: [default_root] or `<destination>/BACKUP_DIR`.
     root: RwLock<PathBuf>,
+    /// Stable per-instance tag used to label helper containers.
+    owner: String,
+    /// Monotonic counter for unique per-step helper container names.
+    helper_seq: AtomicU64,
+    /// Whether orphan-helper cleanup has succeeded against a live runtime.
+    helpers_cleaned: AtomicBool,
     /// Removed with this value: the directory made for an in-memory database.
     owned: bool,
     activity: Mutex<Activity>,
-    /// Held while [`UNDERWAY`] is rewritten; how starting each container left
-    /// stopped goes, since it was last stopped.
-    attempts: Mutex<HashMap<String, Attempts>>,
+    /// Held while [`UNDERWAY`] is rewritten; tracks per-container restart
+    /// attempts and any in-memory fallback obligations when disk writes fail.
+    recovery: Mutex<RecoveryState>,
     /// What the agent before this one left.
     left: Underway,
 }
@@ -261,23 +294,50 @@ impl Underway {
 /// they are given up: the runtime may start after the agent does.
 const RESTART_TRIES: u32 = 10;
 
-/// How often one is found running, a minute apart, before it is left alone: the
-/// runtime may still be stopping it, for a job that ended first.
-const RUNNING_LOOKS: u32 = 5;
+/// Minimum minute-interval running observations before assuming no daemon-side
+/// graceful stop is still in flight (when the container uses Docker's short
+/// default stop timeout).
+const MIN_RUNNING_LOOKS: u32 = 5;
+
+/// Default minute-interval running observations when a container's stop grace
+/// period cannot be inspected; 17 ticks span 16 minutes because Tokio's
+/// `interval` fires its first tick immediately (`t = 0`), covering
+/// [`STOP_TIMEOUT`] (15 minutes) plus a 1-minute margin.
+const DEFAULT_RUNNING_LOOKS: u32 = 17;
+
+/// Upper bound on minute-interval running observations for extreme stop grace
+/// periods so recovery never tracks a running container forever.
+const MAX_RUNNING_LOOKS: u32 = 60;
+
+/// Computes how many minute-spaced `Look::Running` observations are required
+/// before concluding a daemon-side graceful stop is no longer pending.
+///
+/// Adds 2 ticks (1 for Tokio's immediate first tick + 1 minute margin).
+fn running_looks_for(stop_timeout_secs: Option<u32>, known_unset: bool) -> u32 {
+    match stop_timeout_secs {
+        Some(secs) => secs.div_ceil(60).saturating_add(2).clamp(MIN_RUNNING_LOOKS, MAX_RUNNING_LOOKS),
+        None if known_unset => MIN_RUNNING_LOOKS,
+        None => DEFAULT_RUNNING_LOOKS,
+    }
+}
 
 /// How starting a container left stopped goes.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Attempts {
     failed: u32,
     running: u32,
-    started: bool,
+    max_running_looks: Option<u32>,
 }
 
 /// What was found, or done, at one look at a container left stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
-    Running,
+    /// Container is still reported running; keep watching until [max_looks]
+    /// consecutive ticks pass without it exiting from a pending stop.
+    Running { max_looks: u32 },
+    /// Container was explicitly observed stopped and `start` succeeded.
     Started,
+    /// Inspecting or starting the container failed.
     Failed,
 }
 
@@ -285,7 +345,8 @@ enum Look {
 #[derive(Debug, PartialEq, Eq)]
 enum After {
     LookAgain,
-    /// It runs, or had to be started twice: whoever stops it now means to.
+    /// Confirmed running past any graceful-stop window, or observed stopped and
+    /// restarted cleanly.
     Done,
     GiveUp,
 }
@@ -293,12 +354,12 @@ enum After {
 impl Attempts {
     fn after(&mut self, look: Look) -> After {
         match look {
-            Look::Running => {
+            Look::Running { max_looks } => {
+                let limit = *self.max_running_looks.get_or_insert(max_looks);
                 self.running += 1;
-                if self.running >= RUNNING_LOOKS { After::Done } else { After::LookAgain }
+                if self.running >= limit { After::Done } else { After::LookAgain }
             }
-            Look::Started if std::mem::replace(&mut self.started, true) => After::Done,
-            Look::Started => After::LookAgain,
+            Look::Started => After::Done,
             Look::Failed => {
                 self.failed += 1;
                 if self.failed >= RESTART_TRIES { After::GiveUp } else { After::LookAgain }
@@ -310,29 +371,50 @@ impl Attempts {
 /// The folder a destination gets for this agent's backups.
 const BACKUP_DIR: &str = "serverbox-container-backups";
 
-/// Whether [dir] holds nothing but archive files (`m<N>.tar.gz`) and any
-/// interrupted temporary metadata write (`.meta.json.<hex>.part`).
-fn only_archives(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut entries| {
-        entries.all(|e| {
-            e.is_ok_and(|e| {
-                if !e.file_type().is_ok_and(|t| t.is_file()) {
-                    return false;
-                }
-                let name = e.file_name();
-                let Some(n) = name.to_str() else { return false };
-                let is_archive = n
-                    .strip_prefix('m')
-                    .and_then(|s| s.strip_suffix(".tar.gz"))
-                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-                let is_meta_part = n
-                    .strip_prefix(".meta.json.")
-                    .and_then(|s| s.strip_suffix(".part"))
-                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()));
-                is_archive || is_meta_part
-            })
-        })
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirInspection {
+    OnlyArchives,
+    OtherContents,
+    NotFound,
+    IoError,
+}
+
+/// Inspects [dir] to decide whether it holds nothing but archive files
+/// (`m<N>.tar.gz`) and interrupted metadata writes (`.meta.json.<hex>.part`),
+/// preserving transient I/O errors separately from real contents.
+fn inspect_dir_archives(dir: &Path) -> DirInspection {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return DirInspection::NotFound,
+        Err(_) => return DirInspection::IoError,
+    };
+    for entry in entries {
+        let Ok(e) = entry else {
+            return DirInspection::IoError;
+        };
+        let Ok(ft) = e.file_type() else {
+            return DirInspection::IoError;
+        };
+        if !ft.is_file() {
+            return DirInspection::OtherContents;
+        }
+        let name = e.file_name();
+        let Some(n) = name.to_str() else {
+            return DirInspection::OtherContents;
+        };
+        let is_archive = n
+            .strip_prefix('m')
+            .and_then(|s| s.strip_suffix(".tar.gz"))
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+        let is_meta_part = n
+            .strip_prefix(".meta.json.")
+            .and_then(|s| s.strip_suffix(".part"))
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !(is_archive || is_meta_part) {
+            return DirInspection::OtherContents;
+        }
+    }
+    DirInspection::OnlyArchives
 }
 
 /// Containers a job has down while its steps run.
@@ -362,99 +444,246 @@ impl Down {
 #[derive(Clone, Copy)]
 enum Steps<'a> {
     /// Reads their data.
-    Archive(&'a [String]),
+    Archive {
+        steps: &'a [String],
+        end_helper: Option<&'a str>,
+    },
     /// Replaces it, once what it is replaced with was found to be whole.
-    Restore { verify: &'a [String], replace: &'a [String] },
+    Restore {
+        verify: &'a [String],
+        replace: &'a [String],
+        /// Every existing container targeted by this restore (both running and
+        /// already stopped), so a partial restore never leaves a pre-existing
+        /// recovery record that would boot a container on incomplete data.
+        targets: &'a [String],
+        end_helper: Option<&'a str>,
+    },
 }
 
 /// Runs [steps] of [job] while [down] is stopped, and starts it again however
 /// they end: they failed, the job was cancelled, or the agent ended, which
 /// [`start_left`] makes up for.
 ///
-/// A restore that did not replace everything leaves them stopped: they would
-/// start on part of their data.
+/// A restore that did not replace everything leaves all targeted containers
+/// stopped: they would start on part of their data.
 async fn run_while_down(
     backups: &Arc<ContainerBackups>,
     job: &Job,
-    runtime: ContainerType,
     down: Option<Down>,
     steps: Steps<'_>,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
+    run_while_down_with_hook(backups, job, down, steps, || {}).await
+}
+
+async fn run_while_down_with_hook(
+    backups: &Arc<ContainerBackups>,
+    job: &Job,
+    down: Option<Down>,
+    steps: Steps<'_>,
+    after_forget: impl FnOnce(),
+) -> Result<(), StepError> {
     if job.is_cancelled() {
-        return Err("cancelled".into());
+        return Err(StepError::Cancelled);
     }
-    let (reading, replacing) = match steps {
-        Steps::Archive(steps) => (steps, None),
-        Steps::Restore { verify, replace } => (verify, Some(replace)),
+    let (reading, replacing, targets, end_helper) = match steps {
+        Steps::Archive { steps, end_helper } => (steps, None, &[][..], end_helper),
+        Steps::Restore { verify, replace, targets, end_helper } => (verify, Some(replace), targets, end_helper),
     };
     let Some(down) = down else {
-        run_with_helper(job, runtime, reading).await?;
-        return run_with_helper(job, runtime, replacing.unwrap_or_default()).await;
+        match run_with_helper(backups, job, reading, end_helper).await {
+            RunOutcome::Done => {}
+            RunOutcome::CancelledBeforeStart => return Err(StepError::Cancelled),
+            RunOutcome::Failed(err) => return Err(err),
+        }
+        let Some(replace) = replacing.filter(|r| !r.is_empty()) else {
+            return Ok(());
+        };
+        if job.is_cancelled() {
+            return Err(StepError::Cancelled);
+        }
+        // Clear any pre-existing recovery record for already-stopped restore
+        // targets before mutating their mounts.
+        let previously_tracked = if targets.is_empty() {
+            Vec::new()
+        } else {
+            forget_stopped(backups, targets.to_vec()).await.map_err(StepError::Failed)?
+        };
+        after_forget();
+        match run_with_helper(backups, job, replace, end_helper).await {
+            RunOutcome::Done => {
+                // Replacement finished cleanly: preserve any prior recovery
+                // obligation for targets that were already pending restart.
+                if !previously_tracked.is_empty() {
+                    repersist_stopped_or_fail(backups, previously_tracked).await.map_err(StepError::Failed)?;
+                }
+                return Ok(());
+            }
+            RunOutcome::CancelledBeforeStart => {
+                // Cancelled during `forget_stopped` before any replace command
+                // ran: data is untouched, so restore the removed obligations.
+                if !previously_tracked.is_empty()
+                    && let Err(e) = repersist_stopped_or_fail(backups, previously_tracked).await
+                {
+                    return Err(StepError::Failed(format!("cancelled; {e}")));
+                }
+                return Err(StepError::Cancelled);
+            }
+            RunOutcome::Failed(err) => {
+                if !targets.is_empty() {
+                    job.push(format!("not started again, their data is incomplete: {}", targets.join(" ")));
+                }
+                return Err(err);
+            }
+        }
     };
-    let (b, ids) = (backups.clone(), down.ids.clone());
-    kept(blocking(move || b.note_stopped(&ids)).await)?;
+    note_stopped_or_fail(backups, down.ids.clone()).await.map_err(StepError::Failed)?;
     // Complete the stop without cancellation so a killed `docker stop` CLI
     // cannot race with an immediate `docker start` while the daemon is still
     // shutting the container down.
-    let stopped = job.run_after_step(&down.stop, STOP_TIMEOUT).await;
+    let stopped = job.run_after_step_typed(&down.stop, STOP_TIMEOUT).await;
     let mut result = match &stopped {
-        Ok(()) => run_with_helper(job, runtime, reading).await,
-        Err(e) => Err(format!("stopping containers failed: {e}")),
+        Ok(()) => match run_with_helper(backups, job, reading, end_helper).await {
+            RunOutcome::Done => Ok(()),
+            RunOutcome::CancelledBeforeStart => Err(StepError::Cancelled),
+            RunOutcome::Failed(err) => Err(err),
+        },
+        Err(e) => Err(StepError::Failed(format!("stopping containers failed: {}", e.message()))),
     };
-    if let (Ok(()), Some(replace)) = (&result, replacing) {
-        // First: an agent that ends now leaves them stopped as well.
-        match forget_stopped(backups, down.ids.clone()).await {
-            Err(e) => result = Err(e),
-            Ok(()) => {
-                result = run_with_helper(job, runtime, replace).await;
-                if result.is_err() {
-                    job.push(format!("not started again, their data is incomplete: {}", down.ids.join(" ")));
-                    return result;
+    if let (Ok(()), Some(replace)) = (&result, replacing)
+        && !replace.is_empty()
+    {
+        if job.is_cancelled() {
+            result = Err(StepError::Cancelled);
+        } else {
+            // Forget both `down.ids` and any already-stopped restore targets
+            // before mutating mounts so a crash or failed replace leaves them down.
+            let mut to_forget = down.ids.clone();
+            for id in targets {
+                if !to_forget.contains(id) {
+                    to_forget.push(id.clone());
+                }
+            }
+            match forget_stopped(backups, to_forget).await {
+                Err(e) => result = Err(StepError::Failed(e)),
+                Ok(removed) => {
+                    after_forget();
+                    let mut to_track = down.ids.clone();
+                    for id in removed {
+                        if !to_track.contains(&id) {
+                            to_track.push(id);
+                        }
+                    }
+                    match run_with_helper(backups, job, replace, end_helper).await {
+                        RunOutcome::Done => {
+                            // Replacement succeeded: re-persist restart obligation
+                            // for `down.ids` (and any previously tracked stopped
+                            // target). Even if disk persistence fails (e.g. ENOSPC),
+                            // `repersist_stopped` retains an in-memory fallback and
+                            // we propagate the error instead of swallowing it.
+                            if let Err(e) = repersist_stopped_or_fail(backups, to_track).await {
+                                result = Err(StepError::Failed(e));
+                            }
+                        }
+                        RunOutcome::CancelledBeforeStart => {
+                            // Cancelled during `forget_stopped` before any replace
+                            // command ran: data is untouched, so restore recovery
+                            // records and fall through to restart `down`.
+                            result = match repersist_stopped_or_fail(backups, to_track).await {
+                                Ok(()) => Err(StepError::Cancelled),
+                                Err(e) => Err(StepError::Failed(format!("cancelled; {e}"))),
+                            };
+                        }
+                        RunOutcome::Failed(err) => {
+                            job.push(format!("not started again, their data is incomplete: {}", down.ids.join(" ")));
+                            return Err(err);
+                        }
+                    }
                 }
             }
         }
     }
     let mut start_errors = Vec::new();
     for (id, cmd) in down.starts {
-        match job.run_after_step(&cmd, LIFECYCLE_TIMEOUT).await {
+        match job.run_after_step_typed(&cmd, LIFECYCLE_TIMEOUT).await {
             // After a stop that timed out the runtime may go on stopping it, and
             // takes a start for done: [`start_left`] looks again.
             Ok(()) if stopped.is_err() => {}
             Ok(()) => {
-                if let Err(e) = forget_stopped(backups, vec![id]).await {
+                if let Err(e) = forget_started(backups, vec![id]).await {
                     tracing::warn!("container backups: {e}");
                 }
             }
-            Err(e) => start_errors.push(format!("{id}: {e}")),
+            Err(e) => start_errors.push(format!("{id}: {}", e.message())),
         }
     }
     let started = if start_errors.is_empty() { Ok(()) } else { Err(start_errors.join("; ")) };
     match (result, started) {
         (Ok(()), Ok(())) => Ok(()),
-        (Ok(()), Err(start_err)) => Err(format!("restarting containers failed: {start_err}")),
+        (Ok(()), Err(start_err)) => Err(StepError::Failed(format!("restarting containers failed: {start_err}"))),
         (Err(err), Ok(())) => Err(err),
-        (Err(err), Err(start_err)) => Err(format!("{err}; restarting containers failed: {start_err}")),
+        (Err(err), Err(start_err)) => {
+            Err(StepError::Failed(format!("{}; restarting containers failed: {start_err}", err.message())))
+        }
     }
 }
 
 /// How writing [`UNDERWAY`] on another thread went.
-fn kept(written: Option<std::io::Result<()>>) -> Result<(), String> {
+fn kept<T>(written: Option<std::io::Result<T>>) -> Result<T, String> {
     written.ok_or_else(|| "keeping what is stopped: internal".to_string())?.map_err(|e| format!("keeping what is stopped: {e}"))
 }
 
-async fn forget_stopped(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Result<(), String> {
+async fn note_stopped_or_fail(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Result<(), String> {
+    let b = backups.clone();
+    kept(blocking(move || b.note_stopped(&ids)).await)
+}
+
+async fn repersist_stopped_or_fail(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Result<(), String> {
+    let b = backups.clone();
+    kept(blocking(move || b.repersist_stopped(&ids)).await)
+}
+
+async fn forget_stopped(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Result<Vec<String>, String> {
     let b = backups.clone();
     kept(blocking(move || b.forget_stopped(&ids)).await)
 }
 
-/// Runs [steps], and ends the helper of one that was cut off: the runtime's
-/// container goes on without the command that started it.
-async fn run_with_helper(job: &Job, runtime: ContainerType, steps: &[String]) -> Result<(), String> {
-    let result = job.run_steps(steps).await;
-    if result.is_err() {
-        let _ = job.run_after_step(&cb::end_helper_command(runtime), LIFECYCLE_TIMEOUT).await;
+async fn forget_started(backups: &Arc<ContainerBackups>, ids: Vec<String>) -> Result<(), String> {
+    let b = backups.clone();
+    kept(blocking(move || b.forget_started(&ids)).await)
+}
+
+/// Outcome of running a slice of helper-backed commands, distinguishing
+/// pre-start cancellation (zero side effects) from mid-step failure.
+enum RunOutcome {
+    Done,
+    CancelledBeforeStart,
+    Failed(StepError),
+}
+
+/// Runs [steps], and ends any leftover helper container only when at least one
+/// step actually started and failed or was cancelled. If ending the helper
+/// fails, marks `helpers_cleaned = false` so recovery retries and blocks new
+/// jobs until the orphan helper is gone.
+async fn run_with_helper(backups: &ContainerBackups, job: &Job, steps: &[String], end_helper: Option<&str>) -> RunOutcome {
+    if steps.is_empty() {
+        return if job.is_cancelled() { RunOutcome::CancelledBeforeStart } else { RunOutcome::Done };
     }
-    result
+    if job.is_cancelled() {
+        return RunOutcome::CancelledBeforeStart;
+    }
+    match job.run_steps_typed(steps).await {
+        Ok(()) => RunOutcome::Done,
+        Err(err) => {
+            if let Some(cmd) = end_helper
+                && let Err(e) = job.run_after_step_typed(cmd, LIFECYCLE_TIMEOUT).await
+            {
+                backups.helpers_cleaned.store(false, Ordering::Release);
+                tracing::warn!("container backups: ending helper container failed: {}", e.message());
+                job.push(format!("warning: stopping helper container failed: {}", e.message()));
+            }
+            RunOutcome::Failed(err)
+        }
+    }
 }
 
 fn refusal(status: u16, error: &'static str) -> Refusal {
@@ -467,6 +696,7 @@ impl ContainerBackups {
             Some(f) => {
                 let dir = Self::dir_beside(f);
                 let dir = std::path::absolute(&dir).unwrap_or(dir);
+                let owner = owner_tag(&dir);
                 Self {
                     left: Underway::read(&dir.join(UNDERWAY)).unwrap_or_else(|e| {
                         tracing::warn!("container backups: reading {UNDERWAY}: {e}");
@@ -474,22 +704,45 @@ impl ContainerBackups {
                     }),
                     root: RwLock::new(dir.clone()),
                     default_root: dir,
+                    owner,
+                    helper_seq: AtomicU64::new(1),
+                    helpers_cleaned: AtomicBool::new(false),
                     owned: false,
                     activity: Mutex::default(),
-                    attempts: Mutex::default(),
+                    recovery: Mutex::default(),
                 }
             }
             None => {
                 let dir = std::env::temp_dir().join(format!("sbm-container-backups-{}-{}", std::process::id(), rand_suffix()));
+                let owner = owner_tag(&dir);
                 Self {
                     root: RwLock::new(dir.clone()),
                     default_root: dir,
+                    owner,
+                    helper_seq: AtomicU64::new(1),
+                    helpers_cleaned: AtomicBool::new(false),
                     owned: true,
                     activity: Mutex::default(),
-                    attempts: Mutex::default(),
+                    recovery: Mutex::default(),
                     left: Underway::default(),
                 }
             }
+        }
+    }
+
+    fn next_helper_name(&self) -> String {
+        let seq = self.helper_seq.fetch_add(1, Ordering::Relaxed);
+        format!("serverbox-cb-{}-{seq}-{}", self.owner, rand_suffix())
+    }
+
+    fn set_active_dir(&self, dir: Option<PathBuf>) {
+        self.activity.locked().active_dir = dir;
+    }
+
+    fn clear_active_dir(&self, job: &Arc<Job>) {
+        let mut activity = self.activity.locked();
+        if activity.job.as_ref().is_some_and(|j| Arc::ptr_eq(j, job)) {
+            activity.active_dir = None;
         }
     }
 
@@ -512,6 +765,7 @@ impl ContainerBackups {
         }
         let next = Arc::new(Job::new(kind));
         activity.job = Some(next.clone());
+        activity.active_dir = None;
         Ok(next)
     }
 
@@ -549,8 +803,11 @@ impl ContainerBackups {
         self.root().join(id)
     }
 
-    /// Keeps [ids] as stopped by a job, resetting any prior recovery retry
-    /// budget so each stop episode starts fresh.
+    /// Keeps [ids] as stopped by a job before stopping them, resetting any
+    /// prior recovery retry budget so each stop episode starts fresh.
+    ///
+    /// On failure, does NOT insert into `unpersisted_stopped` because the
+    /// caller aborts before stopping the containers.
     fn note_stopped(&self, ids: &[String]) -> std::io::Result<()> {
         self.change_underway(|underway, attempts| {
             for id in ids {
@@ -560,14 +817,69 @@ impl ContainerBackups {
         })
     }
 
-    /// Forgets [ids]: they run again, or are not to be started.
-    fn forget_stopped(&self, ids: &[String]) -> std::io::Result<()> {
+    /// Re-persists restart obligations for containers that are ALREADY stopped
+    /// (e.g. after a restore completed or was cancelled before replace started).
+    ///
+    /// If persisting `.underway.json` fails (e.g. `ENOSPC`), retains the valid
+    /// IDs in `recovery.unpersisted_stopped` so `left_stopped` keeps retrying
+    /// them and still returns the I/O error to the caller.
+    fn repersist_stopped(&self, ids: &[String]) -> std::io::Result<()> {
+        let res = self.note_stopped(ids);
+        if res.is_err() {
+            let mut recovery = self.recovery.locked();
+            for id in ids {
+                if valid_container_id(id) {
+                    recovery.attempts.remove(id);
+                    if !recovery.unpersisted_stopped.contains(id) {
+                        recovery.unpersisted_stopped.push(id.clone());
+                    }
+                }
+            }
+            recovery.unpersisted_stopped.sort();
+            recovery.unpersisted_stopped.dedup();
+        }
+        res
+    }
+
+    /// Forgets [ids]: they are not to be started (e.g. before restore replace).
+    /// Returns the subset of [ids] that were actually present in
+    /// `underway.stopped` (or in the in-memory fallback list).
+    ///
+    /// Atomic: if persistence fails, `recovery.unpersisted_stopped` and
+    /// `recovery.attempts` remain untouched.
+    fn forget_stopped(&self, ids: &[String]) -> std::io::Result<Vec<String>> {
+        let mut removed = Vec::new();
         self.change_underway(|underway, attempts| {
             for id in ids {
                 attempts.remove(id);
             }
-            underway.stopped.retain(|id| !ids.contains(id));
-        })
+            underway.stopped.retain(|id| {
+                if ids.contains(id) {
+                    removed.push(id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        })?;
+        removed.sort();
+        removed.dedup();
+        Ok(removed)
+    }
+
+    /// Forgets [ids] after they were successfully started again; even if disk
+    /// writes fail, removes them from the in-memory fallback so we do not keep
+    /// retrying containers that already started.
+    fn forget_started(&self, ids: &[String]) -> std::io::Result<()> {
+        let res = self.forget_stopped(ids).map(|_| ());
+        if res.is_err() {
+            let mut recovery = self.recovery.locked();
+            for id in ids {
+                recovery.attempts.remove(id);
+            }
+            recovery.unpersisted_stopped.retain(|id| !ids.contains(id));
+        }
+        res
     }
 
     /// Counts what was seen of containers left stopped, and forgets those that
@@ -590,8 +902,31 @@ impl ContainerBackups {
         });
         if let Err(e) = res {
             tracing::warn!("container backups: {UNDERWAY}: {e}");
+            // `change_underway` rolled back completely on error; clear any
+            // uncommitted `give_up` and apply looks once to in-memory fallback
+            // obligations without disturbing counters for disk-persisted IDs.
+            give_up.clear();
+            let mut recovery = self.recovery.locked();
+            for (id, look) in looks {
+                if !recovery.unpersisted_stopped.contains(id) {
+                    continue;
+                }
+                match recovery.attempts.entry(id.clone()).or_default().after(*look) {
+                    After::LookAgain => continue,
+                    After::Done => {}
+                    After::GiveUp => give_up.push(id.clone()),
+                }
+                recovery.unpersisted_stopped.retain(|kept| kept != id);
+                recovery.attempts.remove(id);
+            }
         }
         give_up
+    }
+
+    /// Whether [id] already has a cached `max_running_looks` from an earlier
+    /// `Look::Running` tick in the current stop episode.
+    fn cached_running_looks(&self, id: &str) -> Option<u32> {
+        self.recovery.locked().attempts.get(id).and_then(|a| a.max_running_looks)
     }
 
     /// Keeps [dir] as a backup being made.
@@ -606,37 +941,75 @@ impl ContainerBackups {
         }
     }
 
+    /// Atomically reads, mutates, and persists `.underway.json`.
+    ///
+    /// Mutates a working copy of `attempts` and never alters
+    /// `recovery.unpersisted_stopped` until the disk update succeeds (or is
+    /// proven unnecessary because disk state is unchanged and no fallback IDs
+    /// remain pending).
     fn change_underway(&self, change: impl FnOnce(&mut Underway, &mut HashMap<String, Attempts>)) -> std::io::Result<()> {
-        let mut attempts = self.attempts.locked();
+        let mut recovery = self.recovery.locked();
         let file = self.default_root.join(UNDERWAY);
-        let mut underway = Underway::read(&file)?;
-        change(&mut underway, &mut attempts);
-        underway.stopped.retain(|id| valid_container_id(id));
-        underway.stopped.sort();
-        underway.stopped.dedup();
-        if underway.is_empty() {
-            return match std::fs::remove_file(file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
+        let mut original = Underway::read(&file)?;
+        normalize_underway(&mut original);
+        let mut underway = original.clone();
+        underway.stopped.extend(recovery.unpersisted_stopped.iter().cloned());
+        normalize_underway(&mut underway);
+        let mut next_attempts = recovery.attempts.clone();
+        change(&mut underway, &mut next_attempts);
+        normalize_underway(&mut underway);
+        if underway == original && recovery.unpersisted_stopped.is_empty() {
+            recovery.attempts = next_attempts;
+            return Ok(());
         }
-        std::fs::create_dir_all(&self.default_root)?;
-        set_private(&self.default_root);
-        write_atomic_private(&file, &serde_json::to_vec(&underway)?)
+        if underway.is_empty() {
+            match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {
+                    recovery.attempts = next_attempts;
+                    recovery.unpersisted_stopped.clear();
+                    return Ok(());
+                }
+            }
+        }
+        if !self.default_root.exists() {
+            std::fs::create_dir_all(&self.default_root)?;
+            set_private(&self.default_root);
+        }
+        write_atomic_private(&file, &serde_json::to_vec(&underway)?)?;
+        recovery.attempts = next_attempts;
+        recovery.unpersisted_stopped.clear();
+        Ok(())
     }
 
-    /// The containers a job stopped and nobody has started again.
+    /// The containers a job stopped and nobody has started again, combining
+    /// `.underway.json` with any in-memory fallback obligations.
     fn left_stopped(&self) -> std::io::Result<Vec<String>> {
-        let _held = self.attempts.locked();
-        Ok(Underway::read(&self.default_root.join(UNDERWAY))?.stopped)
+        let recovery = self.recovery.locked();
+        match Underway::read(&self.default_root.join(UNDERWAY)) {
+            Ok(mut underway) => {
+                underway.stopped.extend(recovery.unpersisted_stopped.iter().cloned());
+                underway.stopped.sort();
+                underway.stopped.dedup();
+                Ok(underway.stopped)
+            }
+            Err(e) if !recovery.unpersisted_stopped.is_empty() => {
+                tracing::warn!("container backups: reading {UNDERWAY} failed ({e}); using in-memory fallback");
+                Ok(recovery.unpersisted_stopped.clone())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Removes the backups beside the database that were never finished: a
     /// folder named as one, of archives alone, without its `meta.json`. Nothing
-    /// else lists or prunes those. Asked for while no job runs.
+    /// else lists or prunes those. Skips while any job or exclusive op is active.
     fn remove_unfinished(&self) {
+        let Some(_guard) = self.try_begin_exclusive() else {
+            return;
+        };
         for entry in std::fs::read_dir(&self.default_root).into_iter().flatten().flatten() {
-            remove_if_unfinished(&entry.path());
+            let _ = remove_if_unfinished(&entry.path());
         }
     }
 
@@ -644,8 +1017,14 @@ impl ContainerBackups {
     /// other agents may use too: of theirs, one may be being made.
     fn remove_left(&self) {
         for dir in &self.left.unfinished {
-            if remove_if_unfinished(dir) {
-                self.forget_unfinished(dir);
+            if self.activity.locked().active_dir.as_deref() == Some(dir.as_path()) {
+                continue;
+            }
+            match remove_if_unfinished(dir) {
+                RemoveOutcome::Removed | RemoveOutcome::NotUnfinished | RemoveOutcome::NotFound => {
+                    self.forget_unfinished(dir);
+                }
+                RemoveOutcome::RetryLater => {}
             }
         }
     }
@@ -706,29 +1085,75 @@ impl ContainerBackups {
     }
 }
 
-/// Removes the backup in [dir] if it was never finished; `false` when it is
-/// still there because it could not be.
-fn remove_if_unfinished(dir: &Path) -> bool {
-    let named = dir.file_name().and_then(|n| n.to_str()).is_some_and(valid_id);
-    if !named || !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) || !only_archives(dir) {
-        return true;
+fn normalize_underway(underway: &mut Underway) {
+    underway.stopped.retain(|id| valid_container_id(id));
+    underway.stopped.sort();
+    underway.stopped.dedup();
+    underway.unfinished.sort();
+    underway.unfinished.dedup();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoveOutcome {
+    Removed,
+    NotUnfinished,
+    NotFound,
+    RetryLater,
+}
+
+/// Removes the backup in [dir] if it was never finished, distinguishing
+/// transient I/O errors or an unmounted parent destination (`RetryLater`) from
+/// a directory that is genuinely absent or already finished.
+fn remove_if_unfinished(dir: &Path) -> RemoveOutcome {
+    if !dir.file_name().and_then(|n| n.to_str()).is_some_and(valid_id) {
+        return RemoveOutcome::NotUnfinished;
     }
-    match std::fs::remove_dir_all(dir) {
-        Ok(()) => tracing::info!("container backup {}: removed, it was never finished", dir.display()),
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if !meta.is_dir() => return RemoveOutcome::NotUnfinished,
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // If the parent destination folder is missing (e.g. external disk
+            // not mounted yet at boot), keep the record for a later attempt.
+            return if dir.parent().is_some_and(Path::is_dir) {
+                RemoveOutcome::NotFound
+            } else {
+                RemoveOutcome::RetryLater
+            };
+        }
         Err(e) => {
-            tracing::warn!("container backup {}: removing what was not finished: {e}", dir.display());
-            return false;
+            tracing::warn!("container backup {}: checking unfinished folder: {e}", dir.display());
+            return RemoveOutcome::RetryLater;
         }
     }
-    true
+    match inspect_dir_archives(dir) {
+        DirInspection::OnlyArchives => {}
+        DirInspection::OtherContents => return RemoveOutcome::NotUnfinished,
+        DirInspection::NotFound => return RemoveOutcome::NotFound,
+        DirInspection::IoError => return RemoveOutcome::RetryLater,
+    }
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => {
+            tracing::info!("container backup {}: removed, it was never finished", dir.display());
+            RemoveOutcome::Removed
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => RemoveOutcome::NotFound,
+        Err(e) => {
+            tracing::warn!("container backup {}: removing what was not finished: {e}", dir.display());
+            RemoveOutcome::RetryLater
+        }
+    }
 }
 
 fn rand_suffix() -> String {
     crate::utils::secrets::random_hex(4).unwrap_or_default()
 }
 
+async fn detect_runtime(state: &AppState) -> Option<ContainerType> {
+    crate::api::containers::detect_runtime(&state.remote_access.exec).await
+}
+
 async fn runtime(state: &AppState) -> Result<ContainerType, Refusal> {
-    crate::api::containers::detect_runtime(&state.remote_access.exec).await.ok_or_else(|| refusal(409, "noRuntime"))
+    detect_runtime(state).await.ok_or_else(|| refusal(409, "noRuntime"))
 }
 
 async fn run(state: &AppState, cmd: &str) -> Result<String, Refusal> {
@@ -786,6 +1211,30 @@ struct Planned {
     from: Mount,
 }
 
+/// Internal typed error for [`back_up_inner`] so [`scheduled`] can defer on
+/// `Busy` / `NoRuntime` without matching error strings.
+enum BackupError {
+    Busy,
+    NoRuntime,
+    Other(Refusal),
+}
+
+impl From<Refusal> for BackupError {
+    fn from(r: Refusal) -> Self {
+        Self::Other(r)
+    }
+}
+
+impl BackupError {
+    fn into_refusal(self) -> Refusal {
+        match self {
+            Self::Busy => refusal(409, "busy"),
+            Self::NoRuntime => refusal(409, "noRuntime"),
+            Self::Other(r) => r,
+        }
+    }
+}
+
 /// Backs up [ids] (with [whole_project], every container of their compose
 /// project), stopping them meanwhile when [stop].
 /// [keep]: backups of this label kept (the oldest past it removed once this
@@ -797,14 +1246,24 @@ pub async fn back_up(
     stop: bool,
     keep: Option<u32>,
 ) -> Result<Arc<Job>, Refusal> {
+    back_up_inner(state, ids, whole_project, stop, keep).await.map_err(BackupError::into_refusal)
+}
+
+async fn back_up_inner(
+    state: &Arc<AppState>,
+    ids: &[String],
+    whole_project: bool,
+    stop: bool,
+    keep: Option<u32>,
+) -> Result<Arc<Job>, BackupError> {
     // A container's id or name: what the runtimes allow in one.
     if !ids.iter().all(|id| valid_container_id(id)) {
-        return Err(refusal(400, "invalidContainer"));
+        return Err(refusal(400, "invalidContainer").into());
     }
-    let runtime = runtime(state).await?;
+    let runtime = detect_runtime(state).await.ok_or(BackupError::NoRuntime)?;
     let mut containers = inspect(state, runtime, ids).await?;
     if containers.is_empty() {
-        return Err(refusal(404, "notFound"));
+        return Err(refusal(404, "notFound").into());
     }
     let project = containers[0].project.clone();
     if whole_project && let Some(project) = &project {
@@ -821,7 +1280,7 @@ pub async fn back_up(
     // A backup disk unmounted since: never written into the folder under it.
     let root = state.container_backups.root();
     if root != state.container_backups.default_root() && !root.is_dir() {
-        return Err(refusal(409, "destinationMissing"));
+        return Err(refusal(409, "destinationMissing").into());
     }
     // Deduplicate and classify mounts once on the blocking pool so the space
     // estimate and archive steps agree on exactly which mounts are restorable.
@@ -852,7 +1311,7 @@ pub async fn back_up(
         && need > free
     {
         tracing::warn!("container backup of {label}: {need} bytes to archive, {free} free");
-        return Err(refusal(507, "notEnoughSpace"));
+        return Err(refusal(507, "notEnoughSpace").into());
     }
     let keep = match keep {
         Some(k) => k,
@@ -860,8 +1319,14 @@ pub async fn back_up(
     };
 
     let backups = &state.container_backups;
-    let job = backups.begin(JobKind::Backup)?;
-    let job_guard = FinishOnDrop(job.clone());
+    let job = backups.begin(JobKind::Backup).map_err(|_| BackupError::Busy)?;
+    let job_guard = FinishOnDrop { job: job.clone(), backups: backups.clone() };
+    // Ensure any orphan helper from a prior crash or failed cleanup is gone
+    // before starting a new backup job.
+    if !clean_up_helpers(state, runtime).await {
+        job.finish(JobState::Failed, Some("runtimeFailed".into()));
+        return Err(refusal(502, "runtimeFailed").into());
+    }
     // Refresh running state after claiming the job so a concurrent recovery
     // pass cannot leave a newly restarted container out of `down`.
     let running = if stop {
@@ -870,14 +1335,17 @@ pub async fn back_up(
             Ok(fresh) => fresh.into_iter().filter(|c| c.running).map(|c| c.id).collect(),
             Err(r) => {
                 job.finish(JobState::Failed, Some(r.error.into()));
-                return Err(r);
+                return Err(r.into());
             }
         }
     } else {
         Vec::new()
     };
     let id = format!("{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), slug(&label));
-    let dir = backups.dir(&id);
+    // Build `dir` from the same `root` snapshot checked above so `default_root`
+    // comparison stays consistent even if settings change concurrently.
+    let dir = root.join(&id);
+    backups.set_active_dir(Some(dir.clone()));
     let (noted, make_dir) = (backups.clone(), dir.clone());
     let default_root = (root == backups.default_root()).then(|| backups.default_root().to_path_buf());
     let made = blocking(move || {
@@ -899,11 +1367,11 @@ pub async fn back_up(
         Some(Err(e)) => {
             tracing::error!("container backup {id}: {e}");
             job.finish(JobState::Failed, Some("writeFailed".into()));
-            return Err(refusal(500, "writeFailed"));
+            return Err(refusal(500, "writeFailed").into());
         }
         None => {
             job.finish(JobState::Failed, Some("internal".into()));
-            return Err(refusal(500, "internal"));
+            return Err(refusal(500, "internal").into());
         }
     }
     let (archives, sources): (Vec<Archive>, Vec<Mount>) = planned_archives
@@ -912,8 +1380,12 @@ pub async fn back_up(
         .map(|(i, Planned { container, mount, from })| (Archive { file: format!("m{}.tar.gz", i + 1), container, mount, bytes: 0 }, from))
         .unzip();
     let dir_text = dir.to_string_lossy().into_owned();
-    let steps: Vec<String> =
-        archives.iter().zip(&sources).map(|(a, from)| cb::archive_command(runtime, from, &dir_text, &a.file)).collect();
+    let steps: Vec<String> = archives
+        .iter()
+        .zip(&sources)
+        .map(|(a, from)| cb::archive_command(runtime, &backups.owner, &backups.next_helper_name(), from, &dir_text, &a.file))
+        .collect();
+    let end_helper = cb::end_helpers_command(runtime, &backups.owner);
     let down = if stop { Down::of(runtime, running) } else { None };
     let mut meta = Meta {
         id: id.clone(),
@@ -928,7 +1400,13 @@ pub async fn back_up(
     let (state, job2) = (state.clone(), job.clone());
     tokio::spawn(async move {
         let _job_guard = job_guard;
-        let mut result = run_while_down(&state.container_backups, &job2, runtime, down, Steps::Archive(&steps)).await;
+        let mut result = run_while_down(
+            &state.container_backups,
+            &job2,
+            down,
+            Steps::Archive { steps: &steps, end_helper: Some(&end_helper) },
+        )
+        .await;
         if result.is_ok() {
             let meta_dir = dir.clone();
             let written = blocking(move || {
@@ -949,21 +1427,28 @@ pub async fn back_up(
                     let _ = blocking(move || prune(&cleanup.container_backups, &label, keep)).await;
                 }
                 Some(Err(e)) => {
-                    result = Err(format!("writing {META}: {e}"));
+                    result = Err(StepError::Failed(format!("writing {META}: {e}")));
                 }
                 None => {
-                    result = Err(format!("writing {META}: internal"));
+                    result = Err(StepError::Failed(format!("writing {META}: internal")));
                 }
             }
         }
         let (made, failed) = (state.clone(), result.is_err());
         blocking(move || {
             // One that could not be removed stays noted, for the next start.
-            if !failed || std::fs::remove_dir_all(&dir).is_ok() {
+            let cleaned = !failed
+                || match std::fs::remove_dir_all(&dir) {
+                    Ok(()) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(_) => false,
+                };
+            if cleaned {
                 made.container_backups.forget_unfinished(&dir);
             }
         })
         .await;
+        state.container_backups.clear_active_dir(&job2);
         finish(&state, &job2, &format!("container backup {id}"), result).await;
     });
     Ok(job)
@@ -1000,7 +1485,13 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     .await
     .ok_or_else(|| refusal(500, "internal"))??;
     let job = backups.begin(JobKind::Restore)?;
-    let job_guard = FinishOnDrop(job.clone());
+    let job_guard = FinishOnDrop { job: job.clone(), backups: backups.clone() };
+    // Ensure any orphan helper from a prior crash or failed cleanup is gone
+    // before touching restore targets.
+    if !clean_up_helpers(state, runtime).await {
+        job.finish(JobState::Failed, Some("runtimeFailed".into()));
+        return Err(refusal(502, "runtimeFailed"));
+    }
     // Inspect running containers after claiming the job so recovery cannot
     // start a container between inspection and the restore steps.
     let present = match run(state, &cb::named_command(runtime, &names)).await {
@@ -1019,35 +1510,42 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     // Only containers this backup named: a filter by name matches a prefix
     // in some runtimes.
     let present: Vec<Inspected> = present.into_iter().filter(|c| names.contains(&c.name)).collect();
+    let targets: Vec<String> = present.iter().map(|c| c.id.clone()).collect();
     let running: Vec<String> = present.into_iter().filter(|c| c.running).map(|c| c.id).collect();
     let dir = backups.dir(id).to_string_lossy().into_owned();
     let files: Vec<&str> = restore_archives.iter().map(|(_, file)| file.as_str()).collect();
-    let verify: Vec<String> = cb::verify_command(runtime, &dir, &files).into_iter().collect();
-    let replace: Vec<String> =
-        restore_archives.iter().map(|(mount, file)| cb::restore_command(runtime, mount, &dir, file)).collect();
-    let down = Down::of(runtime, running);
+    let verify: Vec<String> =
+        cb::verify_command(runtime, &backups.owner, &backups.next_helper_name(), &dir, &files).into_iter().collect();
+    let replace: Vec<String> = restore_archives
+        .iter()
+        .map(|(mount, file)| cb::restore_command(runtime, &backups.owner, &backups.next_helper_name(), mount, &dir, file))
+        .collect();
+    let end_helper = cb::end_helpers_command(runtime, &backups.owner);
+    // If there are no archives to restore, avoid needlessly stopping containers.
+    let down = (!replace.is_empty()).then(|| Down::of(runtime, running)).flatten();
     audit(state, Outcome::Ok, format!("container backup {id} restore started")).await;
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
         let _job_guard = job_guard;
-        let steps = Steps::Restore { verify: &verify, replace: &replace };
-        let result = run_while_down(&state.container_backups, &job2, runtime, down, steps).await;
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+        let result = run_while_down(&state.container_backups, &job2, down, steps).await;
         finish(&state, &job2, &format!("container backup {id} restore"), result).await;
     });
     Ok(job)
 }
 
-async fn finish(state: &AppState, job: &Job, what: &str, result: Result<(), String>) {
+async fn finish(state: &AppState, job: &Job, what: &str, result: Result<(), StepError>) {
     match result {
         Ok(()) => {
             job.finish(JobState::Succeeded, None);
             audit(state, Outcome::Ok, format!("{what} done")).await;
         }
-        Err(e) => {
-            let cancelled = e == "cancelled";
-            job.push(format!("✕ {e}"));
-            job.finish(if cancelled { JobState::Cancelled } else { JobState::Failed }, Some(e.clone()));
-            audit(state, Outcome::Error, format!("{what} failed: {e}")).await;
+        Err(err) => {
+            let msg = err.message();
+            let job_state = if err.is_cancelled() { JobState::Cancelled } else { JobState::Failed };
+            job.push(format!("✕ {msg}"));
+            job.finish(job_state, Some(msg.clone()));
+            audit(state, Outcome::Error, format!("{what} failed: {msg}")).await;
         }
     }
 }
@@ -1455,60 +1953,105 @@ pub async fn start(state: Arc<AppState>) {
     }
 }
 
+/// Ends any leftover helper containers owned by this instance once a runtime is
+/// reachable. Runs unconditionally (even when `.underway.json` is empty, e.g.
+/// after a crash mid-restore) and returns `false` if cleanup failed so callers
+/// block new jobs and container restarts until the orphan helper is gone.
+async fn clean_up_helpers(state: &AppState, runtime: ContainerType) -> bool {
+    let backups = &state.container_backups;
+    if backups.helpers_cleaned.load(Ordering::Acquire) {
+        return true;
+    }
+    match run(state, &cb::end_helpers_command(runtime, &backups.owner)).await {
+        Ok(_) => {
+            backups.helpers_cleaned.store(true, Ordering::Release);
+            true
+        }
+        Err(_) => {
+            tracing::warn!("container backups: cleaning up leftover helper containers failed; will retry");
+            false
+        }
+    }
+}
+
 /// Ends what the agent before this one left of a job, and removes the backups it
 /// did not finish.
 async fn clean_up(state: &Arc<AppState>) {
-    // A job begun already has ended the helper itself.
-    if let Some(_guard) = state.container_backups.try_begin_exclusive() {
-        if !state.container_backups.left.is_empty()
-            && let Ok(runtime) = runtime(state).await
-        {
-            let _ = run(state, &cb::end_helper_command(runtime)).await;
-        }
-        let state = state.clone();
-        blocking(move || state.container_backups.remove_unfinished()).await;
+    if let Some(_guard) = state.container_backups.try_begin_exclusive()
+        && let Some(runtime) = detect_runtime(state).await
+    {
+        let _ = clean_up_helpers(state, runtime).await;
     }
+    let unfinished = state.clone();
+    blocking(move || unfinished.container_backups.remove_unfinished()).await;
     // Not waited for: a destination may take long to answer, or not at all.
-    let state = state.clone();
-    tokio::spawn(blocking(move || state.container_backups.remove_left()));
+    let left = state.clone();
+    tokio::spawn(blocking(move || left.container_backups.remove_left()));
 }
 
 /// Starts the containers again that a job stopped and did not start: it ended
 /// with the agent, or starting them failed. Returns `false` when the runtime is
-/// unavailable so [`run_due`] does not burn a missed schedule slot at boot.
+/// unavailable, orphan helper cleanup failed, or recovery state cannot be read,
+/// so [`run_due`] does not burn a missed schedule slot or start concurrent work.
 async fn start_left(state: &AppState) -> bool {
     let backups = &state.container_backups;
     let Some(_guard) = backups.try_begin_exclusive() else {
         return false;
     };
+    let need_helper_cleanup = !backups.helpers_cleaned.load(Ordering::Acquire);
     let b = backups.clone();
     let left = match blocking(move || b.left_stopped()).await {
         Some(Ok(left)) => left,
         Some(Err(e)) => {
             tracing::warn!("container backups: reading {UNDERWAY}: {e}");
-            Vec::new()
+            return false;
         }
-        None => Vec::new(),
+        None => return false,
     };
-    if left.is_empty() {
+    if left.is_empty() && !need_helper_cleanup {
         return true;
     }
-    let Ok(runtime) = runtime(state).await else {
+    let Some(runtime) = detect_runtime(state).await else {
         // Runtime unavailable (e.g. still starting at boot): do not consume
         // retry budgets before an actual start command can be attempted.
         return false;
     };
+    if need_helper_cleanup && !clean_up_helpers(state, runtime).await {
+        // Do not restart containers or admit scheduled jobs while an orphan
+        // helper container may still be writing to volumes.
+        return false;
+    }
+    if left.is_empty() {
+        return true;
+    }
     // One by one: one removed since fails, and keeps no other from starting.
     let mut looks = Vec::new();
     for id in left {
         let ids = std::slice::from_ref(&id);
-        let look = if inspect(state, runtime, ids).await.is_ok_and(|found| found.iter().any(|c| c.running)) {
-            Look::Running
-        } else if run(state, &cb::lifecycle_command(runtime, ids, true)).await.is_ok() {
-            tracing::info!("container {id} started again after a backup was cut short");
-            Look::Started
-        } else {
-            Look::Failed
+        let look = match inspect(state, runtime, ids).await {
+            Ok(found) => match found.first() {
+                Some(c) if c.running => {
+                    let max_looks = match backups.cached_running_looks(&id) {
+                        Some(cached) => cached,
+                        None => match run(state, &cb::stop_timeout_command(runtime, &id)).await {
+                            Ok(out) => running_looks_for(cb::parse_stop_timeout(&out), true),
+                            Err(_) => running_looks_for(None, false),
+                        },
+                    };
+                    Look::Running { max_looks }
+                }
+                Some(_) => match run(state, &cb::lifecycle_command(runtime, ids, true)).await {
+                    Ok(_) => {
+                        tracing::info!("container {id} started again after a backup was cut short");
+                        Look::Started
+                    }
+                    Err(_) => Look::Failed,
+                },
+                None => Look::Failed,
+            },
+            // Inspect failed transiently or container was removed: never guess
+            // that it is stopped and blindly call `start`.
+            Err(_) => Look::Failed,
         };
         looks.push((id, look));
     }
@@ -1520,6 +2063,14 @@ async fn start_left(state: &AppState) -> bool {
     true
 }
 
+/// Typed outcome of running a scheduled backup so [`run_due`] never classifies
+/// deferral by matching error strings.
+enum ScheduledOutcome {
+    Done,
+    Deferred,
+    Failed(String),
+}
+
 async fn run_due(state: &Arc<AppState>) {
     let now = chrono::Local::now();
     for s in schedules(&state.db).await {
@@ -1529,15 +2080,16 @@ async fn run_due(state: &Arc<AppState>) {
         if state.container_backups.busy() {
             return;
         }
-        let result = scheduled(state, &s).await;
-        // Do not consume a schedule slot when the runtime is still starting up
-        // or another backup/restore claimed the lock concurrently.
-        if matches!(&result, Err(e) if e == "busy" || e == "noRuntime") {
-            return;
-        }
+        let last_error = match scheduled(state, &s).await {
+            ScheduledOutcome::Done => None,
+            // Do not consume a schedule slot when the runtime is still starting up
+            // or another backup/restore claimed the lock concurrently.
+            ScheduledOutcome::Deferred => return,
+            ScheduledOutcome::Failed(err) => Some(err),
+        };
         let _ = sqlx::query("UPDATE container_backup_schedule SET last_run = ?, last_error = ? WHERE id = ?")
             .bind(now.to_rfc3339())
-            .bind(result.err())
+            .bind(last_error)
             .bind(&s.id)
             .execute(&state.db)
             .await;
@@ -1545,16 +2097,25 @@ async fn run_due(state: &Arc<AppState>) {
 }
 
 /// Runs schedule [s] now and waits for it.
-async fn scheduled(state: &Arc<AppState>, s: &Schedule) -> Result<(), String> {
-    let runtime = runtime(state).await.map_err(|r| r.error.to_string())?;
-    let ids = ids_of(&run(state, &cb::named_command(runtime, &s.containers)).await.map_err(|r| r.error.to_string())?);
+async fn scheduled(state: &Arc<AppState>, s: &Schedule) -> ScheduledOutcome {
+    let Some(runtime) = detect_runtime(state).await else {
+        return ScheduledOutcome::Deferred;
+    };
+    let ids = match run(state, &cb::named_command(runtime, &s.containers)).await {
+        Ok(out) => ids_of(&out),
+        Err(r) => return ScheduledOutcome::Failed(r.error.to_string()),
+    };
     if ids.is_empty() {
-        return Err("notFound".into());
+        return ScheduledOutcome::Failed("notFound".into());
     }
-    let job = back_up(state, &ids, s.project, s.stop, s.keep).await.map_err(|r| r.error.to_string())?;
+    let job = match back_up_inner(state, &ids, s.project, s.stop, s.keep).await {
+        Ok(job) => job,
+        Err(BackupError::Busy | BackupError::NoRuntime) => return ScheduledOutcome::Deferred,
+        Err(BackupError::Other(r)) => return ScheduledOutcome::Failed(r.error.to_string()),
+    };
     match job.done().await {
-        JobState::Succeeded => Ok(()),
-        _ => Err(job.view(u64::MAX).error.unwrap_or_else(|| "failed".into())),
+        JobState::Succeeded => ScheduledOutcome::Done,
+        _ => ScheduledOutcome::Failed(job.view(u64::MAX).error.unwrap_or_else(|| "failed".into())),
     }
 }
 
@@ -1698,14 +2259,14 @@ mod tests {
             Down { ids: vec!["web".into()], stop, starts: vec![("web".into(), self.say("start"))] }
         }
 
-        async fn run(&self, down: Down, steps: Steps<'_>) -> Result<(), String> {
-            run_while_down(&self.backups, &self.job, ContainerType::Docker, Some(down), steps).await
+        async fn run(&self, down: Option<Down>, steps: Steps<'_>) -> Result<(), StepError> {
+            run_while_down(&self.backups, &self.job, down, steps).await
         }
 
-        /// [Played::run], cancelled once [at] was said.
-        async fn cancelled_at(&self, at: &str, down: Down, steps: Steps<'_>) -> Result<(), String> {
+        /// [Played::run], cancelled once line [at] was said.
+        async fn cancelled_at(&self, at: &str, down: Option<Down>, steps: Steps<'_>) -> Result<(), StepError> {
             let cancel = async {
-                while !self.said().ends_with(&format!("{at}\n")) {
+                while !self.said().lines().any(|line| line == at) {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 self.job.cancel();
@@ -1720,9 +2281,16 @@ mod tests {
     async fn containers_are_started_again_when_the_job_is_cancelled() {
         let p = Played::new();
         let steps = [format!("{}; sleep 30", p.say("archive"))];
-        let result = p.cancelled_at("archive", p.web(p.say("stop")), Steps::Archive(&steps)).await;
-        assert_eq!(result.unwrap_err(), "cancelled");
-        assert_eq!(p.said(), "stop\narchive\nstart\n");
+        let end_helper = p.say("end-helper");
+        let result = p
+            .cancelled_at(
+                "archive",
+                Some(p.web(p.say("stop"))),
+                Steps::Archive { steps: &steps, end_helper: Some(&end_helper) },
+            )
+            .await;
+        assert_eq!(result.unwrap_err(), StepError::Cancelled);
+        assert_eq!(p.said(), "stop\narchive\nend-helper\nstart\n");
         assert!(p.backups.left_stopped().unwrap().is_empty());
     }
 
@@ -1731,10 +2299,18 @@ mod tests {
     #[tokio::test]
     async fn a_cancel_while_containers_are_stopped_waits_for_that() {
         let p = Played::new();
-        let stop = format!("{}; sleep 0.3; {}", p.say("stopping"), p.say("stopped"));
+        let stop = format!("{}; sleep 0.5; {}", p.say("stopping"), p.say("stopped"));
         let steps = [p.say("archive")];
-        let result = p.cancelled_at("stopping", p.web(stop), Steps::Archive(&steps)).await;
-        assert_eq!(result.unwrap_err(), "cancelled");
+        let end_helper = p.say("end-helper");
+        let result = p
+            .cancelled_at(
+                "stopping",
+                Some(p.web(stop)),
+                Steps::Archive { steps: &steps, end_helper: Some(&end_helper) },
+            )
+            .await;
+        assert_eq!(result.unwrap_err(), StepError::Cancelled);
+        // Archive step never started, so helper cleanup must not run needlessly.
         assert_eq!(p.said(), "stopping\nstopped\nstart\n");
         assert!(p.backups.left_stopped().unwrap().is_empty());
     }
@@ -1744,8 +2320,11 @@ mod tests {
     async fn precancelled_job_does_not_stop_or_record_containers() {
         let p = Played::new();
         p.job.cancel();
-        let err = p.run(p.web(p.say("stop")), Steps::Archive(&["echo step".into()])).await.unwrap_err();
-        assert_eq!(err, "cancelled");
+        let err = p
+            .run(Some(p.web(p.say("stop"))), Steps::Archive { steps: &["echo step".into()], end_helper: None })
+            .await
+            .unwrap_err();
+        assert_eq!(err, StepError::Cancelled);
         assert_eq!(p.said(), "");
         assert!(p.backups.left_stopped().unwrap().is_empty());
     }
@@ -1754,8 +2333,11 @@ mod tests {
     #[tokio::test]
     async fn containers_whose_stop_did_not_end_are_looked_at_again() {
         let p = Played::new();
-        let err = p.run(p.web("exit 1".into()), Steps::Archive(&[p.say("archive")])).await.unwrap_err();
-        assert!(err.starts_with("stopping containers failed:"), "{err}");
+        let err = p
+            .run(Some(p.web("exit 1".into())), Steps::Archive { steps: &[p.say("archive")], end_helper: None })
+            .await
+            .unwrap_err();
+        assert!(err.message().starts_with("stopping containers failed:"), "{err:?}");
         assert_eq!(p.said(), "start\n");
         assert_eq!(p.backups.left_stopped().unwrap(), ["web"], "the runtime may still stop it");
     }
@@ -1767,13 +2349,245 @@ mod tests {
             let p = Played::new();
             let verify = [p.say("verify")];
             let replace = [format!("{}; {}", p.say("wipe"), if cancel { "sleep 30" } else { "exit 1" })];
-            let steps = Steps::Restore { verify: &verify, replace: &replace };
-            let down = p.web(p.say("stop"));
+            let targets = ["web".to_string()];
+            let end_helper = p.say("end-helper");
+            let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+            let down = Some(p.web(p.say("stop")));
             let result = if cancel { p.cancelled_at("wipe", down, steps).await } else { p.run(down, steps).await };
             assert!(result.is_err());
-            assert_eq!(p.said(), "stop\nverify\nwipe\n");
+            assert_eq!(p.said(), "stop\nverify\nwipe\nend-helper\n");
             assert!(p.backups.left_stopped().unwrap().is_empty(), "nor does an agent started later");
         }
+    }
+
+    /// A restore whose replace succeeded must re-record `down.ids` before
+    /// restarting so a start failure or crash remains recoverable.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restore_start_failure_after_successful_replace_stays_recoverable() {
+        let p = Played::new();
+        let down = Down {
+            ids: vec!["web".into()],
+            stop: p.say("stop"),
+            starts: vec![("web".into(), "exit 1".into())],
+        };
+        let verify = [p.say("verify")];
+        let replace = [p.say("replace")];
+        let targets = ["web".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        let err = p.run(Some(down), steps).await.unwrap_err();
+        assert!(err.message().starts_with("restarting containers failed:"), "{err:?}");
+        assert_eq!(p.said(), "stop\nverify\nreplace\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["web"]);
+    }
+
+    /// If a restore is cancelled during `verify`, or during `forget_stopped`
+    /// right before `replace` starts, no data was modified so the stopped
+    /// containers and pre-existing recovery obligations must be preserved.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_after_verify_or_during_forget_preserves_containers_and_records() {
+        // Case 1: cancelled while `verify` is running.
+        let p = Played::new();
+        let verify = [format!("{}; sleep 30", p.say("verify"))];
+        let replace = [p.say("wipe")];
+        let targets = ["web".to_string()];
+        let end_helper = p.say("end-helper");
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+        let res = p.cancelled_at("verify", Some(p.web(p.say("stop"))), steps).await;
+        assert_eq!(res.unwrap_err(), StepError::Cancelled);
+        assert_eq!(p.said(), "stop\nverify\nend-helper\nstart\n");
+        assert!(p.backups.left_stopped().unwrap().is_empty());
+
+        // Case 2: cancelled deterministically right after `forget_stopped`
+        // completes, before any `replace` command starts (`Some(down)` + mixed stopped target).
+        let p = Played::new();
+        p.backups.note_stopped(&["already-stopped".into()]).unwrap();
+        let verify = [p.say("verify")];
+        let replace = [p.say("wipe")];
+        let targets = ["web".to_string(), "already-stopped".to_string()];
+        let end_helper = p.say("end-helper");
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+        let job = p.job.clone();
+        let res = run_while_down_with_hook(&p.backups, &p.job, Some(p.web(p.say("stop"))), steps, || job.cancel()).await;
+        assert_eq!(res.unwrap_err(), StepError::Cancelled);
+        // `wipe` and `end-helper` never ran; `web` was restarted; `already-stopped` kept its record.
+        assert_eq!(p.said(), "stop\nverify\nstart\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["already-stopped"]);
+
+        // Case 3: same cancellation window for `down == None`.
+        let p = Played::new();
+        p.backups.note_stopped(&["already-stopped".into()]).unwrap();
+        let verify = [p.say("verify")];
+        let replace = [p.say("wipe")];
+        let targets = ["already-stopped".to_string()];
+        let end_helper = p.say("end-helper");
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+        let job = p.job.clone();
+        let res = run_while_down_with_hook(&p.backups, &p.job, None, steps, || job.cancel()).await;
+        assert_eq!(res.unwrap_err(), StepError::Cancelled);
+        assert_eq!(p.said(), "verify\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["already-stopped"]);
+    }
+
+    /// A failed partial restore must drop any pre-existing recovery record for
+    /// already-stopped targets (both `down == None` and mixed `down == Some`)
+    /// so `start_left` cannot boot them on half-restored data; a successful
+    /// restore preserves those records.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn already_stopped_restore_target_recovery_record_follows_replace_outcome() {
+        // Failed replace (`down == None`) clears pre-existing recovery record.
+        let p = Played::new();
+        p.backups.note_stopped(&["web".into(), "other".into()]).unwrap();
+        let verify = [p.say("verify")];
+        let replace = [format!("{}; exit 1", p.say("wipe"))];
+        let targets = ["web".to_string()];
+        let end_helper = p.say("end-helper");
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+        assert!(p.run(None, steps).await.is_err());
+        assert_eq!(p.said(), "verify\nwipe\nend-helper\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["other"]);
+
+        // Successful replace (`down == None`) preserves pre-existing recovery record.
+        let p = Played::new();
+        p.backups.note_stopped(&["web".into()]).unwrap();
+        let verify = [p.say("verify")];
+        let replace = [p.say("replace")];
+        let targets = ["web".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        p.run(None, steps).await.unwrap();
+        assert_eq!(p.said(), "verify\nreplace\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["web"]);
+
+        // Mixed (`down == Some(["web"])` + already-stopped `"db"`): failed replace clears both.
+        let p = Played::new();
+        p.backups.note_stopped(&["db".into(), "other".into()]).unwrap();
+        let verify = [p.say("verify")];
+        let replace = [format!("{}; exit 1", p.say("wipe"))];
+        let targets = ["web".to_string(), "db".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        assert!(p.run(Some(p.web(p.say("stop"))), steps).await.is_err());
+        assert_eq!(p.said(), "stop\nverify\nwipe\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["other"]);
+
+        // Mixed (`down == Some(["web"])` + already-stopped `"db"`): successful replace
+        // restarts `web` (forgetting it) while preserving `db`'s prior recovery record.
+        let p = Played::new();
+        p.backups.note_stopped(&["db".into()]).unwrap();
+        let verify = [p.say("verify")];
+        let replace = [p.say("replace")];
+        let targets = ["web".to_string(), "db".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        p.run(Some(p.web(p.say("stop"))), steps).await.unwrap();
+        assert_eq!(p.said(), "stop\nverify\nreplace\nstart\n");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["db"]);
+    }
+
+    /// When re-persisting `.underway.json` fails after a successful restore
+    /// replacement (e.g. disk full), the failure is reported and the restart
+    /// obligation stays retained in memory for `left_stopped` rather than lost.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repersist_failure_after_successful_replace_retains_in_memory_obligation() {
+        // Case 1: `down == None` with a previously tracked stopped target.
+        let p = Played::new();
+        p.backups.note_stopped(&["db".into()]).unwrap();
+        let underway = p.backups.default_root.join(UNDERWAY);
+        let file = shell_quote_unix(&underway.to_string_lossy());
+        let verify = [p.say("verify")];
+        // Make `.underway.json` unwritable (replaced with a directory) during replace.
+        let replace = [format!("{}; mkdir {file}", p.say("replace"))];
+        let targets = ["db".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        let err = p.run(None, steps).await.unwrap_err();
+        assert!(err.message().starts_with("keeping what is stopped:"), "{err:?}");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["db"]);
+
+        // Once disk recovers, removing the blocking dir lets the next write persist cleanly.
+        std::fs::remove_dir(&underway).unwrap();
+        assert_eq!(p.backups.note_looks(&[("db".into(), Look::Started)]), Vec::<String>::new());
+        assert!(p.backups.left_stopped().unwrap().is_empty());
+
+        // Case 2: `down == Some(["web"])` where restart also fails after repersist fails.
+        let p = Played::new();
+        let underway = p.backups.default_root.join(UNDERWAY);
+        let file = shell_quote_unix(&underway.to_string_lossy());
+        let down = Down { ids: vec!["web".into()], stop: p.say("stop"), starts: vec![("web".into(), "exit 1".into())] };
+        let verify = [p.say("verify")];
+        let replace = [format!("{}; mkdir {file}", p.say("replace"))];
+        let targets = ["web".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        let err = p.run(Some(down), steps).await.unwrap_err();
+        assert!(err.message().contains("keeping what is stopped:"), "{err:?}");
+        assert!(err.message().contains("restarting containers failed: web"), "{err:?}");
+        assert_eq!(p.backups.left_stopped().unwrap(), ["web"]);
+    }
+
+    /// If ending the helper container fails after a cancelled/failed step,
+    /// `helpers_cleaned` is reset so recovery and future jobs re-attempt cleanup.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_helper_cleanup_resets_helpers_cleaned_flag() {
+        let p = Played::new();
+        p.backups.helpers_cleaned.store(true, Ordering::Release);
+        let steps = ["exit 1".to_string()];
+        let res = p
+            .run(Some(p.web(p.say("stop"))), Steps::Archive { steps: &steps, end_helper: Some("exit 1") })
+            .await;
+        assert!(res.is_err());
+        assert!(!p.backups.helpers_cleaned.load(Ordering::Acquire));
+    }
+
+    /// When `.underway.json` is readable but writing fails (e.g. read-only dir
+    /// or ENOSPC):
+    /// - `forget_stopped` rolls back atomically and preserves `unpersisted_stopped`.
+    /// - `note_looks` counts fallback containers only once per tick and never
+    ///   wipes attempt counters for disk-persisted containers.
+    #[cfg(unix)]
+    #[test]
+    fn write_failure_keeps_fallback_obligations_and_single_counts_attempts() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root bypasses directory permission bits on Unix.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = ContainerBackups::new(Some(&tmp.path().join("sbm.db")));
+        backups.note_stopped(&["disk".into()]).unwrap();
+        // Record 1 failed look for `disk` (short-circuits write since disk state
+        // is unchanged and `unpersisted_stopped` is empty).
+        assert!(backups.note_looks(&[("disk".into(), Look::Failed)]).is_empty());
+
+        // Make `default_root` read-only so `Underway::read` succeeds while
+        // `write_atomic_private` fails with EACCES.
+        std::fs::set_permissions(&backups.default_root, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        // Adding a fallback obligation fails on disk but persists in memory.
+        assert!(backups.repersist_stopped(&["mem".into()]).is_err());
+        assert_eq!(backups.left_stopped().unwrap(), ["disk", "mem"]);
+
+        // Failed `forget_stopped` must NOT drop `mem` from `unpersisted_stopped`.
+        assert!(backups.forget_stopped(&["mem".into()]).is_err());
+        assert_eq!(backups.left_stopped().unwrap(), ["disk", "mem"]);
+
+        // `note_looks` under write failure must consume only 1 retry per tick
+        // for `mem` (so RESTART_TRIES - 1 ticks never give it up) AND preserve
+        // `disk`'s prior counter.
+        for _ in 0..(RESTART_TRIES - 1) {
+            assert!(
+                backups.note_looks(&[("disk".into(), Look::Failed), ("mem".into(), Look::Failed)]).is_empty()
+            );
+        }
+        assert_eq!(backups.recovery.locked().attempts.get("disk").map(|a| a.failed), Some(1));
+        assert_eq!(backups.recovery.locked().attempts.get("mem").map(|a| a.failed), Some(RESTART_TRIES - 1));
+        assert_eq!(backups.note_looks(&[("mem".into(), Look::Failed)]), ["mem"]);
+        assert_eq!(backups.left_stopped().unwrap(), ["disk"]);
+
+        // Restore permissions so `TempDir` cleans up and `disk` still has its
+        // original counter intact.
+        std::fs::set_permissions(&backups.default_root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(backups.recovery.locked().attempts.get("disk").map(|a| a.failed), Some(1));
     }
 
     /// An agent started later would start them on half their data.
@@ -1782,9 +2596,12 @@ mod tests {
     async fn nothing_is_replaced_while_the_containers_are_still_to_be_started() {
         let p = Played::new();
         let file = shell_quote_unix(&p.backups.default_root.join(UNDERWAY).to_string_lossy());
-        let steps = Steps::Restore { verify: &[format!("rm {file} && mkdir {file}")], replace: &[p.say("wipe")] };
-        let err = p.run(p.web(p.say("stop")), steps).await.unwrap_err();
-        assert!(err.starts_with("keeping what is stopped:"), "{err}");
+        let verify = [format!("rm {file} && mkdir {file}")];
+        let replace = [p.say("wipe")];
+        let targets = ["web".to_string()];
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: None };
+        let err = p.run(Some(p.web(p.say("stop"))), steps).await.unwrap_err();
+        assert!(err.message().starts_with("keeping what is stopped:"), "{err:?}");
         assert_eq!(p.said(), "stop\nstart\n");
     }
 
@@ -1792,10 +2609,13 @@ mod tests {
     #[tokio::test]
     async fn a_restore_of_a_broken_archive_changes_nothing() {
         let p = Played::new();
+        let verify = ["exit 1".into()];
         let replace = [p.say("wipe")];
-        let steps = Steps::Restore { verify: &["exit 1".into()], replace: &replace };
-        assert!(p.run(p.web(p.say("stop")), steps).await.is_err());
-        assert_eq!(p.said(), "stop\nstart\n");
+        let targets = ["web".to_string()];
+        let end_helper = p.say("end-helper");
+        let steps = Steps::Restore { verify: &verify, replace: &replace, targets: &targets, end_helper: Some(&end_helper) };
+        assert!(p.run(Some(p.web(p.say("stop"))), steps).await.is_err());
+        assert_eq!(p.said(), "stop\nend-helper\nstart\n");
         assert!(p.backups.left_stopped().unwrap().is_empty());
     }
 
@@ -1808,9 +2628,13 @@ mod tests {
             stop: p.say("stop"),
             starts: vec![("broken".into(), "exit 1".into()), ("healthy".into(), p.say("start-healthy"))],
         };
-        let err = p.run(down, Steps::Archive(&["exit 3".into()])).await.unwrap_err();
-        assert!(err.contains("exited with 3"), "{err}");
-        assert!(err.contains("restarting containers failed: broken"), "{err}");
+        let err = p
+            .run(Some(down), Steps::Archive { steps: &["exit 3".into()], end_helper: None })
+            .await
+            .unwrap_err();
+        let msg = err.message();
+        assert!(msg.contains("exited with 3"), "{msg}");
+        assert!(msg.contains("restarting containers failed: broken"), "{msg}");
         assert_eq!(p.said(), "stop\nstart-healthy\n");
         assert_eq!(p.backups.left_stopped().unwrap(), ["broken"]);
     }
@@ -1820,9 +2644,13 @@ mod tests {
     async fn restart_failure_after_successful_steps_describes_restart_failure() {
         let p = Played::new();
         let down = Down { ids: vec!["web".into()], stop: "true".into(), starts: vec![("web".into(), "exit 1".into())] };
-        let err = p.run(down, Steps::Archive(&["true".into()])).await.unwrap_err();
-        assert!(err.starts_with("restarting containers failed:"), "{err}");
-        assert!(err.contains("web"), "{err}");
+        let err = p
+            .run(Some(down), Steps::Archive { steps: &["true".into()], end_helper: None })
+            .await
+            .unwrap_err();
+        let msg = err.message();
+        assert!(msg.starts_with("restarting containers failed:"), "{msg}");
+        assert!(msg.contains("web"), "{msg}");
         assert_eq!(p.backups.left_stopped().unwrap(), ["web"]);
     }
 
@@ -1864,19 +2692,27 @@ mod tests {
     }
 
     #[test]
-    fn a_container_left_stopped_is_watched_for_a_while() {
-        // Found running while the runtime was still stopping it.
+    fn a_container_left_stopped_is_watched_across_its_grace_period() {
+        // Explicit `running == false` followed by `start` succeeds immediately
+        // without watching again (never resurrecting a later user stop).
         let mut a = Attempts::default();
-        assert_eq!(a.after(Look::Running), After::LookAgain);
-        assert_eq!(a.after(Look::Started), After::LookAgain);
-        for _ in 2..RUNNING_LOOKS {
-            assert_eq!(a.after(Look::Running), After::LookAgain);
-        }
-        assert_eq!(a.after(Look::Running), After::Done);
-        // Stopped by somebody since it was started.
-        let mut a = Attempts::default();
-        assert_eq!(a.after(Look::Started), After::LookAgain);
         assert_eq!(a.after(Look::Started), After::Done);
+
+        // Long graceful stop (e.g. 600s -> 12 ticks = 11 minutes, covering
+        // Tokio's immediate first tick + 1 minute margin) stays tracked until
+        // the full grace period elapses, or until it exits and is started.
+        let max_looks = running_looks_for(Some(600), true);
+        assert_eq!(max_looks, 12);
+        let mut a = Attempts::default();
+        for _ in 1..max_looks {
+            assert_eq!(a.after(Look::Running { max_looks }), After::LookAgain);
+        }
+        assert_eq!(a.after(Look::Running { max_looks }), After::Done);
+
+        // Unset vs unknown stop timeout fallbacks.
+        assert_eq!(running_looks_for(None, true), MIN_RUNNING_LOOKS);
+        assert_eq!(running_looks_for(None, false), DEFAULT_RUNNING_LOOKS);
+        assert_eq!(running_looks_for(Some(10_000), true), MAX_RUNNING_LOOKS);
     }
 
     #[test]
@@ -1897,6 +2733,12 @@ mod tests {
             make("photos", &["m1.tar.gz"]),
             nested_dir,
         ];
+        // Active job blocks `remove_unfinished` so in-flight folders are untouched.
+        let job = backups.begin(JobKind::Backup).unwrap();
+        backups.remove_unfinished();
+        assert!(cut_short.iter().all(|dir| dir.exists()));
+        job.finish(JobState::Succeeded, None);
+
         backups.remove_unfinished();
         assert!(cut_short.iter().all(|dir| !dir.exists()));
         assert!(kept.iter().all(|dir| dir.exists()));
@@ -1910,18 +2752,34 @@ mod tests {
         let own = made(&shared, "20261011-013000-web", &["m1.tar.gz"]);
         let finished = made(&shared, "20261012-013000-web", &["m1.tar.gz", META]);
         let anothers = made(&shared, "20261013-013000-web", &["m1.tar.gz"]);
+        let unmounted = tmp.path().join("not-mounted-yet").join(BACKUP_DIR).join("20261014-013000-web");
+        let active = made(&shared, "20261015-013000-web", &["m1.tar.gz"]);
         let backups = ContainerBackups::new(Some(&db));
         backups.note_unfinished(&own).unwrap();
         backups.note_unfinished(&finished).unwrap();
+        backups.note_unfinished(&unmounted).unwrap();
+        backups.note_unfinished(&active).unwrap();
         backups.note_stopped(&["web".into(), "db".into(), "web".into()]).unwrap();
         drop(backups);
 
         let next = ContainerBackups::new(Some(&db));
         assert_eq!(next.left.stopped, ["db", "web"]);
         next.use_destination(Some(&tmp.path().join("shared")));
+        next.set_active_dir(Some(active.clone()));
         next.remove_unfinished();
         next.remove_left();
         assert!(!own.exists() && finished.exists() && anothers.exists());
+        // Active backup dir is skipped while in progress.
+        assert!(active.exists());
+        // Unmounted destination record stays persisted for a later start.
+        let underway = Underway::read(&next.default_root.join(UNDERWAY)).unwrap();
+        assert!(underway.unfinished.contains(&unmounted));
+        assert!(underway.unfinished.contains(&active));
+        assert!(!underway.unfinished.contains(&own));
+        assert!(!underway.unfinished.contains(&finished));
+        next.set_active_dir(None);
+        next.forget_unfinished(&unmounted);
+        next.forget_unfinished(&active);
         next.forget_stopped(&["web".into(), "db".into()]).unwrap();
         assert!(!next.default_root.join(UNDERWAY).exists());
     }
@@ -1954,8 +2812,11 @@ mod tests {
     async fn containers_that_cannot_be_kept_track_of_are_not_stopped() {
         let p = Played::new();
         std::fs::create_dir_all(p.backups.default_root.join(UNDERWAY)).unwrap();
-        let err = p.run(p.web(p.say("stop")), Steps::Archive(&[p.say("archive")])).await.unwrap_err();
-        assert!(err.starts_with("keeping what is stopped:"), "{err}");
+        let err = p
+            .run(Some(p.web(p.say("stop"))), Steps::Archive { steps: &[p.say("archive")], end_helper: None })
+            .await
+            .unwrap_err();
+        assert!(err.message().starts_with("keeping what is stopped:"), "{err:?}");
         assert_eq!(p.said(), "");
     }
 
