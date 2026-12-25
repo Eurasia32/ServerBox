@@ -139,7 +139,12 @@ class MonitorHttpClient {
     current: const Duration(minutes: 1),
   );
 
+  Duration get _idleTimeout =>
+      _keepsAlive ? idleTimeouts.current : idleTimeouts.legacy;
+
   Dio? _dio;
+
+  /// The client [_dio] sends through. An upgrade opens one of its own.
   HttpClient? _http;
   String? _token;
 
@@ -190,7 +195,7 @@ class MonitorHttpClient {
             ),
           )
           ..httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: _httpClient,
+            createHttpClient: () => _http = _httpClient(),
           );
     _dio = dio;
     return dio;
@@ -206,8 +211,8 @@ class MonitorHttpClient {
   /// [MonitorNode.certSha256] names — an agent's own self-signed
   /// one, accepted by the user once (`sbm_redfish`'s `cert_pin_accepts`).
   HttpClient _httpClient() {
-    final client = _http = HttpClient()
-      ..idleTimeout = _keepsAlive ? idleTimeouts.current : idleTimeouts.legacy
+    final client = HttpClient()
+      ..idleTimeout = _idleTimeout
       ..badCertificateCallback = (cert, _, _) {
         if (certPinAccepts(pin: node.certSha256, der: cert.der)) return true;
         _refusedCert = cert;
@@ -1735,7 +1740,7 @@ class MonitorHttpClient {
       _supportsTmuxControl =
           caps.features.contains(MonitorFeature.tmuxControl);
       _keepsAlive = caps.features.contains(MonitorFeature.keepAlive);
-      if (_keepsAlive) _http?.idleTimeout = idleTimeouts.current;
+      _http?.idleTimeout = _idleTimeout;
       _capabilitiesRead = true;
       return caps;
     });

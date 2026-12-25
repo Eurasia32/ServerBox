@@ -49,11 +49,10 @@ where
     ntex::forward_shutdown!(St, service);
 
     async fn call(&self, req: WebRequest<In>, ctx: Ctx<'_, Self, St>) -> Result<WebResponse, Self::Error> {
-        let accepted = req
-            .headers()
-            .get_all(header::ACCEPT_ENCODING)
-            .filter_map(|v| v.to_str().ok())
-            .any(|offered| accepts(offered, "gzip"));
+        // One list, on however many lines.
+        let offered: Vec<_> =
+            req.headers().get_all(header::ACCEPT_ENCODING).filter_map(|v| v.to_str().ok()).collect();
+        let accepted = accepts(&offered.join(","), "gzip");
         let res = ctx.call(&self.service, req).await?;
         if !is_json(res.headers()) || res.headers().contains_key(header::CONTENT_ENCODING) {
             return Ok(res);

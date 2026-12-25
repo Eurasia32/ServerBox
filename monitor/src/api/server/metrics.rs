@@ -348,7 +348,8 @@ pub(super) async fn get_metrics_history(
     // query, every sample of the window goes through a sort first: a week of
     // them held 15 MiB for each connection that had answered one.
     let mut rows = Vec::new();
-    let mut db = app_state.db.acquire().await?;
+    // One snapshot: a cleanup between two buckets would leave a gap no moment had.
+    let mut db = app_state.db.begin().await?;
     let last = until.unwrap_or(now);
     for bucket in cutoff.timestamp().div_euclid(bucket_secs)..=last.timestamp().div_euclid(bucket_secs) {
         let at = |bucket: i64| DateTime::from_timestamp(bucket.saturating_mul(bucket_secs), 0);
@@ -378,7 +379,7 @@ pub(super) async fn get_metrics_history(
             rows.push((bucket, row));
         }
     }
-    drop(db);
+    db.commit().await?;
 
     let mut points = Vec::with_capacity(rows.len());
     let mut buckets = Vec::with_capacity(rows.len());

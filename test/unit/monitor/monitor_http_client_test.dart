@@ -237,13 +237,16 @@ void main() {
       await req.response.close();
     });
 
+    final c = MonitorHttpClient(
+      monitorNodeAt('http://127.0.0.1:${server.port}'),
+      pwd: 'pw',
+    );
+    addTearDown(c.dispose);
+
     /// The connections two requests take, a pause apart.
     Future<int> connections() async {
-      final c = MonitorHttpClient(
-        monitorNodeAt('http://127.0.0.1:${server.port}'),
-        pwd: 'pw',
-      );
-      addTearDown(c.dispose);
+      // An upgrade has a client of its own, which is not the one that is told.
+      await expectLater(c.openStream(), throwsA(isA<MonitorHttpErr>()));
       await c.capabilities();
       ports = {};
       await c.fsRoots();
@@ -255,6 +258,9 @@ void main() {
     expect(await connections(), 2);
     features = const ['keep_alive'];
     expect(await connections(), 1);
+    // Replaced by an earlier one.
+    features = const [];
+    expect(await connections(), 2);
   });
 
   group('fsRoots uncached', () {
