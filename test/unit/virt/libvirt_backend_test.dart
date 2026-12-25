@@ -1426,6 +1426,19 @@ void main() {
       expect(change.script, contains('attach-disk'));
     });
 
+    test('a disk the running guest keeps: its volume is kept too', () async {
+      final (:virt, exec: _) = backend(
+        (_) => _ok(_fixture('script_hw_remove_disk_kept.txt')),
+      );
+      final hw = await virt.hardware(guest);
+      final out = await virt.changeHardware(
+        guest,
+        hw,
+        const VirtHwRemoveDisk(key: 'vda', deleteVolume: true),
+      );
+      expect(out.volumeKept, isTrue);
+    });
+
     test('a base image is not attached: what is made on it is in another listing',
         () async {
       final (:virt, :exec) = backend((_) => fail('no change'));
@@ -1444,19 +1457,6 @@ void main() {
       expect(e.type, VirtErrType.unsupported);
       expect(e.message, l10n.virtVolInUse);
       expect(exec.calls.any((c) => c.script.contains('attach-disk')), isFalse);
-    });
-
-    test('a disk the running guest keeps: its volume is kept too', () async {
-      final (:virt, exec: _) = backend(
-        (_) => _ok(_fixture('script_hw_remove_disk_kept.txt')),
-      );
-      final hw = await virt.hardware(guest);
-      final out = await virt.changeHardware(
-        guest,
-        hw,
-        const VirtHwRemoveDisk(key: 'vda', deleteVolume: true),
-      );
-      expect(out.volumeKept, isTrue);
     });
 
     test('a volume another guest has is not deleted with the disk', () async {
