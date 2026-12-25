@@ -12,6 +12,7 @@ import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/provider/port_forward.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
@@ -143,6 +144,30 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
       _editorKey = GlobalKey();
     }
     return _editorKey;
+  }
+
+  /// Opens [target] in the editor's place, asked first when that has unsaved
+  /// edits.
+  Future<void> _openEditor(Object target) async {
+    if (target == _editorTarget || !await EditGuard.mayReplace(_editorKey.currentContext)) return;
+    if (mounted) _selectTarget(target);
+  }
+
+  Future<bool> _clearOffstageFor(Object target) async {
+    if (target != _editorTarget) return true;
+    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
+      return false;
+    }
+    _editorTarget = null;
+    _editorKey = GlobalKey();
+    _selectTarget(null);
+    return true;
+  }
+
+  Future<void> _openNarrow(PortForwardConfig? existing) async {
+    final target = existing?.id ?? _newForward;
+    if (!await _clearOffstageFor(target) || !mounted) return;
+    _showConfigSheet(existing);
   }
 
   void _selectTarget(Object? target) {
@@ -472,7 +497,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
                             outerPadding: const EdgeInsets.symmetric(
                               vertical: 1.5,
                             ),
-                            onTap: () => _selectTarget(config.id),
+                            onTap: () => _openEditor(config.id),
                             dotColor: hasError
                                 ? scheme.error
                                 : isActive
@@ -705,14 +730,14 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      _selectTarget(_newForward);
+      unawaited(_openEditor(_newForward));
     } else {
-      _showConfigSheet(null);
+      unawaited(_openNarrow(null));
     }
   }
 
   void _onEdit(PortForwardConfig config) {
-    _showConfigSheet(config);
+    unawaited(_openNarrow(config));
   }
 
   Future<void> _onDelete(PortForwardConfig config) async {
@@ -1013,8 +1038,25 @@ class _PortForwardEditorFormState
     super.dispose();
   }
 
+  late final _fields = Listenable.merge([
+    nameController,
+    localHostController,
+    localPortController,
+    remoteHostController,
+    remotePortController,
+  ]);
+
+  /// In the pane beside the list. In a sheet, Cancel is what lets go of it.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => widget.inline
+      ? EditGuard(
+          listenable: _fields,
+          isDirty: () => _hasUnsavedEdits,
+          child: _buildForm(context),
+        )
+      : _buildForm(context);
+
+  Widget _buildForm(BuildContext context) {
     final form = ref.watch(_portForwardFormProvider(_formStateKey));
     final scheme = Theme.of(context).colorScheme;
     final status = widget.status;

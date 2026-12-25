@@ -200,14 +200,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     super.dispose();
   }
 
-  Future<void> _onSelect(SettingsNode node) async {
-    if (!await _leavePushedPages() || !mounted) return;
+  Future<bool> _canSelect(SettingsNode node) =>
+      _leaveContent(includeCurrentPage: node.id != _ui.selectedId);
+
+  void _applySelect(SettingsNode node) {
     final searching = _ui.searching;
     if (searching) {
       _searchCtrl.clear();
       _searchFocus.unfocus();
     }
     _notifier.select(node.id, clearSearch: searching);
+  }
+
+  Future<void> _onSelect(SettingsNode node) async {
+    if (!await _canSelect(node) || !mounted) return;
+    _applySelect(node);
   }
 
   /// A row of the flat menu, which names a subject rather than a page.
@@ -268,7 +275,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   /// page it just opened would mean two things on screen claiming to be what
   /// the content is showing.
   Future<void> _onHit(SettingsHit hit) async {
-    if (!await _leavePushedPages() || !mounted) return;
+    if (!await _leaveContent(
+          includeCurrentPage: hit.leaf.id != _ui.selectedId,
+        ) ||
+        !mounted) {
+      return;
+    }
     _searchCtrl.clear();
     _searchFocus.unfocus();
     _notifier.openHit(hit);
@@ -311,18 +323,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   /// nothing at all, and the editor stayed put whichever section was picked.
   ///
   /// `route.settings is Page` is what tells the two apart: the declarative ones
-  /// each come from an `AppPage`, and a hand-pushed one does not.
-  Future<bool> _leavePushedPages() async {
+  /// each come from an `AppPage`, and a hand-pushed one does not. When
+  /// [includeCurrentPage] is true, editors living directly inside the active
+  /// declarative `AppPage` are also asked before switching away.
+  Future<bool> _leaveContent({required bool includeCurrentPage}) async {
     final nav = _contentNav.currentState;
     if (nav == null) return true;
-    return nav.popUntilGuarded((route) => route.settings is Page);
+    final stays = includeCurrentPage
+        ? null
+        : (Route<dynamic> route) => route.settings is Page;
+    if (!await PopGuard.confirmLeave(nav, stays: stays) || !mounted) {
+      return false;
+    }
+    _contentNav.currentState?.popUntil((route) => route.settings is Page);
+    return true;
   }
 
   /// A tab is a tab: it shows something. Tapping a branch goes into it *and*
   /// selects what is first inside, rather than leaving a row of tabs with none
   /// of them on. The same applies to a row of the list.
   Future<void> _onTab(SettingsNode node) async {
-    if (!await _leavePushedPages() || !mounted) return;
+    final targetId = node.isLeaf ? node.id : node.firstLeaf?.id;
+    final leavingPage =
+        targetId != _ui.selectedId || (!node.isLeaf && _ui.path.isNotEmpty);
+    if (!await _leaveContent(includeCurrentPage: leavingPage) || !mounted) {
+      return;
+    }
     _notifier.openTab(node);
   }
 
@@ -334,7 +360,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // navigator — so with the raw editor pushed on top it is still visible and
     // still tappable, and rebuilding the pages underneath would leave the
     // editor on screen describing a level that is no longer showing.
-    if (!await _leavePushedPages() || !mounted || _ui.path.isEmpty) return;
+    if (!await _leaveContent(includeCurrentPage: true) ||
+        !mounted ||
+        _ui.path.isEmpty) {
+      return;
+    }
     _notifier.popPath();
   }
 
