@@ -366,7 +366,7 @@ class PrebuiltTests(unittest.TestCase):
         source = constants + "".join(inspect.getsource(f) for f in built_by)
         self.assertEqual(
             (pd.BUILD_RECIPE, pd._blake3_hex(source.encode("utf-8"))[:16]),
-            (1, "25c7267ea167a966"),
+            (1, "7f5fd6da68b0a9cd"),
             "The code that builds packages changed. If a package comes out different, raise BUILD_RECIPE and "
             "write the prebuilt pins again; then record the new pair here.",
         )
