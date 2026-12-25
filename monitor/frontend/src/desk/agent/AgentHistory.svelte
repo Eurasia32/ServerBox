@@ -16,9 +16,11 @@
     from: DOMRect | null
     onopen: (id: string) => void
     onclose: () => void
+    /// The lock screen is over it: no key is for this.
+    locked?: boolean
   }
 
-  const { flows, now, from, onopen, onclose }: Props = $props()
+  const { flows, now, from, onopen, onclose, locked = false }: Props = $props()
 
   let query = $state('')
   let panel = $state<HTMLDivElement | null>(null)
@@ -75,6 +77,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (locked || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()

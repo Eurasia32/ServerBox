@@ -105,6 +105,15 @@ void main() {
     expect(again.hashCode, got.hashCode);
   });
 
+  test('the temperature unit is kept when it is all that is set', () {
+    const celsius = ServerCustom(tempIsCelsius: true);
+    store.put(const Spi(id: 'c', name: 'celsius', custom: celsius));
+    store.put(const Spi(id: 'p', name: 'plain'));
+    store.invalidate();
+    expect(store.fetchOneRaw('c')!.custom, celsius);
+    expect(store.fetchOneRaw('p')!.custom, isNull);
+  });
+
   test('a monitor server round trips too', () {
     saveFixture(
       monitorServerFixture(

@@ -479,6 +479,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppMcpCall dco_decode_app_mcp_call(dynamic raw);
 
   @protected
+  AppMcpContainerChange dco_decode_app_mcp_container_change(dynamic raw);
+
+  @protected
   AppMcpFailure dco_decode_app_mcp_failure(dynamic raw);
 
   @protected
@@ -564,6 +567,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppMcpCall dco_decode_box_autoadd_app_mcp_call(dynamic raw);
+
+  @protected
+  AppMcpContainerChange dco_decode_box_autoadd_app_mcp_container_change(
+    dynamic raw,
+  );
 
   @protected
   AppMcpFailure dco_decode_box_autoadd_app_mcp_failure(dynamic raw);
@@ -1475,6 +1483,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppMcpCall? dco_decode_opt_box_autoadd_app_mcp_call(dynamic raw);
+
+  @protected
+  AppMcpContainerChange? dco_decode_opt_box_autoadd_app_mcp_container_change(
+    dynamic raw,
+  );
 
   @protected
   AppMcpFailure? dco_decode_opt_box_autoadd_app_mcp_failure(dynamic raw);
@@ -2531,6 +2544,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppMcpCall sse_decode_app_mcp_call(SseDeserializer deserializer);
 
   @protected
+  AppMcpContainerChange sse_decode_app_mcp_container_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AppMcpFailure sse_decode_app_mcp_failure(SseDeserializer deserializer);
 
   @protected
@@ -2616,6 +2634,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppMcpCall sse_decode_box_autoadd_app_mcp_call(SseDeserializer deserializer);
+
+  @protected
+  AppMcpContainerChange sse_decode_box_autoadd_app_mcp_container_change(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AppMcpFailure sse_decode_box_autoadd_app_mcp_failure(
@@ -3741,6 +3764,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppMcpCall? sse_decode_opt_box_autoadd_app_mcp_call(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AppMcpContainerChange? sse_decode_opt_box_autoadd_app_mcp_container_change(
     SseDeserializer deserializer,
   );
 
@@ -5023,6 +5051,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_mcp_call(AppMcpCall self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_mcp_container_change(
+    AppMcpContainerChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_app_mcp_failure(AppMcpFailure self, SseSerializer serializer);
 
   @protected
@@ -5117,6 +5151,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_app_mcp_call(
     AppMcpCall self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_app_mcp_container_change(
+    AppMcpContainerChange self,
     SseSerializer serializer,
   );
 
@@ -6562,6 +6602,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_app_mcp_call(
     AppMcpCall? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_app_mcp_container_change(
+    AppMcpContainerChange? self,
     SseSerializer serializer,
   );
 

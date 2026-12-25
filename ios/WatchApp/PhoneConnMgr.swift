@@ -333,6 +333,17 @@ final class PhoneConnMgr: NSObject, ObservableObject, WCSessionDelegate {
                 self.fullyPersistedStamp = max(self.fullyPersistedStamp, stamp)
             }
             if result.listPersisted {
+                // Drop cached snapshots whose server moved to a different address
+                // so the watch never shows the old machine's reading under the new one.
+                for server in serversToPersist {
+                    guard let prev = previousServersById[server.id] else { continue }
+                    let sameEndpoint =
+                        WatchStore.normalizeEndpoint(prev.addr) == WatchStore.normalizeEndpoint(server.addr) &&
+                        WatchStore.normalizeEndpoint(prev.fallbackAddr ?? "") == WatchStore.normalizeEndpoint(server.fallbackAddr ?? "")
+                    if !sameEndpoint {
+                        WatchStore.removeSnapshot(id: server.id)
+                    }
+                }
                 self.servers = serversToPersist
                 // The widget reads the same container and would otherwise keep
                 // showing a server that is no longer configured.

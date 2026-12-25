@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-cron"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-firewall"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-process"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-storage"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-users"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",

@@ -41,7 +41,8 @@ void main() {
   late HttpServer server;
   late SyncKeyHandle testKeyHandle;
   Completer<void>? hangProbe;
-  final puts = <String>[];
+  /// The files put on the server, by path.
+  final uploaded = <String>[];
 
   setUpAll(() async {
     await FlRust.ensureInitialized();
@@ -62,6 +63,7 @@ void main() {
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = prevHttp);
     hangProbe = null;
+    uploaded.clear();
     SharedPreferences.setMockInitialValues({});
     await PrefStore.shared.init();
     FlutterSecureStorage.setMockInitialValues({
@@ -76,10 +78,8 @@ void main() {
     SyncKeyring.init(label: 'ServerBox sync key');
     testKeyHandle = await keyOf(MemoryKeyFile('webdav-ux-test-key'));
 
-    puts.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
-      if (req.method == 'PUT') puts.add(req.uri.path);
       await req.drain<void>();
       if (req.uri.path.startsWith('/hang/')) {
         await (hangProbe?.future ?? Future<void>.value());
@@ -96,6 +96,7 @@ void main() {
             res.statusCode = HttpStatus.notFound;
           }
         } else if (req.method == 'PUT' || req.method == 'MKCOL') {
+          if (req.method == 'PUT') uploaded.add(req.uri.path);
           res.statusCode = HttpStatus.created;
         } else {
           res.statusCode = HttpStatus.ok;
@@ -293,7 +294,28 @@ void main() {
 
     expect(await SyncCoordinator.enableDestination(SyncDestination.webdav), isA<SyncEnableOk>());
     expect(BakSyncer.remoteTooNew.value, isNull);
-    expect(puts.where((path) => path.contains(Miscs.bakFileName)), isNotEmpty);
+    expect(uploaded.where((path) => path.contains(Miscs.bakFileName)), isNotEmpty);
+  });
+
+  testWidgets('a manual backup leaves no file behind', (tester) async {
+    SyncRemotes.setWebdav(
+      url: 'http://127.0.0.1:${server.port}/dav/',
+      user: 'alice',
+      pwd: 'secret',
+    );
+    final temp = Directory.systemTemp;
+    Set<String> left() => {
+      for (final e in [...docDir.listSync(), ...temp.listSync()])
+        if (e.path.endsWith(Miscs.exportBakFileName) || e.path.contains('sb-webdav-upload-')) e.path,
+    };
+    final before = left();
+    await pumpSyncPage(tester);
+    await tester.tap(find.text(libL10n.backup).last);
+    await waitUntil(tester, () => uploaded.isNotEmpty && left().length == before.length);
+
+    expect(uploaded.single, endsWith(Miscs.exportBakFileName));
+    expect(left(), before);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('real fileLog.keyOf 405 failure surfaces clean Edit recovery loop and activates after fix', (tester) async {

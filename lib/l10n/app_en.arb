@@ -8175,6 +8175,7 @@
   "pluginPermNetwork": "Make outbound network requests",
   "pluginPermNotifications": "Send notifications",
   "pluginPermBackground": "Run background tasks and schedules",
+  "pluginPermEvents": "Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents",
   "pluginPermProviders": "Access AI model providers and their keys",
   "pluginPermExecArgv": "Run allowlisted commands directly without a shell",
   "@pluginPermExecArgv": {

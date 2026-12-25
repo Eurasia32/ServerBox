@@ -4,6 +4,7 @@
   /// account to act over this link (`access.ok`).
 
   import { Badge, Button, Checkbox, Group, IconButton, Input, Row, Spinner, Textarea } from '../../lk'
+  import { afterTypeChange, defaultThreshold } from './ruleDefaults'
   import { errorText } from '../../../lib/errorText'
   import SettingsPage from './SettingsPage.svelte'
   import PowerModal from '../../../components/PowerModal.svelte'
@@ -114,6 +115,11 @@
   }
 
   async function load() {
+    await loadSettings()
+    await loadCustomCmds()
+  }
+
+  async function loadSettings() {
     loading = true
     loadError = null
     try {
@@ -123,7 +129,6 @@
     } finally {
       loading = false
     }
-    await loadCustomCmds()
   }
 
   /// Separate from the settings load and deliberately not fatal to it: an
@@ -158,7 +163,7 @@
   )
 
   function addRule() {
-    rules = [...rules, { name: '', monitor_type: 'cpu', threshold: '>=80%', matcher: 'cpu' }]
+    rules = [...rules, { name: '', monitor_type: 'cpu', threshold: defaultThreshold('cpu'), matcher: '' }]
   }
 
   function removeRule(i: number) {
@@ -257,7 +262,9 @@
     try {
       await api.updateSettings(payload)
       saveOk = true
-      await load()
+      // Not the commands: they are saved by a button of their own, and may be
+      // halfway through an edit.
+      await loadSettings()
     } catch (e) {
       saveError = errorText(e)
     } finally {
@@ -383,7 +390,7 @@
           </div>
           <div class="grid grid-cols-2 gap-[7px] @2xl:grid-cols-4">
             <Input label={$LL.ruleName()} placeholder={$LL.ruleNamePlaceholder()} bind:value={rule.name} />
-            <Input label={$LL.ruleType()} placeholder="cpu / memory / ..." bind:value={rule.monitor_type} />
+            <Input label={$LL.ruleType()} placeholder="cpu / memory / ..." bind:value={rule.monitor_type} onchange={() => (rules[i] = afterTypeChange(rule))} />
             <Input label={$LL.ruleThreshold()} placeholder={$LL.ruleThresholdPlaceholder()} bind:value={rule.threshold} />
             <Input label={$LL.ruleMatcher()} placeholder={$LL.ruleMatcherPlaceholder()} bind:value={rule.matcher} />
           </div>

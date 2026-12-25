@@ -418,12 +418,18 @@ fn lsblk_fs_fields(device: &serde_json::Value) -> (u64, u64, u64, u32) {
 /// answers for itself: see [`df_row_typed`].
 fn parse_df(raw: &str) -> Vec<Disk> {
     let mut disks = Vec::new();
-    let mut rows: Vec<Vec<&str>> = Vec::new();
+    let mut rows: Vec<(Vec<&str>, &str, bool)> = Vec::new();
     let mut path_cache: Option<&str> = None;
 
     let mut lines = raw.trim().split('\n');
     let header: Vec<&str> = lines.next().unwrap_or_default().split_whitespace().collect();
     let header_typed = (header.first() == Some(&"Filesystem")).then(|| header.get(1) == Some(&"Type"));
+    // Where the mount point starts, the type column left out: after five on
+    // Linux, and after eight on macOS, whose `df -k` counts inodes too.
+    let mount_at = header
+        .iter()
+        .position(|h| *h == "Mounted")
+        .map_or(5, |at| at.saturating_sub(usize::from(header_typed == Some(true))));
 
     for line in lines {
         let mut fields: Vec<&str> = line.split_whitespace().collect();
@@ -439,13 +445,26 @@ fn parse_df(raw: &str) -> Vec<Disk> {
         // left five fields, which the `>= 6` check below then dropped — so a
         // stock Ubuntu LVM install ("/dev/mapper/ubuntu--vg-ubuntu--lv", long
         // enough that df wraps it) reported no root filesystem at all.
-        if let Some(path) = path_cache.take() {
+        let wrapped = if let Some(path) = path_cache.take() {
             fields.insert(0, path);
-        }
-        rows.push(fields);
+            true
+        } else {
+            false
+        };
+        rows.push((fields, line, wrapped));
     }
 
-    for mut fields in rows {
+    let tail_after_fields = |line: &str, count: usize| -> Option<String> {
+        let mut rest = line.trim_start();
+        for _ in 0..count {
+            let end = rest.find(char::is_whitespace)?;
+            rest = rest[end..].trim_start();
+        }
+        let mount = rest.trim_end();
+        (!mount.is_empty()).then(|| mount.to_string())
+    };
+
+    for (mut fields, line, wrapped) in rows {
         let typed = header_typed.unwrap_or_else(|| df_row_typed(&fields));
         let fs_type = typed.then(|| fields.get(1).map(|t| t.to_string())).flatten();
         if typed && fields.len() > 1 {
@@ -453,9 +472,9 @@ fn parse_df(raw: &str) -> Vec<Disk> {
         }
         let parsed = (|| -> Option<Disk> {
             let fs = fields.first()?.to_string();
-            // Mount point is the LAST column: Linux df has 6 columns, macOS
-            // df -k has 9 (iused/ifree/%iused between Capacity and Mounted on)
-            let mount = (fields.len() >= 6).then(|| fields.last())??.to_string();
+            // The rest of the original line: preserves consecutive spaces in mount points.
+            let skip = (mount_at + usize::from(typed)).saturating_sub(usize::from(wrapped));
+            let mount = tail_after_fields(line, skip)?;
             let disk = Disk {
                 used_percent: fields.get(4)?.trim_end_matches('%').parse().ok()?,
                 used: df_size_kib(fields.get(2)?)?,
@@ -550,14 +569,9 @@ pub fn parse_net(raw: &str) -> Vec<NetIface> {
 /// paired line by line, name is the last path segment, value divided by divisor
 /// (Linux reports millidegree Celsius → 1000)
 ///
-/// The two sides come from two independent `cat` globs, so the pairing is
-/// positional and only sound while both listed the same zones. A zone whose
-/// `temp` cannot be read contributes a line to one side and not the other,
-/// which shifts every later reading onto the preceding zone's name — a
-/// plausible-looking wrong answer. Counts that disagree are therefore reported
-/// as no temperatures at all. Pairing them at the source (one line per zone)
-/// is a change to the command manifest, which every installed status script
-/// would have to be reissued for.
+/// The pairing is positional, so counts that disagree (one of the two commands
+/// disabled) are reported as no temperatures at all: a line missing from one
+/// side would put every later reading under the preceding zone's name.
 pub fn parse_temps(types_raw: &str, values_raw: &str, divisor: f64) -> Temperatures {
     let mut temps = Temperatures::default();
     let types: Vec<&str> = types_raw.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -741,4 +755,22 @@ fn is_generic_arm_model(model: &str) -> bool {
             || arch
                 .strip_prefix("ARMv")
                 .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())))
+}
+
+#[cfg(test)]
+mod df_space_tests {
+    use super::*;
+
+    #[test]
+    fn parse_df_preserves_consecutive_spaces_and_wrapped_lvm_mountpoints() {
+        let raw = "Filesystem     Type  1K-blocks     Used Available Use% Mounted on\n\
+                   /dev/mapper/ubuntu--vg-ubuntu--lv\n\
+                                  ext4   10000000  2000000   8000000  20% /mnt/My  Data Drive\n\
+                   /dev/sda1      ext4    5000000  1000000   4000000  20% /Volumes/Two  Spaces\n";
+        let disks = parse_df(raw);
+        assert_eq!(disks.len(), 2);
+        assert_eq!(disks[0].path, "/dev/mapper/ubuntu--vg-ubuntu--lv");
+        assert_eq!(disks[0].mount, "/mnt/My  Data Drive");
+        assert_eq!(disks[1].mount, "/Volumes/Two  Spaces");
+    }
 }

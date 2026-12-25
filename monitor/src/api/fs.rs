@@ -5,14 +5,18 @@
 //! whenever it can reach sshd, so this endpoint exists for a host running the
 //! agent with no reachable sshd, and for the panel.
 //!
-//! **Every path goes through `core::fs_roots`**, which resolves it to a
-//! canonical path and refuses the agent's own state. Nothing in this file
-//! interprets a path itself; if a handler here takes a `&str` from a client and
-//! hands it to `tokio::fs` without going through [`FsRoots`], that is the bug.
+//! **Every path goes through `core::fs_roots`**, which resolves it through
+//! open directory descriptors (`sbm_fs::cap_dir::CapDir` on Unix) and refuses
+//! the agent's own state. Nothing in this file interprets a path itself; if a
+//! handler here takes a `&str` from a client and hands it to `tokio::fs`
+//! without going through [`FsRoots`], that is the bug.
 //! What the account may not read or write, the operating system refuses.
 
 use crate::api::WebError;
-use std::path::{Path, PathBuf};
+use sbm_fs::cap_dir::{CapDir, EntryKind, EntryMeta};
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -23,7 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
-use crate::core::fs_roots::FsDenied;
+use crate::core::fs_roots::{EntryStat, FsDenied, FsOpError, FsRoots, ResolvedParent};
 
 /// How much of a file is read per chunk. The same 32 KiB the SFTP path uses,
 /// for the same reason: big enough that the per-chunk overhead disappears,
@@ -157,10 +161,42 @@ fn failed(e: std::io::Error) -> HttpResponse {
         std::io::ErrorKind::NotADirectory => {
             HttpResponse::BadRequest().json(&serde_json::json!({ "error": "not_a_directory" }))
         }
+        std::io::ErrorKind::Unsupported => {
+            HttpResponse::NotImplemented().json(&serde_json::json!({ "error": e.to_string() }))
+        }
         _ => {
             HttpResponse::InternalServerError().json(&serde_json::json!({ "error": e.to_string() }))
         }
     }
+}
+
+fn op_failed(e: FsOpError) -> HttpResponse {
+    match e {
+        FsOpError::Denied(d) => denied(d),
+        FsOpError::NotRegularFile => {
+            HttpResponse::BadRequest().json(&serde_json::json!({ "error": "not a regular file" }))
+        }
+        FsOpError::Io(io) => failed(io),
+    }
+}
+
+fn op_err_string(e: FsOpError) -> String {
+    match e {
+        FsOpError::Denied(d) => d.to_string(),
+        FsOpError::NotRegularFile => "not a regular file".into(),
+        FsOpError::Io(io) => io.to_string(),
+    }
+}
+
+fn visible_roots(roots: &FsRoots) -> Vec<String> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .and_then(|home| std::fs::canonicalize(home).ok())
+        .filter(|home| !roots.hides(home));
+    home.iter()
+        .chain(roots.as_slice())
+        .map(|p| exposed_path(p))
+        .collect()
 }
 
 /// Where a file browser starts: the account's home directory, then the
@@ -172,16 +208,35 @@ pub async fn roots(
     if let Err(res) = admit(&req, &state, "roots", "").await {
         return Ok(res);
     }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .and_then(|home| std::fs::canonicalize(home).ok())
-        .filter(|home| !state.remote_access.fs.roots.hides(home));
-    let roots: Vec<String> = home
-        .iter()
-        .chain(state.remote_access.fs.roots.as_slice())
-        .map(|p| exposed_path(p))
-        .collect();
+    let st = state.clone();
+    let roots = match tokio::task::spawn_blocking(move || visible_roots(&st.remote_access.fs.roots)).await {
+        Ok(roots) => roots,
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
+    };
     Ok(HttpResponse::Ok().json(&serde_json::json!({ "roots": roots })))
+}
+
+/// Opens [raw_path] as a [`CapDir`], lists its entries, filters out protected
+/// state, sensitive virtual paths, and in-progress staging files, and stats
+/// each visible entry directly against the open directory FD on a blocking
+/// thread.
+fn list_entry_views(roots: &FsRoots, raw_path: &str) -> Result<Vec<EntryView>, FsOpError> {
+    let (dir, dir_path) = roots.open_dir(raw_path)?;
+    let dir_is_procfs = FsRoots::is_procfs_dir(&dir);
+    let names = dir.list_names().map_err(FsOpError::Io)?;
+    let mut entries = Vec::with_capacity(names.len());
+    for entry in names {
+        let name_str = entry.name.to_string_lossy();
+        if is_staging_name(&name_str) {
+            continue;
+        }
+        let entry_path = dir_path.join(&entry.name);
+        if roots.hides_in_dir(dir_is_procfs, &entry.name, &entry_path) {
+            continue;
+        }
+        entries.push(view_from_cap(&dir, &entry.name));
+    }
+    Ok(entries)
 }
 
 pub async fn list(
@@ -192,30 +247,17 @@ pub async fn list(
     if let Err(res) = admit(&req, &state, "list", &query.path).await {
         return Ok(res);
     }
-    let dir = match state.remote_access.fs.roots.resolve_existing(&query.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
+    let st = state.clone();
+    let raw = query.path.clone();
+    let entries = match tokio::task::spawn_blocking(move || {
+        list_entry_views(&st.remote_access.fs.roots, &raw)
+    })
+    .await
+    {
+        Ok(Ok(entries)) => entries,
+        Ok(Err(e)) => return Ok(op_failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
-
-    let mut reader = match tokio::fs::read_dir(&dir).await {
-        Ok(reader) => reader,
-        Err(e) => return Ok(failed(e)),
-    };
-    let roots = &state.remote_access.fs.roots;
-    let mut entries = Vec::new();
-    loop {
-        match reader.next_entry().await {
-            // The agent's own state is left out rather than shown and refused:
-            // a name that can be listed is a name somebody will try.
-            Ok(Some(entry)) if roots.hides(&entry.path()) => {}
-            // A write in progress, not a file anyone made: it becomes the real
-            // name on rename, or is removed.
-            Ok(Some(entry)) if is_staging_name(&entry.file_name().to_string_lossy()) => {}
-            Ok(Some(entry)) => entries.push(view_of(&entry.path()).await),
-            Ok(None) => break,
-            Err(e) => return Ok(failed(e)),
-        }
-    }
     Ok(HttpResponse::Ok().json(&entries))
 }
 
@@ -227,16 +269,19 @@ pub async fn stat(
     if let Err(res) = admit(&req, &state, "stat", &query.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_existing(&query.path) {
-        Ok(path) => path,
+    let st = state.clone();
+    let raw = query.path.clone();
+    let stat = match tokio::task::spawn_blocking(move || st.remote_access.fs.roots.stat_path(&raw)).await {
+        Ok(Ok(stat)) => stat,
         // Absence and refusal are one answer here, as they are everywhere
         // else in this module; the app treats a 404 as "not there".
-        Err(FsDenied::OutsideRoots) => {
+        Ok(Err(FsOpError::Denied(FsDenied::OutsideRoots))) => {
             return Ok(HttpResponse::NotFound().json(&serde_json::json!({ "error": "not found" })));
         }
-        Err(e) => return Ok(denied(e)),
+        Ok(Err(e)) => return Ok(op_failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
-    Ok(HttpResponse::Ok().json(&view_of(&path).await))
+    Ok(HttpResponse::Ok().json(&view_from_stat(stat)))
 }
 
 pub async fn read(
@@ -247,14 +292,13 @@ pub async fn read(
     if let Err(res) = admit(&req, &state, "read", &query.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_existing(&query.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
-    };
-
-    let mut file = match tokio::fs::File::open(&path).await {
-        Ok(file) => file,
-        Err(e) => return Ok(failed(e)),
+    let st = state.clone();
+    let raw = query.path.clone();
+    let opened = tokio::task::spawn_blocking(move || st.remote_access.fs.roots.open_read(&raw)).await;
+    let mut file = match opened {
+        Ok(Ok((file, _))) => tokio::fs::File::from_std(file),
+        Ok(Err(e)) => return Ok(op_failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
     let offset = query.offset.unwrap_or(0);
     if offset > 0
@@ -292,6 +336,134 @@ pub async fn read(
         .streaming(Box::pin(stream)))
 }
 
+enum CommitWriteError {
+    Modified,
+    Exists,
+    Io(std::io::Error),
+}
+
+/// Gives the staged [file] the owner and safe permission bits of [existing],
+/// the regular file it is about to replace. The open file descriptor is
+/// modified, never the staging name, so a symlink swapped in by another writer
+/// in the directory cannot be affected.
+///
+/// Setuid/setgid bits (`0o6000`) are always stripped so rewriting a file can
+/// never preserve or mint a set-id binary. If the original group cannot be
+/// preserved by `fchown`, group permission bits (`0o0070`) are cleared so the
+/// agent's primary group does not gain access meant for another group.
+#[cfg(unix)]
+fn carry_over(existing: &EntryMeta, file: &File) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, fchown};
+    let (Some(mode), Some(uid), Some(gid)) = (existing.mode, existing.uid, existing.gid) else {
+        return Ok(());
+    };
+    let made = file.metadata()?;
+    let mut kept_gid = made.gid() == gid;
+    if (made.uid(), made.gid()) != (uid, gid) {
+        // The owner is root's alone to give away; the group, one of its members' too.
+        match fchown(file, Some(uid), Some(gid)).or_else(|_| fchown(file, None, Some(gid))) {
+            Ok(()) => kept_gid = file.metadata()?.gid() == gid,
+            Err(e) => tracing::debug!("a replaced file keeps safe permissions, not its owner: {e}"),
+        }
+    }
+    let group = if kept_gid { 0 } else { 0o0070 };
+    CapDir::fchmod_file(file, mode & 0o0777 & !group)
+}
+
+/// Windows files carry no owner or mode over.
+#[cfg(not(unix))]
+fn carry_over(_existing: &EntryMeta, _file: &File) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Commits a staged [file] inside `parent` under [`REPLACE`]: checks
+/// `if_version`, carries over the existing file's owner and permissions when
+/// replacing, renames atomically relative to `parent`, and reads back the
+/// post-commit version.
+fn commit_staged_write(
+    parent: &CapDir,
+    file: File,
+    staging_name: &OsStr,
+    leaf_name: &OsStr,
+    if_version: Option<&str>,
+    no_replace: bool,
+) -> Result<Option<String>, CommitWriteError> {
+    if let Some(expected) = if_version {
+        let current = parent
+            .stat_nofollow(leaf_name)
+            .ok()
+            .and_then(|m| meta_version(&m));
+        if current.as_deref() != Some(expected) {
+            return Err(CommitWriteError::Modified);
+        }
+    }
+
+    if no_replace {
+        drop(file);
+        match parent.rename_to(staging_name, parent, leaf_name, true) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(CommitWriteError::Exists);
+            }
+            Err(e) => return Err(CommitWriteError::Io(e)),
+        }
+    } else {
+        // A restricted file (e.g. `0600`) is never replaced with an open one.
+        if let Ok(existing) = parent.stat_nofollow(leaf_name)
+            && existing.kind == EntryKind::File
+            && let Err(e) = carry_over(&existing, &file)
+        {
+            tracing::warn!("Could not carry {leaf_name:?}'s permissions over: {e}");
+            return Err(CommitWriteError::Io(e));
+        }
+        drop(file);
+        parent
+            .rename_to(staging_name, parent, leaf_name, false)
+            .map_err(CommitWriteError::Io)?;
+    }
+
+    Ok(parent
+        .stat_nofollow(leaf_name)
+        .ok()
+        .and_then(|m| meta_version(&m)))
+}
+
+struct StagedWrite {
+    parent: Arc<CapDir>,
+    leaf_name: OsString,
+    staging_name: OsString,
+    file: tokio::fs::File,
+    staged: Staged,
+}
+
+/// Resolves a write destination and creates its staging sibling inside the
+/// pinned [`CapDir`], constructing the [`Staged`] cleanup guard immediately so
+/// cancelling the caller's `await` still unlinks the staging file on drop.
+fn stage_write(roots: &FsRoots, raw: &str, no_replace: bool) -> Result<StagedWrite, FsOpError> {
+    let target = roots.open_write_target(raw, no_replace)?;
+    let parent = Arc::new(target.parent);
+    let staging_name = staging_file_name();
+    // Stage with `0o600` when overwriting an existing file so replacing a
+    // restricted file never exposes its new contents before `commit_staged_write`
+    // copies the original permissions; brand-new files keep process umask (`0o666`).
+    let create_mode = if parent.stat_nofollow(&target.name).is_ok() {
+        0o600
+    } else {
+        0o666
+    };
+    let std_file = parent
+        .create_new_file(&staging_name, create_mode)
+        .map_err(FsOpError::Io)?;
+    let staged = Staged::new(Arc::clone(&parent), staging_name.clone());
+    Ok(StagedWrite {
+        parent,
+        leaf_name: target.name,
+        staging_name,
+        file: tokio::fs::File::from_std(std_file),
+        staged,
+    })
+}
+
 pub async fn write(
     req: HttpRequest,
     query: web::types::Query<WriteQuery>,
@@ -301,29 +473,24 @@ pub async fn write(
     if let Err(res) = admit(&req, &state, "write", &query.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_new(&query.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
-    };
-
-    // Beside the destination, then renamed: the same contract the app's own
-    // backends keep, so a write that dies halfway leaves no half-file under
-    // the name something else is about to open. A rename within one directory
-    // is atomic; a temp dir elsewhere would make it a copy.
-    let staging = staging_path(&path);
-    let mut file = match tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&staging)
-        .await
+    let st = state.clone();
+    let raw = query.path.clone();
+    let no_replace = query.no_replace;
+    let StagedWrite {
+        parent,
+        leaf_name,
+        staging_name,
+        mut staged,
+        mut file,
+    } = match tokio::task::spawn_blocking(move || {
+        stage_write(&st.remote_access.fs.roots, &raw, no_replace)
+    })
+    .await
     {
-        Ok(file) => file,
-        Err(e) => return Ok(failed(e)),
+        Ok(Ok(opened)) => opened,
+        Ok(Err(e)) => return Ok(op_failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
-    // Removes the staged file on every way out but a successful rename,
-    // including the one no branch here sees: the client going away mid-upload
-    // drops this future, and the half-file must not stay in the directory.
-    let mut staged = Staged::new(staging.clone());
 
     let limit = state.remote_access.fs.max_write_bytes;
     let mut written: u64 = 0;
@@ -354,7 +521,6 @@ pub async fn write(
     {
         failure = Some(failed(e));
     }
-    drop(file);
 
     if let Some(res) = failure {
         return Ok(res);
@@ -362,57 +528,32 @@ pub async fn write(
 
     // From here to the rename is one step for every writer in this agent, so
     // two saves of one file cannot both pass the check below and then replace
-    // each other. A process outside the agent can still write between the
-    // check and the rename: POSIX has no rename-if-unchanged, so that is
-    // narrowed to this short window rather than closed.
+    // each other.
     let _replacing = REPLACE.lock().await;
-
-    // Optimistic concurrency for the panel's editor: a caller that read the
-    // file states the `version` it saw, and one whose file has moved on is
-    // answered 409 with nothing written. A file that is no longer there is the
-    // same answer — it was deleted after it was opened, and recreating it here
-    // would be the lost update this is meant to prevent.
-    //
-    // After root resolution and the transport rule, so a caller that may not
-    // write here cannot use the answer to learn a file's state; after the upload, so
-    // the check is the last thing before the rename. The comparison is against
-    // the resolved target, the same file a listing resolves to (a listing uses
-    // `symlink_metadata`, so a link is described rather than followed; for the
-    // regular files an editor opens the two agree).
-    if let Some(expected) = query.if_version.as_deref()
-        && version_at(&path).await.as_deref() != Some(expected)
+    let expected = query.if_version.clone();
+    let commit_parent = Arc::clone(&parent);
+    let file = file.into_std().await;
+    let version = match tokio::task::spawn_blocking(move || {
+        commit_staged_write(
+            &commit_parent,
+            file,
+            &staging_name,
+            &leaf_name,
+            expected.as_deref(),
+            no_replace,
+        )
+    })
+    .await
     {
-        return Ok(HttpResponse::Conflict().json(&serde_json::json!({ "error": "modified" })));
-    }
-
-    if query.no_replace {
-        // Refused by the filesystem in the same step as the rename, so a name
-        // another process takes at any moment is neither replaced nor reported
-        // as this write's. A new name has no mode to carry over.
-        if let Err(res) = rename_no_replace(&staging, &path).await {
-            return Ok(res);
+        Ok(Ok(version)) => version,
+        Ok(Err(CommitWriteError::Modified)) => {
+            return Ok(HttpResponse::Conflict().json(&serde_json::json!({ "error": "modified" })));
         }
-    } else {
-        // The staged file was created with the process umask, and the rename
-        // carries that mode onto the destination — so overwriting a 0600 file
-        // would quietly leave it 0644. Whatever was there keeps its
-        // permissions, and a mode that cannot be carried over fails the write
-        // rather than replacing a restricted file with an open one.
-        if let Ok(existing) = tokio::fs::metadata(&path).await
-            && let Err(e) = tokio::fs::set_permissions(&staging, existing.permissions()).await
-        {
-            tracing::warn!("Could not carry {path:?}'s permissions over: {e}");
-            return Ok(failed(e));
-        }
-        if let Err(e) = tokio::fs::rename(&staging, &path).await {
-            return Ok(failed(e));
-        }
-    }
+        Ok(Err(CommitWriteError::Exists)) => return Ok(exists()),
+        Ok(Err(CommitWriteError::Io(e))) => return Ok(failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
+    };
     staged.keep();
-    // Read while the lock is still held, so it is this write's version and
-    // not that of another of this agent's writers: the editor sends it back
-    // as the next save's `if_version`.
-    let version = version_at(&path).await;
     Ok(HttpResponse::Ok().json(&serde_json::json!({ "bytes": written, "version": version })))
 }
 
@@ -424,14 +565,26 @@ pub async fn mkdir(
     if let Err(res) = admit(&req, &state, "mkdir", &body.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_new(&body.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
-    };
-    match tokio::fs::create_dir_all(&path).await {
-        Ok(()) => Ok(HttpResponse::Ok().build()),
-        Err(e) => Ok(failed(e)),
+    let st = state.clone();
+    let raw = body.path.clone();
+    match tokio::task::spawn_blocking(move || st.remote_access.fs.roots.create_dir_all(&raw)).await {
+        Ok(Ok(())) => Ok(HttpResponse::Ok().build()),
+        Ok(Err(e)) => Ok(op_failed(e)),
+        Err(e) => Ok(failed(std::io::Error::other(e))),
     }
+}
+
+/// Removes [target] under the writers' lock, so a guarded write never checks a
+/// file this is halfway through removing. Not for as long as a whole tree takes:
+/// every save would wait.
+async fn remove_target(target: ResolvedParent, recursive: bool) -> std::io::Result<()> {
+    let replacing = REPLACE.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let tree = recursive && target.parent.stat_nofollow(&target.name)?.kind == EntryKind::Dir;
+        let _replacing = (!tree).then_some(replacing);
+        target.parent.remove_entry(&target.name, recursive)
+    })
+    .await?
 }
 
 pub async fn remove(
@@ -442,49 +595,15 @@ pub async fn remove(
     if let Err(res) = admit(&req, &state, "remove", &body.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_entry(&body.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
+    let st = state.clone();
+    let raw = body.path.clone();
+    let target = match tokio::task::spawn_blocking(move || st.remote_access.fs.roots.prepare_remove(&raw)).await {
+        Ok(Ok(target)) => target,
+        Ok(Err(e)) => return Ok(op_failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
-    // Nor is a directory the agent's own state is in — see `Protected`.
-    if let Err(e) = state.remote_access.fs.roots.check_mutable(&path) {
-        return Ok(denied(e));
-    }
 
-    // A root itself is not deletable through this API. Removing the thing the
-    // confinement is defined against would leave the API pointed at nothing,
-    // and no client means to do it.
-    if state
-        .remote_access
-        .fs
-        .roots
-        .as_slice()
-        .iter()
-        .any(|root| root == &path)
-    {
-        return Ok(denied(FsDenied::OutsideRoots));
-    }
-
-    // Under the writers' lock, so a guarded write never checks a file this is
-    // halfway through removing.
-    let _replacing = REPLACE.lock().await;
-    let meta = match tokio::fs::symlink_metadata(&path).await {
-        Ok(meta) => meta,
-        Err(e) => return Ok(failed(e)),
-    };
-    // A link is deleted, never followed: removing what it points at is not
-    // what anyone means by deleting a shortcut — and here it would also be a
-    // way to reach the agent's own state.
-    let result = if meta.is_dir() {
-        if body.recursive {
-            tokio::fs::remove_dir_all(&path).await
-        } else {
-            tokio::fs::remove_dir(&path).await
-        }
-    } else {
-        tokio::fs::remove_file(&path).await
-    };
-    match result {
+    match remove_target(target, body.recursive).await {
         Ok(()) => Ok(HttpResponse::Ok().build()),
         Err(e) => Ok(failed(e)),
     }
@@ -498,58 +617,37 @@ pub async fn rename(
     if let Err(res) = admit(&req, &state, "rename", &body.from).await {
         return Ok(res);
     }
-    let roots = &state.remote_access.fs.roots;
-    // Both ends checked. Only checking the source would make rename a way to
-    // move a file anywhere the agent can write.
-    let from = match roots.resolve_entry(&body.from) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
+    let st = state.clone();
+    let raw_from = body.from.clone();
+    let raw_to = body.to.clone();
+    let (src, dst) = match tokio::task::spawn_blocking(move || {
+        st.remote_access.fs.roots.prepare_rename(&raw_from, &raw_to)
+    })
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(e)) => return Ok(op_failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
-    let to = match roots.resolve_new(&body.to) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
-    };
-    // Moving a directory the agent's state is in would carry that state to a
-    // name nothing protects — see `Protected`.
-    for end in [&from, &to] {
-        if let Err(e) = roots.check_mutable(end) {
-            return Ok(denied(e));
-        }
-    }
-    // As in `remove`: a root is what the confinement is defined against, and
-    // renaming one leaves it pointing at a path that no longer exists — after
-    // which every request 403s because nothing under it can be canonicalised.
-    if roots.as_slice().iter().any(|root| root == &from) {
-        return Ok(denied(FsDenied::OutsideRoots));
-    }
+
     // Under the writers' lock, like a write's own rename.
     let _replacing = REPLACE.lock().await;
-    let renamed = if body.no_replace {
-        rename_no_replace(&from, &to).await
-    } else {
-        tokio::fs::rename(&from, &to).await.map_err(failed)
-    };
-    Ok(match renamed {
-        Ok(()) => HttpResponse::Ok().build(),
-        Err(res) => res,
+    let no_replace = body.no_replace;
+    match tokio::task::spawn_blocking(move || {
+        src.parent
+            .rename_to(&src.name, &dst.parent, &dst.name, no_replace)
     })
+    .await
+    {
+        Ok(Ok(())) => Ok(HttpResponse::Ok().build()),
+        Ok(Err(e)) if no_replace && e.kind() == std::io::ErrorKind::AlreadyExists => Ok(exists()),
+        Ok(Err(e)) => Ok(failed(e)),
+        Err(e) => Ok(failed(std::io::Error::other(e))),
+    }
 }
 
 fn exists() -> HttpResponse {
     HttpResponse::Conflict().json(&serde_json::json!({ "error": "exists" }))
-}
-
-/// `from` to `to` unless anything is at `to` via `sbm_fs::rename_no_replace`
-/// (atomic where the filesystem supports exclusive rename; check-then-rename
-/// fallback otherwise), returning 409 `exists` when occupied.
-async fn rename_no_replace(from: &Path, to: &Path) -> Result<(), HttpResponse> {
-    let (from, to) = (from.to_path_buf(), to.to_path_buf());
-    match tokio::task::spawn_blocking(move || sbm_fs::rename_no_replace(&from, &to)).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(exists()),
-        Ok(Err(e)) => Err(failed(e)),
-        Err(e) => Err(failed(std::io::Error::other(e))),
-    }
 }
 
 pub async fn chmod(
@@ -560,53 +658,55 @@ pub async fn chmod(
     if let Err(res) = admit(&req, &state, "chmod", &body.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_existing(&body.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
+    let st = state.clone();
+    let raw = body.path.clone();
+    let mode = body.mode;
+    match tokio::task::spawn_blocking(move || st.remote_access.fs.roots.chmod_path(&raw, mode)).await {
+        Ok(Ok(())) => Ok(HttpResponse::Ok().build()),
+        Ok(Err(e)) => Ok(op_failed(e)),
+        Err(e) => Ok(failed(std::io::Error::other(e))),
+    }
+}
+
+fn view_from_meta(name: String, meta: &EntryMeta, link_target: Option<String>) -> EntryView {
+    let kind = match meta.kind {
+        EntryKind::Symlink => "link",
+        EntryKind::Dir => "dir",
+        EntryKind::File => "file",
+        EntryKind::Other => "other",
     };
-    // A directory the agent's state is in keeps its mode: opening it up is
-    // handing the state to whoever else is on the machine.
-    if let Err(e) = state.remote_access.fs.roots.check_mutable(&path) {
-        return Ok(denied(e));
+
+    EntryView {
+        name,
+        kind,
+        size: (meta.kind == EntryKind::File).then_some(meta.len),
+        modified: meta
+            .modified
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64),
+        mode: meta.mode.map(|m| m & 0o7777),
+        link_target,
+        // A link's own time and size are not what a write compares (it
+        // resolves the path and checks the file it lands on), so a token for
+        // the link could never match; and following it here could describe
+        // the agent's own state. A client editing through a link asks
+        // `/fs/stat`, which resolves and checks the path first.
+        version: meta_version(meta),
     }
-    set_mode(&path, body.mode).await
 }
 
-#[cfg(unix)]
-async fn set_mode(path: &Path, mode: u32) -> Result<HttpResponse, WebError> {
-    use std::os::unix::fs::PermissionsExt;
-    // Permission bits only. The type bits live in the same number on some
-    // platforms and setting them is not what `chmod` means.
-    let perms = std::fs::Permissions::from_mode(mode & 0o7777);
-    match tokio::fs::set_permissions(path, perms).await {
-        Ok(()) => Ok(HttpResponse::Ok().build()),
-        Err(e) => Ok(failed(e)),
-    }
+fn view_from_stat(stat: EntryStat) -> EntryView {
+    let link_target = stat.link_target.map(|p| exposed_path(&p));
+    view_from_meta(stat.name, &stat.meta, link_target)
 }
 
-#[cfg(not(unix))]
-async fn set_mode(_path: &Path, _mode: u32) -> Result<HttpResponse, WebError> {
-    // Windows has no POSIX mode to set, and the app asks first: its
-    // `FileBackendTraits.permissions` is what decides whether the menu entry
-    // is drawn at all.
-    Ok(HttpResponse::NotImplemented()
-        .json(&serde_json::json!({ "error": "this platform has no file modes" })))
-}
-
-/// One entry, described the way the app's `FileEntry` is.
-///
-/// `symlink_metadata` rather than `metadata`: a listing should say "this is a
-/// link", not silently describe whatever it points at — which may be the
-/// agent's own state, or may not exist.
-async fn view_of(path: &Path) -> EntryView {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned());
-
-    let Ok(meta) = tokio::fs::symlink_metadata(path).await else {
+/// One entry, described directly from its parent [`CapDir`] without following
+/// symlinks.
+fn view_from_cap(dir: &CapDir, name: &OsStr) -> EntryView {
+    let display = name.to_string_lossy().into_owned();
+    let Ok(meta) = dir.stat_nofollow(name) else {
         return EntryView {
-            name,
+            name: display,
             kind: "other",
             size: None,
             modified: None,
@@ -615,58 +715,25 @@ async fn view_of(path: &Path) -> EntryView {
             version: None,
         };
     };
-
-    let kind = if meta.is_symlink() {
-        "link"
-    } else if meta.is_dir() {
-        "dir"
-    } else if meta.is_file() {
-        "file"
-    } else {
-        "other"
-    };
-
-    let link_target = if meta.is_symlink() {
-        tokio::fs::read_link(path)
-            .await
-            .ok()
-            .map(|p| exposed_path(&p))
+    let link_target = if meta.kind == EntryKind::Symlink {
+        dir.readlink(name).ok().map(|p| exposed_path(&p))
     } else {
         None
     };
+    view_from_meta(display, &meta, link_target)
+}
 
-    EntryView {
-        name,
-        kind,
-        size: meta.is_file().then_some(meta.len()),
-        modified: meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64),
-        mode: mode_of(&meta),
-        link_target,
-        // A link's own time and size are not what a write compares (it
-        // resolves the path and checks the file it lands on), so a token for
-        // the link could never match; and following it here could describe
-        // the agent's own state. A client editing through a link asks
-        // `/fs/stat`, which resolves and checks the path first.
-        version: if meta.is_symlink() { None } else { version_of(&meta) },
+/// This exact state of a non-symlink entry, as an opaque token: modification
+/// time in nanoseconds since the epoch and the size. `None` for symlinks or
+/// where the platform does not report a time.
+fn meta_version(meta: &EntryMeta) -> Option<String> {
+    if meta.kind == EntryKind::Symlink {
+        return None;
     }
+    Some(version_token(meta.modified?, meta.len))
 }
 
-/// This exact state of a file, as an opaque token: modification time in
-/// nanoseconds since the epoch and the size. `None` where the platform does not
-/// report a time — the caller then has no guard rather than a wrong one.
-///
-/// Nanoseconds because a second is coarse enough for two writes to share one;
-/// the size is there so a change is visible even where the clock has no
-/// sub-second resolution.
-fn version_of(meta: &std::fs::Metadata) -> Option<String> {
-    Some(version_token(meta.modified().ok()?, meta.len()))
-}
-
-/// [`version_of`]'s token from its parts. A time before the epoch is a valid
+/// [`meta_version`]'s token from its parts. A time before the epoch is a valid
 /// time (`touch -d 1960-01-01`) and gets a `-`, rather than no token and so no
 /// guard at all.
 fn version_token(modified: std::time::SystemTime, size: u64) -> String {
@@ -674,14 +741,6 @@ fn version_token(modified: std::time::SystemTime, size: u64) -> String {
         Ok(after) => format!("{}-{size}", after.as_nanos()),
         Err(before) => format!("-{}-{size}", before.duration().as_nanos()),
     }
-}
-
-/// [`version_of`] for a path, resolved. `None` when it cannot be stated — the
-/// file is not there, or the platform does not say — which the write's
-/// `if_version` check reads as "not what the caller saw".
-async fn version_at(path: &Path) -> Option<String> {
-    let meta = tokio::fs::metadata(path).await.ok()?;
-    version_of(&meta)
 }
 
 /// Paths crossing the HTTP boundary use `/` on every platform, matching the
@@ -707,18 +766,7 @@ fn exposed_path(path: &Path) -> String {
     }
 }
 
-#[cfg(unix)]
-fn mode_of(meta: &std::fs::Metadata) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt;
-    Some(meta.permissions().mode() & 0o7777)
-}
-
-#[cfg(not(unix))]
-fn mode_of(_meta: &std::fs::Metadata) -> Option<u32> {
-    None
-}
-
-/// The marker [`staging_path`] puts in a name.
+/// The marker [`staging_file_name`] puts in a name.
 const STAGING_MARK: &str = ".sbm-part-";
 
 /// Whether a name is a write's staged copy.
@@ -726,18 +774,21 @@ fn is_staging_name(name: &str) -> bool {
     name.contains(STAGING_MARK)
 }
 
-/// A staged file that is removed when this is dropped, unless [`Self::keep`]
-/// was called after it was renamed into place. A drop runs whichever way the
-/// write ends, cancellation included, which no explicit cleanup branch can
-/// promise.
+/// A staged file pinned to its parent [`CapDir`] that is unlinked when this is
+/// dropped, unless [`Self::keep`] was called after it was renamed into place.
 struct Staged {
-    path: PathBuf,
+    dir: Arc<CapDir>,
+    name: OsString,
     keep: bool,
 }
 
 impl Staged {
-    fn new(path: PathBuf) -> Self {
-        Self { path, keep: false }
+    fn new(dir: Arc<CapDir>, name: OsString) -> Self {
+        Self {
+            dir,
+            name,
+            keep: false,
+        }
     }
 
     fn keep(&mut self) {
@@ -749,23 +800,19 @@ impl Drop for Staged {
     fn drop(&mut self) {
         if !self.keep {
             // Synchronous on purpose: a drop cannot await, and this is one
-            // unlink. After a successful rename the name is already gone.
-            let _ = std::fs::remove_file(&self.path);
+            // unlinkat against the pinned `CapDir`.
+            let _ = self.dir.unlink(&self.name);
         }
     }
 }
 
-/// Where a write parks its bytes until it can be renamed into place: a sibling
-/// with a short name of its own, so a destination name near the filesystem's
-/// limit still leaves room for it.
-///
-/// The process id and a counter, so two writes to one path from two requests
-/// cannot stage onto each other.
-fn staging_path(path: &Path) -> PathBuf {
+/// A short sibling name inside the destination's parent directory where a
+/// write parks its bytes until renamed into place.
+fn staging_file_name() -> OsString {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!("{STAGING_MARK}{}-{n}", std::process::id()))
+    OsString::from(format!("{STAGING_MARK}{}-{n}", std::process::id()))
 }
 
 /// Shared filesystem operations for the MCP tools (`api::mcp`), under the
@@ -792,18 +839,9 @@ pub(crate) mod mcp_ops {
     pub(crate) async fn roots(state: &Arc<AppState>, remote_ip: Option<String>) -> Value {
         record_fs(state, remote_ip, "roots", "").await;
         let st = state.clone();
-        let roots = tokio::task::spawn_blocking(move || {
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .and_then(|home| std::fs::canonicalize(home).ok())
-                .filter(|home| !st.remote_access.fs.roots.hides(home));
-            home.iter()
-                .chain(st.remote_access.fs.roots.as_slice())
-                .map(|p| exposed_path(p))
-                .collect::<Vec<String>>()
-        })
-        .await
-        .unwrap_or_default();
+        let roots = tokio::task::spawn_blocking(move || visible_roots(&st.remote_access.fs.roots))
+            .await
+            .unwrap_or_default();
         json!({ "roots": roots })
     }
 
@@ -815,25 +853,10 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "list", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let dir = blocking(move || {
-            st.remote_access
-                .fs
-                .roots
-                .resolve_existing(&raw)
-                .map_err(|e| e.to_string())
+        let entries = blocking(move || {
+            list_entry_views(&st.remote_access.fs.roots, &raw).map_err(op_err_string)
         })
         .await?;
-        let mut reader = tokio::fs::read_dir(&dir).await.map_err(|e| e.to_string())?;
-        let roots = &state.remote_access.fs.roots;
-        let mut entries = Vec::new();
-        loop {
-            match reader.next_entry().await.map_err(|e| e.to_string())? {
-                Some(entry) if roots.hides(&entry.path()) => {}
-                Some(entry) if is_staging_name(&entry.file_name().to_string_lossy()) => {}
-                Some(entry) => entries.push(view_of(&entry.path()).await),
-                None => break,
-            }
-        }
         Ok(json!({ "entries": entries }))
     }
 
@@ -845,18 +868,18 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "stat", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
+        let stat = blocking(move || {
             st.remote_access
                 .fs
                 .roots
-                .resolve_existing(&raw)
+                .stat_path(&raw)
                 .map_err(|e| match e {
-                    FsDenied::OutsideRoots => "not found".to_string(),
-                    other => other.to_string(),
+                    FsOpError::Denied(FsDenied::OutsideRoots) => "not found".to_string(),
+                    other => op_err_string(other),
                 })
         })
         .await?;
-        Ok(serde_json::to_value(view_of(&path).await).unwrap_or(Value::Null))
+        Ok(serde_json::to_value(view_from_stat(stat)).unwrap_or(Value::Null))
     }
 
     pub(crate) async fn read(
@@ -869,25 +892,17 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "read", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
+        let (std_file, meta) = blocking(move || {
             st.remote_access
                 .fs
                 .roots
-                .resolve_existing(&raw)
-                .map_err(|e| e.to_string())
+                .open_read(&raw)
+                .map_err(op_err_string)
         })
         .await?;
-        let pre_meta = tokio::fs::metadata(&path).await.map_err(|e| e.to_string())?;
-        if !pre_meta.is_file() {
-            return Err("not a regular file".into());
-        }
-        let mut file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
-        let meta = file.metadata().await.map_err(|e| e.to_string())?;
-        if !meta.is_file() {
-            return Err("not a regular file".into());
-        }
-        let total_bytes = meta.len();
-        let version = version_of(&meta);
+        let mut file = tokio::fs::File::from_std(std_file);
+        let total_bytes = meta.len;
+        let version = meta_version(&meta);
         let cap = max_bytes.unwrap_or(DEFAULT_READ_MAX).min(HARD_READ_MAX);
         if offset > 0 {
             file.seek(std::io::SeekFrom::Start(offset))
@@ -952,41 +967,40 @@ pub(crate) mod mcp_ops {
         }
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
-            st.remote_access
-                .fs
-                .roots
-                .resolve_new(&raw)
-                .map_err(|e| e.to_string())
+        let StagedWrite {
+            parent,
+            leaf_name,
+            staging_name,
+            mut staged,
+            mut file,
+        } = blocking(move || {
+            stage_write(&st.remote_access.fs.roots, &raw, false).map_err(op_err_string)
         })
         .await?;
-        let staging = staging_path(&path);
-        let mut opts = tokio::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let mut file = opts.open(&staging).await.map_err(|e| e.to_string())?;
-        let mut staged = Staged::new(staging.clone());
         file.write_all(bytes).await.map_err(|e| e.to_string())?;
         file.flush().await.map_err(|e| e.to_string())?;
-        drop(file);
+        let file = file.into_std().await;
 
         let _replacing = REPLACE.lock().await;
-        if let Some(expected) = if_version
-            && version_at(&path).await.as_deref() != Some(expected)
-        {
-            return Err("modified: file changed since if_version".into());
-        }
-        if let Ok(existing) = tokio::fs::metadata(&path).await {
-            tokio::fs::set_permissions(&staging, existing.permissions())
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        tokio::fs::rename(&staging, &path)
-            .await
-            .map_err(|e| e.to_string())?;
+        let expected = if_version.map(ToOwned::to_owned);
+        let commit_parent = Arc::clone(&parent);
+        let version = blocking(move || {
+            commit_staged_write(
+                &commit_parent,
+                file,
+                &staging_name,
+                &leaf_name,
+                expected.as_deref(),
+                false,
+            )
+            .map_err(|e| match e {
+                CommitWriteError::Modified => "modified: file changed since if_version".into(),
+                CommitWriteError::Exists => "exists".into(),
+                CommitWriteError::Io(io) => io.to_string(),
+            })
+        })
+        .await?;
         staged.keep();
-        let version = version_at(&path).await;
         Ok(json!({ "bytes": bytes.len(), "version": version }))
     }
 
@@ -998,17 +1012,14 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "mkdir", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
+        blocking(move || {
             st.remote_access
                 .fs
                 .roots
-                .resolve_new(&raw)
-                .map_err(|e| e.to_string())
+                .create_dir_all(&raw)
+                .map_err(op_err_string)
         })
         .await?;
-        tokio::fs::create_dir_all(&path)
-            .await
-            .map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true }))
     }
 
@@ -1021,30 +1032,15 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "remove", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
-            let roots = &st.remote_access.fs.roots;
-            let path = roots.resolve_entry(&raw).map_err(|e| e.to_string())?;
-            roots.check_mutable(&path).map_err(|e| e.to_string())?;
-            if roots.as_slice().iter().any(|root| root == &path) {
-                return Err(FsDenied::OutsideRoots.to_string());
-            }
-            Ok(path)
+        let target = blocking(move || {
+            st.remote_access
+                .fs
+                .roots
+                .prepare_remove(&raw)
+                .map_err(op_err_string)
         })
         .await?;
-        let _replacing = REPLACE.lock().await;
-        let meta = tokio::fs::symlink_metadata(&path)
-            .await
-            .map_err(|e| e.to_string())?;
-        if meta.is_dir() {
-            if recursive {
-                tokio::fs::remove_dir_all(&path).await
-            } else {
-                tokio::fs::remove_dir(&path).await
-            }
-        } else {
-            tokio::fs::remove_file(&path).await
-        }
-        .map_err(|e| e.to_string())?;
+        remove_target(target, recursive).await.map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true }))
     }
 
@@ -1058,23 +1054,21 @@ pub(crate) mod mcp_ops {
         let st = state.clone();
         let rf = raw_from.to_owned();
         let rt = raw_to.to_owned();
-        let (from, to) = blocking(move || {
-            let roots = &st.remote_access.fs.roots;
-            let from = roots.resolve_entry(&rf).map_err(|e| e.to_string())?;
-            let to = roots.resolve_new(&rt).map_err(|e| e.to_string())?;
-            for end in [&from, &to] {
-                roots.check_mutable(end).map_err(|e| e.to_string())?;
-            }
-            if roots.as_slice().iter().any(|root| root == &from) {
-                return Err(FsDenied::OutsideRoots.to_string());
-            }
-            Ok((from, to))
+        let (src, dst) = blocking(move || {
+            st.remote_access
+                .fs
+                .roots
+                .prepare_rename(&rf, &rt)
+                .map_err(op_err_string)
         })
         .await?;
         let _replacing = REPLACE.lock().await;
-        tokio::fs::rename(&from, &to)
-            .await
-            .map_err(|e| e.to_string())?;
+        blocking(move || {
+            src.parent
+                .rename_to(&src.name, &dst.parent, &dst.name, false)
+                .map_err(|e| e.to_string())
+        })
+        .await?;
         Ok(json!({ "ok": true }))
     }
 
@@ -1087,27 +1081,15 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "chmod", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
-            let roots = &st.remote_access.fs.roots;
-            let path = roots.resolve_existing(&raw).map_err(|e| e.to_string())?;
-            roots.check_mutable(&path).map_err(|e| e.to_string())?;
-            Ok(path)
+        blocking(move || {
+            st.remote_access
+                .fs
+                .roots
+                .chmod_path(&raw, mode)
+                .map_err(op_err_string)
         })
         .await?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = std::fs::Permissions::from_mode(mode & 0o7777);
-            tokio::fs::set_permissions(&path, perms)
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(json!({ "ok": true }))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (&path, mode);
-            Err("this platform has no file modes".into())
-        }
+        Ok(json!({ "ok": true }))
     }
 }
 
@@ -1128,17 +1110,67 @@ mod tests {
         assert_eq!(version_token(UNIX_EPOCH, 0), "0-0");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_replaced_file_keeps_its_group_and_mode_and_is_staged_privately() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let roots = FsRoots::from_canonical(vec![root.clone()]);
+        let path = root.join("app.env");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let stage = || stage_write(&roots, path.to_str().unwrap(), false).map_err(op_err_string).unwrap();
+
+        std::fs::write(&path, "SECRET=1").unwrap();
+        // Another group this account is in, as a web server's; the owner takes root.
+        let own = std::fs::metadata(&path).unwrap().gid();
+        let groups = std::process::Command::new("id").arg("-G").output().unwrap().stdout;
+        let other = String::from_utf8(groups).unwrap().split_whitespace().filter_map(|g| g.parse().ok()).find(|g| *g != own);
+        if let Some(gid) = other {
+            chown(&path, None, Some(gid)).unwrap();
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o2640)).unwrap();
+
+        // Its name put on something else meanwhile.
+        let write = stage();
+        let staging = root.join(&write.staging_name);
+        assert_eq!(mode(&staging), 0o600);
+        let (moved, victim) = (root.join("moved"), root.join("victim"));
+        std::fs::write(&victim, "").unwrap();
+        let victim_mode = mode(&victim);
+        std::fs::rename(&staging, &moved).unwrap();
+        std::os::unix::fs::symlink(&victim, &staging).unwrap();
+        let existing = write.parent.stat_nofollow(&write.leaf_name).unwrap();
+        carry_over(&existing, &write.file.into_std().await).unwrap();
+        assert_eq!(mode(&victim), victim_mode);
+        // Set-id bits are stripped, the rest of the mode is kept.
+        assert_eq!(mode(&moved), 0o0640);
+        assert_eq!(std::fs::metadata(&moved).unwrap().gid(), other.unwrap_or(own));
+
+        // The whole write, onto the name itself.
+        let mut write = stage();
+        let file = write.file.into_std().await;
+        assert!(commit_staged_write(&write.parent, file, &write.staging_name, &write.leaf_name, None, false).is_ok());
+        write.staged.keep();
+        assert_eq!((mode(&path), std::fs::metadata(&path).unwrap().gid()), (0o0640, other.unwrap_or(own)));
+    }
+
     #[test]
     fn a_staged_file_goes_unless_it_was_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let dropped = dir.path().join("a.sbm-part-1-1");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let cap = Arc::new(CapDir::open_root(&root).unwrap());
+
+        let dropped_name = OsString::from("a.sbm-part-1-1");
+        let dropped = root.join(&dropped_name);
         std::fs::write(&dropped, "half").unwrap();
-        drop(Staged::new(dropped.clone()));
+        drop(Staged::new(Arc::clone(&cap), dropped_name));
         assert!(!dropped.exists(), "a dropped write leaves no staged file");
 
-        let kept = dir.path().join("b.sbm-part-1-2");
+        let kept_name = OsString::from("b.sbm-part-1-2");
+        let kept = root.join(&kept_name);
         std::fs::write(&kept, "whole").unwrap();
-        let mut staged = Staged::new(kept.clone());
+        let mut staged = Staged::new(cap, kept_name);
         staged.keep();
         drop(staged);
         assert!(kept.exists(), "a kept one is the renamed file's business");
@@ -1148,27 +1180,31 @@ mod tests {
     /// compares the file it lands on, which the link's own metadata is not.
     /// Its target, read through `/fs/stat`'s resolved path, has one.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_listed_link_has_no_version_and_its_target_does() {
+    #[test]
+    fn a_listed_link_has_no_version_and_its_target_does() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("note.txt");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let target = root.join("note.txt");
         std::fs::write(&target, "text").unwrap();
-        let link = dir.path().join("link.txt");
+        let link = root.join("link.txt");
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        let listed = view_of(&link).await;
+        let cap = CapDir::open_root(&root).unwrap();
+        let listed = view_from_cap(&cap, OsStr::new("link.txt"));
         assert_eq!(listed.kind, "link");
         assert_eq!(listed.version, None);
 
-        let resolved = view_of(&std::fs::canonicalize(&link).unwrap()).await;
-        assert_eq!(resolved.version, version_at(&link).await);
+        let roots = FsRoots::from_canonical(vec![root]);
+        let resolved = view_from_stat(roots.stat_path(link.to_str().unwrap()).unwrap());
+        let direct = view_from_stat(roots.stat_path(target.to_str().unwrap()).unwrap());
+        assert_eq!(resolved.version, direct.version);
         assert!(resolved.version.is_some());
     }
 
     #[test]
     fn a_staging_name_is_recognised() {
-        let staged = staging_path(Path::new("/srv/note.txt"));
-        assert!(is_staging_name(&staged.file_name().unwrap().to_string_lossy()));
+        let staged = staging_file_name();
+        assert!(is_staging_name(&staged.to_string_lossy()));
         assert!(!is_staging_name("note.txt"));
     }
 }

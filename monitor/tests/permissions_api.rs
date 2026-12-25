@@ -316,6 +316,8 @@ fn jwt_issued_ago(ago: i64) -> String {
         sub: server_box_monitor::api::auth::SUBJECT.to_string(),
         exp: (now + 3600) as usize,
         iat: (now - ago) as usize,
+        iat_ms: None,
+        pwd_since: None,
     };
     server_box_monitor::api::auth::sign_token(&claims, SECRET).unwrap()
 }

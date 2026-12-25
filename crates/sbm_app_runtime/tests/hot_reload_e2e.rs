@@ -266,7 +266,19 @@ async fn native_ui_component_render_and_event_roundtrip() {
     let hydrated = mgr.list("en");
     assert_eq!(
         hydrated[0].subscribed_hooks,
-        HookKind::ALL.into_iter().filter(|k| *k != HookKind::ServerStatus).collect::<Vec<_>>()
+        [
+            HookKind::ServerConnected,
+            HookKind::ServerDisconnected,
+            HookKind::ServerError,
+            HookKind::ServerAdded,
+            HookKind::ServerRemoved,
+            HookKind::SessionOpened,
+            HookKind::AppForeground,
+            HookKind::AppBackground,
+            HookKind::PluginEnabled,
+            HookKind::PluginUpdated,
+            HookKind::PluginDisabling,
+        ]
     );
 
     // Reactive `ui.spec` + `ui.action` roundtrip validated against DAG & patch bounds.
@@ -630,7 +642,7 @@ async fn cron_pilot_plugin_reactive_ui_crud_and_streaming_job() {
 
     // 6. Execute streaming jobs.runTask
     let exit_code = mgr
-        .invoke("serverbox.cron", ExportKind::Job, "runTask", &json!({"command": "/bin/echo hi"}), host.clone())
+        .invoke("serverbox.cron", ExportKind::Job, "runTask", &json!({"id": toggled_id}), host.clone())
         .await
         .unwrap();
     assert_eq!(exit_code, json!(0));
@@ -1192,7 +1204,8 @@ async fn bundled_lk_firewall_plugin_runs_end_to_end_in_wasmtime() {
     .unwrap();
     assert!(host.root_scripts.lock().unwrap().is_empty());
 
-    // 6. Matching fingerprint with keep-open prepends TCP:22 allow BEFORE delete
+    // 6. Matching fingerprint with keep-open allows TCP:22 however far the delete gets,
+    // and after it: `ufw` adds nothing while a rule for the same is there
     mgr.invoke(
         "serverbox.firewall",
         ExportKind::Ui,
@@ -1205,9 +1218,11 @@ async fn bundled_lk_firewall_plugin_runs_end_to_end_in_wasmtime() {
     {
         let scripts = host.root_scripts.lock().unwrap();
         assert_eq!(scripts.len(), 1);
-        let allow_pos = scripts[0].find("ufw prepend allow in proto tcp from any to any port 22").expect("keep-open allow");
-        let del_pos = scripts[0].find("ufw --force delete").expect("delete");
-        assert!(allow_pos < del_pos, "keep-open rule must precede delete");
+        let (keep_open, delete) = scripts[0]
+            .split_once("trap 'trap - EXIT; keep_open || exit $?' EXIT\n")
+            .expect("keep-open runs at the end");
+        assert!(keep_open.contains("ufw prepend allow in proto tcp from any to any port 22"));
+        assert!(delete.contains("ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22"));
     }
 
     // 7. Safe add rule executes immediately and reloads inline without confirmation sheet
@@ -2069,6 +2084,46 @@ fn cached_metadata_restores_lazily_and_prunes_orphan_cwasm_cache() {
     assert!(!orphan.exists(), "orphan .cwasm cache file should be pruned on restore");
     assert!(!other_backend.exists(), "another backend's .cwasm should be pruned on restore");
     assert_eq!(compiled(), 1, "the active plugin's own .cwasm stays");
+}
+
+/// iOS moves an app's data with every update.
+#[test]
+fn installed_plugins_are_found_where_the_folder_was_moved_to() {
+    const MINIMAL_COMPONENT_WASM: &[u8] = b"\x00asm\x0d\x00\x01\x00";
+    let dir = tempfile::tempdir().unwrap();
+    let before = dir.path().join("before/plugins");
+    {
+        let mgr = PluginManager::new(before.clone()).unwrap();
+        for version in ["0.1.0", "0.2.0"] {
+            let manifest = serde_json::to_vec(&json!({
+                "publisher": "lk",
+                "name": "moved",
+                "version": version,
+                "api": 2,
+                "kind": "wasm",
+                "title": "Moved",
+                "glyph": "clock",
+                "tone": "teal",
+                "permissions": []
+            }))
+            .unwrap();
+            mgr.install_fsba(&make_fsba(&manifest, MINIMAL_COMPONENT_WASM), "en", true).unwrap();
+        }
+    }
+    let after = dir.path().join("after/plugins");
+    std::fs::create_dir_all(after.parent().unwrap()).unwrap();
+    std::fs::rename(&before, &after).unwrap();
+
+    let mgr = PluginManager::new(after.clone()).unwrap();
+    let listed = mgr.list("en");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].version, "0.2.0");
+    assert!(listed[0].enabled);
+    // The version kept to go back to moved as well.
+    assert_eq!(listed[0].previous_version.as_deref(), Some("0.1.0"));
+    assert_eq!(mgr.rollback("lk.moved", "en").unwrap().version, "0.1.0");
+    drop(mgr);
+    assert_eq!(PluginManager::new(after).unwrap().list("en")[0].version, "0.1.0");
 }
 
 #[test]

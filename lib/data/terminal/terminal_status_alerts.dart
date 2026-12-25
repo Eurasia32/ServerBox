@@ -1,3 +1,4 @@
+import 'package:server_box/data/terminal/terminal_commands.dart';
 import 'package:server_box/data/terminal/terminal_status.dart';
 import 'package:server_box/data/terminal/tmux/tmux_ids.dart';
 import 'package:xterm_plus/core.dart';
@@ -44,18 +45,15 @@ final class TerminalStatusAlerts {
   TerminalStatusAlerts({
     this.longCommand = const Duration(seconds: 30),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _commands = TerminalCommands(now: now);
 
   /// How long a command has to run for its end to be worth an alert.
   final Duration longCommand;
 
-  final DateTime Function() _now;
+  final TerminalCommands _commands;
 
   /// What each alerting record last said, by terminal and record.
   final _said = <String, String>{};
-
-  /// When each terminal's running command was first seen running.
-  final _commandSince = <String, DateTime>{};
 
   /// The alerts since the last call, the most urgent first.
   List<TerminalStatusAlert> take(TerminalStatus status) {
@@ -101,20 +99,14 @@ final class TerminalStatusAlerts {
           );
         }
       }
-
-      final command = records.command;
-      if (command != null && command.running) {
-        _commandSince.putIfAbsent(terminal, _now);
-      } else if (_commandSince.remove(terminal) case final since?) {
-        if (command != null && _now().difference(since) >= longCommand) {
-          alerts.add(CommandAlert(command.exitCode, pane: pane));
-        }
+    }
+    for (final end in _commands.take(status)) {
+      if (end.ran >= longCommand) {
+        alerts.add(CommandAlert(end.exitCode, pane: end.pane));
       }
     }
 
     _said.removeWhere((key, _) => !present.contains(key));
-    final terminalKeys = {for (final (key, _, _) in terminals) key};
-    _commandSince.removeWhere((key, _) => !terminalKeys.contains(key));
     alerts.sort((a, b) => a.state.index.compareTo(b.state.index));
     return alerts;
   }

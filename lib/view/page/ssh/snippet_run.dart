@@ -1441,6 +1441,9 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
         widget.spi,
         autoEnter: true,
         alive: () => identical(_sess.foreground, shell),
+        // Moved into a workspace that mirrors its input, it still runs on the
+        // one server it was started for.
+        typeWith: _sess.typeAsApp,
       );
     } catch (e, s) {
       Loggers.app.warning('Snippet run failed', e, s);

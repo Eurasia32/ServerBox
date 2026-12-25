@@ -139,6 +139,8 @@ export function deriveSteps(
   let files: Attachment[] = []
   let seenPrompt = false
   let replies = 0
+  /// Why the model gave no answer, while nothing came after that.
+  let broke: { reason: 'error' | 'aborted'; message: string } | null = null
   const lastArea = (): Area => steps.at(-1)?.area ?? 'system'
   const conversation = (): Step => {
     const last = steps.at(-1)
@@ -152,6 +154,7 @@ export function deriveSteps(
   for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
     const m = e.type === 'message' ? e.message : undefined
     if (!m) continue
+    broke = null
     if (m.role === 'user') {
       const text = textOf(m.content)
       if (!seenPrompt) {
@@ -200,7 +203,7 @@ export function deriveSteps(
       }
       if (!calls.length) {
         if (m.stopReason === 'error' || m.stopReason === 'aborted') {
-          if (m.errorMessage) conversation().error = m.errorMessage
+          broke = { reason: m.stopReason, message: m.errorMessage ?? '' }
         } else if (text) {
           // The first words with no step yet are the reply; later ones are
           // the conversation in the step they follow.
@@ -254,6 +257,12 @@ export function deriveSteps(
     } else {
       s.state = isActive(status) ? 'running' : 'cancelled'
     }
+  }
+  if (broke !== null && !isActive(status) && (broke.reason === 'error' || status === 'failed')) {
+    const s = blank(`reply:${replies++}`, 'reply', lastArea())
+    s.state = 'failed'
+    s.error = broke.message
+    steps.push(s)
   }
   if (live) {
     const s = steps.find((x) => x.id === live.toolCallId)

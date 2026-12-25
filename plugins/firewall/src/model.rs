@@ -196,6 +196,32 @@ pub fn port_spec_covers(spec: Option<&str>, port: u16) -> bool {
 }
 
 /// Whether `network` (IP or CIDR) contains `addr`.
+/// `network` in one spelling: without the host's bits, and without a prefix that
+/// is all of them. As it is when it is no address.
+fn canonical_network(network: &str) -> String {
+    let (host, prefix) = network.split_once('/').unwrap_or((network, ""));
+    let Ok(addr) = host.parse::<IpAddr>() else {
+        return network.to_owned();
+    };
+    let (bits, width) = match addr {
+        IpAddr::V4(a) => (u128::from(u32::from(a)) << 96, 32),
+        IpAddr::V6(a) => (u128::from(a), 128),
+    };
+    let prefix = match prefix {
+        "" => width,
+        p => match p.parse::<u32>() {
+            Ok(p) if p <= width => p,
+            _ => return network.to_owned(),
+        },
+    };
+    let bits = bits & u128::MAX.checked_shl(128 - prefix).unwrap_or(0);
+    let addr = match addr {
+        IpAddr::V4(_) => IpAddr::V4(((bits >> 96) as u32).into()),
+        IpAddr::V6(_) => IpAddr::V6(bits.into()),
+    };
+    if prefix == width { addr.to_string() } else { format!("{addr}/{prefix}") }
+}
+
 pub fn network_contains(network: &str, addr: IpAddr) -> Option<bool> {
     let (base, prefix) = match network.split_once('/') {
         Some((base, prefix)) => (base, Some(prefix)),
@@ -416,7 +442,7 @@ pub fn parse_probe(output: &str) -> FirewallProbeResult {
 
 pub mod ufw {
     use super::{
-        ENV, FirewallAccess, FirewallReach, Judged, decide, family_of, has_control, holds,
+        ENV, FirewallAccess, FirewallReach, Judged, canonical_network, decide, family_of, has_control, holds,
         normalize_newlines, port_spec_covers, shell_quote_unix as quote, valid_interface,
     };
     use serde::{Deserialize, Serialize};
@@ -630,7 +656,82 @@ pub mod ufw {
         pub tuples: Vec<String>,
     }
 
+    impl UfwEndpoint {
+        fn same_as(&self, other: &Self) -> bool {
+            let network = |e: &Self| {
+                e.address
+                    .as_deref()
+                    .map(canonical_network)
+                    .filter(|n| n != ANY4 && n != ANY6)
+            };
+            let ports = |e: &Self| {
+                let mut ports: Vec<String> =
+                    e.port.iter().flat_map(|p| p.split(',')).map(str::to_owned).collect();
+                ports.sort();
+                ports
+            };
+            self.app == other.app && network(self) == network(other) && ports(self) == ports(other)
+        }
+    }
+
     impl UfwRule {
+        /// Whether `ufw` takes the two for one rule: all but the action, the log
+        /// and the comment is the same. Added again with another of those, a rule
+        /// is changed where it is.
+        pub(super) fn same_place(&self, other: &Self) -> bool {
+            let family = self.ip_version == UfwIpVersion::Both
+                || other.ip_version == UfwIpVersion::Both
+                || self.ip_version == other.ip_version;
+            family
+                && self.routed == other.routed
+                && self.direction == other.direction
+                && self.protocol == other.protocol
+                && self.interface_in == other.interface_in
+                && self.interface_out == other.interface_out
+                && self.to.same_as(&other.to)
+                && self.from.same_as(&other.from)
+        }
+
+        /// Whether `ufw` deletes `other` with this. An application profile is one
+        /// rule there, however many ports it has, each of which is one here.
+        pub(super) fn deleted_with(&self, other: &Self) -> bool {
+            // A port beside a profile is one of the profile's, any other the rule's own.
+            let end = |e: &UfwEndpoint| {
+                (e.app.clone(), e.address.clone(), e.port.clone().filter(|_| e.app.is_none()))
+            };
+            let family = self.ip_version == UfwIpVersion::Both
+                || other.ip_version == UfwIpVersion::Both
+                || self.ip_version == other.ip_version;
+            (self.to.app.is_some() || self.from.app.is_some())
+                && family
+                && self.action == other.action
+                && self.log == other.log
+                && self.routed == other.routed
+                && self.direction == other.direction
+                && self.interface_in == other.interface_in
+                && self.interface_out == other.interface_out
+                && end(&self.to) == end(&other.to)
+                && end(&self.from) == end(&other.from)
+        }
+
+        /// The rule [`allow_tcp_command`] adds.
+        pub(super) fn allow_tcp(port: u16) -> Self {
+            Self {
+                action: UfwAction::Allow,
+                direction: UfwDirection::Incoming,
+                routed: false,
+                log: None,
+                protocol: Some("tcp".into()),
+                to: UfwEndpoint { port: Some(port.to_string()), ..Default::default() },
+                from: UfwEndpoint::default(),
+                interface_in: None,
+                interface_out: None,
+                comment: None,
+                ip_version: UfwIpVersion::Both,
+                tuples: Vec::new(),
+            }
+        }
+
         fn judge(&self, access: &FirewallAccess) -> Option<Judged> {
             if self.routed || self.direction != UfwDirection::Incoming {
                 return None;
@@ -756,10 +857,26 @@ pub mod ufw {
         pub fn with_rules_for(&self, access: &FirewallAccess, added: &[UfwRule], prepend: bool) -> Vec<UfwRule> {
             let base = self.rules_for(access);
             if prepend {
-                added.iter().chain(base).cloned().collect()
-            } else {
-                base.iter().chain(added).cloned().collect()
+                return added.iter().chain(base).cloned().collect();
             }
+            let mut rules = base.to_vec();
+            for rule in added {
+                let mut replaced = false;
+                for existing in &mut rules {
+                    if existing.same_place(rule) {
+                        // Not at the end: ahead of the rules after it, as it was.
+                        *existing = rule.clone();
+                        replaced = true;
+                        if rule.ip_version != UfwIpVersion::Both {
+                            break;
+                        }
+                    }
+                }
+                if !replaced {
+                    rules.push(rule.clone());
+                }
+            }
+            rules
         }
     }
 
@@ -1215,23 +1332,106 @@ pub mod ufw {
         format!("ufw logging {}", level.name())
     }
 
+    /// First, or as far ahead as this `ufw` can put it: `prepend` is of 0.36, and
+    /// `insert` refuses where there is no rule yet. What it replaces may be gone
+    /// by now, so an error is not enough.
     pub fn allow_tcp_command(port: u16) -> String {
-        format!("ufw prepend allow in proto tcp from any to any port {port}")
+        let rule = format!("allow in proto tcp from any to any port {port}");
+        format!("ufw prepend {rule} || ufw insert 1 {rule} || ufw {rule}")
+    }
+
+    /// `value` as one word of a command that is also shown: quoted when it has to be.
+    fn word(value: &str) -> String {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"_./:,+-".contains(&b);
+        if !value.is_empty() && value.bytes().all(plain) { value.to_owned() } else { quote(value) }
+    }
+
+    /// Deletes the rule of `tuple` alone: the addresses are of one family, spelled
+    /// out where the rule has any.
+    ///
+    /// By what it says and not by its number. `ufw` counts an application profile
+    /// as one rule and writes a tuple for each of its ports, so a number read off
+    /// the file named another rule. One that is not there is refused.
+    fn delete_command(tuple: &str) -> Option<String> {
+        let rule = parse_tuple(&[tuple], UfwIpVersion::V4)?;
+        let fields: Vec<&str> = tuple.strip_prefix(TUPLE_PREFIX)?.trim().split(' ').collect();
+        let (to, from) = (fields.get(3)?, fields.get(5)?);
+        let mut words: Vec<String> = vec!["ufw --force".into()];
+        if rule.routed {
+            words.push("route".into());
+        }
+        words.extend(["delete".into(), rule.action.name().into()]);
+        let on = |interface: &Option<String>| {
+            interface.iter().flat_map(|i| ["on".to_owned(), word(i)]).collect::<Vec<_>>()
+        };
+        for (direction, interface) in [
+            (UfwDirection::Incoming, &rule.interface_in),
+            (UfwDirection::Outgoing, &rule.interface_out),
+        ] {
+            if interface.is_some() || (rule.direction == direction && !rule.routed) {
+                words.push(direction.token().into());
+                words.extend(on(interface));
+            }
+        }
+        words.extend(rule.log.map(|log| log.token().to_owned()));
+        // A profile says its own protocol.
+        if rule.to.app.is_none()
+            && rule.from.app.is_none()
+            && let Some(protocol) = &rule.protocol
+        {
+            words.extend(["proto".into(), word(protocol)]);
+        }
+        for (side, address, end) in [("from", from, &rule.from), ("to", to, &rule.to)] {
+            words.extend([side.into(), word(address)]);
+            match (&end.app, &end.port) {
+                (Some(app), _) => words.extend(["app".into(), word(app)]),
+                (None, Some(port)) => words.extend(["port".into(), word(port)]),
+                (None, None) => {}
+            }
+        }
+        Some(words.join(" "))
     }
 
     pub fn delete_commands(rule: &UfwRule) -> Vec<String> {
-        rule.tuples
+        let Some(pairs): Option<Vec<(&String, String)>> = rule
+            .tuples
             .iter()
-            .flat_map(|tuple| {
+            .map(|tuple| Some((tuple, delete_command(tuple)?)))
+            .collect()
+        else {
+            return Vec::new();
+        };
+        pairs
+            .into_iter()
+            .flat_map(|(tuple, command)| {
                 [
                     format!("t={}", quote(tuple)),
                     format!(
-                        "n=$(grep -h '^{TUPLE_PREFIX}' {RULES4} {RULES6} 2>/dev/null | grep -nxF -e \"$t\" | head -n 1 | cut -d: -f1)"
+                        r#"cat {RULES4} {RULES6} 2>/dev/null | grep -qxF -e "$t" || {{ echo "Rule not found: $t" >&2; exit 3; }}"#
                     ),
-                    r#"[ -n "$n" ] || { echo "Rule not found: $t" >&2; exit 3; }"#.to_owned(),
-                    r#"ufw --force delete "$n""#.to_owned(),
+                    command,
+                    // It says so and succeeds when it deletes nothing.
+                    format!(
+                        r#"if cat {RULES4} {RULES6} 2>/dev/null | grep -qxF -e "$t"; then echo "Rule not deleted: $t" >&2; exit 3; fi"#
+                    ),
                 ]
             })
+            .collect()
+    }
+
+    /// Lets TCP `port` in ahead of every rule in `rules`.
+    ///
+    /// `ufw` adds nothing where a rule for the same is there already, wherever it
+    /// is and whatever it does, so that one goes first.
+    pub fn keep_open_commands(port: u16, rules: &[UfwRule]) -> Vec<String> {
+        let open = UfwRule::allow_tcp(port);
+        rules
+            .iter()
+            .filter(|r| r.same_place(&open))
+            .flat_map(|r| &r.tuples)
+            .filter_map(|t| delete_command(t))
+            .map(|c| format!("{c} || true"))
+            .chain([allow_tcp_command(port)])
             .collect()
     }
 
@@ -2767,6 +2967,9 @@ pub mod change {
         pub confirm: bool,
         pub keep_open: Vec<String>,
         pub keep_open_default: bool,
+        /// Whether `keep_open` is for after the change, which deletes the rule it
+        /// adds.
+        pub keep_open_last: bool,
         pub countdown: bool,
     }
 
@@ -2776,11 +2979,20 @@ pub mod change {
         }
 
         pub fn script_commands(&self, keep_open: bool) -> Vec<String> {
-            let mut commands = if keep_open {
-                self.keep_open.clone()
-            } else {
-                Vec::new()
-            };
+            let mut commands = Vec::new();
+            if keep_open && self.keep_open_last {
+                // However far the change gets.
+                commands.push("keep_open() {".into());
+                commands.push("krc=0".into());
+                for c in &self.keep_open {
+                    commands.push(format!("{{ {c}; }} || krc=$?"));
+                }
+                commands.push("return $krc".into());
+                commands.push("}".into());
+                commands.push("trap 'trap - EXIT; keep_open || exit $?' EXIT".into());
+            } else if keep_open {
+                commands.extend(self.keep_open.iter().cloned());
+            }
             commands.extend(self.commands.iter().cloned());
             commands
         }
@@ -2858,6 +3070,7 @@ pub mod change {
         Plan {
             keep_open_default: !rescue.is_empty() && countdown,
             keep_open: rescue,
+            keep_open_last: false,
             countdown,
             confirm,
             destructive: destructive || (!always_confirm && !worse.is_empty()),
@@ -2867,14 +3080,14 @@ pub mod change {
         }
     }
 
-    fn ufw_keep_open(accesses: &[FirewallAccess]) -> Vec<String> {
+    fn ports_of(accesses: &[FirewallAccess]) -> Vec<u16> {
         let mut ports: Vec<u16> = Vec::new();
         for a in accesses {
             if !ports.contains(&a.port) {
                 ports.push(a.port);
             }
         }
-        ports.into_iter().map(ufw::allow_tcp_command).collect()
+        ports
     }
 
     pub fn ufw_plan(
@@ -2883,6 +3096,10 @@ pub mod change {
         accesses: &[FirewallAccess],
     ) -> Result<Plan, ChangeError> {
         let now = |a: &FirewallAccess| s.reach(a, None, None, None);
+        let ufw_keep_open = |shut: &[FirewallAccess]| {
+            ports_of(shut).into_iter().flat_map(|p| ufw::keep_open_commands(p, &s.rules)).collect::<Vec<_>>()
+        };
+        let keeps_open = |r: &UfwRule| ports_of(accesses).into_iter().any(|p| r.same_place(&UfwRule::allow_tcp(p)));
         Ok(match change {
             UfwChange::Enable => {
                 let e = effects(
@@ -2955,14 +3172,20 @@ pub mod change {
                         let rest: Vec<UfwRule> = s
                             .rules_for(a)
                             .iter()
-                            .filter(|r| !r.tuples.iter().any(|t| rule.tuples.contains(t)))
+                            .filter(|r| !r.tuples.iter().any(|t| rule.tuples.contains(t)) && !rule.deleted_with(r))
                             .cloned()
                             .collect();
                         s.reach(a, None, Some(&rest), None)
                     },
                     false,
                 );
-                plan(ufw::delete_commands(rule), e, vec![], true, true, ufw_keep_open)
+                let commands = ufw::delete_commands(rule);
+                if commands.is_empty() {
+                    return Err(ChangeError::NoSuchRule);
+                }
+                let mut p = plan(commands, e, vec![], true, true, ufw_keep_open);
+                p.keep_open_last = keeps_open(rule);
+                p
             }
             UfwChange::AddRule { draft } => {
                 let command = ufw::add_command(draft).map_err(ChangeError::Draft)?;
@@ -2977,10 +3200,9 @@ pub mod change {
                     false,
                 );
                 let mut p = plan(vec![command], e, vec![], false, false, ufw_keep_open);
-                // A prepended rule runs after keep-open and lands ahead of it (and UFW
-                // replaces an identical allow rule when only the action differs), so a
-                // keep-open rescue cannot reliably prevent lockout here.
-                if draft.prepend && !p.keep_open.is_empty() {
+                // A prepended rule lands ahead of keep-open, and one for the same traffic
+                // takes its place: neither leaves it to keep anything open.
+                if (draft.prepend || added.iter().any(keeps_open)) && !p.keep_open.is_empty() {
                     p.keep_open.clear();
                     p.keep_open_default = false;
                 }
@@ -3444,8 +3666,20 @@ Ports:
         assert!(plan.keep_open_default);
         assert_eq!(
             plan.keep_open,
-            vec!["ufw prepend allow in proto tcp from any to any port 22"]
+            vec![
+                "ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22 || true",
+                "ufw --force delete allow in proto tcp from ::/0 to ::/0 port 22 || true",
+                "ufw prepend allow in proto tcp from any to any port 22 \
+                 || ufw insert 1 allow in proto tcp from any to any port 22 \
+                 || ufw allow in proto tcp from any to any port 22",
+            ]
         );
+
+        // After the deletion: `ufw` would add nothing while the rule is there.
+        assert!(plan.keep_open_last);
+        let script = plan.script_commands(true).join("\n");
+        assert!(script.find("trap ").unwrap() < script.find("t='### tuple").unwrap(), "{script}");
+        assert!(!plan.script_commands(false).join("\n").contains("keep_open"));
 
         // Prepending a rule that blocks SSH requires confirmation and does NOT offer an
         // ineffective keep-open rescue toggle (since prepend runs after rescue and would
@@ -3483,6 +3717,217 @@ Ports:
         assert!(p_empty.countdown);
         assert!(p_empty.keep_open.is_empty());
         assert!(!p_empty.keep_open_default);
+    }
+
+    fn ufw_rules(v4: &[&str], v6: &[&str]) -> UfwSnapshot {
+        let raw = format!(
+            "SrvBoxUfw.Version\tufw 0.36.2\nSrvBoxUfw.Status\tStatus: active\nSrvBoxUfw.Defaults\nIPV6=yes\n\
+             DEFAULT_INPUT_POLICY=\"DROP\"\nSrvBoxUfw.V4\n{}\nSrvBoxUfw.V6\n{}\n",
+            v4.iter().map(|t| format!("### tuple ### {t}")).collect::<Vec<_>>().join("\n"),
+            v6.iter().map(|t| format!("### tuple ### {t}")).collect::<Vec<_>>().join("\n"),
+        );
+        ufw::parse(&raw).unwrap()
+    }
+
+    fn over_ssh() -> FirewallAccess {
+        FirewallAccess {
+            via: FirewallAccessVia::Ssh,
+            port: 22,
+            client: Some("10.0.0.5".into()),
+            server: Some("10.0.0.1".into()),
+            iface: None,
+        }
+    }
+
+    /// Each checked against ufw 0.36.2: the rule goes, and no other.
+    #[test]
+    fn a_ufw_rule_is_deleted_by_what_it_says() {
+        let of = |tuple: &str| {
+            let snap = if tuple.contains("::") { ufw_rules(&[], &[tuple]) } else { ufw_rules(&[tuple], &[]) };
+            let commands = ufw::delete_commands(&snap.rules[0]);
+            commands.into_iter().filter(|c| c.starts_with("ufw")).collect::<Vec<_>>().join("\n")
+        };
+        for (tuple, command) in [
+            (
+                "allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in comment=535348",
+                "ufw --force delete allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 22",
+            ),
+            ("allow any 443 ::/0 any ::/0 in", "ufw --force delete allow in from ::/0 to ::/0 port 443"),
+            ("allow esp any 0.0.0.0/0 any 0.0.0.0/0 in", "ufw --force delete allow in proto esp from 0.0.0.0/0 to 0.0.0.0/0"),
+            (
+                "allow udp 137,138 0.0.0.0/0 any 0.0.0.0/0 Samba - in",
+                "ufw --force delete allow in from 0.0.0.0/0 to 0.0.0.0/0 app Samba",
+            ),
+            (
+                "allow udp 9 0.0.0.0/0 137,138 10.0.0.1 - My%20App in",
+                "ufw --force delete allow in from 10.0.0.1 app 'My App' to 0.0.0.0/0 port 9",
+            ),
+            (
+                "route:allow tcp 80 10.0.0.2 any 0.0.0.0/0 in_eth0!out_eth1",
+                "ufw --force route delete allow in on eth0 out on eth1 proto tcp from 0.0.0.0/0 to 10.0.0.2 port 80",
+            ),
+            (
+                "limit_log-all tcp 22 192.168.1.1 1000 10.0.0.0/8 in_eth0",
+                "ufw --force delete limit in on eth0 log-all proto tcp from 10.0.0.0/8 port 1000 to 192.168.1.1 port 22",
+            ),
+            ("reject udp 53 1.1.1.1 any 0.0.0.0/0 out", "ufw --force delete reject out proto udp from 0.0.0.0/0 to 1.1.1.1 port 53"),
+        ] {
+            assert_eq!(of(tuple), command, "{tuple}");
+        }
+    }
+
+    #[test]
+    fn deleting_a_port_of_an_application_deletes_the_application() {
+        let snap = ufw_rules(
+            &[
+                "allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 Remote - in",
+                "allow tcp 5900 0.0.0.0/0 any 0.0.0.0/0 Remote - in",
+                "allow tcp 5900 0.0.0.0/0 any 10.0.0.0/8 Remote - in",
+            ],
+            &[],
+        );
+        let plan = ufw_plan(
+            &snap,
+            &UfwChange::DeleteRule { tuples: snap.rules[1].tuples.clone() },
+            &[over_ssh()],
+        )
+        .unwrap();
+        assert!(plan.countdown, "SSH goes with it");
+        assert!(snap.rules[1].deleted_with(&snap.rules[0]));
+        assert!(!snap.rules[1].deleted_with(&snap.rules[2]));
+    }
+
+    #[test]
+    fn a_ufw_rule_added_again_changes_the_one_there() {
+        let deny = |port: &str, from: &str| {
+            let mut draft = UfwRuleDraft::new(UfwAction::Deny, UfwDirection::Incoming);
+            draft.protocol = Some("tcp".into());
+            draft.port = port.into();
+            draft.from = from.into();
+            UfwChange::AddRule { draft }
+        };
+        let snap = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in comment=535348"], &["allow tcp 22 ::/0 any ::/0 in"]);
+        let plan = ufw_plan(&snap, &deny("22", ""), &[over_ssh()]).unwrap();
+        assert!(plan.confirm && plan.countdown);
+        // It would have the place of the rule that keeps SSH open.
+        assert!(plan.keep_open.is_empty() && !plan.keep_open_default);
+        // At the end, after the rule that lets SSH in.
+        assert!(!ufw_plan(&snap, &deny("22", "10.0.0.0/8"), &[over_ssh()]).unwrap().countdown);
+
+        let narrow = ufw_rules(&["allow tcp 22,80 0.0.0.0/0 any 10.0.0.0/8 in"], &[]);
+        assert!(ufw_plan(&narrow, &deny("80,22", "10.1.2.3/8"), &[over_ssh()]).unwrap().countdown);
+        assert!(!ufw_plan(&narrow, &deny("80,22", "10.1.2.3"), &[over_ssh()]).unwrap().countdown);
+    }
+
+    #[test]
+    fn same_place_distinguishes_v4_and_v6_rules() {
+        let v4 = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in"], &[]);
+        let v6 = ufw_rules(&[], &["allow tcp 22 ::/0 any ::/0 in"]);
+        assert!(!v4.rules[0].same_place(&v6.rules[0]));
+        assert!(!v6.rules[0].same_place(&v4.rules[0]));
+        assert!(v4.rules[0].same_place(&UfwRule::allow_tcp(22)));
+        assert!(v6.rules[0].same_place(&UfwRule::allow_tcp(22)));
+    }
+
+    #[test]
+    fn explicit_zero_cidr_matches_any_for_lockout_and_keep_open() {
+        let mut deny_v4_any = UfwRuleDraft::new(UfwAction::Deny, UfwDirection::Incoming);
+        deny_v4_any.protocol = Some("tcp".into());
+        deny_v4_any.port = "22".into();
+        deny_v4_any.from = "0.0.0.0/0".into();
+
+        // Replaces existing allow-22 in-place instead of appending after it.
+        let snap = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in"], &[]);
+        let p = ufw_plan(&snap, &UfwChange::AddRule { draft: deny_v4_any.clone() }, &[over_ssh()]).unwrap();
+        assert!(p.confirm && p.countdown);
+        assert!(p.keep_open.is_empty() && !p.keep_open_default);
+
+        // With empty rules + allow policy, deny from 0.0.0.0/0 would overwrite keep-open.
+        let mut empty_allow = snap.clone();
+        empty_allow.rules.clear();
+        empty_allow.v6_rules.clear();
+        empty_allow.policies.insert(UfwChain::Incoming, UfwPolicy::Allow);
+        let p_empty =
+            ufw_plan(&empty_allow, &UfwChange::AddRule { draft: deny_v4_any }, &[over_ssh()]).unwrap();
+        assert!(p_empty.confirm && p_empty.countdown);
+        assert!(p_empty.keep_open.is_empty() && !p_empty.keep_open_default);
+
+        // IPv6 ::/0 does not falsely match an IPv4-only rule.
+        let mut deny_v6_any = UfwRuleDraft::new(UfwAction::Deny, UfwDirection::Incoming);
+        deny_v6_any.protocol = Some("tcp".into());
+        deny_v6_any.port = "22".into();
+        deny_v6_any.from = "::/0".into();
+        let p_v6 = ufw_plan(&snap, &UfwChange::AddRule { draft: deny_v6_any }, &[over_ssh()]).unwrap();
+        assert!(!p_v6.countdown);
+    }
+
+    #[test]
+    fn delete_rule_rejects_unparseable_or_empty_tuples() {
+        let mut snap = ufw_rules(&["allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in"], &[]);
+        snap.rules[0].tuples = vec!["### tuple ### malformed".into()];
+        assert_eq!(
+            ufw_plan(
+                &snap,
+                &UfwChange::DeleteRule { tuples: snap.rules[0].tuples.clone() },
+                &[],
+            ),
+            Err(ChangeError::NoSuchRule)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keep_open_trap_still_runs_allow_when_cleanup_fails_and_propagates_allow_failure() {
+        let rescue_plan = Plan {
+            commands: vec!["true".into()],
+            effects: Vec::new(),
+            notes: Vec::new(),
+            destructive: true,
+            confirm: true,
+            keep_open: vec!["false || true".into(), "echo RESCUED".into()],
+            keep_open_default: true,
+            keep_open_last: true,
+            countdown: true,
+        };
+        let s = script(&rescue_plan.script_commands(true));
+        let out = std::process::Command::new("sh").args(["-c", &s]).output().unwrap();
+        assert!(out.status.success(), "{s}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "RESCUED");
+
+        let failing_rescue = Plan {
+            keep_open: vec!["false".into(), "echo SECOND".into()],
+            ..rescue_plan.clone()
+        };
+        let s2 = script(&failing_rescue.script_commands(true));
+        let out2 = std::process::Command::new("sh").args(["-c", &s2]).output().unwrap();
+        assert!(!out2.status.success(), "{s2}: {out2:?}");
+        assert_eq!(String::from_utf8_lossy(&out2.stdout).trim(), "SECOND");
+
+        // Explicit exit 3 after an output command must survive the EXIT trap.
+        let failing_main = Plan {
+            commands: vec![r#"{ echo "missing" >&2; exit 3; }"#.into()],
+            ..rescue_plan
+        };
+        let s3 = script(&failing_main.script_commands(true));
+        let out3 = std::process::Command::new("sh").args(["-c", &s3]).output().unwrap();
+        assert_eq!(out3.status.code(), Some(3), "{s3}: {out3:?}");
+        assert_eq!(String::from_utf8_lossy(&out3.stdout).trim(), "RESCUED");
+    }
+
+    #[test]
+    fn networks_have_one_spelling() {
+        for (network, canonical) in [
+            ("10.1.2.3/8", "10.0.0.0/8"),
+            ("10.1.2.3/32", "10.1.2.3"),
+            ("0.0.0.0/0", "0.0.0.0/0"),
+            ("2001:DB8::1/32", "2001:db8::/32"),
+            ("::1/128", "::1"),
+            ("fe80::1", "fe80::1"),
+            ("10.0.0.1/33", "10.0.0.1/33"),
+            ("host", "host"),
+        ] {
+            assert_eq!(canonical_network(network), canonical);
+        }
     }
 
     #[test]

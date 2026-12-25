@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/route.dart';
+import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
@@ -116,6 +117,7 @@ void main() {
     Widget? home,
     Locale locale = const Locale('en'),
     RemoteDesktopSessionsState? sessions,
+    AppTab? homeTab,
   }) async {
     // The view, not `setSurfaceSize` — that changes layout without changing
     // what `MediaQuery` reports.
@@ -126,6 +128,8 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          if (homeTab != null)
+            currentHomeTabProvider.overrideWithBuild((_, _) => homeTab),
           if (sessions != null)
             remoteDesktopSessionsProvider.overrideWith(
               () => _FixedRemoteDesktopSessions(sessions),
@@ -267,6 +271,128 @@ void main() {
       lessThan(tester.getTopLeft(railSession).dy),
     );
   });
+
+  testWidgets('a certificate that arrived while the page was away is asked about', (
+    tester,
+  ) async {
+    final profile = Stores.remoteDesktop.forServer(sid).single;
+    await pumpPage(
+      tester,
+      width: 834,
+      home: const RemoteDesktopTabPage(),
+      sessions: RemoteDesktopSessionsState(
+        sessions: {
+          profile.id: RemoteDesktopSessionView(
+            profile: profile,
+            certificate: const RemoteDesktopCertificatePrompt(
+              sha256: 'ab12',
+              subject: 'CN=web',
+              issuer: 'CN=web',
+              validFrom: '2026-01-01',
+              validTo: '2027-01-01',
+            ),
+          ),
+        },
+        activeId: profile.id,
+      ),
+    );
+    expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+    expect(find.textContaining('ab12'), findsOneWidget);
+
+    // Refusing it closes the session, as when it arrives with the page open.
+    await tester.tap(find.text(libL10n.cancel));
+    await tester.pumpAndSettle();
+    expect(
+      ProviderScope.containerOf(
+        tester.element(find.byType(RemoteDesktopTabPage)),
+      ).read(remoteDesktopSessionsProvider).sessions,
+      isEmpty,
+    );
+  });
+
+  testWidgets('a certificate is not asked about over another tab', (tester) async {
+    final profile = Stores.remoteDesktop.forServer(sid).single;
+    await pumpPage(
+      tester,
+      width: 834,
+      home: const RemoteDesktopTabPage(),
+      homeTab: AppTab.server,
+      sessions: RemoteDesktopSessionsState(
+        sessions: {
+          profile.id: RemoteDesktopSessionView(
+            profile: profile,
+            certificate: const RemoteDesktopCertificatePrompt(
+              sha256: 'ab12',
+              subject: 'CN=web',
+              issuer: 'CN=web',
+              validFrom: '2026-01-01',
+              validTo: '2027-01-01',
+            ),
+          ),
+        },
+        activeId: profile.id,
+      ),
+    );
+    expect(find.text(en.remoteDesktopTrustCertificate), findsNothing);
+
+    ProviderScope.containerOf(tester.element(find.byType(RemoteDesktopTabPage)))
+        .read(currentHomeTabProvider.notifier)
+        .update(AppTab.remoteDesktop);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+  });
+
+  testWidgets(
+    'a second session waiting on the same certificate still prompts after the first closes',
+    (tester) async {
+      final first = Stores.remoteDesktop.forServer(sid).single;
+      final second = RemoteDesktopProfile.defaults(
+        id: 'rdp-2',
+        serverId: sid,
+        name: 'Windows 2',
+        protocol: RemoteDesktopProtocol.rdp,
+      );
+      const cert = RemoteDesktopCertificatePrompt(
+        sha256: 'same-sha',
+        subject: 'CN=web',
+        issuer: 'CN=web',
+        validFrom: '2026-01-01',
+        validTo: '2027-01-01',
+      );
+      await pumpPage(
+        tester,
+        width: 834,
+        home: const RemoteDesktopTabPage(),
+        sessions: RemoteDesktopSessionsState(
+          sessions: {
+            first.id: RemoteDesktopSessionView(
+              profile: first,
+              certificate: cert,
+            ),
+            second.id: RemoteDesktopSessionView(
+              profile: second,
+              certificate: cert,
+            ),
+          },
+          activeId: first.id,
+        ),
+      );
+      expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+
+      // Refusing the first session closes it and activates the second, which
+      // shares the same certificate hash and must still prompt.
+      await tester.tap(find.text(libL10n.cancel));
+      await tester.pumpAndSettle();
+      expect(find.text(en.remoteDesktopTrustCertificate), findsOneWidget);
+      expect(
+        ProviderScope.containerOf(
+          tester.element(find.byType(RemoteDesktopTabPage)),
+        ).read(remoteDesktopSessionsProvider).activeId,
+        second.id,
+      );
+    },
+  );
 
   testWidgets('closing the active session keeps the server editor open', (
     tester,

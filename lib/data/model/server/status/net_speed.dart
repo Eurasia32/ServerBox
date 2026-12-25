@@ -33,6 +33,7 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
     realIfaces.addAll(source.realIfaces);
     ifaces.addAll(source.ifaces);
     _realIfaceIndices.addAll(source._realIfaceIndices);
+    _indexOf = source._indexOf;
     cachedVals = source.cachedVals;
   }
 
@@ -55,6 +56,8 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
     devices
       ..clear()
       ..addAll(now.map((e) => e.device));
+    // From the end, so of two with one name the first is found.
+    _indexOf = {for (var i = devices.length - 1; i >= 0; i--) devices[i]: i};
 
     realIfaces.clear();
     _realIfaceIndices.clear();
@@ -92,6 +95,9 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
   /// Cached network device list
   final devices = <String>[];
 
+  /// Where each of [devices] is; replaced with them, never changed.
+  Map<String, int> _indexOf = const {};
+
   /// Issue #295
   /// Non-virtual network device prefix
   static const realIfacePrefixs = ['eth', 'wlan', 'en', 'ww', 'wl'];
@@ -123,16 +129,14 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
     speedOut: noReading,
   );
 
-  /// Seconds covered by the current window, `null` when there isn't one
-  double? get _elapsed {
-    if (!hasWindow) return null;
-    return elapsedSeconds(pre[0].time, now[0].time);
-  }
-
   double? _speed(int i, BigInt Function(NetSpeedPart) counter) {
-    final elapsed = _elapsed;
-    if (elapsed == null || i >= now.length || i >= pre.length) return null;
-    if (appeared(i)) return null;
+    if (!hasWindow || i < 0 || i >= now.length || i >= pre.length || appeared(i)) {
+      return null;
+    }
+    // Its own times: the first interface may be the one that has just
+    // appeared, whose window is no time at all.
+    final elapsed = elapsedSeconds(pre[i].time, now[i].time);
+    if (elapsed == null) return null;
     final delta = counterDeltaBig(counter(pre[i]), counter(now[i]));
     if (delta == null) return null;
     return delta.toDouble() / elapsed;
@@ -192,14 +196,7 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
   String sizeOut({String? device}) =>
       sizeOutBytesOf(device: device)?.bytes2Str ?? noReading;
 
-  int deviceIdx(String? device) {
-    if (device != null) {
-      for (var i = 0; i < now.length; i++) {
-        if (now[i].device == device) return i;
-      }
-    }
-    return 0;
-  }
+  int deviceIdx(String? device) => _indexOf[device] ?? 0;
 
   static String _fmtSpeed(double? bytesPerSec) =>
       bytesPerSec == null ? noReading : '${bytesPerSec.bytes2Str}/s';

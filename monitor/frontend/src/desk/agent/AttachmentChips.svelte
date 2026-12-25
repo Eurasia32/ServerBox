@@ -6,7 +6,7 @@
   import { Icon, IconButton } from '../lk'
   import type { Attachments } from './attachments.svelte'
 
-  const { atts }: { atts: Attachments } = $props()
+  const { atts, disabled = false }: { atts: Attachments; disabled?: boolean } = $props()
 
   // The field keeps the focus when a chip is pressed.
   const keep = (e: Event) => e.preventDefault()
@@ -26,7 +26,7 @@
         <span class="att__bar" style:transform="scaleX({a.progress})"></span>
       {/if}
       <span onmousedown={keep} role="presentation" class="att__x">
-        <IconButton icon="close" label={$LL.deskAgentRemoveAttachment()} size="sm" onclick={() => atts.remove(a)} />
+        <IconButton icon="close" label={$LL.deskAgentRemoveAttachment()} size="sm" {disabled} onclick={() => atts.remove(a)} />
       </span>
     </div>
   {/each}

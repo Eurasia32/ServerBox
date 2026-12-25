@@ -1,8 +1,11 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:server_box/core/utils/server_dedup.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/provider/entity_helpers.dart';
+import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
 
 part 'snippet.freezed.dart';
@@ -64,6 +67,40 @@ class SnippetNotifier extends _$SnippetNotifier {
   void add(Snippet snippet) {
     final next = entityAdd(Stores.snippet, state.snippets, snippet);
     state = state.copyWith(snippets: next, tags: _computeTags(next));
+  }
+
+  /// Adds [snippets], all of them or none, and replaces nothing: one whose id
+  /// or name is taken gets another, and one that is here as it is is left out.
+  void addAll(List<Snippet> snippets) {
+    final store = Stores.snippet;
+    final all = [...store.fetch()];
+    runStoreTransaction(() {
+      for (final snippet in snippets) {
+        // Tags have no order here. Where it runs is not compared: a server it
+        // names may not be here.
+        if (all.any(
+          (e) =>
+              e.name == snippet.name &&
+              e.script == snippet.script &&
+              e.note == snippet.note &&
+              setEquals({...?e.tags}, {...?snippet.tags}),
+        )) {
+          continue;
+        }
+        final added = snippet.copyWith(
+          id: all.any((e) => e.id == snippet.id)
+              ? ShortId.generate()
+              : snippet.id,
+          name: ServerDeduplication.uniqueName(
+            snippet.name,
+            taken: (name) => all.any((e) => e.name == name),
+          ),
+        );
+        store.put(added);
+        all.add(added);
+      }
+    });
+    reload();
   }
 
   void delete(Snippet snippet) {

@@ -1,7 +1,7 @@
 //! `lsblk` and `df` together (#1669): `linux::parse_disk` on the output of
 //! `commands::DISK`, and `disk_usage` over what it makes of it.
 
-use sbm_parser::commands;
+use sbm_parser::{bsd, commands};
 use sbm_parser::linux::{self, DISK_DF_MARKER};
 use sbm_parser::types::{Disk, DiskTotal, disk_total, disk_usage};
 
@@ -142,6 +142,28 @@ fn a_spaced_source_is_not_a_type_column() {
     let root = find(&disks, "/").expect("root");
     assert_eq!(root.fs_type, None);
     assert_eq!(root.size, 482797652);
+}
+
+/// A mount point is the rest of its line, spaces and all.
+#[test]
+fn a_mount_point_with_spaces_is_whole() {
+    let mac = "Filesystem     1024-blocks      Used Available Capacity iused ifree %iused  Mounted on\n\
+        /dev/disk3s1s1   482797652  10759236 172384600     6%  425798 1723846000    0%   /\n\
+        /dev/disk5s1     976490576 104857600 871632976    11%     120 8716329760    0%   /Volumes/Samsung T7\n\
+        __SBM_MOUNTS__\n\
+        /dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
+        /dev/disk5s1 on /Volumes/Samsung T7 (apfs, local, nodev, nosuid, journaled, noowners)\n";
+    let disks = bsd::parse_disk(mac);
+    assert_eq!(find(&disks, "/Volumes/Samsung T7").expect("external").fs_type.as_deref(), Some("apfs"));
+
+    for (df, typed) in [
+        ("Filesystem Type 1K-blocks Used Available Use% Mounted on\n/dev/sdb1 ext4 1000 100 900 10% /mnt/My NAS\n", Some("ext4")),
+        ("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/sdb1 1000 100 900 10% /mnt/My NAS\n", None),
+        ("文件系统 类型 1K-块 已用 可用 已用% 挂载点\n/dev/sdb1 ext4 1000 100 900 10% /mnt/My NAS\n", Some("ext4")),
+    ] {
+        let disks = linux::parse_disk(df);
+        assert_eq!(find(&disks, "/mnt/My NAS").expect(df).fs_type.as_deref(), typed);
+    }
 }
 
 /// ZFS: every dataset reports its own used space and the pool's free space.

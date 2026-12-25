@@ -21,7 +21,8 @@
   provideWindow(desk, id, chrome, () => 'active')
 </script>
 
-<!-- What the window's frame would draw: the sidebar and the bar's title. -->
+<!-- What the window's frame would draw: the sidebar, the bar's title and its tools. -->
 {#if chrome.sidebar}<nav>{@render chrome.sidebar.content()}</nav>{/if}
 {#if chrome.toolbar?.title}<h1>{chrome.toolbar.title}</h1>{/if}
+{@render chrome.toolbar?.actions?.()}
 <SettingsApp />

@@ -6838,6 +6838,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pluginPermBackground => 'اجرای وظایف و زمان‌بندی‌های پس‌زمینه';
 
   @override
+  String get pluginPermEvents =>
+      'آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها';
+
+  @override
   String get pluginPermProviders =>
       'دسترسی به ارائه‌دهندگان مدل هوش مصنوعی و کلیدهای آن‌ها';
 

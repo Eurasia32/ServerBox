@@ -21,7 +21,7 @@ use std::collections::HashMap;
 /// changes: the name is what decides whether a server reuses the copy it
 /// already has. Two builds writing different scripts under one name is the
 /// failure this exists to prevent.
-pub const SCRIPT_VERSION: u32 = 98;
+pub const SCRIPT_VERSION: u32 = 101;
 
 pub const SCRIPT_DIR_TMP_UNIX: &str = "/tmp/server_box";
 pub const SCRIPT_DIR_HOME_UNIX: &str = "~/.config/server_box";
@@ -901,14 +901,13 @@ fn unix_header(build_number: &str) -> String {
 # the parsers read English output.
 export LC_ALL=en_US.UTF-8
 
-# If macSign & bsdSign are both empty, then it's linux
-macSign=$(uname -a 2>/dev/null | grep \"Darwin\")
-bsdSign=$(uname -a 2>/dev/null | grep \"BSD\")
-
-# Link /bin/sh to busybox?
-isBusybox=$(ls -l /bin/sh 2>/dev/null | grep \"busybox\")
-
-userId=$(id -u 2>/dev/null)
+# Darwin and the BSDs, by the kernel's name alone: `uname -a` has the host's
+# name in it too.
+case \"$(uname -s 2>/dev/null)\" in
+  Darwin|*BSD|DragonFly) isBsd=1 ;;
+  *) isBsd= ;;
+esac
+_sbm_t=
 
 "
     )
@@ -1022,19 +1021,19 @@ fn unix_command(func: ShellFunc, opts: &ScriptOptions) -> String {
             // A command whose failure is routine keeps its own `2>/dev/null` in
             // the manifest and is unaffected — see the thermal zones.
             format!(
-                "exec 2>&1\nif [ \"$macSign\" = \"\" ] && [ \"$bsdSign\" = \"\" ]; then\n\t{linux}\nelse\n\t{bsd}\nfi"
+                "exec 2>&1\nif [ -z \"$isBsd\" ]; then\n\t{linux}\nelse\n\t{bsd}\nfi"
             )
         }
         ShellFunc::Shutdown => format!(
-            "PATH=\"$PATH:/usr/sbin:/sbin\"\nif [ \"$userId\" = \"0\" ]; then\n\tshutdown -h now\nelse\n\t{}\nfi",
+            "PATH=\"$PATH:/usr/sbin:/sbin\"\nif [ \"$(id -u 2>/dev/null)\" = \"0\" ]; then\n\tshutdown -h now\nelse\n\t{}\nfi",
             SudoEntry::SudoPassword.wrap("shutdown -h now"),
         ),
         ShellFunc::Reboot => format!(
-            "PATH=\"$PATH:/usr/sbin:/sbin\"\nif [ \"$userId\" = \"0\" ]; then\n\treboot\nelse\n\t{}\nfi",
+            "PATH=\"$PATH:/usr/sbin:/sbin\"\nif [ \"$(id -u 2>/dev/null)\" = \"0\" ]; then\n\treboot\nelse\n\t{}\nfi",
             SudoEntry::SudoPassword.wrap("reboot"),
         ),
         ShellFunc::Suspend => format!(
-            "PATH=\"$PATH:/usr/sbin:/sbin\"\nif [ \"$userId\" = \"0\" ]; then\n\tsystemctl suspend\nelse\n\t{}\nfi",
+            "PATH=\"$PATH:/usr/sbin:/sbin\"\nif [ \"$(id -u 2>/dev/null)\" = \"0\" ]; then\n\tsystemctl suspend\nelse\n\t{}\nfi",
             SudoEntry::SudoPassword.wrap("systemctl suspend"),
         ),
     }
@@ -1177,7 +1176,7 @@ pub const HOST_RUNNING_FN: &str =
 /// line [tag]: the caller keeps that line out of it.
 pub fn replace_file_script(file: &str, content: &str, check: &str, tag: &str, refused: i32) -> String {
     format!(
-        "set -e; f={f}; mkdir -p \"$(dirname \"$f\")\"; [ -f \"$f\" ] && cp \"$f\" \"$f.sbm-bak\" || rm -f \"$f.sbm-bak\"; \
+        "set -e; f={f}; mkdir -p \"$(dirname \"$f\")\"; [ -f \"$f\" ] && cp -p \"$f\" \"$f.sbm-bak\" || rm -f \"$f.sbm-bak\"; \
          cat > \"$f.new\" <<'{tag}'\n{content}{tag}\n\
          chmod 644 \"$f.new\"; mv \"$f.new\" \"$f\"; \
          if ! {{ {check}; }}; then if [ -f \"$f.sbm-bak\" ]; then mv \"$f.sbm-bak\" \"$f\"; else rm -f \"$f\"; fi; echo 'the new configuration was refused; the previous one is back' >&2; exit {refused}; fi",

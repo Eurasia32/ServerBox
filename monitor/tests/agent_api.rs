@@ -412,6 +412,66 @@ async fn a_finished_task_takes_a_reply_as_a_new_run() {
     assert_eq!(v["flow"]["title"], "Title");
 }
 
+/// A model whose first answer to a conversation is an error, once told to give
+/// it; every later one is words.
+fn failing_first(release: std::sync::mpsc::Receiver<()>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut failed = false;
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim_end().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0u8; len];
+            reader.read_exact(&mut body).unwrap();
+            let conversation = serde_json::from_slice::<Value>(&body).is_ok_and(|req| req.get("tools").is_some());
+            if conversation && !failed {
+                failed = true;
+                release.recv().unwrap();
+                let body = r#"{"error":{"message":"no such model","type":"invalid_request_error"}}"#;
+                let _ = write!(conn, "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                continue;
+            }
+            let base = json!({"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock"});
+            let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
+            for (delta, finish) in [(json!({"role":"assistant","content":"Answered."}), None), (json!({}), Some("stop"))] {
+                let mut c = base.clone();
+                c["choices"] = json!([{"index":0,"delta":delta,"finish_reason":finish}]);
+                let _ = write!(conn, "data: {c}\n\n");
+            }
+            let _ = write!(conn, "data: [DONE]\n\n");
+        }
+    });
+    format!("http://{addr}/v1")
+}
+
+#[ntex::test]
+async fn what_is_said_to_a_run_that_fails_is_answered_all_the_same() {
+    let (srv, _) = server().await;
+    let (release, wait) = std::sync::mpsc::channel();
+    configure(&srv, &failing_first(wait)).await;
+    let id = start(&srv, "hi").await;
+    until(&srv, &id, |v| status(v) == "running").await;
+    let (s, body) = call(&srv, true, Method::POST, &format!("/api/v1/agent/flows/{id}/reply"), Some(json!({ "text": "still there?" }))).await;
+    assert_eq!(s, 200, "{body}");
+    release.send(()).unwrap();
+
+    let v = until(&srv, &id, |v| matches!(status(v), "done" | "failed")).await;
+    assert_eq!(status(&v), "done", "{v}");
+    let said = |role: &str, text: &str| v["entries"].as_array().unwrap().iter().any(|e| e["message"]["role"] == role && e["message"].to_string().contains(text));
+    assert!(said("user", "still there?") && said("assistant", "Answered."), "{v}");
+}
+
 #[ntex::test]
 async fn an_endpoint_being_set_up_lists_its_models() {
     let (srv, _) = server().await;

@@ -49,9 +49,11 @@ it with what the publisher lists.
 | `status` | `wasm` only: reading the server's `core.*` status metrics |
 | `metrics` | `wasm` only: publishing custom server metrics |
 | `process` | `wasm` only: running programs as the Monitor's system account |
+| `exec-argv` | `wasm` only: running the programs the app lists, directly and without a shell |
 | `root` | `wasm` only: running scripts as root, each time after you confirm in the desk's dialog with sudo's password (it can be remembered for 15 minutes) |
 | `providers` | `wasm` only: accessing Agent mode's configured AI providers and their API keys |
 | `network` | `wasm` only: making outbound HTTP requests and verified downloads from the host |
+| `events` | `wasm` only: being told when containers and web apps change and when alert rules fire |
 
 What a backend may do is bounded by the permissions the app was approved with
 and by the Monitor's transport rule: `process`, `root`, `providers`, and `network` need HTTPS or a

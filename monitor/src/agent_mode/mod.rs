@@ -289,6 +289,9 @@ struct OutputState {
     current: Option<LiveOutput>,
 }
 
+/// A turn: text and pi `ImageContent` parts.
+type Reply = (String, Option<Value>);
+
 /// A task while it is active (queued, running or waiting).
 pub(crate) struct Flow {
     pub id: String,
@@ -298,17 +301,47 @@ pub(crate) struct Flow {
     secure: Mutex<bool>,
     view: Mutex<FlowView>,
     pending: Mutex<Option<Pending>>,
-    /// Turns typed while it runs: text and pi `ImageContent` parts.
-    replies: Mutex<VecDeque<(String, Option<Value>)>>,
+    /// Turns typed while it runs; none once the run takes no more, being over
+    /// but for its end.
+    replies: Mutex<Option<VecDeque<Reply>>>,
     /// Commands a plan the account approved listed.
     approved: Mutex<HashSet<String>>,
     output: Mutex<OutputState>,
     steps: Mutex<Vec<StepBrief>>,
     session: Mutex<Option<Arc<Session>>>,
     cancel: Mutex<Cancel>,
+    /// Notified once this flow leaves `Manager::flows`.
+    done: tokio::sync::Notify,
 }
 
 impl Flow {
+    /// Leaves [reply] to be answered by the run there is, or gives it back when
+    /// that takes no more.
+    fn queue_reply(&self, reply: Reply) -> Result<(), Reply> {
+        match self.replies.locked().as_mut() {
+            Some(queued) => {
+                queued.push_back(reply);
+                Ok(())
+            }
+            None => Err(reply),
+        }
+    }
+
+    /// The turn to answer next. Without one the run is over: none said later is
+    /// taken, as nobody would look for it.
+    fn next_reply(&self) -> Option<Reply> {
+        let mut replies = self.replies.locked();
+        let next = replies.as_mut()?.pop_front();
+        if next.is_none() {
+            *replies = None;
+        }
+        next
+    }
+
+    fn end_replies(&self) {
+        *self.replies.locked() = None;
+    }
+
     fn status(&self) -> Status {
         self.view.locked().status
     }
@@ -1035,12 +1068,13 @@ impl AgentMode {
             secure: Mutex::new(secure),
             view: Mutex::new(view.clone()),
             pending: Mutex::new(None),
-            replies: Mutex::new(VecDeque::new()),
+            replies: Mutex::new(Some(VecDeque::new())),
             approved: Mutex::new(HashSet::new()),
             output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
+            done: tokio::sync::Notify::new(),
         });
         self.flows.locked().insert(id.clone(), flow.clone());
         self.queue.locked().push_back((id.clone(), text, images));
@@ -1125,6 +1159,9 @@ impl AgentMode {
             return Err(FlowError::Invalid("unknownFile"));
         }
         self.check_choice(&choice).await?;
+        self.closed(user, id).await;
+        // What the run that was ending no longer took.
+        let mut refused = None;
         if let Some(flow) = self.active(user, id) {
             *flow.secure.locked() = secure;
             self.apply_choice(&flow, &choice).await;
@@ -1132,20 +1169,27 @@ impl AgentMode {
             if matches!(kind, Some((k, _)) if !matches!(k, "confirm" | "danger" | "clarify")) {
                 return Err(FlowError::Busy);
             }
-            let attached = self.attach(user, id, &file_ids).await?;
-            // An answer is a tool's result, which carries no images.
-            let (text, images) = files::compose(&text, &attached, kind.is_none()).await;
-            match kind {
-                Some(("confirm", pid)) | Some(("danger", pid)) => {
-                    self.answer_flow(&flow, Answer { id: pid, action: "edit".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+            // Only consume uploaded files while the flow is still accepting
+            // answers or queued replies; otherwise let it finish first.
+            if kind.is_some() || flow.replies.locked().is_some() {
+                let attached = self.attach(user, id, &file_ids).await?;
+                // An answer is a tool's result, which carries no images.
+                let (text, images) = files::compose(&text, &attached, kind.is_none()).await;
+                match kind {
+                    Some(("confirm", pid)) | Some(("danger", pid)) => {
+                        self.answer_flow(&flow, Answer { id: pid, action: "edit".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+                    }
+                    Some(("clarify", pid)) => {
+                        self.answer_flow(&flow, Answer { id: pid, action: "text".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+                    }
+                    Some(_) => return Err(FlowError::Busy),
+                    None => refused = flow.queue_reply((text, images)).err(),
                 }
-                Some(("clarify", pid)) => {
-                    self.answer_flow(&flow, Answer { id: pid, action: "text".into(), text: Some(text), index: None, password: None, remember: false, confirm: None })?;
+                if refused.is_none() {
+                    return Ok(flow.view());
                 }
-                Some(_) => return Err(FlowError::Busy),
-                None => flow.replies.locked().push_back((text, images)),
             }
-            return Ok(flow.view());
+            self.closed(user, id).await;
         }
         let Some(view) = self.row(user, id).await? else { return Err(FlowError::NotFound) };
         if config::load(&self.db).await?.model.is_none() {
@@ -1154,8 +1198,13 @@ impl AgentMode {
         if self.flows.locked().contains_key(id) {
             return Err(FlowError::Busy);
         }
-        let attached = self.attach(user, id, &file_ids).await?;
-        let (text, images) = files::compose(&text, &attached, true).await;
+        let (text, images) = match refused {
+            Some(reply) => reply,
+            None => {
+                let attached = self.attach(user, id, &file_ids).await?;
+                files::compose(&text, &attached, true).await
+            }
+        };
         let flow = Arc::new(Flow {
             id: id.to_string(),
             user_id: user,
@@ -1169,12 +1218,13 @@ impl AgentMode {
                 ..view
             }),
             pending: Mutex::new(None),
-            replies: Mutex::new(VecDeque::new()),
+            replies: Mutex::new(Some(VecDeque::new())),
             approved: Mutex::new(HashSet::new()),
             output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
+            done: tokio::sync::Notify::new(),
         });
         {
             let mut flows = self.flows.locked();
@@ -1216,12 +1266,32 @@ impl AgentMode {
         Ok(())
     }
 
+    /// Waits for [id]'s run to be over once it takes no more replies: what is
+    /// said then starts the next.
+    async fn closed(&self, user: i64, id: &str) {
+        let closing = self
+            .flows
+            .locked()
+            .get(id)
+            .filter(|f| f.user_id == user && f.replies.locked().is_none())
+            .cloned();
+        let Some(flow) = closing else { return };
+        let notified = flow.done.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        // Re-check after registering the waiter so we can never miss a notify.
+        if !self.flows.locked().get(id).is_some_and(|cur| Arc::ptr_eq(cur, &flow)) {
+            return;
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), notified).await;
+    }
+
     /// Stops [id]: what it waits on is cancelled, the command running is
     /// stopped, the model is interrupted. A queued task never starts.
     pub async fn stop(self: &Arc<Self>, state: &Arc<AppState>, user: i64, id: &str) -> Result<(), FlowError> {
         let flow = self.active(user, id).ok_or(FlowError::NotActive)?;
         flow.cancel_token().cancel();
-        flow.replies.locked().clear();
+        flow.end_replies();
         drop(flow.pending.locked().take());
         let queued = {
             let mut q = self.queue.locked();
@@ -1232,6 +1302,7 @@ impl AgentMode {
         if queued {
             self.finish(&flow, Status::Cancelled, None).await;
             self.flows.locked().remove(id);
+            flow.done.notify_waiters();
             self.schedule(state);
             return Ok(());
         }
@@ -1296,6 +1367,7 @@ impl AgentMode {
     async fn drive(self: Arc<Self>, state: Arc<AppState>, flow: Arc<Flow>, first: String, images: Option<Value>) {
         self.persist(&flow).await;
         let outcome = self.run(&state, &flow, first, images).await;
+        flow.end_replies();
         // Closed before the task leaves the active set, under the lock a
         // read takes, so a read never opens it alongside.
         {
@@ -1327,6 +1399,7 @@ impl AgentMode {
             Err(e) => self.finish(&flow, Status::Failed, Some(e.to_string())).await,
         }
         self.flows.locked().remove(&flow.id);
+        flow.done.notify_waiters();
         self.schedule(&state);
     }
 
@@ -1380,19 +1453,19 @@ impl AgentMode {
             if flow.cancel_token().is_cancelled() {
                 return Ok(Outcome::Done);
             }
-            let result = session.prompt(&text, images.take()).await?;
-            match result["status"].as_str() {
-                Some("failed") => {
-                    let why = result["error"]["message"].as_str().unwrap_or("failed").to_string();
-                    return Ok(Outcome::Failed(why));
-                }
-                Some("aborted") => return Ok(Outcome::Done),
-                _ => {}
-            }
-            let next = flow.replies.locked().pop_front();
-            match next {
+            let outcome = match session.prompt(&text, images.take()).await {
+                Ok(result) => match result["status"].as_str() {
+                    Some("failed") => Outcome::Failed(result["error"]["message"].as_str().unwrap_or("failed").to_string()),
+                    Some("aborted") if flow.cancel_token().is_cancelled() => return Ok(Outcome::Done),
+                    Some("aborted") => Outcome::Failed("aborted".to_string()),
+                    _ => Outcome::Done,
+                },
+                Err(e) => Outcome::Failed(e.to_string()),
+            };
+            // What was said meanwhile is answered also where this was not.
+            match flow.next_reply() {
                 Some((t, i)) => (text, images) = (t, i),
-                None => return Ok(Outcome::Done),
+                None => return Ok(outcome),
             }
         }
     }
@@ -1962,12 +2035,8 @@ mod tests {
         assert_ne!(uuid_v4(), id);
     }
 
-    #[tokio::test]
-    async fn sudo_retry_bumps_output_attempt_and_resets_offsets() {
-        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let agent = AgentMode::new(db, Arc::new(crate::db::sealed::Sealer::temporary()), None);
-        let mut rx = agent.subscribe();
-        let flow = Flow {
+    fn running_flow() -> Flow {
+        Flow {
             id: "f1".into(),
             user_id: 1,
             secure: Mutex::new(true),
@@ -1989,13 +2058,31 @@ mod tests {
                 tail: Vec::new(),
             }),
             pending: Mutex::new(None),
-            replies: Mutex::new(VecDeque::new()),
+            replies: Mutex::new(Some(VecDeque::new())),
             approved: Mutex::new(HashSet::new()),
             output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
-        };
+            done: tokio::sync::Notify::new(),
+        }
+    }
+
+    #[test]
+    fn a_reply_a_run_no_longer_takes_is_given_back() {
+        let flow = running_flow();
+        assert!(flow.queue_reply(("one".into(), None)).is_ok());
+        assert_eq!(flow.next_reply(), Some(("one".into(), None)));
+        assert_eq!(flow.next_reply(), None);
+        assert_eq!(flow.queue_reply(("two".into(), None)), Err(("two".into(), None)), "for the next run");
+    }
+
+    #[tokio::test]
+    async fn sudo_retry_bumps_output_attempt_and_resets_offsets() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let agent = AgentMode::new(db, Arc::new(crate::db::sealed::Sealer::temporary()), None);
+        let mut rx = agent.subscribe();
+        let flow = running_flow();
 
         // Attempt 1 (e.g. sudo rejected)
         agent.output_started(&flow, "tc1");

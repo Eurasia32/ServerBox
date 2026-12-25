@@ -37,7 +37,7 @@ use super::machine;
 use super::server::AppState;
 use super::virt::{Backend, PowerResponse, answer, backend, guest_of, run_libvirt};
 use super::virt_guests::Audit;
-use super::virt_resources::{libvirt_networks, libvirt_storage, password, read_volumes};
+use super::virt_resources::{libvirt_networks, libvirt_storage, libvirt_volumes_with_storage, password, read_volumes};
 
 #[derive(Deserialize)]
 pub struct GuestBody {
@@ -259,7 +259,12 @@ fn macs(info: &libvirt::VirtHardwareInfo) -> Vec<String> {
 /// What `change` is checked against and made with: the host's pools, its
 /// networks where a NIC is named, and the volume it names as its pool
 /// lists it now.
-async fn libvirt_listing(state: &AppState, pw: Option<&str>, change: &Change) -> Result<(Vec<Pool>, Vec<Network>, Vec<Volume>), VirtError> {
+async fn libvirt_listing(
+    state: &AppState,
+    pw: Option<&str>,
+    info: &libvirt::VirtHardwareInfo,
+    change: &Change,
+) -> Result<(Vec<Pool>, Vec<Network>, Vec<Volume>), VirtError> {
     let storage = libvirt_storage(state, pw).await?;
     let pools: Vec<Pool> = storage.pools.iter().map(lv::pool_of).collect();
     let networks = match change {
@@ -271,6 +276,16 @@ async fn libvirt_listing(state: &AppState, pw: Option<&str>, change: &Change) ->
         Change::AddCdrom { media } | Change::SetMedia { media, .. } => media.as_ref(),
         _ => None,
     };
+    if let Some(path) = lh::volume_deleted(info, change) {
+        // With whoever else has it, in any pool: a pool that cannot be read
+        // may hold one, and refuses the change.
+        let holds = |p: &&libvirt::VirtPool| p.volumes.iter().flatten().any(|v| v.path.as_deref() == Some(path.as_str()));
+        let volumes = match storage.pools.iter().find(holds).map(|p| p.name.clone()) {
+            Some(pool_name) => libvirt_volumes_with_storage(state, pw, storage, &pool_name, true).await?,
+            None => Vec::new(),
+        };
+        return Ok((pools, networks, volumes));
+    }
     let volumes = match named {
         Some(r) if pools.iter().any(|p| p.id == r.pool) => {
             read_volumes(state, pw, &storage, &r.pool).await?.0.into_iter().filter(|v| v.id == r.volume).collect()
@@ -299,7 +314,7 @@ async fn run_change(
 /// leaves it for the next start.
 async fn libvirt_change(state: &AppState, pw: Option<&str>, guest: &Guest, revision: Option<&str>, change: &Change) -> Result<Outcome, VirtError> {
     let info = libvirt_info(state, pw, guest).await?;
-    let (pools, networks, volumes) = libvirt_listing(state, pw, change).await?;
+    let (pools, networks, volumes) = libvirt_listing(state, pw, &info, change).await?;
     let list = Listing { pools: &pools, networks: &networks, volumes: &volumes };
     let made = lh::change_of(&info, &guest.name, revision, change, list)?;
     run_change(state, pw, guest, info.live.is_some(), &info, &made).await

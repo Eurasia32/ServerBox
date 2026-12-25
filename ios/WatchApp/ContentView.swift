@@ -30,6 +30,8 @@ struct ContentView: View {
 
     @State private var serverIndex: Int = 0
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         Group {
             if mgr.servers.isEmpty {
@@ -52,6 +54,11 @@ struct ContentView: View {
         // it — and holding a bare index would leave the page on whatever
         // machine had moved into that slot.
         .onChange(of: mgr.servers) { _ in serverIndex = storedIndex() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                Task { await ComplicationRefresh.schedule() }
+            }
+        }
         .onChange(of: serverIndex) { newValue in
             // The complication shows whichever server the user last looked at.
             WatchStore.selectedServerId =
@@ -95,18 +102,39 @@ struct ServerPage: View {
     private enum LoadState: Equatable {
         case loading
         case loaded(WatchSnapshot)
+        /// Never read, and why. A read that fails later leaves the last
+        /// reading where it is, with `failure` beside it.
         case failed(String)
     }
 
     @State private var state: LoadState = .loading
     @State private var chart: WatchChart = .overview
+    @State private var onScreen = false
+    /// Why the reading shown is not newer.
+    @State private var failure: String?
+    /// The server being read, so that two reasons to read it make one request.
+    @State private var reading: String?
+    /// Asked for again meanwhile: a request the watch was put to sleep in
+    /// fails once it is awake, and says nothing about the network it has now.
+    @State private var readAgain = false
+
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         content
             // Re-runs when the page is reused for a different server, which is
             // the only way a value-identified page can change servers.
             .task(id: server.id) { await load() }
-            .onAppear { chart = WatchStore.selectedChart }
+            .onAppear {
+                chart = WatchStore.selectedChart
+                onScreen = true
+            }
+            .onDisappear { onScreen = false }
+            // `task` runs when the page appears, which a wrist raised an hour
+            // later does not make it do.
+            .onChange(of: scenePhase) { phase in
+                if phase == .active, onScreen { Task { await reloadIfOld() } }
+            }
             .onChange(of: chart) { newValue in
                 WatchStore.selectedChart = newValue
                 WidgetCenter.shared.reloadAllTimelines()
@@ -147,6 +175,7 @@ struct ServerPage: View {
                 ForEach(WatchChart.allCases) { page in
                     ChartPage(
                         snapshot: snapshot,
+                        failure: failure,
                         chart: page,
                         reload: { await load() }
                     )
@@ -157,38 +186,78 @@ struct ServerPage: View {
         }
     }
 
+    private func reloadIfOld() async {
+        if failure == nil,
+           case .loaded(let snapshot) = state {
+            let age = Date().timeIntervalSince(snapshot.updatedAt)
+            if age >= 0 && age < 60 {
+                return
+            }
+        }
+        await load()
+    }
+
     private func load() async {
-        // Show the last reading rather than a spinner when there is one: a
-        // watch wakes up on a wrist raise and the fetch takes a moment.
-        if case .loading = state, let cached = WatchStore.snapshot(id: server.id) {
-            state = .loaded(cached)
+        guard reading != server.id else {
+            readAgain = true
+            return
+        }
+        reading = server.id
+        defer { reading = nil }
+
+        // Show the last reading rather than a spinner when there is one, and
+        // adopt a fresher background-refreshed snapshot if one landed meanwhile.
+        if let cached = WatchStore.snapshot(id: server.id) {
+            switch state {
+            case .loading:
+                state = .loaded(cached)
+            case .loaded(let current) where cached.updatedAt > current.updatedAt:
+                state = .loaded(cached)
+            default:
+                break
+            }
         }
 
-        do {
-            let (reading, history) = try await MonitorClient.shared(for: server).load()
-            let snapshot = WatchSnapshot(
-                serverId: server.id,
-                name: reading.name.isEmpty ? server.name : reading.name,
-                updatedAt: Date(),
-                cpu: reading.cpu,
-                mem: reading.mem,
-                disk: reading.disk,
-                memText: reading.memText,
-                diskText: reading.diskText,
-                netText: reading.netText,
-                uptime: reading.uptime,
-                cpuSeries: history.tailValues(\.cpu),
-                memSeries: history.tailValues(\.memory),
-                netRxSeries: history.tailValues(\.net_rx_speed),
-                netTxSeries: history.tailValues(\.net_tx_speed),
-                diskSeries: history.tailValues(\.disk)
-            )
-            WatchStore.setSnapshot(snapshot)
-            WidgetCenter.shared.reloadAllTimelines()
-            state = .loaded(snapshot)
-        } catch {
-            state = .failed(error.localizedDescription)
-        }
+        repeat {
+            readAgain = false
+            do {
+                state = .loaded(try await WatchReader.read(server))
+                failure = nil
+            } catch {
+                if Task.isCancelled { return }
+                failure = error.localizedDescription
+            }
+        } while readAgain && failure != nil
+
+        if case .loaded = state { return }
+        if let failure { state = .failed(failure) }
+    }
+}
+
+enum WatchReader {
+    /// Reads [server] once, stores it, and has the complication draw it.
+    static func read(_ server: WatchServer) async throws -> WatchSnapshot {
+        let (reading, history) = try await MonitorClient.shared(for: server).load()
+        let snapshot = WatchSnapshot(
+            serverId: server.id,
+            name: reading.name.isEmpty ? server.name : reading.name,
+            updatedAt: Date(),
+            cpu: reading.cpu,
+            mem: reading.mem,
+            disk: reading.disk,
+            memText: reading.memText,
+            diskText: reading.diskText,
+            netText: reading.netText,
+            uptime: reading.uptime,
+            cpuSeries: history.tailValues(\.cpu),
+            memSeries: history.tailValues(\.memory),
+            netRxSeries: history.tailValues(\.net_rx_speed),
+            netTxSeries: history.tailValues(\.net_tx_speed),
+            diskSeries: history.tailValues(\.disk)
+        )
+        WatchStore.setSnapshot(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+        return snapshot
     }
 }
 
@@ -203,6 +272,7 @@ private extension Array where Element == HistoryPoint {
 
 private struct ChartPage: View {
     let snapshot: WatchSnapshot
+    let failure: String?
     let chart: WatchChart
     let reload: () async -> Void
 
@@ -249,12 +319,24 @@ private struct ChartPage: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Text(snapshot.updatedAt, style: .time)
+            Text(snapshot.updatedAt, format: updatedFormat)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
+            if let failure {
+                Text(failure)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.orange)
+                    .lineLimit(3)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
+    }
+
+    /// The time of the reading, and its day once that is not today.
+    private var updatedFormat: Date.FormatStyle {
+        let time = Date.FormatStyle.dateTime.hour().minute()
+        return Calendar.current.isDateInToday(snapshot.updatedAt) ? time : time.month().day()
     }
 
     /// One metric: what it is, what it reads, and where it has been.
@@ -275,6 +357,12 @@ private struct ChartPage: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                 Spacer(minLength: 4)
+                // That there is a reason; the overview has room to say it.
+                if failure != nil {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                }
                 RefreshButton(reload: reload)
             }
             if let secondary {

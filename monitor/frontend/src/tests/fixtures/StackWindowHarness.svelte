@@ -11,6 +11,7 @@
     desk: Desk
     id: string
     state: LifecycleState
+    chrome?: WindowChrome
   }
 
   const props: Props = $props()
@@ -18,7 +19,7 @@
   // svelte-ignore state_referenced_locally
   provideDesk(props.desk)
   // svelte-ignore state_referenced_locally
-  provideWindow(props.desk, props.id, new WindowChrome(), () => props.state)
+  provideWindow(props.desk, props.id, props.chrome ?? new WindowChrome(), () => props.state)
 </script>
 
 <StackHost stackId="futo.immich" />

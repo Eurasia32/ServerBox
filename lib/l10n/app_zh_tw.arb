@@ -1902,6 +1902,7 @@
   "pluginPermNetwork": "發起外部網路請求",
   "pluginPermNotifications": "發送通知",
   "pluginPermBackground": "執行背景工作與排程",
+  "pluginPermEvents": "得知終端機的開啟與關閉、其中指令與檔案傳輸的結束，以及容器的變更（不含內容）",
   "pluginPermProviders": "存取 AI 模型供應商及其金鑰",
   "pluginPermExecArgv": "在不經 shell 的情況下直接執行白名單命令",
   "resolved": "已解決",

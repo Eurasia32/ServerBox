@@ -14,6 +14,7 @@ import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/terminal.dart';
+import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -31,6 +32,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
+import 'package:server_box/data/terminal/terminal_commands.dart';
 import 'package:server_box/data/terminal/terminal_output_buffer.dart';
 import 'package:server_box/data/terminal/terminal_platform.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
@@ -39,6 +41,7 @@ import 'package:server_box/data/terminal/terminal_title.dart';
 import 'package:server_box/data/terminal/tmux/terminal_tmux_state.dart';
 import 'package:server_box/data/terminal/tmux/tmux_control_shell_session.dart';
 import 'package:server_box/data/terminal/tmux/tmux_ids.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart' show TerminalPredictionOverlay;
 
@@ -139,8 +142,10 @@ class TerminalSession {
     terminal.onPrivateOSC = _handlePrivateOSC;
     terminal.onStatus = _handleTerminalStatus;
     terminal.onTitleChange = _handleTitleChange;
+    terminal.addInputListener(_handleTerminalInput);
     tmux.activePaneMeta.addListener(_handleTmuxPaneMetaChanged);
     colorScheme.addListener(_syncColorScheme);
+    if (_isShell) status.addListener(_tellCommands);
   }
 
   final TerminalSshDialer? _sshDialer;
@@ -177,6 +182,39 @@ class TerminalSession {
     ServerSource(:final spi) => spi,
     LocalSource() || ConsoleSource() => null,
   };
+
+  /// Whether plugins hear of it: a console is a machine's, not a shell.
+  bool get _isShell => source is! ConsoleSource;
+
+  /// The server a plugin knows this terminal's shell by; null for an unnamed
+  /// local shell (`LocalSource`). Configured local servers keep `spi.id` so
+  /// per-server plugin scopes and server lifecycle events match.
+  String? get _pluginServerId => spi?.id;
+
+  final _commands = TerminalCommands();
+
+  /// Whether plugins were told of this session, from its first shell on. A
+  /// reconnect's shell is the same session.
+  bool _told = false;
+
+  void _tellCommands() {
+    for (final end in _commands.take(status)) {
+      // Clamp/reject out-of-range OSC 133 codes so a 64-bit value like 2^32
+      // cannot silently truncate to 0 across the 32-bit FFI wire type.
+      final rawCode = end.exitCode;
+      final exitCode =
+          rawCode != null && rawCode >= -0x80000000 && rawCode <= 0x7fffffff
+          ? rawCode
+          : null;
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.commandFinished(
+          serverId: _pluginServerId,
+          exitCode: exitCode,
+          durationMs: end.ran.inMilliseconds.clamp(0, 0xffffffff),
+        ),
+      );
+    }
+  }
 
   final terminal = Terminal(
     maxLines: scrollback().clamp(1000, 1000000),
@@ -1012,6 +1050,12 @@ class TerminalSession {
   /// keystrokes and size into it.
   void bindForeground(ShellSession session) {
     if (_disposed) return;
+    if (_isShell && !_told) {
+      _told = true;
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.sessionOpened(serverId: _pluginServerId),
+      );
+    }
     // The new shell starts on a clear main screen, in the terminal's default
     // colors and modes: the last one's, a tmux pane's included, are not its.
     terminal.write('\x1b[?1049l');
@@ -1065,7 +1109,17 @@ class TerminalSession {
       moshLinkStatus.value = session.currentLinkStatus;
     }
 
+    _pendingTerminalInputs.clear();
     terminal.onOutput = (data) {
+      // Read before drainOutput() so re-entrant output replies cannot clobber
+      // it. Match against the pending input stack by identity so nested
+      // Terminal._input() calls (e.g. IME composition flush) preserve outer
+      // user input while ignoring unsolicited replies from drainOutput().
+      final isInput =
+          !_writingOutput &&
+          _pendingTerminalInputs.isNotEmpty &&
+          identical(_pendingTerminalInputs.last, data);
+      if (isInput) _pendingTerminalInputs.removeLast();
       if (session case final MoshShellSession mosh) {
         if (!_writingOutput) drainOutput();
         _syncMoshCursor(mosh);
@@ -1080,13 +1134,15 @@ class TerminalSession {
         Loggers.app.info('Terminal input not sent: $e');
         return;
       }
-      // What the terminal answers on its own while output is being written —
-      // a cursor position, a device attribute — is not typing, and sent to
-      // another shell it would arrive there as input nobody gave.
-      if (!_writingOutput) {
+      // Only data initiated through Terminal._input() (keys, text, paste, mouse)
+      // counts as user/app typing; terminal-generated replies (DA, CPR, ?1004
+      // focus reports, ?2031 color scheme reports) bypass _input() and must
+      // never be mirrored to other shells.
+      if (isInput) {
         // A copy: a listener may add or remove one while being told.
-        for (final listener in [..._typedListeners]) {
-          listener(data);
+        for (final listener in [..._typedListeners.entries]) {
+          final keysOnly = listener.value;
+          if (!(keysOnly && _typingAsApp)) listener.key(data);
         }
       }
     };
@@ -1180,6 +1236,7 @@ class TerminalSession {
     _detachMonitorCallbacks();
     terminal.onOutput = null;
     terminal.onResize = null;
+    _pendingTerminalInputs.clear();
     _foreground = null;
     if (!_disposed) _foregroundActive.value = false;
     drainOutput();
@@ -1197,6 +1254,7 @@ class TerminalSession {
     _detachMonitorCallbacks();
     terminal.onOutput = null;
     terminal.onResize = null;
+    _pendingTerminalInputs.clear();
     _foreground = null;
     if (!_disposed) _foregroundActive.value = false;
     _cancelOutputSubscriptions();
@@ -1285,9 +1343,12 @@ class TerminalSession {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    final wasTold = _told;
     terminal.onTitleChange = null;
     terminal.onPrivateOSC = null;
     terminal.onStatus = null;
+    terminal.removeInputListener(_handleTerminalInput);
+    _pendingTerminalInputs.clear();
     tmux.activePaneMeta.removeListener(_handleTmuxPaneMetaChanged);
     colorScheme.removeListener(_syncColorScheme);
     _flushTimer?.cancel();
@@ -1303,6 +1364,11 @@ class TerminalSession {
     predictionOverlay.dispose();
     moshLinkStatus.dispose();
     unawaited(tmux.disposeClient());
+    if (wasTold) {
+      tellPlugins(
+        ffi_plugin.PluginHookEvent.sessionClosed(serverId: _pluginServerId),
+      );
+    }
   }
 
   // — Output ————————————————————————————————————————————————————————
@@ -1394,12 +1460,16 @@ class TerminalSession {
   /// terminal sends by itself. For a host mirroring one terminal's input into
   /// others (a workspace's synchronized input).
   ///
-  /// A set rather than one callback: whoever listens takes back only its own
-  /// listener, so two of them never undo each other.
-  final _typedListeners = <void Function(String data)>{};
+  /// Keyed by the listener rather than one callback: whoever listens takes
+  /// back only its own, so two of them never undo each other. The value is
+  /// whether it leaves out what the app types — see [typeAsApp].
+  final _typedListeners = <void Function(String data), bool>{};
 
-  void addTypedListener(void Function(String data) listener) =>
-      _typedListeners.add(listener);
+  /// [keysOnly]: not told of what the app types by itself ([typeAsApp]).
+  void addTypedListener(
+    void Function(String data) listener, {
+    bool keysOnly = false,
+  }) => _typedListeners[listener] = keysOnly;
 
   void removeTypedListener(void Function(String data) listener) =>
       _typedListeners.remove(listener);
@@ -1412,9 +1482,38 @@ class TerminalSession {
   void removeOutputListener(void Function(String data) listener) =>
       _outputListeners.remove(listener);
 
-  /// Whether [terminal] is being given the shell's output, during which what
-  /// it sends back is a reply rather than typing — see [addTypedListener].
+  /// Whether [terminal] is being given the shell's output (used by Mosh
+  /// prediction flush).
   bool _writingOutput = false;
+
+  /// Pending payloads pushed by [Terminal.addInputListener] right before
+  /// `Terminal._input()` invokes `terminal.onOutput`. Using a stack preserves
+  /// outer input across re-entrant `Terminal._input()` calls (e.g. IME
+  /// composition flush) while filtering unsolicited replies (`?1004`, `?2031`,
+  /// DA/CPR).
+  final _pendingTerminalInputs = <String>[];
+
+  void _handleTerminalInput(String data) {
+    if (terminal.onOutput != null) _pendingTerminalInputs.add(data);
+  }
+
+  /// Whether [typeAsApp] is typing.
+  bool _typingAsApp = false;
+
+  /// Runs [type], which types into [terminal] something that is for this
+  /// shell alone and that no key was pressed for: a saved password, a snippet
+  /// that runs on connect. A mirror of the input (`keysOnly`) is not told, so
+  /// it never reaches another server. [type] does not wait for anything: a
+  /// key pressed meanwhile would be left out too.
+  void typeAsApp(void Function() type) {
+    final outer = _typingAsApp;
+    _typingAsApp = true;
+    try {
+      type();
+    } finally {
+      _typingAsApp = outer;
+    }
+  }
 
   /// [data] to the shell as if typed here, without telling the typed
   /// listeners: the other end of a mirror, which must not echo it back.

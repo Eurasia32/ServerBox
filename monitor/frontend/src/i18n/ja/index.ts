@@ -1192,6 +1192,7 @@ const ja = {
 	settingsPermProviders: 'Agent モードのモデルプロバイダー（そのキーを含む）を使用する',
 	settingsPermExecArgv: 'シェルを介さずに許可リストのコマンドを直接実行する',
 	settingsPermNetwork: 'このサーバーからウェブリクエストを送信し、専用フォルダーにファイルをダウンロードする',
+	settingsPermEvents: 'このサーバーのコンテナと Web アプリの変化、アラートルールの発報を知る',
 	settingsAppNoPermissions: '権限なし',
 	settingsAppRefused: 'パッケージは拒否されました: {reason}',
 	settingsAppApproveRisk: '開いたアカウントの権限で実行され、サーバーから読み取ったデータを外部に送信できます。',

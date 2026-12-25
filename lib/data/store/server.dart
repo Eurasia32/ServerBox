@@ -224,7 +224,7 @@ class ServerStore extends EntityStore<Spi> {
       (row['geo_lat'] as num?)?.toDouble(),
       (row['geo_lon'] as num?)?.toDouble(),
     );
-    if (tempIsCelsius &&
+    if (!tempIsCelsius &&
         !diskCountsNetwork &&
         geo == null &&
         strings.every((c) => row[c] == null)) {
@@ -918,7 +918,7 @@ class ServerStore extends EntityStore<Spi> {
       item.wolCfg?.ip,
       item.wolCfg?.pwd,
       custom?.preferTempDev,
-      (custom?.tempIsCelsius ?? true) ? 1 : 0,
+      (custom?.tempIsCelsius ?? false) ? 1 : 0,
       custom?.logoUrl,
       custom?.netDev,
       custom?.scriptDir,
