@@ -56,8 +56,9 @@ final class TerminalHost {
 /// The terminal each server has open, for its chats' tools. Looked up per call:
 /// a terminal opens and closes under chats that outlive both.
 abstract final class TerminalHosts {
-  /// Per server, every terminal of it that is open, newest last: closing the
-  /// newest hands the chats back to the one before it rather than to none.
+  /// Per server, every terminal of it that is open, the one its chats use
+  /// last: the newest, or the one [use] was called for since. Closing it hands
+  /// the chats back to the one before it rather than to none.
   static final _hosts = <String, List<TerminalHost>>{};
 
   /// Registers [host] for server [serverId]; the returned callback removes it,
@@ -72,7 +73,16 @@ abstract final class TerminalHosts {
     };
   }
 
-  /// The newest terminal of [serverId] still open.
+  /// Has the chats of [serverId] use [host] from now on: the user asks about
+  /// the terminal in front of them, which need not be the one opened last.
+  /// Nothing where it is not registered.
+  static void use(String serverId, TerminalHost host) {
+    final hosts = _hosts[serverId];
+    final at = hosts?.indexWhere((h) => identical(h, host)) ?? -1;
+    if (at >= 0) hosts!.add(hosts.removeAt(at));
+  }
+
+  /// The terminal the chats of [serverId] use, while one is open.
   static TerminalHost? of(String serverId) => _hosts[serverId]?.lastOrNull;
 
   static TerminalHost? forChat(String chatId) => switch (AgentScope

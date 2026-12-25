@@ -420,6 +420,7 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// notifier and `ref` is not usable once the state is going away. Captured
   /// while it still is — see [_attachAgentHost].
   VoidCallback? _releaseAgentHost;
+  TerminalHost? _agentHost;
 
   /// What closes the reconnecting sheet, and only it: the sheet's own handle,
   /// because this page's context is not enough — the sheet outlives the page
