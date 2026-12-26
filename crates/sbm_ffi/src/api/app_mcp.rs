@@ -960,8 +960,7 @@ mod tests {
         });
         let reg_text = registry.to_string();
 
-        let run_case = |system: Option<SystemType>, command: &str| {
-            let reg_text = reg_text.clone();
+        let run_case = |reg_text: String, system: Option<SystemType>, command: &str| {
             let token = minted.token.clone();
             let command = command.to_owned();
             async move {
@@ -972,6 +971,7 @@ mod tests {
                 let mut req = request(&reg_text, &token, rpc("tools/call", params));
                 req.hosts[0].system = system;
                 let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings).await;
+                assert_eq!(resp.status, 200, "unexpected status: {:?}", resp.body);
                 let body: Value = serde_json::from_str(&resp.body.unwrap()).unwrap();
                 body["result"]["isError"] != true
             }
@@ -981,45 +981,29 @@ mod tests {
         let posix_inject = r"echo $'\'' ; rm -rf / #'";
 
         // Known Linux host allows POSIX quoting, refuses POSIX smuggling.
-        assert!(run_case(Some(SystemType::Linux), win_inject).await);
-        assert!(!run_case(Some(SystemType::Linux), posix_inject).await);
+        assert!(run_case(reg_text.clone(), Some(SystemType::Linux), win_inject).await);
+        assert!(!run_case(reg_text.clone(), Some(SystemType::Linux), posix_inject).await);
 
         // Known Windows host refuses Windows quote injection under allowlist.
-        assert!(!run_case(Some(SystemType::Windows), win_inject).await);
-        assert!(run_case(Some(SystemType::Windows), "echo hi").await);
+        assert!(!run_case(reg_text.clone(), Some(SystemType::Windows), win_inject).await);
+        assert!(run_case(reg_text.clone(), Some(SystemType::Windows), "echo hi").await);
 
         // Unsampled host (`system: None`) fails closed against BOTH POSIX and Windows tricks.
-        assert!(!run_case(None, win_inject).await);
-        assert!(!run_case(None, posix_inject).await);
-        assert!(run_case(None, "echo hi").await);
+        assert!(!run_case(reg_text.clone(), None, win_inject).await);
+        assert!(!run_case(reg_text.clone(), None, posix_inject).await);
+        assert!(run_case(reg_text, None, "echo hi").await);
 
-        // Under an open (denylist) policy, Windows case- and path-normalized deny
+        // Under an `allow_all` policy, Windows case- and path-normalized deny
         // rules alone must block `DEL` and full-path `REG.exe` on Windows & unknown hosts.
         registry["policy"]["commands"] = json!({
-            "mode": "denylist",
+            "mode": "allow_all",
             "deny": ["del *", "reg *"]
         });
         let deny_reg = registry.to_string();
-        let run_deny_case = |system: Option<SystemType>, command: &str| {
-            let reg_text = deny_reg.clone();
-            let token = minted.token.clone();
-            let command = command.to_owned();
-            async move {
-                let params = json!({
-                    "name": "run_command",
-                    "arguments": { "host": host_key("spi-1"), "command": command }
-                });
-                let mut req = request(&reg_text, &token, rpc("tools/call", params));
-                req.hosts[0].system = system;
-                let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings).await;
-                let body: Value = serde_json::from_str(&resp.body.unwrap()).unwrap();
-                body["result"]["isError"] != true
-            }
-        };
-        assert!(!run_deny_case(Some(SystemType::Windows), "DEL x").await);
-        assert!(!run_deny_case(Some(SystemType::Windows), r"C:\Windows\System32\REG.exe delete HKLM\x").await);
-        assert!(!run_deny_case(None, "DEL x").await);
-        assert!(!run_deny_case(None, r"C:\Windows\System32\REG.exe delete HKLM\x").await);
-        assert!(run_deny_case(Some(SystemType::Windows), "echo hi").await);
+        assert!(!run_case(deny_reg.clone(), Some(SystemType::Windows), "DEL x").await);
+        assert!(!run_case(deny_reg.clone(), Some(SystemType::Windows), r"C:\Windows\System32\REG.exe delete HKLM\x").await);
+        assert!(!run_case(deny_reg.clone(), None, "DEL x").await);
+        assert!(!run_case(deny_reg.clone(), None, r"C:\Windows\System32\REG.exe delete HKLM\x").await);
+        assert!(run_case(deny_reg, Some(SystemType::Windows), "echo hi").await);
     }
 }
