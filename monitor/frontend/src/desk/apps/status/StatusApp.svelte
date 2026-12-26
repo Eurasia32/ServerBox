@@ -210,9 +210,11 @@
     { label: $LL.up(), color: 'var(--hue-blue)', values: history.map((p) => p.net_tx_speed) },
   ])
   const xLabels = $derived.by((): [string, string, string] => {
-    const fmt = (t: string | undefined) =>
-      t ? fmtDate(new Date(t), rangeMinutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }) : ''
-    return [fmt(historyLabels[0]), fmt(historyLabels[Math.floor(historyLabels.length / 2)]), fmt(historyLabels.at(-1))]
+    if (historyLabels.length === 0) return ['', '', '']
+    const fmt = (t: number) => fmtDate(t, rangeMinutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' })
+    const first = new Date(historyLabels[0]).getTime()
+    const last = new Date(historyLabels[historyLabels.length - 1]).getTime()
+    return [fmt(first), fmt((first + last) / 2), fmt(last)]
   })
 
   /// Whether the `serverbox.process` plugin app is installed on this server.

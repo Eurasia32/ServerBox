@@ -16,6 +16,8 @@
 //! `ntex::web::ws::start`.
 
 use crate::api::WebError;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::{fmt, rc::Rc};
 
 use ntex::codec::{Decoder, Encoder};
@@ -30,7 +32,7 @@ use ntex::ws::{self, error::HandshakeError, error::WsError, handshake};
 use ntex::{SharedCfg, rt};
 
 use tokio::sync::mpsc;
-
+use tokio::sync::mpsc::error::{SendError, TrySendError};
 
 /// The largest frame a client may send: well past what any client of the
 /// agent sends at once (the app's relay writes 64 KiB, a terminal paste a
@@ -180,6 +182,10 @@ impl Decoder for WsSink {
 /// an uploaded ISO to disk — left a call per frame waiting on the full queue,
 /// each holding its frame, and nothing held the client back. ntex keeps a
 /// ready answer until told otherwise, so a send that fills the queue says so.
+///
+/// Where there is room, neither waits: tokio's queue has a task that did much
+/// in one go wait even then, and the frame that waited was overtaken by those
+/// after it.
 #[derive(Default)]
 pub struct QueueGate(ReadyNotifier);
 
@@ -192,18 +198,60 @@ impl QueueGate {
     /// For the service's `ready`: waits for room in [sender]'s queue. A
     /// closed queue is the call's to report.
     pub async fn ready<T>(&self, sender: Option<mpsc::Sender<T>>) {
-        if let Some(sender) = sender {
+        if let Some(sender) = sender
+            && sender.capacity() == 0
+        {
             drop(sender.reserve().await);
         }
     }
 
     /// Sends [item]; a queue left full has readiness checked again.
-    pub async fn send<T>(&self, sender: &mpsc::Sender<T>, item: T) -> Result<(), mpsc::error::SendError<T>> {
-        sender.send(item).await?;
+    pub async fn send<T>(&self, sender: &mpsc::Sender<T>, item: T) -> Result<(), SendError<T>> {
+        match sender.try_send(item) {
+            Ok(()) => {}
+            Err(TrySendError::Full(item)) => sender.send(item).await?,
+            Err(TrySendError::Closed(item)) => return Err(SendError(item)),
+        }
         if sender.capacity() == 0 {
             self.0.notify();
         }
         Ok(())
+    }
+}
+
+/// Frames to a queue in the order they came, for a service that takes the next
+/// one while the last still waits (a terminal's: its close must get through
+/// while the shell reads nothing). Calls that wait for room side by side are not
+/// woken in their order.
+pub struct InOrder<T> {
+    waiting: RefCell<VecDeque<T>>,
+    /// A call is sending them.
+    moving: Cell<bool>,
+}
+
+impl<T> Default for InOrder<T> {
+    fn default() -> Self {
+        Self { waiting: RefCell::default(), moving: Cell::new(false) }
+    }
+}
+
+impl<T> InOrder<T> {
+    /// Sends [item] once those before it are, or leaves it to the call that is
+    /// sending them. A closed queue drops them all.
+    pub async fn send(&self, sender: &mpsc::Sender<T>, item: T) {
+        self.waiting.borrow_mut().push_back(item);
+        if self.moving.replace(true) {
+            return;
+        }
+        loop {
+            let next = self.waiting.borrow_mut().pop_front();
+            let Some(next) = next else { break };
+            if sender.send(next).await.is_err() {
+                self.waiting.borrow_mut().clear();
+                break;
+            }
+        }
+        self.moving.set(false);
     }
 }
 
@@ -271,5 +319,77 @@ where
             }
             _ => result,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    use tokio::task::{LocalSet, spawn_local};
+
+    const FRAMES: u32 = 1000;
+
+    /// Makes the calls as ntex's dispatcher does: each polled where it is made,
+    /// the first one that waits kept and polled there again, and those that
+    /// wait besides it run as tasks. What [queue] was given, in its order.
+    async fn dispatched<F>(mut queue: mpsc::Receiver<u32>, call: impl Fn(u32) -> F) -> Vec<u32>
+    where
+        F: Future<Output = ()> + 'static,
+    {
+        LocalSet::new()
+            .run_until(async {
+                let took = spawn_local(async move {
+                    let mut took = Vec::new();
+                    while took.len() < FRAMES as usize {
+                        took.push(queue.recv().await.unwrap());
+                    }
+                    took
+                });
+                let mut kept = None;
+                for n in 0..FRAMES {
+                    let mut call = Box::pin(call(n));
+                    if poll_fn(|cx| Poll::Ready(call.as_mut().poll(cx).is_pending())).await {
+                        if kept.is_none() {
+                            kept = Some(call);
+                        } else {
+                            spawn_local(call);
+                        }
+                    }
+                }
+                if let Some(kept) = kept {
+                    kept.await;
+                }
+                took.await.unwrap()
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn frames_there_is_room_for_keep_their_order() {
+        let (tx, rx) = mpsc::channel(FRAMES as usize);
+        let gate = Rc::new(QueueGate::default());
+        let took = dispatched(rx, |n| {
+            let (tx, gate) = (tx.clone(), gate.clone());
+            async move {
+                gate.ready(Some(tx.clone())).await;
+                gate.send(&tx, n).await.unwrap();
+            }
+        })
+        .await;
+        assert!(took.is_sorted());
+    }
+
+    #[tokio::test]
+    async fn frames_that_wait_for_room_keep_their_order() {
+        let (tx, rx) = mpsc::channel(4);
+        let typed = Rc::new(InOrder::default());
+        let took = dispatched(rx, |n| {
+            let (tx, typed) = (tx.clone(), typed.clone());
+            async move { typed.send(&tx, n).await }
+        })
+        .await;
+        assert!(took.is_sorted());
     }
 }

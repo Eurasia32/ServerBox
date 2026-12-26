@@ -289,11 +289,13 @@ export class WebAppBridge {
       }
       case 'setBadge':
         return h.setBadge(typeof a.badge === 'number' || typeof a.badge === 'string' ? a.badge : null)
-      case 'setAppState':
-        // The agent keeps 16 KiB per window; more would fail the whole
-        // desk's session save.
-        if (JSON.stringify(a.state ?? null).length > MAX_APP_STATE) throw new Error('tooLarge')
-        return h.setAppState(JSON.parse(JSON.stringify(a.state ?? null)))
+      case 'setAppState': {
+        // The agent keeps 16 KiB per window, counted in bytes; more would fail
+        // the whole desk's session save.
+        const state = JSON.stringify(a.state ?? null)
+        if (new TextEncoder().encode(state).length > MAX_APP_STATE) throw new Error('tooLarge')
+        return h.setAppState(JSON.parse(state))
+      }
       case 'toolbar':
         this.toolbar = { title: text(a.title, MAX_LABEL), subtitle: text(a.subtitle, MAX_LABEL), actions: actionItems(a.actions) }
         return

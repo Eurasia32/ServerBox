@@ -20,6 +20,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     getPush: vi.fn(),
     listApiTokens: vi.fn(),
     getMcpPolicy: vi.fn(),
+    revokeApiToken: vi.fn(),
     // The host card is optional: unread here.
     getMetrics: () => Promise.reject(new Error('not in this test')),
   },
@@ -237,6 +238,21 @@ describe('settings app', () => {
     expect(await screen.findByRole('heading', { level: 1, name: ll.mcpAccess() })).toBeInTheDocument()
     expect(await screen.findByText(ll.mcpGlobalPolicy())).toBeInTheDocument()
     expect(screen.getByText(ll.mcpTokens())).toBeInTheDocument()
+  })
+
+  it('keeps a policy being edited when a token is revoked beside it', async () => {
+    mocked.listApiTokens.mockResolvedValueOnce([
+      { id: 7, name: 'laptop', scopes: ['read'], commands: { mode: 'allow_all', allow: [], deny: [] }, created_at: '2026-10-01 00:00:00', expires_at: '2027-10-01 00:00:00', last_used_at: null, last_used_ip: null, expired: false },
+    ])
+    mocked.revokeApiToken.mockResolvedValue(undefined as never)
+    const { desk, id } = deskWith({ section: 'mcp' })
+    render(SettingsWindowHarness, { desk, id })
+    await fireEvent.input(await screen.findByLabelText(ll.settingsAgentRulesDeny()), { target: { value: 'reboot *' } })
+    await fireEvent.click(await screen.findByRole('button', { name: ll.mcpRevoke() }))
+    await fireEvent.click(screen.getByRole('button', { name: ll.mcpConfirmRevoke() }))
+    await waitFor(() => expect(mocked.getMcpPolicy).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('laptop')).toBeNull())
+    expect(await screen.findByLabelText(ll.settingsAgentRulesDeny())).toHaveValue('reboot *')
   })
 })
 

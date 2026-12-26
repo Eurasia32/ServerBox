@@ -10,16 +10,17 @@
 //! no delay, while a guessing loop should get slower without bound. A token
 //! bucket gives the attacker a steady, predictable allowance forever.
 //!
-//! Two independent keys, both of which must pass: **the source IP**, which
-//! stops one host from grinding through passwords, and one that depends on
-//! who is asking ([`Who`]):
+//! Counted by who is asking ([`Who`]):
 //!
 //! - **a known device** (one that signed in before, `db::accounts`
-//!   `login_device`): its own counter. Failures from anywhere else never
-//!   lock it out.
-//! - **a stranger**: the account-wide counter, which every unknown client
-//!   shares, so a botnet spreading one guessing run across many addresses
-//!   still meets a limit. It allows more failures before any delay
+//!   `login_device`): its own counter, and no other. Failures from anywhere
+//!   else never lock it out, whatever address they come from: behind a proxy
+//!   that is everybody's.
+//! - **a stranger**: two, both of which must pass. **The source IP**
+//!   (`core::trusted_proxies::client_ip`) stops one host from grinding through
+//!   passwords. The account-wide counter, which every unknown client shares,
+//!   has a botnet spreading one guessing run across many addresses still meet
+//!   a limit. It allows more failures before any delay
 //!   ([`ACCOUNT_FREE_ATTEMPTS`]) since it is shared, and at worst it delays
 //!   signing in on a new device, never on a known one.
 //! - **a signed-in caller re-entering the password**: a counter only such
@@ -62,7 +63,7 @@ impl Key {
     }
 }
 
-/// Who is entering the password, which decides the second key.
+/// Who is entering the password, which decides what counts against them.
 #[derive(Debug, Clone)]
 pub enum Who {
     /// A client the agent does not know.
@@ -228,12 +229,11 @@ fn release_reservation(entries: &Mutex<HashMap<Key, Entry>>, attempt_keys: &[Key
 }
 
 fn keys(ip: Option<IpAddr>, who: Who) -> Vec<Key> {
-    let second = match who {
-        Who::Stranger => Key::Account,
-        Who::Device(hash) => Key::Device(hash),
-        Who::SignedIn => Key::Reauth,
-    };
-    ip.map(Key::Ip).into_iter().chain([second]).collect()
+    match who {
+        Who::Stranger => ip.map(Key::Ip).into_iter().chain([Key::Account]).collect(),
+        Who::Device(hash) => vec![Key::Device(hash)],
+        Who::SignedIn => vec![Key::Reauth],
+    }
 }
 
 #[cfg(test)]
@@ -342,6 +342,9 @@ mod tests {
         // Nor is a signed-in caller confirming a change.
         let attempt = throttle.begin(ip(200), Who::SignedIn).expect("reauth is its own counter");
         throttle.cancel(attempt);
+        // From the address they all come from either, as behind a proxy.
+        assert!(throttle.begin(ip(1), device()).is_ok());
+        assert!(throttle.begin(ip(1), Who::SignedIn).is_ok());
     }
 
     #[test]

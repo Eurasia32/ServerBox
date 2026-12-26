@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::sync::Arc;
+
+use crate::core::trusted_proxies::client_ip;
 use super::*;
 
 pub(super) const WATCH_TOKEN_LIFETIME: chrono::Duration = chrono::Duration::days(90);
@@ -78,7 +80,7 @@ pub(super) async fn login(
     req: web::types::Json<LoginRequest>,
     app_state: Arc<AppState>,
 ) -> Result<HttpResponse> {
-    let peer_ip = http_req.peer_addr().map(|addr| addr.ip());
+    let client_ip = client_ip(http_req.peer_addr().map(|addr| addr.ip()), http_req.headers(), &app_state.trusted_proxies);
 
     // A device that signed in before is throttled on its own, out of reach
     // of failures anywhere else; anything else shares the account's counter.
@@ -99,7 +101,7 @@ pub(super) async fn login(
 
     // Reserve under the throttle lock before touching bcrypt, so concurrent
     // guesses cannot all pass the same pre-failure snapshot.
-    let attempt = match app_state.login_throttle.begin(peer_ip, who) {
+    let attempt = match app_state.login_throttle.begin(client_ip, who) {
         Ok(attempt) => attempt,
         Err(wait) => {
             let seconds = wait.as_secs().max(1);
@@ -158,7 +160,7 @@ pub(super) async fn login(
             }
         };
         let label = device_label(req.name.as_deref(), &http_req);
-        let ip = peer_ip.map(|ip| ip.to_string());
+        let ip = client_ip.map(|ip| ip.to_string());
         crate::db::accounts::remember_device(&app_state.db, &device_hash, now, &label, ip.as_deref()).await?;
         return Ok(HttpResponse::Ok().json(&LoginResponse { token, device }));
     }

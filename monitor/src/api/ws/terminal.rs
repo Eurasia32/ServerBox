@@ -48,7 +48,7 @@ use ntex::time::sleep;
 use ntex::util::Bytes;
 use ntex::web::ws::{CloseCode, Frame, Message};
 
-use super::upgrade::WsSink;
+use super::upgrade::{InOrder, WsSink};
 use super::WsCallerCtx;
 use ntex::web::{HttpRequest, HttpResponse};
 use ntex::ws::Item;
@@ -289,6 +289,7 @@ fn handler(
     sink: WsSink,
 ) -> impl ntex::service::Service<WsSink, Frame, Res = Option<Message>, Error = WebError> {
     let phase = Rc::new(RefCell::new(Phase::Idle));
+    let typed = Rc::new(InOrder::default());
 
     // Detach rather than destroy when the socket dies: that is the whole
     // point of the session store. `Phase::Done` connections have nothing to
@@ -314,11 +315,12 @@ fn handler(
         let ctx = ctx.clone();
         let sink = sink.clone();
         let phase = phase.clone();
+        let typed = typed.clone();
         async move {
             match frame {
-                Frame::Text(data) => Ok(on_control(&ctx, &sink, &phase, &data).await),
+                Frame::Text(data) => Ok(on_control(&ctx, &sink, &phase, &typed, &data).await),
                 Frame::Binary(data) => {
-                    on_input(&phase, data.to_vec()).await;
+                    on_input(&phase, &typed, data.to_vec()).await;
                     Ok(None)
                 }
                 // Terminal input is a byte stream, so fragments go through in
@@ -326,7 +328,7 @@ fn handler(
                 Frame::Continuation(
                     Item::FirstBinary(data) | Item::Continue(data) | Item::Last(data),
                 ) => {
-                    on_input(&phase, data.to_vec()).await;
+                    on_input(&phase, &typed, data.to_vec()).await;
                     Ok(None)
                 }
                 Frame::Ping(payload) => Ok(Some(Message::Pong(payload))),
@@ -353,7 +355,7 @@ fn handler(
     })
 }
 
-async fn on_input(phase: &Rc<RefCell<Phase>>, data: Vec<u8>) {
+async fn on_input(phase: &Rc<RefCell<Phase>>, typed: &InOrder<SessionInput>, data: Vec<u8>) {
     if data.is_empty() {
         return;
     }
@@ -362,7 +364,7 @@ async fn on_input(phase: &Rc<RefCell<Phase>>, data: Vec<u8>) {
         _ => None,
     };
     if let Some(sender) = sender {
-        let _ = sender.send(SessionInput::Data(data)).await;
+        typed.send(&sender, SessionInput::Data(data)).await;
     }
 }
 
@@ -370,6 +372,7 @@ async fn on_control(
     ctx: &Rc<WsCallerCtx>,
     sink: &WsSink,
     phase: &Rc<RefCell<Phase>>,
+    typed: &InOrder<SessionInput>,
     raw: &[u8],
 ) -> Option<Message> {
     let Ok(msg) = serde_json::from_slice::<ClientMsg>(raw) else {
@@ -406,7 +409,7 @@ async fn on_control(
                 _ => None,
             };
             if let Some(sender) = sender {
-                let _ = sender.send(SessionInput::Resize { cols, rows }).await;
+                typed.send(&sender, SessionInput::Resize { cols, rows }).await;
             }
             None
         }

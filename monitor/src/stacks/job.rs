@@ -7,7 +7,7 @@
 
 use crate::utils::lock::LockExt;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -109,7 +109,9 @@ pub struct Job {
     cancel: Cancel,
 }
 
-static IDS: AtomicU64 = AtomicU64::new(1);
+/// Counted from the time this run began: a page still asking about a job of the
+/// run before must not take one of this run for it.
+static IDS: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(chrono::Utc::now().timestamp_millis() as u64));
 
 /// A page's one job at a time: the one running, or the last.
 #[derive(Default)]

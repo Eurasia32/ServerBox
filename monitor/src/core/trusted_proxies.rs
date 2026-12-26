@@ -160,6 +160,66 @@ impl TrustedProxies {
     }
 }
 
+/// The address of the client a request is from. [peer] is that, unless it is a
+/// proxy ([proxies], or one on this machine), which has the same one for every
+/// client: then what it says in `X-Forwarded-For`, or else in `Forwarded`.
+///
+/// Read from the right, past the hops that are proxies too: what a client sent
+/// itself is to the left of what they added. What is no address ends it there.
+pub fn client_ip(peer: Option<IpAddr>, headers: &HeaderMap, proxies: &TrustedProxies) -> Option<IpAddr> {
+    let is_proxy = |ip: IpAddr| is_loopback_ip(ip) || proxies.contains(ip);
+    let mut client = peer?.to_canonical();
+    if !is_proxy(client) {
+        return Some(client);
+    }
+    let hops = forwarded_for(headers);
+    for hop in hops.iter().rev() {
+        let Some(ip) = hop else { break };
+        client = *ip;
+        if !is_proxy(client) {
+            break;
+        }
+    }
+    Some(client)
+}
+
+/// The hops named by `X-Forwarded-For`, or by `Forwarded` where there is none:
+/// None for one that is not an address (`unknown`, a made-up name).
+fn forwarded_for(headers: &HeaderMap) -> Vec<Option<IpAddr>> {
+    let mut hops = Vec::new();
+    for value in headers.get_all("x-forwarded-for") {
+        match value.to_str() {
+            Ok(list) => hops.extend(list.split(',').map(hop_ip)),
+            Err(_) => hops.push(None),
+        }
+    }
+    if !hops.is_empty() {
+        return hops;
+    }
+    for value in headers.get_all("forwarded") {
+        let elements = value.to_str().ok().and_then(|raw| split_unquoted(raw, ','));
+        match elements {
+            Some(elements) => hops.extend(elements.into_iter().map(|element| {
+                split_unquoted(element, ';')?
+                    .into_iter()
+                    .filter_map(|param| param.split_once('='))
+                    .find(|(key, _)| key.trim().eq_ignore_ascii_case("for"))
+                    .and_then(|(_, node)| hop_ip(node.trim().trim_matches('"')))
+            })),
+            None => hops.push(None),
+        }
+    }
+    hops
+}
+
+/// `192.0.2.1`, `2001:db8::1`, `[2001:db8::1]`, each with a port or without.
+fn hop_ip(raw: &str) -> Option<IpAddr> {
+    let raw = raw.trim();
+    let bare = raw.strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or(raw);
+    let ip = bare.parse::<IpAddr>().ok().or_else(|| raw.parse::<std::net::SocketAddr>().ok().map(|a| a.ip()))?;
+    Some(ip.to_canonical())
+}
+
 /// Whether a trusted proxy indicated that the client-facing hop used HTTPS.
 ///
 /// Spoofing defences:
@@ -309,6 +369,27 @@ mod tests {
         assert!(!is_loopback_ip(ip("192.168.1.10")));
         assert!(!is_loopback_ip(ip("::ffff:192.168.1.10")));
         assert!(!is_loopback_ip(ip("2001:db8::1")));
+    }
+
+    #[test]
+    fn the_client_is_read_from_the_right_past_the_proxies() {
+        let proxies = TrustedProxies::parse(&["172.17.0.0/16".to_string()]).unwrap();
+        let client = |peer: &str, headers: &[(&'static str, &str)]| {
+            let mut map = HeaderMap::new();
+            for (name, value) in headers {
+                map.append(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
+            }
+            client_ip(Some(ip(peer)), &map, &proxies).unwrap().to_string()
+        };
+        // Not a proxy: its headers say nothing.
+        assert_eq!(client("203.0.113.9", &[("x-forwarded-for", "198.51.100.1")]), "203.0.113.9");
+        assert_eq!(client("::ffff:127.0.0.1", &[]), "127.0.0.1");
+        // What the client made up is to the left.
+        assert_eq!(client("127.0.0.1", &[("x-forwarded-for", "10.9.9.9, 198.51.100.1")]), "198.51.100.1");
+        assert_eq!(client("127.0.0.1", &[("x-forwarded-for", "198.51.100.1:4711, 172.17.0.3")]), "198.51.100.1");
+        assert_eq!(client("172.17.0.1", &[("x-forwarded-for", "10.9.9.9"), ("x-forwarded-for", "2001:db8::7")]), "2001:db8::7");
+        assert_eq!(client("172.17.0.1", &[("x-forwarded-for", "198.51.100.1, unknown")]), "172.17.0.1");
+        assert_eq!(client("127.0.0.1", &[("forwarded", "for=10.9.9.9, for=\"[2001:db8::7]:80\";proto=https")]), "2001:db8::7");
     }
 
     #[test]

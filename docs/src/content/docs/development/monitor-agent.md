@@ -171,11 +171,14 @@ refused, is an audit row (`login`, the address, and `device known`,
 `new device`, `wrong password` or `throttled`); it never holds the password or
 a token.
 
-Sign-ins are throttled per source address and per caller: a known device (its
-token is kept as a SHA-256 for 180 days since last use, the newest 64) on its
-own counter, every other client on one shared counter, and a signed-in caller
-entering the password again on a counter only such callers share. Failures
-from unknown clients therefore cannot lock out a device that signed in before.
+Sign-ins are throttled per caller: a known device (its token is kept as a
+SHA-256 for 180 days since last use, the newest 64) on its own counter, a
+signed-in caller entering the password again on a counter only such callers
+share, and every other client on two, one per source address and one shared by
+all of them. Failures from unknown clients therefore cannot lock out a device
+that signed in before. The source address is the last one in `X-Forwarded-For`
+or `Forwarded` that is not a proxy, when the request comes from a proxy on this
+machine or in `[server] trusted_proxies`; otherwise the connection's own.
 Three failures pass per address and per device, twenty on the shared counter;
 then the delay doubles from 1 s up to 5 min. A password change forgets every
 device.

@@ -2,7 +2,6 @@
 /// which one the desk is drawn with, and its background as a URL an image
 /// can load.
 
-import { ApiError } from '../lib/api'
 import { sessionOf, type ServerEntry } from '../lib/servers.svelte'
 import { crossfade, theme as appearance } from '../lib/theme.svelte'
 import { deskApi, type InstalledTheme, type PackageTheme, type StoreItem, type ThemeStoreView } from './deskApi'
@@ -46,13 +45,31 @@ export class DeskThemes {
       // What was listed stands.
     }
     this.loaded = true
-    await this.#syncBackground()
+    // Beside the rest: the desk does not wait for a picture.
+    void this.#syncBackground()
   }
 
   /// Installs a `.fsbt`; a refused package throws with the app's reason.
-  async install(file: Blob): Promise<InstalledTheme> {
-    const installed = await deskApi.installTheme(this.#entry, file)
+  install(file: Blob): Promise<InstalledTheme> {
+    return this.#take(() => deskApi.installTheme(this.#entry, file))
+  }
+
+  /// A package new here is what the desk is drawn with from now on. A new
+  /// version takes the place of the one before and changes no choice: the desk
+  /// stays on the variant it had, or on another package's theme.
+  async #take(install: () => Promise<InstalledTheme>): Promise<InstalledTheme> {
+    const known = this.installed.map((p) => p.id)
+    const chosen = this.active
+    const installed = await install()
     await this.load()
+    const themes = installed.package.themes
+    if (!known.includes(installed.id)) {
+      if (themes[0]) this.select(installed.installationId, themes[0])
+    } else if (chosen?.pkg.id === installed.id) {
+      const same = themes.find((t) => t.variant?.key === chosen.theme.variant?.key) ?? themes[0]
+      if (same) this.#prefs.update({ theme: themeValue(installed.installationId, same) })
+      void this.#syncBackground()
+    }
     return installed
   }
 
@@ -61,10 +78,8 @@ export class DeskThemes {
     return deskApi.themeStore(this.#entry, refresh)
   }
 
-  async installFromStore(item: StoreItem, version: string): Promise<InstalledTheme> {
-    const installed = await deskApi.installFromStore(this.#entry, item, version)
-    await this.load()
-    return installed
+  installFromStore(item: StoreItem, version: string): Promise<InstalledTheme> {
+    return this.#take(() => deskApi.installFromStore(this.#entry, item, version))
   }
 
   async remove(installationId: string) {
@@ -112,13 +127,15 @@ export class DeskThemes {
     if (active && key) {
       try {
         url = await deskApi.themeBackgroundUrl(this.#entry, active.pkg.installationId, active.theme.variant?.key ?? null)
-      } catch (e) {
-        if (!(e instanceof ApiError)) throw e
+      } catch {
+        // Drawn without its picture; the next load asks for it again.
+        if (this.#backgroundFor === key) this.#backgroundFor = null
+        else return
       }
     }
     // Another theme was chosen while this one loaded.
-    if (this.#backgroundFor !== key) {
-      if (url) URL.revokeObjectURL(url)
+    if (url && this.#backgroundFor !== key) {
+      URL.revokeObjectURL(url)
       return
     }
     if (this.backgroundUrl) URL.revokeObjectURL(this.backgroundUrl)

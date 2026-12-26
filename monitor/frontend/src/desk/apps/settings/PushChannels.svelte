@@ -23,6 +23,9 @@
     /// setting left out before can still be filled in. Left blank, or off for
     /// a switch, it stays absent and the agent's default applies.
     optional: boolean
+    /// The alert's text, which may have several lines: a field of one line
+    /// drops the line breaks of what it holds.
+    message: boolean
   }
 
   interface HeaderRow {
@@ -32,7 +35,8 @@
   }
 
   /// A nested table other than `headers` — a webhook's `body_template`. Edited
-  /// as JSON text because its shape is whatever the receiving service wants.
+  /// as JSON text because its shape is whatever the receiving service wants;
+  /// blank while the channel has none.
   interface JsonRow {
     key: string
     text: string
@@ -187,6 +191,12 @@
     }
   }
 
+  /// Whether [key] holds the alert's text, by what a new channel has in it.
+  function isMessage(template: Template | undefined, key: string): boolean {
+    const value = template?.values[key]
+    return typeof value === 'string' && value.includes('{{message}}')
+  }
+
   /// Splits a channel's free-form config into the three things this editor can
   /// render. Anything that is not a scalar, `headers`, or a table becomes a
   /// JSON row rather than being dropped — losing a key on load would lose it on
@@ -204,11 +214,18 @@
           withheld: header === null,
         }))
       } else if (value === null) {
-        fields.push({ key, value: '', kind: 'string', withheld: true, optional: false })
+        fields.push({ key, value: '', kind: 'string', withheld: true, optional: false, message: false })
       } else if (typeof value === 'object') {
         json.push({ key, text: JSON.stringify(value, null, 2) })
       } else {
-        fields.push({ key, value: String(value), kind: kindOf(value) ?? 'string', withheld: false, optional: false })
+        fields.push({
+          key,
+          value: String(value),
+          kind: kindOf(value) ?? 'string',
+          withheld: false,
+          optional: false,
+          message: String(value).includes('\n') || isMessage(template, key),
+        })
       }
     }
 
@@ -217,8 +234,10 @@
       ...Object.entries(template?.more ?? {}),
     ]
     for (const [key, kind] of offered) {
-      if (kind === null || key in config) continue
-      fields.push({ key, value: kind === 'boolean' ? 'false' : '', kind, withheld: false, optional: true })
+      if (key in config) continue
+      if (kind !== null) fields.push({ key, value: kind === 'boolean' ? 'false' : '', kind, withheld: false, optional: true, message: isMessage(template, key) })
+      else if (key === 'headers') headers = []
+      else json.push({ key, text: '' })
     }
     return { fields, headers, json }
   }
@@ -265,6 +284,7 @@
     }
 
     for (const row of draft.json) {
+      if (!row.text.trim()) continue
       try {
         config[row.key] = JSON.parse(row.text)
       } catch {
@@ -469,6 +489,8 @@
                   {#if field.withheld}<Badge tone="success">{$LL.pushSecretSet()}</Badge>{/if}
                   <Select class="w-[170px]" bind:value={() => String(field.value), (v) => (field.value = v)} options={[{ value: 'true', label: 'true' }, { value: 'false', label: 'false' }]} />
                 </Row>
+              {:else if field.message}
+                <Textarea label={field.key} rows={2} mono bind:value={() => String(field.value ?? ''), (v) => (field.value = v)} />
               {:else}
                 <Input
                   label={field.key}

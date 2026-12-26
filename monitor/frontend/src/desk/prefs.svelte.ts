@@ -99,19 +99,28 @@ export class DeskPrefs {
       this.onboarded = onboarded
       // A preference newer than what was stored takes its default.
       this.value = this.#unsaved.reduce<DeskPreferences>((now, change) => ({ ...now, ...change(now) }), { ...defaults(), ...preferences })
-      if (wallpaperSha !== this.#wallpaperSha) {
-        const nextUrl = wallpaperSha ? await this.#storage.wallpaperUrl() : null
-        if (this.#closed || seq !== this.#loadSeq) {
-          if (nextUrl) URL.revokeObjectURL(nextUrl)
-          return
-        }
-        this.#setWallpaperUrl(nextUrl)
-        this.#wallpaperSha = wallpaperSha
-      }
+      // Beside the rest: the desk does not wait for a picture.
+      if (wallpaperSha !== this.#wallpaperSha) void this.#readWallpaper(wallpaperSha, seq)
     } catch {
       // What is shown stands: the defaults, or what was read last.
     }
     if (!this.#closed && seq === this.#loadSeq) this.loaded = true
+  }
+
+  async #readWallpaper(sha: string | null, seq: number) {
+    let url: string | null
+    try {
+      url = sha ? await this.#storage.wallpaperUrl() : null
+    } catch {
+      // The next load asks again.
+      return
+    }
+    if (this.#closed || seq !== this.#loadSeq) {
+      if (url) URL.revokeObjectURL(url)
+      return
+    }
+    this.#setWallpaperUrl(url)
+    this.#wallpaperSha = sha
   }
 
   /// [patch] as a function where it is made from what the preferences are.
