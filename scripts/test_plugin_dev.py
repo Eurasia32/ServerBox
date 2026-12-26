@@ -366,7 +366,7 @@ class PrebuiltTests(unittest.TestCase):
         source = constants + "".join(inspect.getsource(f) for f in built_by)
         self.assertEqual(
             (pd.BUILD_RECIPE, pd._blake3_hex(source.encode("utf-8"))[:16]),
-            (1, "25c7267ea167a966"),
+            (1, "686619be6929915e"),
             "The code that builds packages changed. If a package comes out different, raise BUILD_RECIPE and "
             "write the prebuilt pins again; then record the new pair here.",
         )
@@ -618,10 +618,11 @@ class PrebuiltTests(unittest.TestCase):
             self.assertEqual(loaded_url, custom_url)
             self.assertEqual(sorted(pkgs.keys()), ["serverbox.a", "serverbox.b"])
 
-    def test_docker_build_store_write_prebuilt_never_injects_signing_key(self) -> None:
+    @staticmethod
+    def _docker_args(*, is_store: bool, **changed: object) -> argparse.Namespace:
         ns = argparse.Namespace(
-            sign=True,
-            write_prebuilt=True,
+            sign=False,
+            write_prebuilt=False,
             no_desk=True,
             desk_dir=None,
             skip_ui=True,
@@ -635,16 +636,129 @@ class PrebuiltTests(unittest.TestCase):
             prebuilt_url=None,
             only=None,
         )
+        if is_store:
+            ns.signed = False
+        else:
+            ns.write_signatures = False
+            ns.emit_listings = None
+            ns.no_signature = False
+            ns.skip_verify_signature = False
+        for name, value in changed.items():
+            setattr(ns, name, value)
+        return ns
+
+    def test_the_build_container_never_gets_the_signing_key(self) -> None:
         fake_res = subprocess.CompletedProcess(args=["docker"], returncode=0)
         with (
-            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.dict(os.environ, {"SBM_APP_SIGNING_KEY": "the-key"}),
             mock.patch.object(pd.subprocess, "run", return_value=fake_res) as run_mock,
         ):
-            os.environ.pop("SBM_APP_SIGNING_KEY", None)
-            rc = pd._run_build_in_docker(ns, is_desk=False, is_store=True)
-        self.assertEqual(rc, 0)
-        docker_cmd = run_mock.call_args.args[0]
-        self.assertNotIn("SBM_APP_SIGNING_KEY", docker_cmd)
+            for is_store, changed in (
+                (True, {"signed": True}),
+                (True, {"signed": True, "write_prebuilt": True}),
+                (False, {}),
+            ):
+                self.assertEqual(
+                    pd._run_build_in_docker(
+                        self._docker_args(is_store=is_store, **changed), is_desk=False, is_store=is_store
+                    ),
+                    0,
+                )
+                command = run_mock.call_args.args[0]
+                self.assertNotIn("SIGNING_KEY", " ".join(command))
+                self.assertNotIn("SBM_APP_SIGNING_KEY", run_mock.call_args.kwargs["env"])
+                self.assertEqual("--signed" in command[-1].split(), "signed" in changed)
+
+            # Asked to sign in there, it refuses and names the way that keeps the key out.
+            run_mock.reset_mock()
+            for is_store, changed in ((True, {"sign": True}), (False, {"sign": True}), (False, {"write_signatures": True})):
+                with self.assertRaisesRegex(RuntimeError, "sign-listings"):
+                    pd._run_build_in_docker(
+                        self._docker_args(is_store=is_store, **changed), is_desk=False, is_store=is_store
+                    )
+            run_mock.assert_not_called()
+
+    def test_build_store_signed_and_write_prebuilt_key_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = root / "plugins"
+            plugin = pdir / "alpha"
+            plugin.mkdir(parents=True)
+            (plugin / "manifest.json").write_text(
+                json.dumps({
+                    "publisher": "serverbox",
+                    "name": "alpha",
+                    "version": "1.0.0",
+                    "api": 2,
+                    "kind": "wasm",
+                    "title": {"en": "Alpha"},
+                    "description": {"en": "Alpha plugin"},
+                }),
+                encoding="utf-8",
+            )
+            wasm_file = plugin / "backend.wasm"
+            out_dir = root / "out"
+
+            def _make_wasm(*_a: object, **_kw: object) -> Path:
+                wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+                return wasm_file
+
+            def _run_store(extra_args: list[str], verify_side_effect: object = None) -> int:
+                argv = [
+                    "plugin-dev.py",
+                    "build-store",
+                    "--plugins-dir",
+                    str(pdir),
+                    "--out-dir",
+                    str(out_dir),
+                    "--no-desk",
+                    *extra_args,
+                ]
+                with (
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(pd, "build_wasm", side_effect=_make_wasm),
+                    mock.patch.object(pd, "_check_wasm_no_host_paths"),
+                    mock.patch.object(pd, "_verify_fsba_bytes_signature", side_effect=verify_side_effect),
+                    mock.patch.object(pd, "_load_signing_key_der") as load_key_mock,
+                    mock.patch.object(pd, "_write_prebuilt_manifest"),
+                ):
+                    try:
+                        return pd.main()
+                    finally:
+                        load_key_mock.assert_not_called()
+
+            # --sign conflicts with --signed and --write-prebuilt even outside --docker.
+            with self.assertRaisesRegex(RuntimeError, "cannot be combined"):
+                _run_store(["--sign", "--signed"])
+            with self.assertRaisesRegex(RuntimeError, "cannot be combined"):
+                _run_store(["--sign", "--write-prebuilt"])
+
+            # Missing SIGNATURE fails under --signed.
+            with self.assertRaisesRegex(RuntimeError, "--signed requires a valid committed SIGNATURE"):
+                _run_store(["--signed"])
+
+            # Valid SIGNATURE with matching key passes, writes signedBy, and never loads the private key.
+            (plugin / "SIGNATURE").write_text(
+                json.dumps({"key": pd.DEFAULT_SIGNING_KEY_ID, "signature": "AA=="}),
+                encoding="utf-8",
+            )
+            self.assertEqual(_run_store(["--signed"]), 0)
+            index = json.loads((out_dir / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(index["plugins"][0]["signedBy"], pd.DEFAULT_SIGNING_KEY_ID)
+
+            # Tampered / unverifiable SIGNATURE fails under --signed.
+            with self.assertRaisesRegex(RuntimeError, "bad signature"):
+                _run_store(["--signed"], verify_side_effect=RuntimeError("bad signature"))
+
+            # Valid SIGNATURE for a different key fails under --signed AND under --write-prebuilt alone.
+            (plugin / "SIGNATURE").write_text(
+                json.dumps({"key": "other-key", "signature": "AA=="}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "--signed requires a valid committed SIGNATURE"):
+                _run_store(["--signed"])
+            with self.assertRaisesRegex(RuntimeError, "--write-prebuilt requires a valid committed SIGNATURE"):
+                _run_store(["--write-prebuilt"])
 
     def test_build_from_source_env_and_write_prebuilt_guards(self) -> None:
         env = dict(os.environ, BUILD_FROM_SOURCE="1")
