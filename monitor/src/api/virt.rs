@@ -912,23 +912,6 @@ async fn libvirt_view(state: &AppState, password: Option<&str>) -> Result<HostVi
 /// libvirt goes on with what it was asked.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 
-/// `handler`, run to its end whatever becomes of the request. Over HTTP/2
-/// (what a browser speaks to an agent with TLS) ntex drops the handler of a
-/// stream that was reset or whose connection closed, as when the page is
-/// closed: a change of several steps would stop between two of them, and a
-/// script be killed in the middle.
-pub(crate) fn to_the_end<B: 'static>(
-    handler: impl AsyncFn(HttpRequest, B, Arc<AppState>) -> Result<HttpResponse, WebError> + Clone + 'static,
-) -> impl AsyncFn(HttpRequest, B, Arc<AppState>) -> Result<HttpResponse, WebError> + 'static {
-    async move |req, body, state| {
-        let handler = handler.clone();
-        ntex::rt::spawn(async move { handler(req, body, state).await }).await.unwrap_or_else(|e| {
-            tracing::error!("virt: a change did not end: {e:?}");
-            Ok(HttpResponse::InternalServerError().build())
-        })
-    }
-}
-
 /// Runs a libvirt script and parses it: as this account, and through sudo
 /// once libvirt has refused it (from then on, every time).
 ///
@@ -1327,25 +1310,6 @@ async fn store(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[ntex::test]
-    async fn a_change_goes_on_when_its_request_is_dropped() {
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let state = AppState::new(Arc::new(Default::default()), db);
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let set = done.clone();
-        let change = to_the_end(async move |_, (): (), _| {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            set.store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(HttpResponse::Ok().build())
-        });
-        let req = || web::test::TestRequest::default().to_http_request();
-        let dropped = tokio::time::timeout(Duration::from_millis(10), change(req(), (), state.clone())).await;
-        assert!(dropped.is_err());
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(done.load(std::sync::atomic::Ordering::Relaxed));
-        assert_eq!(change(req(), (), state).await.unwrap().status(), StatusCode::OK);
-    }
 
     #[tokio::test]
     async fn a_kept_secret_stays_with_its_address() {
