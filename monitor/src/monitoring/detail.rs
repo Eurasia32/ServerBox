@@ -704,4 +704,48 @@ mod tests {
         assert_eq!(sample.temps.len(), 1);
         assert_eq!(sample.temps[0].0, "core");
     }
+
+    #[tokio::test]
+    async fn store_ifaces_blends_mean_rate_on_extend_keep() {
+        use sqlx::{Row, sqlite::SqlitePoolOptions};
+
+        let db = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE metrics_iface (
+                name TEXT NOT NULL,
+                start TEXT NOT NULL,
+                end TEXT NOT NULL,
+                rx_bytes_per_sec REAL NOT NULL,
+                tx_bytes_per_sec REAL NOT NULL,
+                PRIMARY KEY (name, start)
+            )",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let mut tx = db.begin().await.unwrap();
+        // Open stretch [0, 0] at 100 KB/s, extend to 20s at 100 KB/s, then
+        // extend to 40s (> MIN_SEGMENT 30s) at 104 KB/s (within 50% tolerance
+        // -> Decision::ExtendKeep, not ExtendBlend).
+        store_ifaces(&mut tx, at(0), None, &[("eth0".into(), IfaceRate { rx: 100_000.0, tx: 50_000.0 })])
+            .await
+            .unwrap();
+        store_ifaces(&mut tx, at(20), Some(at(0)), &[("eth0".into(), IfaceRate { rx: 100_000.0, tx: 50_000.0 })])
+            .await
+            .unwrap();
+        store_ifaces(&mut tx, at(40), Some(at(20)), &[("eth0".into(), IfaceRate { rx: 104_000.0, tx: 52_000.0 })])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let row = sqlx::query("SELECT start, end, rx_bytes_per_sec, tx_bytes_per_sec FROM metrics_iface WHERE name = 'eth0'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let rx: f64 = row.get("rx_bytes_per_sec");
+        let tx_rate: f64 = row.get("tx_bytes_per_sec");
+        assert!((rx - 102_000.0).abs() < 1e-6, "expected duration-weighted mean 102000, got {rx}");
+        assert!((tx_rate - 51_000.0).abs() < 1e-6, "expected duration-weighted mean 51000, got {tx_rate}");
+    }
 }

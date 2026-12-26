@@ -195,9 +195,11 @@ pub(super) struct HistoryPoint {
     /// points that fell in a bucket with no detail rows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     mounts: Vec<HistoryMount>,
-    /// Per-interface rates (`rx_bytes_per_sec`, `tx_bytes_per_sec`) over
-    /// active stretches. Absent when every link was idle or before migration
-    /// 044.
+    /// Per-interface rates (`rx_bytes_per_sec`, `tx_bytes_per_sec`) averaged
+    /// over the full bucket span (idle time included). Interfaces active in
+    /// the window are anchored with `0.0` at the window ends and beside each
+    /// active bucket, and omitted on idle points between; absent before
+    /// migration 044.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ifaces: Vec<HistoryIface>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -691,9 +693,21 @@ async fn attach_ifaces(
         tx: f64,
     }
     let Some(last) = points.len().checked_sub(1) else { return Ok(()) };
-    // When each point's time ends, which is where the next one's starts.
-    let ends: Vec<DateTime<Utc>> = window.buckets.iter().map(|&b| window.end_of(b).min(last_sample)).collect();
-    let from = |i: usize| if i == 0 { window.cutoff } else { ends[i - 1] };
+    // Full bucket end timestamps so every rate matches the bucket span the
+    // client multiplies it by (`ts[i] - ts[i - 1]`), preventing a tiny partial
+    // tail bucket from amplifying a brief burst by up to `bucket_secs / ε`.
+    let ends: Vec<DateTime<Utc>> = window.buckets.iter().map(|&b| window.end_of(b)).collect();
+    let first_start = window.start_of(window.buckets[0]).max(window.cutoff);
+    let from = |i: usize| if i == 0 { first_start } else { ends[i - 1] };
+    // When the final sample lands right on (or within <1ms of) the boundary of
+    // the last bucket, the final bucket has zero observed ms: keep the tail
+    // anchor on `last - 1` so steady links do not drop to 0 B/s at the right edge.
+    let last_obs = if last > kept_from && (last_sample - ends[last - 1]).num_milliseconds() <= 0 {
+        last - 1
+    } else {
+        last
+    };
+    let sample_cap = window.upper.min(last_sample);
 
     let mut ifaces: BTreeMap<String, BTreeMap<usize, Moved>> = BTreeMap::new();
     window
@@ -702,13 +716,22 @@ async fn attach_ifaces(
             "SELECT name AS key, start, end, rx_bytes_per_sec, tx_bytes_per_sec FROM metrics_iface
              WHERE start <= ?1 AND end >= ?2",
             |row, start, end| {
-                let (name, rx, tx): (&str, f64, f64) = (row.get("key"), row.get("rx_bytes_per_sec"), row.get("tx_bytes_per_sec"));
+                let (name, rx, tx): (&str, f64, f64) = (
+                    row.get("key"),
+                    row.get("rx_bytes_per_sec"),
+                    row.get("tx_bytes_per_sec"),
+                );
                 let busy = ifaces.entry(name.to_owned()).or_default();
-                let first = ends.partition_point(|e| *e <= start).max(kept_from);
-                for (i, &until) in ends.iter().enumerate().skip(first) {
-                    let ms = (end.min(until) - start.max(from(i))).num_milliseconds();
-                    if ms <= 0 {
+                let start_idx = ends.partition_point(|e| *e <= start).max(kept_from);
+                for (i, &bucket_end) in ends.iter().enumerate().take(last_obs + 1).skip(start_idx) {
+                    let bucket_from = from(i);
+                    if end <= bucket_from {
                         break;
+                    }
+                    let until = bucket_end.min(sample_cap);
+                    let ms = (end.min(until) - start.max(bucket_from)).num_milliseconds();
+                    if ms <= 0 {
+                        continue;
                     }
                     let moved = busy.entry(i).or_default();
                     moved.rx += rx * ms as f64;
@@ -718,18 +741,45 @@ async fn attach_ifaces(
         )
         .await?;
 
-    let Some(since) = window.since.get() else { return Ok(()) };
+    if !ifaces.values().any(|busy| !busy.is_empty()) {
+        return Ok(());
+    }
+
+    // Check if migration 044 detail rows already existed before `window.cutoff`
+    // via `idx_metrics_*_end` so an iface-only host (no disk/gpu/temp rows in
+    // the window) still anchors idle zeros from `cutoff` instead of dropping
+    // its first burst.
+    let since = if window.since.get().is_some_and(|s| s <= window.cutoff) {
+        Some(window.cutoff)
+    } else {
+        let prior_detail: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM metrics_disk_usage WHERE end < ?1 LIMIT 1)
+                 OR EXISTS(SELECT 1 FROM metrics_iface WHERE end < ?1 LIMIT 1)
+                 OR EXISTS(SELECT 1 FROM metrics_gpu WHERE end < ?1 LIMIT 1)
+                 OR EXISTS(SELECT 1 FROM metrics_temp WHERE end < ?1 LIMIT 1)",
+        )
+        .bind(window.cutoff)
+        .fetch_one(&mut *db)
+        .await?;
+        if prior_detail { Some(window.cutoff) } else { window.since.get() }
+    };
+    let Some(since) = since else { return Ok(()) };
+
     // The first point some of whose time is known about.
-    let first = ends.partition_point(|end| *end <= since).max(kept_from);
+    let first = ends.partition_point(|end| *end <= since).max(kept_from).min(last_obs);
     // One whose stretch only touches the window was not busy in it.
     for (name, mut busy) in ifaces.into_iter().filter(|(_, busy)| !busy.is_empty()) {
-        let beside: Vec<usize> =
-            busy.keys().flat_map(|&i| [i.saturating_sub(1).max(first), (i + 1).min(last)]).chain([first, last]).collect();
+        let beside: Vec<usize> = busy
+            .keys()
+            .flat_map(|&i| [i.saturating_sub(1).max(first), (i + 1).min(last_obs)])
+            .chain([first, last_obs])
+            .collect();
         for i in beside {
             busy.entry(i).or_default();
         }
         for (i, moved) in busy {
-            let ms = (ends[i] - from(i).max(since)).num_milliseconds().max(1) as f64;
+            let denom_end = if last_obs == kept_from { ends[i].min(sample_cap) } else { ends[i] };
+            let ms = (denom_end - from(i).max(since)).num_milliseconds().max(1) as f64;
             points[i].ifaces.push(HistoryIface {
                 name: name.clone(),
                 rx_bytes_per_sec: moved.rx / ms,
@@ -768,6 +818,14 @@ impl<'a> Window<'a> {
             index: buckets.iter().enumerate().map(|(i, &b)| (b, i)).collect(),
             since: Cell::new(None),
         }
+    }
+
+    /// When [bucket] starts; [cutoff](Self::cutoff) on overflow.
+    fn start_of(&self, bucket: i64) -> DateTime<Utc> {
+        bucket
+            .checked_mul(self.bucket_secs)
+            .and_then(|s| DateTime::from_timestamp(s, 0))
+            .unwrap_or(self.cutoff)
     }
 
     /// When [bucket] ends; [upper](Self::upper) past the last date there is.

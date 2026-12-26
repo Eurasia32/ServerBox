@@ -511,17 +511,18 @@ async fn multiple_stretches_in_one_bucket_merge_to_one_entry_per_device() {
 }
 
 /// What a client adds up from the points of an interface: each rate over the
-/// time since the point before.
+/// time since the point before, skipping any point whose predecessor was
+/// missing (matching Dart `cumulativeBytes`).
 fn moved(points: &[serde_json::Value], name: &str) -> f64 {
     let mut before: Option<DateTime<Utc>> = None;
     let mut sum = 0.0;
     for p in points {
         let at: DateTime<Utc> = p["timestamp"].as_str().unwrap().parse().unwrap();
         let found = p["ifaces"].as_array().and_then(|l| l.iter().find(|i| i["name"] == name));
-        if let (Some(i), Some(before)) = (found, before) {
-            sum += i["rx_bytes_per_sec"].as_f64().unwrap() * (at - before).num_milliseconds() as f64 / 1000.0;
+        if let (Some(i), Some(prev)) = (found, before) {
+            sum += i["rx_bytes_per_sec"].as_f64().unwrap() * (at - prev).num_milliseconds() as f64 / 1000.0;
         }
-        before = Some(at);
+        before = found.map(|_| at);
     }
     sum
 }
@@ -625,6 +626,168 @@ async fn an_interface_is_not_said_to_be_idle_before_detail_was_kept() {
         }
     }
     assert!(points.iter().any(|p| p["ifaces"][0]["rx_bytes_per_sec"] == 0.0));
+}
+
+#[ntex::test]
+async fn tail_bucket_burst_is_not_amplified_and_boundary_last_sample_does_not_drop_to_zero() {
+    // Part 1: Keep span_secs == 86_400 (`from = day + 1`, `to = day + 86_401`)
+    // so `bucket_secs == 288` exactly and `last_sample` lands exactly 1 second
+    // into the final bucket `[tail_boundary, tail_boundary + 288)`. A 7s burst
+    // `[tail_boundary - 6, tail_boundary + 1]` must total ~560 MB, never 23 GB.
+    let day = DateTime::from_timestamp(1_700_000_064, 0).unwrap(); // divisible by 288
+    assert_eq!(day.timestamp() % 288, 0);
+    let from = day + Duration::seconds(1);
+    let tail_boundary = day + Duration::seconds(86_400);
+    let last_sample = tail_boundary + Duration::seconds(1);
+    let mut samples: Vec<_> = (0..86_400 / 288)
+        .map(|i| day + Duration::seconds(i * 288 + 1))
+        .collect();
+    samples.push(last_sample);
+    let state = state_with(&samples).await;
+    sqlx::query("INSERT INTO metrics_disk_usage (mount, start, end, used, total) VALUES ('/', ?1, ?2, 40, 100)")
+        .bind(from)
+        .bind(last_sample)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         VALUES ('burst0', ?1, ?2, 80e6, 0.0)",
+    )
+    .bind(tail_boundary - Duration::seconds(6))
+    .bind(last_sample)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let srv = test_server(state).await;
+    let points = history(
+        &srv,
+        &format!("from={}&to={}&max_points=300", from.timestamp(), last_sample.timestamp()),
+    )
+    .await;
+    let total = moved(&points, "burst0");
+    let expected = 7.0 * 80e6;
+    assert!(
+        (total / expected - 1.0).abs() < 0.05,
+        "1s tail burst must not be amplified: got {total}, want {expected}"
+    );
+
+    // Part 2: When last_sample lands exactly on a bucket boundary (zero elapsed
+    // time in the final bucket), a steady 5 MB/s link must not plunge to 0 B/s.
+    let boundary_samples: Vec<_> = (0..=86_400 / 288).map(|i| day + Duration::seconds(i * 288)).collect();
+    let state2 = state_with(&boundary_samples).await;
+    sqlx::query("INSERT INTO metrics_disk_usage (mount, start, end, used, total) VALUES ('/', ?1, ?2, 40, 100)")
+        .bind(day)
+        .bind(tail_boundary)
+        .execute(&state2.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         VALUES ('steady0', ?1, ?2, 5e6, 0.0)",
+    )
+    .bind(day)
+    .bind(tail_boundary)
+    .execute(&state2.db)
+    .await
+    .unwrap();
+
+    let srv2 = test_server(state2).await;
+    let points2 = history(
+        &srv2,
+        &format!("from={}&to={}&max_points=300", day.timestamp(), tail_boundary.timestamp()),
+    )
+    .await;
+    let latest_rx = points2
+        .iter()
+        .rev()
+        .find_map(|p| {
+            p["ifaces"]
+                .as_array()?
+                .iter()
+                .find(|i| i["name"] == "steady0")?["rx_bytes_per_sec"]
+                .as_f64()
+        })
+        .expect("steady0 present");
+    assert!((latest_rx - 5e6).abs() < 1e-3, "steady link dropped at boundary: {latest_rx}");
+}
+
+#[ntex::test]
+async fn iface_only_host_with_prior_detail_keeps_first_burst_and_first_bucket_does_not_dilute() {
+    // Part 1: Host with zero disk/gpu/temp rows, only a prior iface row before
+    // cutoff and a single burst midway through the window.
+    let base = DateTime::from_timestamp(1_700_000_400, 0).unwrap(); // divisible by 600
+    let from = base;
+    let to = base + Duration::seconds(3600);
+    let samples: Vec<_> = (0..6).map(|i| base + Duration::seconds(i * 600 + 30)).collect();
+    let state = state_with(&samples).await;
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         VALUES ('eth0', ?1, ?2, 1e6, 0.0), ('eth0', ?3, ?4, 10e6, 0.0)",
+    )
+    .bind(base - Duration::seconds(1200))
+    .bind(base - Duration::seconds(600))
+    .bind(base + Duration::seconds(1800))
+    .bind(base + Duration::seconds(1860))
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let srv = test_server(state).await;
+    let points = history(&srv, &format!("from={}&to={}&max_points=6", from.timestamp(), to.timestamp())).await;
+    let total = moved(&points, "eth0");
+    let expected = 60.0 * 10e6;
+    assert!(
+        (total / expected - 1.0).abs() < 0.01,
+        "first burst on iface-only host must not be dropped: got {total}, want {expected}"
+    );
+
+    // Part 2: When system_metrics start later than `from`, `points[0]` must
+    // average over its own bucket `[buckets[0]*600, (buckets[0]+1)*600]`, not
+    // pull in pre-bucket traffic or dilute over the empty prefix.
+    let late_samples = vec![base + Duration::seconds(1230), base + Duration::seconds(1830)];
+    let state2 = state_with(&late_samples).await;
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         VALUES ('eth0', ?1, ?2, 9000.0, 0.0), ('eth0', ?3, ?4, 2000.0, 0.0)",
+    )
+    .bind(base)
+    .bind(base + Duration::seconds(1200))
+    .bind(base + Duration::seconds(1200))
+    .bind(base + Duration::seconds(1800))
+    .execute(&state2.db)
+    .await
+    .unwrap();
+
+    let srv2 = test_server(state2).await;
+    let points2 = history(&srv2, &format!("from={}&to={}&max_points=6", from.timestamp(), to.timestamp())).await;
+    assert_eq!(points2.len(), 2);
+    let rx0 = points2[0]["ifaces"][0]["rx_bytes_per_sec"].as_f64().unwrap();
+    assert!((rx0 - 2000.0).abs() < 1e-3, "first bucket must not absorb or dilute across empty prefix: {rx0}");
+
+    // Part 3: Single-point window (`last_obs == kept_from`) averages over the
+    // observed span up to `last_sample` rather than diluting over an empty tail.
+    let single_samples = vec![base + Duration::seconds(10), base + Duration::seconds(60)];
+    let state3 = state_with(&single_samples).await;
+    sqlx::query(
+        "INSERT INTO metrics_iface (name, start, end, rx_bytes_per_sec, tx_bytes_per_sec)
+         VALUES ('eth0', ?1, ?2, 4000.0, 0.0)",
+    )
+    .bind(base)
+    .bind(base + Duration::seconds(60))
+    .execute(&state3.db)
+    .await
+    .unwrap();
+    let srv3 = test_server(state3).await;
+    let points3 = history(
+        &srv3,
+        &format!("from={}&to={}&max_points=1", base.timestamp(), (base + Duration::seconds(600)).timestamp()),
+    )
+    .await;
+    assert_eq!(points3.len(), 1);
+    let single_rx = points3[0]["ifaces"][0]["rx_bytes_per_sec"].as_f64().unwrap();
+    assert!((single_rx - 4000.0).abs() < 1e-3, "single-point window should use observed span: {single_rx}");
 }
 
 #[ntex::test]
