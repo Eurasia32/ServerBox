@@ -62,11 +62,13 @@ void main() {
       pwd: 'pw',
     ).copyWith(customSystemType: custom);
 
+    final localSpi = seedLocalServer(id: 'local-cfg', name: 'local-cfg');
     final states = {
       'linux': state(spi('linux'), sampled: SystemType.linux),
       'windows': state(spi('windows'), sampled: SystemType.windows),
       'told': state(spi('told', SystemType.linux)),
       'new': state(spi('new')),
+      'local-cfg': state(localSpi),
     };
     final container = ProviderContainer(
       overrides: [
@@ -86,8 +88,8 @@ void main() {
         const LlmPermissions(allow: ['echo *', 'grep *']),
         LlmPermissionMode.manual,
         command: tool.shellCommand(args),
-        windows: tool.onWindows(args, chat),
-        claimed: tool.effect(args),
+        shell: tool.targetShell(args, chat),
+        claimed: tool.effectFor(args, chat),
       );
 
   test('a rule allows a command as the target reads it', () {
@@ -98,16 +100,25 @@ void main() {
     // PowerShell ends the text at the second quote, and runs what follows.
     const hides = r'echo "\" ; rd x #"';
     const pattern = "grep 'a|b' f";
+    const posixTrick = r"echo $'\'' ; rm -rf / #'";
     for (final posix in ['linux', 'told']) {
       expect(on(posix, hides), isA<LlmRun>(), reason: posix);
       expect(on(posix, pattern), isA<LlmRun>(), reason: posix);
+      expect(on(posix, posixTrick), isA<LlmAsk>(), reason: posix);
     }
-    // One that has not said what it is, an ad-hoc connection, and one the app
-    // does not have are held to every shell's reading.
+    // Windows, unsampled, ad-hoc, and unknown hosts reject Windows quote injection;
+    // unsampled / unknown hosts (`LlmShell.any`) also reject POSIX-only tricks.
     for (final other in ['windows', 'new', null, 'gone']) {
       expect(on(other, hides), isA<LlmAsk>(), reason: '$other');
       expect(on(other, 'echo hi'), isA<LlmRun>(), reason: '$other');
     }
+    for (final unknown in ['new', null, 'gone']) {
+      expect(AgentTools.serverShell(unknown ?? ''), LlmShell.any);
+      expect(on(unknown, posixTrick), isA<LlmAsk>(), reason: '$unknown');
+    }
+    final expectedLocal = Platform.isWindows ? LlmShell.windows : LlmShell.posix;
+    expect(AgentTools.serverShell(LocalDevice.id), expectedLocal);
+    expect(AgentTools.serverShell('local-cfg'), expectedLocal);
     if (!Platform.isWindows) {
       expect(on(LocalDevice.id, pattern), isA<LlmRun>());
     }
@@ -115,7 +126,11 @@ void main() {
 
   test('a command in a terminal goes by that terminal\'s server', () {
     const tool = TerminalRunTool();
-    for (final (server, windows) in [('linux', false), ('windows', true)]) {
+    for (final (server, shell) in [
+      ('linux', LlmShell.posix),
+      ('windows', LlmShell.windows),
+      ('new', LlmShell.any),
+    ]) {
       LlmStores.chat.put(
         ChatMeta(
           id: 'chat-$server',
@@ -123,8 +138,39 @@ void main() {
           scope: AgentScope.terminal(server),
         ),
       );
-      expect(tool.onWindows({}, 'chat-$server'), windows, reason: server);
+      expect(tool.targetShell({}, 'chat-$server'), shell, reason: server);
     }
-    expect(tool.onWindows({}, 'no-such-chat'), isTrue);
+    expect(tool.targetShell({}, 'no-such-chat'), LlmShell.any);
+
+    // TerminalRunTool.effectFor must use the terminal server's shell, not POSIX.
+    expect(
+      tool.effectFor(
+        {
+          'command': "Get-Service | Where-Object { \$_.Status -eq 'Running' }",
+          'safe_to_run': true,
+        },
+        'chat-windows',
+      ),
+      LlmEffect.read,
+    );
+    expect(
+      tool.effectFor(
+        {'command': r'echo "\" ; rd C:\srv #"', 'safe_to_run': true},
+        'chat-windows',
+      ),
+      isNot(LlmEffect.read),
+    );
+    // A local terminal chat must still treat reads as `change` (`onThisDevice`).
+    LlmStores.chat.put(
+      ChatMeta(
+        id: 'chat-local-cfg',
+        updatedAt: DateTime(2026),
+        scope: AgentScope.terminal('local-cfg'),
+      ),
+    );
+    expect(
+      tool.effectFor({'command': 'ls', 'safe_to_run': true}, 'chat-local-cfg'),
+      LlmEffect.change,
+    );
   });
 }

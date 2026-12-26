@@ -8,7 +8,6 @@ use super::containers::{self, ContainerPart};
 use super::{Audit, Machine, Run, Stage, tmux};
 use crate::access::{CommandPolicy, evaluate_layers};
 use crate::{CallToolResult, structured, tool_error};
-use sbm_parser::SystemType;
 use sbm_parser::container::ContainerAction;
 
 /// Answers [name] on [m]; `None` for a tool that is not one of
@@ -76,14 +75,11 @@ pub async fn run_command(
     if command.len() > max_bytes {
         return tool_error(format!("command exceeds the {max_bytes} byte limit"));
     }
-    let shell = match m.system() {
-        SystemType::Windows => Shell::Windows,
-        SystemType::Linux | SystemType::Bsd => Shell::Posix,
-    };
+    let shell = m.command_shell();
     if let Err(why) = evaluate_layers(command, shell, layers) {
         return tool_error(why);
     }
-    m.record(Audit::Command { stage: Stage::Started, line: &command_summary(command) }).await;
+    m.record(Audit::Command { stage: Stage::Started, line: &command_summary_for(command, shell) }).await;
     match m.run(Run::Line(command), 0).await {
         Ok(out) => structured(json!({
             "exit_code": out.exit_code,
@@ -104,8 +100,13 @@ pub async fn run_command(
 /// Never an argument or a value, which can be a secret; the digest tells
 /// whether a command someone holds is the one that ran.
 pub fn command_summary(cmd: &str) -> String {
+    command_summary_for(cmd, Shell::Posix)
+}
+
+/// Like [`command_summary`], resolving program names according to [shell].
+pub fn command_summary_for(cmd: &str, shell: Shell) -> String {
     const MAX_PROGRAMS: usize = 16;
-    let programs = cmd_rules::programs(cmd);
+    let programs = cmd_rules::programs_for(cmd, shell);
     let mut names = programs.iter().take(MAX_PROGRAMS).cloned().collect::<Vec<_>>().join(", ");
     if programs.len() > MAX_PROGRAMS {
         names.push_str(", …");
@@ -130,6 +131,7 @@ mod tests {
     use super::super::fake::{Fake, ok};
     use super::*;
     use crate::access::CommandMode;
+    use sbm_parser::SystemType;
 
     #[tokio::test]
     async fn a_command_is_held_to_every_layer_and_recorded_before_it_runs() {

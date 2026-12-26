@@ -15,6 +15,7 @@ use super::command::{self, Stream};
 use super::permissions::{self, AutoMode, Decision, Effect, Judgment, Mode};
 use super::{Answer, Flow, MAX_PROMPT, PendingView, first_line, prompt};
 use fl_pi_llm::permissions::rules::{RuleVerdict, Shell};
+use sbm_mcp::machine::command_summary_for;
 use crate::api::authz;
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
@@ -255,7 +256,7 @@ impl RunCommand {
             let picked = flow.view.locked().mode;
             let decision = permissions::decide(&perms, picked, Some(&command), Shell::HOST, effect, hub.approved(&flow, &command));
             if perms.mode_for(picked) == Mode::Bypass && decision == Decision::Run && effect != Effect::Read {
-                record(state, &format!("bypass: ran {}", sbm_mcp::machine::command_summary(&command)), Outcome::Ok).await;
+                record(state, &format!("bypass: ran {}", command_summary_for(&command, Shell::HOST)), Outcome::Ok).await;
             }
             let decision = match decision {
                 Decision::Judge => match judge(state, &flow, &command, &title, claimed.as_str(), sudo, &perms.auto_mode).await {

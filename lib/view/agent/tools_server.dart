@@ -60,8 +60,8 @@ final class ShellCommandTool extends ServerAgentTool {
   String? shellCommand(Map<String, Object?> args) => commandOf(args).command;
 
   @override
-  bool onWindows(Map<String, Object?> args, String chatId) =>
-      commandOf(args).targetIsWindows;
+  LlmShell targetShell(Map<String, Object?> args, String chatId) =>
+      commandOf(args).targetShell;
 }
 
 final class ReadFileTool extends ServerAgentTool {
