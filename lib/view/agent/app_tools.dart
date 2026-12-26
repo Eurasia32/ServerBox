@@ -16,6 +16,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
+import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Tools over the app's own features, each its own switch: the snippets, the
@@ -87,12 +88,34 @@ final class SnippetTool extends ToolFunc {
   @override
   IconData get icon => Icons.code;
 
+  /// By the names the user gave them: an id says nothing to them.
   @override
-  String summary(Map<String, Object?> args) => [args['action'], ?_str(args, 'name'), ?_str(args, 'id')].join(' · ');
+  String summary(Map<String, Object?> args) {
+    final id = _str(args, 'id');
+    final name = _str(args, 'name');
+    final stored = _stored(args)?.name;
+    return [args['action'], ?(stored ?? id), if (name != stored) ?name].join(' · ');
+  }
 
-  /// Reading them is the app's own data; a change goes by the mode.
+  /// Reading them is the app's own data; a change goes by the mode. One to a
+  /// script that runs by itself is asked about in every mode but the one that
+  /// allows all: the servers run it the next time they connect.
   @override
-  LlmEffect effect(Map<String, Object?> args) => args['action'] == 'list' ? LlmEffect.read : LlmEffect.change;
+  LlmEffect effect(Map<String, Object?> args) => switch (args['action']) {
+    'list' => LlmEffect.read,
+    'update' when _runsItself(args).isNotEmpty && _str(args, 'script') != null => LlmEffect.danger,
+    _ => LlmEffect.change,
+  };
+
+  /// The snippet a call is about, where there is one.
+  static Snippet? _stored(Map<String, Object?> args) {
+    final id = _str(args, 'id');
+    if (id == null) return null;
+    return AppContainer.maybeContainer?.read(snippetProvider).snippets.firstWhereOrNull((s) => s.id == id);
+  }
+
+  /// The servers the snippet runs on by itself.
+  static List<String> _runsItself(Map<String, Object?> args) => _stored(args)?.autoRunOn ?? const [];
 
   /// A snippet is a script the user later runs on a server: every change to
   /// one is asked about, never allowed for good.
@@ -101,9 +124,32 @@ final class SnippetTool extends ToolFunc {
 
   @override
   Widget? preview(BuildContext context, Map<String, Object?> args, String chatId) {
+    final stored = _stored(args);
     final script = _str(args, 'script');
-    if (script == null) return null;
-    return CommandPreview(text: script);
+    if (stored == null) return script == null ? null : CommandPreview(text: script);
+    final servers = AppContainer.maybeContainer?.read(serversProvider).servers;
+    final runsOn = [for (final id in _runsItself(args)) servers?[id]?.name ?? id];
+    final changes = script != null && script != stored.script;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(summary(args), style: UIs.text13Bold),
+        if (runsOn.isNotEmpty)
+          Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, size: 17, color: StatePalette.warn),
+              const SizedBox(width: 7),
+              Expanded(child: Text('${l10n.autoRun}: ${runsOn.join(', ')}', style: UIs.text13)),
+            ],
+          ),
+        if (changes) Text(libL10n.current, style: UIs.text12Grey),
+        CommandPreview(text: stored.script),
+        if (changes) ...[
+          Text(libL10n.edit, style: UIs.text12Grey),
+          CommandPreview(text: script),
+        ],
+      ].joinWith(const SizedBox(height: 7)),
+    );
   }
 
   static SnippetNotifier get _notifier => AppContainer.container.read(snippetProvider.notifier);

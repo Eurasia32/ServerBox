@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -744,86 +745,67 @@ Future<void> _download(
     final localFile = await staging.open(mode: FileMode.write);
 
     try {
-      const segmentSize = 5 * 1024 * 1024; // 5MB per segment
-      final progressUpdateInterval = Duration(
+      final progressUpdateIntervalMs = Duration(
         seconds: job.progressUpdateIntervalSeconds,
-      );
-      final progressUpdateIntervalMs = progressUpdateInterval.inMilliseconds;
-      var offset = 0;
-      var totalBytes = 0;
-      var chunkCount = 0;
+      ).inMilliseconds;
+      var transferred = 0;
       var lastProgressUpdateMs = -progressUpdateIntervalMs;
       final dlWatch = Stopwatch()..start();
 
-      final timeout = _idleTimeout(job);
-
-      while (offset < size) {
-        final remaining = size - offset;
-        final length = remaining < segmentSize ? remaining : segmentSize;
-
-        final watchdog = SftpIdleWatchdog('download', timeout);
-        Future<int>? pending;
-        try {
-          pending = openedRemoteFile.downloadToRandomAccess(
-            localFile,
-            length: length,
-            offset: offset,
-            chunkSize: _sftpChunkSize,
-            maxPendingRequests: _sftpDownloadMaxPendingRequests,
-            onProgress: (bytes) {
-              watchdog.beat();
-              final transferred = totalBytes + bytes;
-              final progress =
-                  (transferred / size * 100 * 10).roundToDouble() / 10;
-              final elapsedMs = dlWatch.elapsedMilliseconds;
-              final shouldUpdate =
-                  elapsedMs - lastProgressUpdateMs >=
-                      progressUpdateIntervalMs ||
-                  transferred >= size;
-
-              if (shouldUpdate) {
-                lastProgressUpdateMs = elapsedMs;
-                mainSendPort.send(
-                  FileTransferProgress(
-                    percent: progress,
-                    transferredBytes: transferred,
-                  ),
-                );
-              }
-            },
+      // One call for the whole file. It starts with one request on the way and
+      // adds one for each answer, so a call for every few MiB spends most of a
+      // fast, distant connection on getting up to speed again. The length is
+      // left out: a file of `/proc` says it has none.
+      final watchdog = SftpIdleWatchdog('download', _idleTimeout(job));
+      final pending = openedRemoteFile.downloadToRandomAccess(
+        localFile,
+        chunkSize: _sftpChunkSize,
+        maxPendingRequests: _sftpDownloadMaxPendingRequests,
+        onProgress: (bytes) {
+          watchdog.beat();
+          transferred = bytes;
+          final elapsedMs = dlWatch.elapsedMilliseconds;
+          final shouldUpdate =
+              elapsedMs - lastProgressUpdateMs >= progressUpdateIntervalMs ||
+              bytes >= size;
+          if (!shouldUpdate) return;
+          lastProgressUpdateMs = elapsedMs;
+          final percent = size == 0 ? 0 : min(100, bytes / size * 100);
+          mainSendPort.send(
+            FileTransferProgress(
+              percent: (percent * 10).roundToDouble() / 10,
+              transferredBytes: bytes,
+            ),
           );
-          final segmentBytes = await watchdog.guard(pending);
-
-          totalBytes += segmentBytes;
-          chunkCount += (segmentBytes / _sftpChunkSize).ceil();
-        } on TimeoutException {
-          // `Future.any` stops waiting; it does not stop the download, which
-          // goes on writing into `localFile` — the handle closed a few lines
-          // below and the file deleted after that. Closing the remote file is
-          // what ends the reads still in flight, and `ignore` is what keeps
-          // their failure from surfacing later as an unhandled asynchronous
-          // error with no transfer left to attach it to.
-          pending?.ignore();
-          try {
-            await openedRemoteFile.close();
-          } catch (_) {}
-          remoteFile = null;
-          throw SftpError('Download timed out at offset=$offset');
-        }
-
-        if (length > 0 && totalBytes <= offset) {
-          throw SftpError('Download returned 0 bytes at offset=$offset');
-        }
-        offset = totalBytes;
+        },
+      );
+      final int totalBytes;
+      try {
+        totalBytes = await watchdog.guard(Future.any([pending, _connectionLost(client)]));
+      } on TimeoutException {
+        // `Future.any` stops waiting; it does not stop the download, which
+        // goes on writing into `localFile` — the handle closed a few lines
+        // below and the file deleted after that. Closing the remote file is
+        // what ends the reads still in flight, and `ignore` is what keeps
+        // their failure from surfacing later as an unhandled asynchronous
+        // error with no transfer left to attach it to.
+        pending.ignore();
+        remoteFile = null;
+        await _closeRemoteFile(openedRemoteFile, _prepareTimeout(job));
+        throw SftpError('Download timed out at offset=$transferred');
       }
 
       Loggers.app.info(
-        'Transfer download done total=$totalBytes chunks=$chunkCount '
+        'Transfer download done total=$totalBytes '
         'time=${dlWatch.elapsedMilliseconds}ms',
       );
-    } finally {
-      await localFile.close();
+    } catch (_) {
+      // Refused while a write is under way, which must not hide what went
+      // wrong; the isolate ends with the transfer.
+      await localFile.close().then((_) {}, onError: (_) {});
+      rethrow;
     }
+    await localFile.close();
 
     await const LocalFileBackend().rename(
       staging.path,
@@ -833,8 +815,8 @@ Future<void> _download(
     staging = null;
     mainSendPort.send(const TransferStaging(''));
     if (job.move) {
-      await openedRemoteFile.close();
       remoteFile = null;
+      await _closeRemoteFile(openedRemoteFile, _prepareTimeout(job));
       final currentAttrs = await withSftpOpTimeout(
         're-stat moved source',
         openedSftp.stat(from.path),
@@ -866,6 +848,7 @@ Future<void> _download(
       remoteFile: remoteFile,
       sftp: sftp,
       client: client,
+      timeout: _prepareTimeout(job),
     );
   }
 
@@ -905,10 +888,16 @@ Future<void> _replaceRemote(
   );
 }
 
-Future<void> _discardRemote(SftpClient? sftp, String? staging) async {
+/// Each step of a transfer's clean-up waits [timeout] at most: the failure is
+/// only reported after it, and what failed may be the connection.
+Future<void> _discardRemote(
+  SftpClient? sftp,
+  String? staging,
+  Duration timeout,
+) async {
   if (sftp == null || staging == null) return;
   try {
-    await sftp.remove(staging);
+    await sftp.remove(staging).timeout(timeout);
   } catch (e, s) {
     Loggers.app.warning('Failed to remove a staged upload', e, s);
   }
@@ -1023,17 +1012,15 @@ Future<void> _upload(
       maxBytesOnTheWire: _sftpUploadMaxBytesOnTheWire,
     );
     try {
-      await watchdog.guard(writer.done);
+      await watchdog.guard(Future.any([writer.done, _connectionLost(client)]));
     } on TimeoutException {
       // `Future.any` stops waiting; it does not stop the write, which goes on
       // holding the remote file. Closing it is what ends the requests still in
       // flight — the `finally` below then removes the staging file — and the
       // download path stops the same way for the same reason.
       writer.done.ignore();
-      try {
-        await openedRemoteFile.close();
-      } catch (_) {}
       remoteFile = null;
+      await _closeRemoteFile(openedRemoteFile, _prepareTimeout(job));
       // Named like the download's, rather than passed through as a bare
       // `TimeoutException`: both are the same failure and the list shows the
       // message.
@@ -1041,8 +1028,12 @@ Future<void> _upload(
     }
     // Closed before the rename: a server need not see a handle to a path that
     // is about to stop existing.
-    await remoteFile.close();
     remoteFile = null;
+    await withSftpOpTimeout(
+      'close uploaded file',
+      openedRemoteFile.close(),
+      _prepareTimeout(job),
+    );
     // Through a backend over the channel this already has, rather than another
     // copy of the stat-and-chmod: this is the path the editor's save-back
     // takes, so it is exactly where a 0755 script must not come back 0644, and
@@ -1091,12 +1082,13 @@ Future<void> _upload(
     stackTrace = s;
   } finally {
     if (!replacementOutcomeUnknown) {
-      await _discardRemote(sftp, staging);
+      await _discardRemote(sftp, staging, _prepareTimeout(job));
     }
     await _closeSftpResources(
       remoteFile: remoteFile,
       sftp: sftp,
       client: client,
+      timeout: _prepareTimeout(job),
     );
   }
 
@@ -1338,18 +1330,34 @@ Future<FileBackend> _openBackend(
   }
 }
 
+/// Fails once the connection of [client] has ended: a read or a write that was
+/// not answered is tried again, and what is asked of an ended session never is.
+Future<Never> _connectionLost(SSHClient client) async {
+  try {
+    await client.done;
+  } catch (_) {
+    // How it ended is not what the user is told.
+  }
+  throw SftpError('Connection lost');
+}
+
+/// As [_discardRemote] for the handle of a file.
+Future<void> _closeRemoteFile(SftpFile file, Duration timeout) async {
+  if (file.isClosed) return;
+  try {
+    await file.close().timeout(timeout);
+  } catch (e, s) {
+    Loggers.app.warning('Failed to close SFTP remote file', e, s);
+  }
+}
+
 Future<void> _closeSftpResources({
   required SftpFile? remoteFile,
   required SftpClient? sftp,
   required SSHClient? client,
+  required Duration timeout,
 }) async {
-  if (remoteFile != null && !remoteFile.isClosed) {
-    try {
-      await remoteFile.close();
-    } catch (e, s) {
-      Loggers.app.warning('Failed to close SFTP remote file', e, s);
-    }
-  }
+  if (remoteFile != null) await _closeRemoteFile(remoteFile, timeout);
 
   // Not awaited: it completes only once the server closes the channel, and
   // the client is closed right after anyway.

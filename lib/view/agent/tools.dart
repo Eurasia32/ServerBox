@@ -7,7 +7,9 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/ai/adhoc_ssh.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/global_agent_tools.dart';
 import 'package:server_box/data/provider/app_container.dart';
@@ -105,6 +107,28 @@ abstract final class AgentTools {
     };
   }
 
+  /// The machine [command] is for, as the user knows it. What the model sent
+  /// is an id, right or wrong, and says nothing to them. Null for a call that
+  /// names none.
+  static String? targetOf(AgentCommand command) {
+    final container = AppContainer.maybeContainer;
+    final target = [
+      if (command.sessionId case final id?)
+        container?.read(adHocSshSessionsProvider)[id]?.label ?? id,
+      if (command.serverId case final id?)
+        id == LocalDevice.id ? l10n.agentThisDevice : _serverName(container?.read(serversProvider).servers, id),
+    ];
+    return target.isEmpty ? null : target.join(' · ');
+  }
+
+  /// With its id where another has the same name, or there is none with it.
+  static String _serverName(Map<String, Spi>? servers, String id) {
+    final name = servers?[id]?.name;
+    if (name == null) return id;
+    final shared = servers!.values.where((spi) => spi.name == name).length > 1;
+    return shared ? '$name ($id)' : name;
+  }
+
   /// Ends the call when the user stops the reply, not when [run] does: a
   /// command the server will not let go of would otherwise hold the reply
   /// until it finishes on its own or times out. [run] winds down behind it,
@@ -174,7 +198,10 @@ abstract base class ServerAgentTool extends ToolFunc {
       AgentTools.commandFor(kind, args);
 
   @override
-  String summary(Map<String, Object?> args) => commandOf(args).displayValue;
+  String summary(Map<String, Object?> args) {
+    final command = commandOf(args);
+    return [?AgentTools.targetOf(command), command.displayValue].join(' · ');
+  }
 
   @override
   LlmEffect effect(Map<String, Object?> args) => commandOf(args).claimedEffect;
@@ -184,7 +211,13 @@ abstract base class ServerAgentTool extends ToolFunc {
     BuildContext context,
     Map<String, Object?> args,
     String chatId,
-  ) => AgentToolPreview(command: commandOf(args));
+  ) {
+    final command = commandOf(args);
+    return AgentToolPreview(
+      command: command,
+      target: AgentTools.targetOf(command),
+    );
+  }
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) {

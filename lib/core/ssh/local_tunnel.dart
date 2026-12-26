@@ -121,7 +121,7 @@ class SshLocalTunnel {
     String remoteHost,
     int remotePort,
   ) async =>
-      _DartSshTunnelChannel(await client.forwardLocal(remoteHost, remotePort));
+      DartSshTunnelChannel(await client.forwardLocal(remoteHost, remotePort));
 
   /// The lifecycle seam used by tests and alternative SSH transports.
   ///
@@ -380,19 +380,38 @@ class SshLocalTunnel {
   }
 }
 
-class _DartSshTunnelChannel implements SshTunnelChannel {
-  const _DartSshTunnelChannel(this._channel);
+/// A `dartssh2` forward channel as a tunnel's.
+class DartSshTunnelChannel implements SshTunnelChannel {
+  DartSshTunnelChannel(this._channel);
 
   final SSHForwardChannel _channel;
 
+  /// The server has sent all it had to.
+  var _ended = false;
+
   @override
-  Stream<List<int>> get stream => _channel.stream.cast<List<int>>();
+  late final Stream<List<int>> stream = _channel.stream
+      .cast<List<int>>()
+      .transform(
+        StreamTransformer.fromHandlers(
+          handleDone: (sink) {
+            _ended = true;
+            sink.close();
+          },
+        ),
+      );
 
   @override
   StreamSink<List<int>> get sink => _channel.sink;
 
+  /// Before the server is done, both ways at once: an end of file alone tells
+  /// it that nothing more comes, and it sends the rest of a download that
+  /// nobody reads. After, once what was written has gone out.
   @override
-  Future<void> close() => _channel.close();
+  Future<void> close() async {
+    if (_ended) return _channel.close();
+    _channel.destroy();
+  }
 }
 
 /// Carries bytes between a local [socket] and a tunnel [channel], both ways,

@@ -23,7 +23,10 @@ void main() {
     fromIndex: 0,
   );
 
-  Future<Future<MonitorPushEntry?>> open(WidgetTester tester) async {
+  Future<Future<MonitorPushEntry?>> open(
+    WidgetTester tester, {
+    MonitorPushEntry? of,
+  }) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -47,7 +50,7 @@ void main() {
                 MaterialPageRoute(
                   builder: (_) => MonitorPushEditPage(
                     args: MonitorPushEditArgs(
-                      entry: entry,
+                      entry: of ?? entry,
                       pushTypes: const ['webhook', 'bark', 'smtp'],
                       run: <T>(fn) => fn(client),
                     ),
@@ -94,5 +97,46 @@ void main() {
       'server': 'https://api.day.app',
       'subtitle': 'on {{name}}',
     });
+  });
+
+  testWidgets('a webhook is offered the headers and the body it has not', (
+    tester,
+  ) async {
+    const bare = MonitorPushEntry(
+      name: 'hook',
+      pushType: 'webhook',
+      config: {'url': 'https://example.com', 'method': 'POST'},
+      fromIndex: 0,
+    );
+    final result = await open(tester, of: bare);
+    expect(find.text(l10n.pushHeaders), findsOneWidget);
+    await tester.tap(find.byTooltip(libL10n.add));
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, 'Authorization'), 'X-Key');
+    await tester.enterText(find.byType(TextField).at(4), 'k');
+    await tester.enterText(field('body_template'), '{"text": "{{message}}"}');
+    await tester.tap(find.byIcon(Icons.save));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((await result)!.config, {
+      ...bare.config,
+      'headers': {'X-Key': 'k'},
+      'body_template': {'text': '{{message}}'},
+    });
+  });
+
+  testWidgets('a message keeps its lines when it is edited', (tester) async {
+    final result = await open(
+      tester,
+      of: const MonitorPushEntry(
+        name: 'mail',
+        pushType: 'smtp',
+        config: {'host': 'mail.example.com', 'body': 'Hello\n{{message}}\nBye'},
+        fromIndex: 0,
+      ),
+    );
+    await tester.enterText(field('body'), 'Hello!\n{{message}}\nBye');
+    await tester.tap(find.byIcon(Icons.save));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((await result)!.config['body'], 'Hello!\n{{message}}\nBye');
   });
 }
