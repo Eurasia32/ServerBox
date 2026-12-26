@@ -22,7 +22,7 @@ use sqlx::SqlitePool;
 
 use crate::db::sealed::{self, Sealer};
 
-use super::permissions::{self, Decision, Effect, Judgment};
+use super::permissions::{self, Decision, Effect, Judgment, rules::Shell};
 use super::{Flow, first_line};
 use crate::api::server::AppState;
 use crate::api::ws::audit::Outcome;
@@ -475,7 +475,7 @@ pub(super) async fn allowed(
     let perms = permissions::load(&state.db).await.map_err(|e| format!("reading the permissions: {e}"))?;
     let picked = flow.view.locked().mode;
     // By the mode, as any call: a tool's word that it only reads included.
-    let ask = match permissions::decide(&perms, picked, None, effect, false) {
+    let ask = match permissions::decide(&perms, picked, None, Shell::HOST, effect, false) {
         Decision::Run => {
             super::tools::record(state, &format!("bypass: {}", first_line(&shown, 200)), Outcome::Ok).await;
             false
