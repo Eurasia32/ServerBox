@@ -653,20 +653,6 @@ export interface ContainerView {
   logs: string | null
 }
 
-/// Why an action was refused before anything ran
-/// (`sbm_parser::container::ContainerActionError`), as a code the page
-/// phrases. The agent answers `400 {error:"invalid_input", issue:<code>}`, or
-/// `409 {error:"no_runtime", issue:"no_runtime"}`.
-export type ContainerIssue =
-  | 'empty'
-  | 'control_character'
-  | 'leading_dash'
-  | 'too_long'
-  | 'invalid_reference'
-  | 'invalid_name'
-  | 'invalid_args'
-  | 'no_runtime'
-
 /// One change to one container.
 ///
 /// An action rather than a command line: the agent composes the command, so a
@@ -2050,16 +2036,6 @@ export interface StackEntry {
   /// The window's address when the agent takes apps by host
   /// (`[stacks] apps_url`).
   url?: string | null
-}
-
-export interface StackService {
-  service: string
-  name: string
-  image: string
-  state: string
-  health: string | null
-  exit_code: number | null
-  status: string
 }
 
 /// What deploying chosen settings would do (`POST /stacks/{id}/check`).

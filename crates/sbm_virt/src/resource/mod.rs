@@ -165,10 +165,6 @@ pub struct Network {
 }
 
 impl Network {
-    /// The first IPv4 address with its prefix; None where there is none.
-    pub fn ipv4_cidr(&self) -> Option<&str> {
-        self.cidrs.iter().map(String::as_str).find(|c| !c.contains(':') && c.split('/').count() == 2)
-    }
 }
 
 /// A node's network configuration waiting to be applied (PVE): the diff of

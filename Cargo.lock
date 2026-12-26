@@ -5932,7 +5932,6 @@ dependencies = [
  "async-trait",
  "blake3",
  "cmd_rules",
- "futures",
  "getrandom 0.4.4",
  "rmcp",
  "sbm_parser",

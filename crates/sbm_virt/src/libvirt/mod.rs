@@ -3145,12 +3145,6 @@ impl VirtCloneSpec {
         Ok(())
     }
 
-    /// Whether the copies land in a pool other than the one each source is
-    /// in, which is what makes [`clone_volumes_script`] ask for the pool.
-    pub fn cross_pool(&self) -> bool {
-        self.target_pool.is_some()
-    }
-
     /// The new volume for disk `i`: the domain's name, a number after the
     /// first, and the source's extension, so a pool reads as it did.
     pub fn volume_name(&self, i: usize) -> String {

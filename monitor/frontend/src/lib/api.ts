@@ -15,7 +15,6 @@ import type {
   StackJob,
   StackPrepare,
   StackPreview,
-  StackService,
   StackValue,
   CardOrderPayload,
   Capabilities,
@@ -506,8 +505,6 @@ export interface CreatedApiToken extends ApiToken {
 }
 
 export const api = {
-  getStatus: (signal?: AbortSignal) =>
-    request<StatusResponse>('/status', {}, signal),
   getMetrics: (signal?: AbortSignal) =>
     request<SystemMetrics>('/metrics', {}, signal),
   getHistory: (minutes: number, signal?: AbortSignal) =>
@@ -516,8 +513,6 @@ export const api = {
       {},
       signal,
     ),
-  // Capabilities are platform-specific, so callers fetch them once per server.
-  getCapabilities: () => request<Capabilities>('/capabilities', {}),
   /// Whether a newer agent is out; with [check], the agent reads its
   /// releases again first (at most once a minute).
   getUpdate: (check = false) => request<AgentUpdate>(check ? '/update?check=1' : '/update', {}, undefined, check ? MACHINE_TIMEOUT_MS : TIMEOUT_MS),
@@ -1172,8 +1167,6 @@ export const api = {
   getMonitorBackup: () => request<MonitorBackupView>('/monitor-backup', {}),
   saveMonitorBackup: (settings: MonitorBackupSettings, currentPassword: string) =>
     request<MonitorBackupView>('/monitor-backup', { method: 'PUT', body: JSON.stringify({ ...settings, current_password: currentPassword }) }, undefined, TASK_TIMEOUT_MS),
-  removeMonitorBackup: (currentPassword: string) =>
-    request<void>('/monitor-backup', { method: 'DELETE', body: JSON.stringify({ current_password: currentPassword }) }, undefined, TASK_TIMEOUT_MS),
   testMonitorBackup: (target: MonitorBackupTarget) =>
     request<{ missing: boolean; backups: number }>('/monitor-backup/test', { method: 'POST', body: JSON.stringify(target) }, undefined, TASK_TIMEOUT_MS),
   setMonitorBackupKey: (passphrase: string, currentPassword: string) =>
@@ -1199,8 +1192,6 @@ export const api = {
     request<StackJob>(`/stacks/${encodeURIComponent(id)}/job?since=${since}`, {}),
   cancelStackJob: (id: string) =>
     request<void>(`/stacks/${encodeURIComponent(id)}/job/cancel`, { method: 'POST' }),
-  stackServices: (id: string) =>
-    request<{ services: StackService[] }>(`/stacks/${encodeURIComponent(id)}/services`, {}),
   enterStack: (id: string) =>
     request<StackEntry>(`/stacks/${encodeURIComponent(id)}/enter`, { method: 'POST' }),
   /// Uploads a package (`.fsba`); it waits for approval.
