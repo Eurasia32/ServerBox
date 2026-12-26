@@ -198,7 +198,6 @@ const en = {
 	theme: 'Theme',
 	moreDetails: 'Details',
 	serverSettings: 'Server Settings',
-	unlimited: 'Unlimited',
 	used: 'Used',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Waiting for you',

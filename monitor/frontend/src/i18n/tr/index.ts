@@ -198,7 +198,6 @@ const tr = {
 	theme: 'Tema',
 	moreDetails: 'Ayrıntılar',
 	serverSettings: 'Sunucu Ayarları',
-	unlimited: 'Sınırsız',
 	used: 'Kullanılan',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Sizi bekliyor',

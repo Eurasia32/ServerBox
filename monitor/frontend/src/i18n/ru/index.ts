@@ -198,7 +198,6 @@ const ru = {
 	theme: 'Тема',
 	moreDetails: 'Подробнее',
 	serverSettings: 'Настройки сервера',
-	unlimited: 'Без ограничений',
 	used: 'Использовано',
 	terminal: 'Терминал',
 	terminalProgramWaiting: 'Ожидает вас',

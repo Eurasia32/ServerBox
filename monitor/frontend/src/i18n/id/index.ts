@@ -198,7 +198,6 @@ const id = {
 	theme: 'Tema',
 	moreDetails: 'Detail',
 	serverSettings: 'Pengaturan Server',
-	unlimited: 'Tidak terbatas',
 	used: 'Terpakai',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Menunggu Anda',

@@ -198,7 +198,6 @@ const de = {
 	theme: 'Thema',
 	moreDetails: 'Details',
 	serverSettings: 'Servereinstellungen',
-	unlimited: 'Unbegrenzt',
 	used: 'Belegt',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Wartet auf dich',

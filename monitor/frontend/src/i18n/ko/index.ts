@@ -198,7 +198,6 @@ const ko = {
 	theme: '테마',
 	moreDetails: '자세히',
 	serverSettings: '서버 설정',
-	unlimited: '무제한',
 	used: '사용됨',
 	terminal: '터미널',
 	terminalProgramWaiting: '응답 대기 중',

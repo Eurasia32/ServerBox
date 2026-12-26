@@ -198,7 +198,6 @@ const uk = {
 	theme: 'Тема',
 	moreDetails: 'Деталі',
 	serverSettings: 'Налаштування сервера',
-	unlimited: 'Необмежено',
 	used: 'Використано',
 	terminal: 'Термінал',
 	terminalProgramWaiting: 'Очікує на вас',

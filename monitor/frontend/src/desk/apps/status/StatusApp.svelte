@@ -245,6 +245,13 @@
   // detail line) instead of parsing the preformatted /status strings
   const m = $derived(metrics.data)
   const topProcs = $derived((m?.top_procs ?? []).slice(0, 4))
+  /// The TCP connections established now: Linux's from its sockets, Windows's
+  /// as counted there. Null where neither is known.
+  const connections = $derived.by((): number | null => {
+    if (m?.tcp_states?.length) return m.tcp_states.find(([state]) => state === 'ESTAB')?.[1] ?? 0
+    const counted = m?.conn?.max_conn ?? -1
+    return counted >= 0 ? counted : null
+  })
   const latest = $derived(history.at(-1))
 
   // Always the server's own live-reported name (config.toml's `name`, or its
@@ -567,11 +574,7 @@
             <dl class="divide-y divide-(--border-hairline) text-[13px]">
               <div class="flex justify-between gap-[9px] py-[7px]"><dt class="text-(--text-secondary)">{$LL.serverNameLabel()}</dt><dd class="truncate text-right">{m.server_name}</dd></div>
               {#if m.sys}<div class="flex justify-between gap-[9px] py-[7px]"><dt class="text-(--text-secondary)">{$LL.osHost()}</dt><dd class="lk-mono truncate text-right text-[12px]">{m.sys}</dd></div>{/if}
-              {#if m.conn}
-                <!-- Linux reports tcpMaxConn as -1 when no static connection
-                     limit exists. Display that sentinel as "unlimited". -->
-                <div class="flex justify-between gap-[9px] py-[7px]"><dt class="text-(--text-secondary)">{$LL.connections()}</dt><dd class="lk-num">{m.conn.max_conn === -1 ? $LL.unlimited() : m.conn.max_conn}</dd></div>
-              {/if}
+              {#if connections !== null}<div class="flex justify-between gap-[9px] py-[7px]"><dt class="text-(--text-secondary)">{$LL.connections()}</dt><dd class="lk-num">{connections}</dd></div>{/if}
               {#if m.swap.total > 0}<div class="flex justify-between gap-[9px] py-[7px]"><dt class="text-(--text-secondary)">{$LL.swap()}</dt><dd class="lk-num text-right">{fmtBytes(m.swap.used)} / {fmtBytes(m.swap.total)}</dd></div>{/if}
               <div class="flex justify-between gap-[9px] py-[7px]"><dt class="text-(--text-secondary)">{$LL.lastUpdated()}</dt><dd class="lk-num text-right text-[12px]">{fmtDate(new Date(m.timestamp), DATE_TIME)}</dd></div>
             </dl>

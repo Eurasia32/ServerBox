@@ -198,7 +198,6 @@ const zh_CN = {
 	theme: '主题',
 	moreDetails: '说明',
 	serverSettings: '服务器设置',
-	unlimited: '无限制',
 	used: '已用',
 	terminal: '终端',
 	terminalProgramWaiting: '等待你处理',

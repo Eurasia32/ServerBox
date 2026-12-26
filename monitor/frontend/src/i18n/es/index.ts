@@ -198,7 +198,6 @@ const es = {
 	theme: 'Tema',
 	moreDetails: 'Detalles',
 	serverSettings: 'Ajustes del servidor',
-	unlimited: 'Ilimitado',
 	used: 'Usado',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Esperando por ti',

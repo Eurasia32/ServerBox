@@ -198,7 +198,6 @@ const fr = {
 	theme: 'Thème',
 	moreDetails: 'Détails',
 	serverSettings: 'Paramètres du serveur',
-	unlimited: 'Illimité',
 	used: 'Utilisé',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'En attente de vous',

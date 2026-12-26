@@ -30,6 +30,9 @@ export interface SystemMetrics {
   // Already formatted by the collector, e.g. "up 3 days, 2:14".
   uptime?: string;
   conn?: ConnMetrics;
+  /// TCP sockets by state (`ESTAB`, `LISTEN`, ...), Linux only: a state with
+  /// none is left out.
+  tcp_states?: [string, number][];
   // Cumulative sector counters since boot (not a rate) — see diskio_rate
   // for a live speed derived from this
   diskio?: DiskIoMetrics[];
@@ -248,6 +251,8 @@ export interface WsTicketResponse {
 }
 
 export interface ConnMetrics {
+  /// Windows: the connections established now. Linux: the kernel's limit,
+  /// -1 for none.
   max_conn: number;
   fail: number;
 }

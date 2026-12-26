@@ -829,10 +829,6 @@ type RootTranslation = {
 	 */
 	serverSettings: string
 	/**
-	 * U​n​l​i​m​i​t​e​d
-	 */
-	unlimited: string
-	/**
 	 * U​s​e​d
 	 */
 	used: string
@@ -9282,10 +9278,6 @@ export type TranslationFunctions = {
 	 * Server Settings
 	 */
 	serverSettings: () => LocalizedString
-	/**
-	 * Unlimited
-	 */
-	unlimited: () => LocalizedString
 	/**
 	 * Used
 	 */

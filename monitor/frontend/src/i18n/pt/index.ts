@@ -198,7 +198,6 @@ const pt = {
 	theme: 'Tema',
 	moreDetails: 'Detalhes',
 	serverSettings: 'Configurações do servidor',
-	unlimited: 'Ilimitado',
 	used: 'Usado',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Aguardando você',

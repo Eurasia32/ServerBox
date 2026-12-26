@@ -198,7 +198,6 @@ const nl = {
 	theme: 'Thema',
 	moreDetails: 'Details',
 	serverSettings: 'Serverinstellingen',
-	unlimited: 'Onbeperkt',
 	used: 'Gebruikt',
 	terminal: 'Terminal',
 	terminalProgramWaiting: 'Wacht op je',

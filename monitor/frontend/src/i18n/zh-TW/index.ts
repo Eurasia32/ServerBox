@@ -198,7 +198,6 @@ const zh_TW = {
 	theme: '主題',
 	moreDetails: '說明',
 	serverSettings: '伺服器設定',
-	unlimited: '無限制',
 	used: '已用',
 	terminal: '終端機',
 	terminalProgramWaiting: '等待您處理',

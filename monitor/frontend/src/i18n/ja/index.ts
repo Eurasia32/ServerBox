@@ -198,7 +198,6 @@ const ja = {
 	theme: 'テーマ',
 	moreDetails: '詳細',
 	serverSettings: 'サーバー設定',
-	unlimited: '無制限',
 	used: '使用済み',
 	terminal: 'ターミナル',
 	terminalProgramWaiting: '応答待ち',
