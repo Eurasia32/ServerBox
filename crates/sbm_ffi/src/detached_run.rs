@@ -28,7 +28,8 @@ const MAX_CHUNK: usize = 512 * 1024;
 ///
 /// It runs in a session of its own, or a process group where there is no
 /// `setsid` (macOS), which [`stop_command`] ends as a whole. The folder is the
-/// account's alone. Those a client never came back for go after a week.
+/// account's alone; what the script makes is as the account's umask has it.
+/// Those a client never came back for go after a week.
 pub fn start_command(entry: SudoEntry) -> String {
     let asks = entry == SudoEntry::SudoPassword;
     let read = if asks { "IFS= read -r pw || exit 1\n" } else { "" };
@@ -36,23 +37,25 @@ pub fn start_command(entry: SudoEntry) -> String {
     let stdin = if asks { "" } else { " </dev/null" };
     let run = entry.wrap(r#"sh "$d/script""#);
     format!(
-        r#"{read}umask 077
+        r#"{read}m=$(umask)
+umask 077
 t=${{TMPDIR:-/tmp}}
 find "$t" -maxdepth 1 -name 'sbm-run.*' -user "$(id -u)" -mtime +7 -exec rm -rf {{}} + 2>/dev/null
 d=$(mktemp -d "$t/sbm-run.XXXXXX") || exit 1
 cat > "$d/script" && : > "$d/out" || {{ rm -rf "$d"; exit 1; }}
 cat > "$d/run" <<'RUN'
 d=$1
+umask "$2"
 echo $$ > "$d/pid"
 {run} >>"$d/out" 2>&1
 echo $? > "$d/exit.new"
 mv "$d/exit.new" "$d/exit"
 RUN
 if command -v setsid >/dev/null 2>&1; then
-  {feed}setsid sh "$d/run" "$d"{stdin} >/dev/null 2>&1 &
+  {feed}setsid sh "$d/run" "$d" "$m"{stdin} >/dev/null 2>&1 &
 else
   set -m
-  {feed}nohup sh "$d/run" "$d"{stdin} >/dev/null 2>&1 &
+  {feed}nohup sh "$d/run" "$d" "$m"{stdin} >/dev/null 2>&1 &
 fi
 printf '{STARTED}%s\n' "$d""#
     )
@@ -201,6 +204,15 @@ mod tests {
         sh(&stop_command(&run, SudoEntry::Direct), "");
         assert!(!std::path::Path::new(&run).exists());
         assert_eq!(poll(&run, 0).state, RunState::Lost);
+    }
+
+    #[test]
+    fn what_a_script_makes_has_the_accounts_permissions() {
+        let said = sh(&format!("umask 022; {}", start_command(SudoEntry::Direct)), "umask; ls -ld \"$(dirname \"$0\")\" | cut -c1-10");
+        let run = find_run(&said).unwrap_or_else(|| panic!("{said}"));
+        // Its own files are still the account's alone.
+        assert_eq!(finish(run), (RunState::Ended(0), b"0022\ndrwx------\n".to_vec()));
+        sh(&stop_command(run, SudoEntry::Direct), "");
     }
 
     #[test]
