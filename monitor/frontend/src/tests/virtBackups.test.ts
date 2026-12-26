@@ -298,9 +298,24 @@ describe('a guest\'s backups', () => {
     await fireEvent.click(restore)
     expect(virtRestoreBackup).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: ll.virtBakConfirmRestore({ name: 'web' }) }))
-    await waitFor(() => expect(virtRestoreBackup).toHaveBeenCalledWith('qemu/100', backup().id, {}))
+    await waitFor(() => expect(virtRestoreBackup).toHaveBeenCalledWith('qemu/100', backup().id, { over: true }))
     expect(await screen.findByText(ll.virtBakRestored({ name: 'web' }))).toBeInTheDocument()
     expect(onchanged).toHaveBeenCalled()
+  })
+
+  it('never restores over a stopped guest when a new one was picked without a VMID', async () => {
+    virtBackups.mockResolvedValue(listing())
+    virtRestoreBackup.mockResolvedValue({ error: null })
+    render(VirtBackups, { view: hostView(), guest: guest({ state: 'stopped' }), onchanged: () => {} })
+    await fireEvent.click(await screen.findByRole('button', { expanded: false }))
+    await fireEvent.click(screen.getByRole('tab', { name: ll.virtBakAsNew() }))
+    // A number typed and taken away again: `bind:value` then holds null.
+    const vmid = screen.getByPlaceholderText(ll.virtVmidNext())
+    await fireEvent.input(vmid, { target: { value: '120' } })
+    await fireEvent.input(vmid, { target: { value: '' } })
+    await fireEvent.click(screen.getByRole('button', { name: ll.virtBakRestore() }))
+    await waitFor(() => expect(virtRestoreBackup).toHaveBeenCalledWith('qemu/100', backup().id, {}))
+    expect(await screen.findByText(ll.virtBakRestoredNew())).toBeInTheDocument()
   })
 
   it('restores as a new VMID on one click, with the storage picked', async () => {

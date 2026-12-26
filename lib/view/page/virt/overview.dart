@@ -121,7 +121,7 @@ extension _Overview on _VirtGuestViewState {
       serversProvider.select((s) => s.servers[widget.serverId]?.name),
     );
     final main = <Widget>[
-      if (state.isActive)
+      if (guest.runsAs(state))
         _buildReadings(st, guest, ui)
       else
         _buildOff(st, guest, state),
@@ -443,7 +443,7 @@ extension _Overview on _VirtGuestViewState {
         if (guest.node case final node?) VirtFact(libL10n.node, node),
         if (guest.vcpu case final n?) VirtFact('vCPU', '$n'),
         if (guest.memBytes case final m?) VirtFact(libL10n.memory, m.bytes2Str),
-        if (state.isActive)
+        if (guest.runsAs(state))
           if (guest.uptime case final up?)
             VirtFact(libL10n.uptime, up.toAgoStr),
         UIs.height7,

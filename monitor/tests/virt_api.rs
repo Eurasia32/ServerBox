@@ -621,9 +621,14 @@ async fn backups_and_jobs_are_listed_checked_first_and_recorded() {
     let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup", Some(json!({"guest": "qemu/100", "request": {"storage": "nas"}}))).await;
     assert_eq!(body["error"]["detail"], json!({"code": "backup_refused", "issue": "storage"}), "{body}");
     // Over a running guest: refused before anything is sent.
-    let restore = json!({"guest": "qemu/100", "backup": "local:backup/vzdump-qemu-100-2026_10_01-02_00_00.vma.zst"});
-    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore)).await;
+    let mut restore = json!({"guest": "qemu/100", "backup": "local:backup/vzdump-qemu-100-2026_10_01-02_00_00.vma.zst", "over": true});
+    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore.clone())).await;
     assert_eq!(body["error"]["detail"]["issue"], "not_stopped", "{body}");
+    assert!(!pve.seen.lock().unwrap().paths.iter().any(|p| p == "POST /api2/json/nodes/pve/qemu"));
+    // Not said to be over it, and with no VMID: a new guest at the next one.
+    restore.as_object_mut().unwrap().remove("over");
+    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore)).await;
+    assert_eq!(body["error"], Value::Null, "{body}");
 
     let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup-jobs", Some(json!({}))).await;
     assert_eq!(body["jobs"][0]["schedule"], "02:00", "{body}");
@@ -638,10 +643,12 @@ async fn backups_and_jobs_are_listed_checked_first_and_recorded() {
     let paths = pve.seen.lock().unwrap().paths.clone();
     assert_eq!(paths.iter().filter(|p| *p == "POST /api2/json/nodes/pve/vzdump").count(), 1, "{paths:?}");
     assert_eq!(paths.iter().filter(|p| *p == "PUT /api2/json/cluster/backup/nightly").count(), 1, "{paths:?}");
-    assert!(!paths.iter().any(|p| p == "POST /api2/json/nodes/pve/qemu"), "{paths:?}");
+    assert!(paths.contains(&"GET /api2/json/cluster/nextid".to_owned()), "{paths:?}");
+    assert_eq!(paths.iter().filter(|p| *p == "POST /api2/json/nodes/pve/qemu").count(), 1, "{paths:?}");
 
     let details: Vec<_> = audit(&db).await.into_iter().filter_map(|r| r.3).collect();
     assert!(details.contains(&"virt backup qemu/100 to local".to_owned()), "{details:?}");
+    assert!(details.iter().any(|d| d.ends_with(".vma.zst as a new guest")), "{details:?}");
     assert!(details.contains(&"virt backup job edit nightly".to_owned()), "{details:?}");
     assert!(details.contains(&"virt backup job edit nightly: Unsupported".to_owned()), "{details:?}");
 

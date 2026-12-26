@@ -34,7 +34,8 @@ enum VirtGuestState {
   backup,
   unknown;
 
-  /// Something is running: the guest holds CPU and memory on the host.
+  /// Something is running: the guest holds CPU and memory on the host. Not
+  /// said of [backup], which says nothing either way ([VirtGuest.runsAs]).
   bool get isActive => switch (this) {
     running || paused || starting || stopping || rebooting || migrating => true,
     stopped || backup || unknown => false,
@@ -205,6 +206,12 @@ abstract class VirtGuest with _$VirtGuest {
     @Default(<VirtPowerAction>{}) Set<VirtPowerAction> actions,
   }) = _VirtGuest;
 
+  /// Whether it runs, [state] being how it reads now
+  /// (`VirtHostState.displayState`). A backup is taken of a guest that runs,
+  /// which goes on running, and of one that is off: its uptime says which
+  /// (`sbm_virt::model::Guest::runs`).
+  bool runsAs(VirtGuestState state) =>
+      state.isActive || (state == VirtGuestState.backup && uptime != null);
 }
 
 /// One reading of a guest's usage. Throughputs are rates, bytes per second.

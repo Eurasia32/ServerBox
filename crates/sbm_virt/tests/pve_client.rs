@@ -374,6 +374,9 @@ fn parses_nodes_and_guests_skipping_storage_and_sdn() {
 
     let locked = &r.guests[3];
     assert_eq!(locked.state, GuestState::Backup);
+    // Which of the two it was taken of is the uptime's to say.
+    assert!(Guest { uptime: Some(60), ..locked.clone() }.runs());
+    assert!(!Guest { uptime: None, ..locked.clone() }.runs());
     assert_eq!(locked.state_reason.as_deref(), Some("backup"));
     // PVE lets a VM under backup be paused, and nothing else.
     assert_eq!(locked.actions, actions(&[Suspend]));

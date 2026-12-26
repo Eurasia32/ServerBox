@@ -228,8 +228,9 @@
     }
     const g = guest
     const id = b.id
-    const target: { vmid?: number; storage?: string } = {}
-    if (r.asNew && String(r.vmid).trim() !== '') target.vmid = Math.floor(Number(r.vmid))
+    const target: { over?: boolean; vmid?: number; storage?: string } = {}
+    if (!r.asNew) target.over = true
+    else if (String(r.vmid ?? '').trim() !== '') target.vmid = Math.floor(Number(r.vmid))
     if (r.storage) target.storage = r.storage
     const asNew = r.asNew
     confirm = null

@@ -419,8 +419,10 @@ mixin VirtPoolVolumesMixin<W extends ConsumerStatefulWidget>
     ];
   }
 
-  bool _running(VirtHostState host, VirtGuestRef u) =>
-      virtGuestOf(host.guests, u)?.state.isActive ?? true;
+  bool _running(VirtHostState host, VirtGuestRef u) {
+    final guest = virtGuestOf(host.guests, u);
+    return guest == null || guest.runsAs(guest.state);
+  }
 
   List<Widget> _resizeRows(
     VirtStoragePool pool,

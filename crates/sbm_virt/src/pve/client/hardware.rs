@@ -64,7 +64,7 @@ impl Client {
             .unwrap_or_default();
         cpu_types.sort();
         let limits = Limits { host_cpus: figure("cpuinfo", "cpus").map(|c| c as u32), host_memory_bytes: figure("memory", "total") };
-        Ok(parse_hardware(&config, &pending, guest.kind, guest.state.is_active(), limits, cpu_types))
+        Ok(parse_hardware(&config, &pending, guest.kind, guest.runs(), limits, cpu_types))
     }
 
     /// What a change to `guest` on its node is checked against: the node's

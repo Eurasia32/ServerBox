@@ -476,7 +476,7 @@ class _VirtSnapshotsViewState extends ConsumerState<VirtSnapshotsView>
     ].join(' · ');
     // Without memory, a revert leaves the guest stopped: worth saying before
     // the button, not only in the dialog.
-    final stops = !snap.withMemory && widget.state.isActive;
+    final stops = !snap.withMemory && widget.guest.runsAs(widget.state);
     // On a chain, only a leaf can be reverted to: libvirt's revert flattens
     // the chain and leaves every later snapshot pointing at a file that is
     // gone (see `sbm_virt::libvirt::snapshot`).
@@ -780,7 +780,7 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
   /// start it again, and with what the revert would change read first.
   Future<void> _revert(VirtGuestSnapshot snap) async {
     final guest = widget.guest;
-    final stops = !snap.withMemory && widget.state.isActive;
+    final stops = !snap.withMemory && widget.guest.runsAs(widget.state);
     final startKey = (Object(), stops);
     var start = stops;
     // The design shows the revert with what it changes; a read that fails is

@@ -818,9 +818,9 @@ export const api = {
       undefined,
       TASK_TIMEOUT_MS,
     ),
-  /// Over the guest itself (stopped) without `vmid`, else as a new guest.
-  /// Returns once the host has finished it.
-  virtRestoreBackup: (guest: string, backup: string, target: { vmid?: number; storage?: string } = {}) =>
+  /// `over` the guest itself (stopped), else as a new guest: `vmid`, or the
+  /// next one free. Returns once the host has finished it.
+  virtRestoreBackup: (guest: string, backup: string, target: { over?: boolean; vmid?: number; storage?: string }) =>
     request<{ error: VirtError | null }>(
       '/virt/backup/restore',
       { method: 'POST', body: JSON.stringify({ guest, backup, ...target }) },

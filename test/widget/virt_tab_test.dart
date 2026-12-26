@@ -452,6 +452,39 @@ void main() {
       expect(find.text(app_locale.l10n.virtConsole), findsOneWidget);
     });
 
+    testWidgets('a guest being backed up is on or off as it was', (
+      tester,
+    ) async {
+      Future<void> openBackedUp({Duration? uptime}) async {
+        _states[_pve] = _states[_pve]!.copyWith(
+          data: _pveSnapshot.copyWith(
+            guests: [
+              for (final g in _pveSnapshot.guests)
+                g.id == 'qemu/100'
+                    ? g.copyWith(
+                        state: VirtGuestState.backup,
+                        actions: const {},
+                        uptime: uptime,
+                      )
+                    : g,
+            ],
+          ),
+        );
+        await pump(tester, wide: true);
+        await tester.tap(find.text('web-01'));
+        await settle(tester);
+      }
+
+      await openBackedUp(uptime: const Duration(minutes: 10));
+      expect(find.text(app_locale.l10n.virtOffTip), findsNothing);
+      expect(find.text('2 / 8'), findsOneWidget, reason: 'its vCPUs are taken');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await openBackedUp();
+      expect(find.text(app_locale.l10n.virtOffTip), findsOneWidget);
+      expect(find.text('0 / 8'), findsOneWidget);
+    });
+
     testWidgets('narrow: the guest is pushed over the list', (tester) async {
       await pump(tester, wide: false);
 

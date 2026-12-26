@@ -3,9 +3,9 @@
 //!
 //! - `POST /virt/backups`: a guest's backups, the jobs that take it, and the
 //!   storages of its node that hold backups.
-//! - `POST /virt/backup`: one taken now. `/virt/backup/restore` (over the
-//!   guest, stopped, or as a new VMID), `/virt/backup/edit` (its notes and
-//!   protection), `/virt/backup/delete`.
+//! - `POST /virt/backup`: one taken now. `/virt/backup/restore` (as a new
+//!   guest, or `over` the one there is, stopped), `/virt/backup/edit` (its
+//!   notes and protection), `/virt/backup/delete`.
 //! - `POST /virt/backup-jobs`: the datacenter's jobs and every node's backup
 //!   storages. `/virt/backup-jobs/edit` (made, edited or removed),
 //!   `/virt/backup-jobs/run` ("Run now"), `/virt/backup-jobs/schedule` (what
@@ -45,8 +45,13 @@ pub struct BackupBody {
 pub struct RestoreBody {
     guest: String,
     backup: String,
+    /// The new guest's, or None for the next one free.
     #[serde(default)]
     vmid: Option<u32>,
+    /// In place of the guest there is, which is lost: only when said, never
+    /// taken from a `vmid` left out.
+    #[serde(default)]
+    over: bool,
     #[serde(default)]
     storage: Option<String>,
 }
@@ -161,11 +166,19 @@ pub async fn restore(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     let r = body.into_inner();
-    let to = r.vmid.map_or_else(|| "over it".to_owned(), |v| format!("as {v}"));
+    let to = match (r.vmid, r.over) {
+        (Some(v), _) => format!("as {v}"),
+        (None, true) => "over it".to_owned(),
+        (None, false) => "as a new guest".to_owned(),
+    };
     let what = format!("virt backup restore {} {} {to}", r.guest, r.backup);
     audited(&req, &state, what, async |client, backend| {
         let guest = guest_of(&state, backend, &r.guest, None).await?;
-        client.restore_backup(&guest, &r.backup, r.vmid, r.storage.as_deref()).await
+        let vmid = match r.vmid {
+            None if !r.over => Some(client.next_vmid().await?),
+            given => given,
+        };
+        client.restore_backup(&guest, &r.backup, vmid, r.storage.as_deref()).await
     })
     .await
 }
