@@ -1133,7 +1133,7 @@ mod tests {
                 });
                 let mut req = request(&reg_text, &token, rpc("tools/call", params));
                 req.hosts[0].system = system;
-                let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings, no_command).await;
+                let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings, no_command, no_guard).await;
                 assert_eq!(resp.status, 200, "unexpected status: {:?}", resp.body);
                 let body: Value = serde_json::from_str(&resp.body.unwrap()).unwrap();
                 body["result"]["isError"] != true
