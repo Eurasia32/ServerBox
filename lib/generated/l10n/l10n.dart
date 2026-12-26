@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' as intl;
 
 import 'l10n_az.dart';
@@ -92,7 +92,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -100,7 +101,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -789,12 +792,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start minimized to tray'**
   String get startMinimized;
-
-  /// User-facing label or message for bg run needs notification.
-  ///
-  /// In en, this message translates to:
-  /// **'Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.'**
-  String get bgRunNeedsNotification;
 
   /// Action label for clear all stats content.
   ///
@@ -7958,12 +7955,6 @@ abstract class AppLocalizations {
   /// **'in range'**
   String get inRange;
 
-  /// Button under the CPU chart that shows or hides one usage bar per logical processor.
-  ///
-  /// In en, this message translates to:
-  /// **'{count} threads'**
-  String threadsFmt(int count);
-
   /// Name of the workspace tab: panes of several servers' views side by side.
   ///
   /// In en, this message translates to:
@@ -10963,12 +10954,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'View all ({count})'**
   String tailscaleViewAllPeers(int count);
-
-  /// No description provided for @tailscaleShowMobileDevices.
-  ///
-  /// In en, this message translates to:
-  /// **'Show mobile ({count})'**
-  String tailscaleShowMobileDevices(int count);
 
   /// No description provided for @tailscaleBatchImport.
   ///

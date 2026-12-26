@@ -385,10 +385,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get startMinimized => 'Запускать свёрнутым в системный трей';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Для работы в фоне нужно постоянное уведомление, а у приложения нет разрешения на уведомления. Нажмите, чтобы разрешить.';
-
-  @override
   String get clearAllStatsContent =>
       'Вы уверены, что хотите очистить всю статистику соединений сервера? Это действие не может быть отменено.';
 
@@ -4650,11 +4646,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get inRange => 'за период';
 
   @override
-  String threadsFmt(int count) {
-    return 'Потоков: $count';
-  }
-
-  @override
   String get workspace => 'Рабочее пространство';
 
   @override
@@ -6428,11 +6419,6 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Показать все ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Показать мобильные ($count)';
   }
 
   @override

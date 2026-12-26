@@ -349,16 +349,6 @@ class AgentCommandResult {
 
   bool get succeeded => !cancelled && !timedOut && exitCode == 0;
 
-  String get displayOutput {
-    final buffer = StringBuffer();
-    if (stdout.trim().isNotEmpty) buffer.write(stdout.trimRight());
-    if (stderr.trim().isNotEmpty) {
-      if (buffer.isNotEmpty) buffer.write('\n\n');
-      buffer.write(stderr.trimRight());
-    }
-    return buffer.toString();
-  }
-
   String toToolMessage() {
     return jsonEncode({
       'command': command,

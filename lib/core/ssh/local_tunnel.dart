@@ -26,10 +26,9 @@ abstract interface class SshTunnelChannel {
 /// A local TCP listener whose accepted sockets are carried by SSH
 /// direct-tcpip channels.
 ///
-/// [loopback] is the remote-desktop entry point: it always asks the OS for an
-/// ephemeral IPv4 loopback port. [bind] also serves the existing configurable
-/// port-forward feature, which may intentionally expose a chosen interface and
-/// port.
+/// [bindWithDialer] serves the remote desktop, on an ephemeral loopback port,
+/// and the configurable port forwards, which may intentionally expose a chosen
+/// interface and port.
 ///
 /// **A SOCKS tunnel** ([bindSocks]) is a dynamic port forward: each connection
 /// is a SOCKS5 client naming where it wants to go, and that address is dialled
@@ -88,32 +87,6 @@ class SshLocalTunnel {
   int get port => _listener.port;
   bool get isClosed => _closed;
   Future<void> get done => _done.future;
-
-  /// Opens the loopback-only ephemeral listener used by RDP and VNC sessions.
-  static Future<SshLocalTunnel> loopback({
-    required SSHClient client,
-    required String remoteHost,
-    required int remotePort,
-  }) => bind(
-    client: client,
-    remoteHost: remoteHost,
-    remotePort: remotePort,
-    bindHost: InternetAddress.loopbackIPv4.address,
-  );
-
-  /// Opens a configurable local forward while sharing the same lifecycle.
-  static Future<SshLocalTunnel> bind({
-    required SSHClient client,
-    required String remoteHost,
-    required int remotePort,
-    required String bindHost,
-    int bindPort = 0,
-  }) => bindWithDialer(
-    bindHost: bindHost,
-    bindPort: bindPort,
-    sshDone: client.done,
-    dialer: () => forward(client, remoteHost, remotePort),
-  );
 
   /// A direct-tcpip channel on [client] to [remoteHost]:[remotePort].
   static Future<SshTunnelChannel> forward(

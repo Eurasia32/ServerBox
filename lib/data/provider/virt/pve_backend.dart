@@ -120,8 +120,6 @@ class PveBackend implements VirtBackend {
   }
 
   static const connectTimeout = Duration(seconds: 15);
-  static const requestTimeout = Duration(seconds: 30);
-
   @override
   final String serverId;
 

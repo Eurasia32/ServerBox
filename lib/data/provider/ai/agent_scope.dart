@@ -131,12 +131,6 @@ abstract final class AgentChats {
   /// The empty composer, for a new chat on the next message.
   static void startNew(String? scope) => select(scope, null);
 
-  /// Whether [scope]'s chat is writing a reply or running a tool.
-  static bool busy(String? scope) => switch (of(scope).value) {
-    final id? => Chats.openOf(id)?.running.value ?? false,
-    null => false,
-  };
-
   /// Deletes every chat of [scope], trashed ones included: its server is gone.
   /// Also updates any other scope (including the app-wide Agent) displaying
   /// one of the deleted chats.

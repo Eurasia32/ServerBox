@@ -165,6 +165,4 @@ class TailscaleAccountNotifier extends _$TailscaleAccountNotifier {
       );
     }
   }
-
-  int serversUsing(String id) => Stores.tailscaleAccount.serversUsing(id);
 }

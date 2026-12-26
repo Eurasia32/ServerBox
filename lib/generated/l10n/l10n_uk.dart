@@ -383,10 +383,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get startMinimized => 'Запускати згорнутим у трей';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Робота у фоні потребує постійного сповіщення, а застосунок не має дозволу на сповіщення. Натисніть, щоб дозволити.';
-
-  @override
   String get clearAllStatsContent =>
       'Ви впевнені, що хочете очистити всю статистику з\'єднань сервера? Цю дію не можна скасувати.';
 
@@ -4652,11 +4648,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get inRange => 'за період';
 
   @override
-  String threadsFmt(int count) {
-    return 'Потоків: $count';
-  }
-
-  @override
   String get workspace => 'Робочий простір';
 
   @override
@@ -6424,11 +6415,6 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Показати всі ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Показати мобільні ($count)';
   }
 
   @override

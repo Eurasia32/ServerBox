@@ -49,16 +49,6 @@ class RouteCredentialsNotifier extends Notifier<List<Credential>> {
     Stores.credential.deleteById(id);
     state = Stores.credential.fetch();
   }
-
-  /// Promotes an owned credential to shared in place.
-  Credential promote(String credId, {String? name}) {
-    final promoted = Stores.credential.promoteToShared(credId, name: name);
-    state = Stores.credential.fetch();
-    unawaited(
-      ref.read(serversProvider.notifier).reloadRoutes(refreshConnections: false),
-    );
-    return promoted;
-  }
 }
 
 /// Reactive view of all active (non-held) route [Node]s.

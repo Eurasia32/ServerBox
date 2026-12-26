@@ -1,4 +1,3 @@
-import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
@@ -124,7 +123,3 @@ abstract class Spi with _$Spi {
         );
 }
 
-extension Spix on Spi {
-  /// Json encode to string.
-  String toJsonString() => json.encode(toJson());
-}

@@ -126,12 +126,20 @@ void main() {
     required List<Spi> servers,
     required Map<String, ScopedToken> existing,
   }) {
-    return reusableScopedTokens(
+    Spi? lookup(String id) => servers.where((e) => e.id == id).firstOrNull;
+    String nodeOf(Spi? spi) =>
+        (spi == null ? null : SpiRouteQuery.directMonitorEndpointsOf(spi).firstOrNull?.nodeId) ??
+        'a node that is gone';
+    final kept = reusableEndpointTokens(
       serverIds: serverIds,
-      lookup: (id) => servers.where((e) => e.id == id).firstOrNull,
-      existing: existing,
+      lookup: lookup,
+      existing: {
+        for (final MapEntry(key: id, value: token) in existing.entries)
+          (id, nodeOf(lookup(id))): token,
+      },
       now: now,
     );
+    return {for (final MapEntry(:key, :value) in kept.entries) key.$1: value};
   }
 
   group('the payload the watch is handed', () {

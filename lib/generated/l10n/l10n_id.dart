@@ -382,10 +382,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get startMinimized => 'Mulai diminimalkan ke baki sistem';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Berjalan di latar belakang butuh notifikasi permanen, dan aplikasi ini tidak punya izin notifikasi. Ketuk untuk memberikannya.';
-
-  @override
   String get clearAllStatsContent =>
       'Apakah Anda yakin ingin menghapus semua statistik koneksi server? Tindakan ini tidak dapat dibatalkan.';
 
@@ -4614,11 +4610,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get inRange => 'dalam rentang';
 
   @override
-  String threadsFmt(int count) {
-    return '$count thread';
-  }
-
-  @override
   String get workspace => 'Ruang kerja';
 
   @override
@@ -6370,11 +6361,6 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Lihat semua ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Tampilkan seluler ($count)';
   }
 
   @override

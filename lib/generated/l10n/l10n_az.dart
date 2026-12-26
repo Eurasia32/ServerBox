@@ -383,10 +383,6 @@ class AppLocalizationsAz extends AppLocalizations {
   String get startMinimized => 'Sistem panelinə kiçildilmiş başlat';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Arxa planda işləmək üçün daimi bildiriş lazımdır, lakin tətbiqin bildiriş icazəsi yoxdur. Bildirişlərə icazə vermək üçün toxun.';
-
-  @override
   String get clearAllStatsContent =>
       'Bütün server əlaqə statistikasını təmizləmək istədiyinə əminsən? Bu əməliyyatı geri qaytarmaq mümkün deyil.';
 
@@ -4615,11 +4611,6 @@ class AppLocalizationsAz extends AppLocalizations {
   String get inRange => 'aralıqda';
 
   @override
-  String threadsFmt(int count) {
-    return '$count axın';
-  }
-
-  @override
   String get workspace => 'İş sahəsi';
 
   @override
@@ -6366,11 +6357,6 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Hamısına bax ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mobilləri göstər ($count)';
   }
 
   @override

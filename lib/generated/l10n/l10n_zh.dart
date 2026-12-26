@@ -361,9 +361,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startMinimized => '启动时最小化到托盘';
 
   @override
-  String get bgRunNeedsNotification => '后台运行需要显示常驻通知，但 App 尚未获得通知权限。点击授权。';
-
-  @override
   String get clearAllStatsContent => '确定要清空所有服务器的连接统计数据吗？此操作无法撤销。';
 
   @override
@@ -4334,11 +4331,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inRange => '区间内';
 
   @override
-  String threadsFmt(int count) {
-    return '$count 个线程';
-  }
-
-  @override
   String get workspace => '工作区';
 
   @override
@@ -6043,11 +6035,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return '显示移动设备 ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => '批量导入';
 
   @override
@@ -7650,9 +7637,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get startMinimized => '啟動時最小化到系統匣';
-
-  @override
-  String get bgRunNeedsNotification => '背景執行需要顯示常駐通知，但 App 尚未取得通知權限。點一下即可授權。';
 
   @override
   String get clearAllStatsContent => '確定要清空所有伺服器的連線統計資料嗎？此操作無法撤銷。';
@@ -11625,11 +11609,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get inRange => '區間內';
 
   @override
-  String threadsFmt(int count) {
-    return '$count 個執行緒';
-  }
-
-  @override
   String get workspace => '工作區';
 
   @override
@@ -13336,11 +13315,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String tailscaleViewAllPeers(int count) {
     return '檢視全部 ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return '顯示行動裝置 ($count)';
   }
 
   @override

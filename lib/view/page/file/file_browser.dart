@@ -53,7 +53,6 @@ abstract interface class FileBrowserHandle {
 /// An interface rather than a store, because whether to remember anything at
 /// all is a setting, and a browser should not be the thing that reads it.
 abstract interface class BrowsePathHistory {
-  List<String> get all;
   void add(String path);
 }
 

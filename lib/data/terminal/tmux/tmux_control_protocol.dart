@@ -137,16 +137,6 @@ final class TmuxControlProtocolParser {
     return events;
   }
 
-  /// Finishes a stream which ended without tmux's terminating ST sequence.
-  List<TmuxControlProtocolEvent> close() {
-    if (_handshakeSeen && !_terminated && _line.isNotEmpty) {
-      final events = <TmuxControlProtocolEvent>[];
-      _flushLine(events);
-      return events;
-    }
-    return const [];
-  }
-
   bool _consumeHandshakeByte(int byte) {
     if (byte == _handshake[_handshakeIndex]) {
       _handshakeIndex++;

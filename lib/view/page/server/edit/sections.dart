@@ -34,10 +34,6 @@ enum BmcValidationError {
   missingAccount,
 }
 
-enum MonitorValidationError {
-  missingAddr,
-}
-
 /// Form state for the Proxmox VE section in [ServerEditPage].
 final class PveSectionState {
   /// Key for scrolling to the PVE section when opened directly.

@@ -359,10 +359,10 @@ void main() {
     );
     expect(queued, ['watch s1', 'widget s1']);
 
-    final reusable = reusableScopedTokens(
+    final reusable = reusableEndpointTokens(
       serverIds: const ['s1'],
       lookup: (_) => disabled,
-      existing: {'s1': tok('live-token')},
+      existing: {('s1', oldEndpoints.single.nodeId): tok('live-token')},
       now: DateTime.utc(2026, 1, 1),
     );
     expect(reusable, isEmpty);
@@ -604,10 +604,10 @@ void main() {
       isEmpty,
     );
     expect(
-      reusableScopedTokens(
+      reusableEndpointTokens(
         serverIds: const ['s1'],
         lookup: (_) => tailnet,
-        existing: {'s1': tok('live-token')},
+        existing: {('s1', directEndpoints.single.nodeId): tok('live-token')},
         now: DateTime.utc(2026, 1, 1),
       ),
       isEmpty,

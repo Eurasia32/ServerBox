@@ -925,11 +925,6 @@ final class _GotoHistory implements BrowsePathHistory {
   const _GotoHistory();
 
   @override
-  List<String> get all => Stores.setting.recordHistory.fetch()
-      ? Stores.history.sftpGoPath.all.cast<String>()
-      : const [];
-
-  @override
   void add(String path) {
     if (!Stores.setting.recordHistory.fetch()) return;
     Stores.history.sftpGoPath.add(path);

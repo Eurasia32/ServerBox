@@ -282,7 +282,6 @@ abstract interface class PluginFfiAdapter {
   });
   Future<void> removeProbeTarget(String targetId);
   Future<ffi.PluginAsset> readAsset(String pluginId, String path);
-  String validateUiJson(String jsonStr);
 }
 
 final class _RealPluginFfiAdapter implements PluginFfiAdapter {
@@ -518,10 +517,6 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
       ffi.pluginReadAsset(pluginId: pluginId, path: path);
-
-  @override
-  String validateUiJson(String jsonStr) =>
-      ffi.pluginValidateUiJson(jsonStr: jsonStr);
 }
 
 /// Structured log/trap entry streamed to connected mobile dev reload clients.

@@ -214,7 +214,6 @@ abstract class VirtGuest with _$VirtGuest {
 typedef VirtStats = vv.Stats;
 
 extension VirtStatsX on VirtStats {
-  DateTime get atTime => DateTime.fromMillisecondsSinceEpoch(at);
   int? get memUsedBytes => memUsed?.toInt();
   int? get memTotalBytes => memTotal?.toInt();
   int? get diskUsedBytes => diskUsed?.toInt();
@@ -247,7 +246,6 @@ enum VirtHistoryWindow {
   day,
   week;
 
-  String get pveTimeframe => name;
 }
 
 // --- FFI: `sbm_virt::model` as `virt_view` mirrors it ---
