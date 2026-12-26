@@ -21,6 +21,7 @@ use std::sync::Arc;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Deserialize;
 
+use sbm_virt::create;
 use sbm_virt::backup::{self, Backup, BackupEdit, BackupJobEdit, BackupRequest, Issue};
 use sbm_virt::error::Error as VirtError;
 use sbm_virt::pve::Client;
@@ -45,11 +46,12 @@ pub struct BackupBody {
 pub struct RestoreBody {
     guest: String,
     backup: String,
-    /// The new guest's, or None for the next one free.
+    /// The new guest's.
     #[serde(default)]
     vmid: Option<u32>,
-    /// In place of the guest there is, which is lost: only when said, never
-    /// taken from a `vmid` left out.
+    /// In place of the guest there is, which is lost. A panel hosted elsewhere
+    /// and older than this field leaves `vmid` out for that, and for a new
+    /// guest at the next one free alike: it is refused both.
     #[serde(default)]
     over: bool,
     #[serde(default)]
@@ -169,16 +171,15 @@ pub async fn restore(
     let to = match (r.vmid, r.over) {
         (Some(v), _) => format!("as {v}"),
         (None, true) => "over it".to_owned(),
-        (None, false) => "as a new guest".to_owned(),
+        (None, false) => "without a VMID".to_owned(),
     };
     let what = format!("virt backup restore {} {} {to}", r.guest, r.backup);
     audited(&req, &state, what, async |client, backend| {
         let guest = guest_of(&state, backend, &r.guest, None).await?;
-        let vmid = match r.vmid {
-            None if !r.over => Some(client.next_vmid().await?),
-            given => given,
-        };
-        client.restore_backup(&guest, &r.backup, vmid, r.storage.as_deref()).await
+        if r.vmid.is_none() && !r.over {
+            return Err(create::refusal(create::Issue::VmidInvalid));
+        }
+        client.restore_backup(&guest, &r.backup, r.vmid, r.storage.as_deref()).await
     })
     .await
 }

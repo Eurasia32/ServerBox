@@ -39,6 +39,7 @@ pub mod cors;
 pub mod json;
 pub mod unread_body;
 pub mod to_the_end;
+pub mod operations;
 pub mod protocol;
 pub mod admin;
 pub mod audit_log;

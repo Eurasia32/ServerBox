@@ -113,6 +113,15 @@ const MACHINE_TIMEOUT_MS = 120_000
 /// for an upload). This only has to outlast that.
 const TASK_TIMEOUT_MS = 660_000
 
+/// How long the agent holds a change to a guest that is still running before it
+/// says so (`api::operations`), in seconds: under what a proxy gives an answer.
+const HELD_S = 50
+
+/// How often a change is asked about again after the agent could not be
+/// reached: it goes on meanwhile.
+const LOST_LIMIT = 20
+const LOST_WAIT_MS = 3_000
+
 export class ApiError extends Error {
   /// HTTP status, when the request got far enough to have one. Absent for a
   /// failure to reach the agent at all — a distinction callers that retry
@@ -250,12 +259,38 @@ export async function requestFor<T>(
 ): Promise<T> {
   // JSON unless the caller says what it sends.
   const headers = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) }
-  const res = await fetchFor(entry, path, { ...init, headers }, requestSignal(signal, timeoutMs))
+  // A disk is copied in a disk's time. An agent that does not know `wait`
+  // answers when it is done.
+  const follows = timeoutMs > TIMEOUT_MS && path.startsWith('/virt/')
+  let res = await fetchFor(entry, follows ? `${path}?wait=${HELD_S}` : path, { ...init, headers }, requestSignal(signal, timeoutMs))
+  if (follows && res.status === 202) res = await operationAnswer(entry, res, signal)
   if (!res.ok) throw await errorFrom(res)
   // `204 No Content` (a password changed, an account deleted) has no body to
   // parse.
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
+}
+
+/// The answer of a change still running when its request was answered
+/// ([first]), once it is there.
+async function operationAnswer(entry: ServerEntry | undefined, first: Response, signal?: AbortSignal): Promise<Response> {
+  const { operation } = (await first.json()) as { operation: string }
+  const path = `/operations/${encodeURIComponent(operation)}?wait=${HELD_S}`
+  for (let lost = 0; ; ) {
+    try {
+      const res = await fetchFor(entry, path, {}, requestSignal(signal, MACHINE_TIMEOUT_MS))
+      // From a proxy whose agent is away: a lost connection too.
+      if ([502, 503, 504].includes(res.status) && lost < LOST_LIMIT) lost++
+      else if (res.status !== 202) return res
+      else {
+        lost = 0
+        continue
+      }
+    } catch (e) {
+      if (signal?.aborted || !(e instanceof ApiError && e.code === 'unreachable') || ++lost > LOST_LIMIT) throw e
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOST_WAIT_MS))
+  }
 }
 
 /// A request that carries bytes rather than JSON.
@@ -818,9 +853,10 @@ export const api = {
       undefined,
       TASK_TIMEOUT_MS,
     ),
-  /// `over` the guest itself (stopped), else as a new guest: `vmid`, or the
-  /// next one free. Returns once the host has finished it.
-  virtRestoreBackup: (guest: string, backup: string, target: { over?: boolean; vmid?: number; storage?: string }) =>
+  /// `over` the guest itself (stopped), or as the new guest `vmid`. One of the
+  /// two always: an agent older than `over` takes neither for the first.
+  /// Returns once the host has finished it.
+  virtRestoreBackup: (guest: string, backup: string, target: ({ over: true } | { vmid: number }) & { storage?: string }) =>
     request<{ error: VirtError | null }>(
       '/virt/backup/restore',
       { method: 'POST', body: JSON.stringify({ guest, backup, ...target }) },

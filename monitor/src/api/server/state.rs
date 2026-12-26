@@ -163,6 +163,9 @@ pub struct AppState {
     /// The PVE session and the libvirt rate history kept between the
     /// Virtualization page's requests — see `api::virt`.
     pub virt: Arc<crate::api::virt::VirtState>,
+    /// Changes that outlasted the request they came with — see
+    /// `api::operations`.
+    pub operations: Arc<crate::api::operations::Operations>,
     /// Serialises every read-modify-write of `config.toml`.
     ///
     /// `config_file::write` is atomic, so no reader ever sees a half-written
@@ -330,6 +333,7 @@ impl AppState {
             )),
             apps: Arc::new(crate::apps::Apps::new(sqlite_file_of(&db).as_deref())),
             virt: Arc::new(crate::api::virt::VirtState::default()),
+            operations: Arc::default(),
             config,
             db,
             current_metrics: Arc::new(RwLock::new(None)),

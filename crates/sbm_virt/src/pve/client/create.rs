@@ -118,10 +118,10 @@ impl Client {
     }
 
     /// The volume `r` names, from its pool's listing; None where either is
-    /// gone.
+    /// gone. Its users are the guest it is named for alone.
     pub(super) async fn volume_at(&self, pools: &[Pool], r: &create::VolumeRef) -> Result<Option<Volume>> {
         let Some(pool) = pools.iter().find(|p| p.id == r.pool) else { return Ok(None) };
-        Ok(self.volumes(pool).await?.into_iter().find(|v| v.id == r.volume))
+        Ok(self.volumes_listed(pool).await?.0.into_iter().find(|v| v.id == r.volume))
     }
 
     /// What a form offers a new `kind` guest on `node`.
@@ -131,7 +131,7 @@ impl Client {
         let options = self.create_options();
         let mut volumes = Vec::new();
         for pool in create::form_pools(&pools, HostKind::Pve, kind, Some(node), &options) {
-            volumes.push((pool.id.clone(), self.volumes(pool).await?));
+            volumes.push((pool.id.clone(), self.volumes_listed(pool).await?.0));
         }
         let next_vmid = self.next_vmid().await.ok();
         Ok(create::create_form(kind, HostKind::Pve, Some(node), options, next_vmid, &pools, &networks, &volumes))
@@ -237,7 +237,7 @@ impl Client {
             return Err(create::refusal(issue));
         }
         let others = guests.iter().filter(|g| g.id != guest.id);
-        let (users, unread) = self.config_users(others, resources::volume_users).await?;
+        let (users, unread) = self.volumes_of(others).await?;
         let given_away = unread.is_some() || users.keys().any(|v| resources::volume_owner(v) == guest.vmid);
         let path = format!("{}?purge=1&destroy-unreferenced-disks={}", guest_path(guest)?, u8::from(!given_away));
         self.task(guest, Method::Delete, &path, None).await.map_err(|e| self.manage_err(e))

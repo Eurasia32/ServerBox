@@ -1,0 +1,125 @@
+//! The answer of a change that takes longer than a connection waits.
+//!
+//! A disk is copied in one `virsh` call, which takes a disk's time. A proxy in
+//! front of the agent gives an answer a minute or two, and a browser not much
+//! more. So a client says how long it waits (`?wait=50`, in seconds): a change
+//! still running then is answered `202 {"operation": id}` and goes on, and
+//! `GET /operations/{id}?wait=50` answers the same way until it has ended, then
+//! as the change itself would have. A client that says nothing waits for as
+//! long as it takes.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ntex::http::StatusCode;
+use ntex::http::body::{Body, ResponseBody};
+use ntex::util::Bytes;
+use ntex::web::{self, HttpRequest, HttpResponse};
+use serde::Deserialize;
+use tokio::sync::watch;
+
+use super::WebError;
+use super::authz;
+use super::server::AppState;
+use crate::agent_mode::uuid_v4;
+use crate::utils::lock::LockExt;
+
+/// The longest a client may have one request held.
+const MAX_WAIT: u64 = 100;
+
+/// How long an answer nobody came for is kept.
+const KEPT_FOR: Duration = Duration::from_secs(600);
+
+/// An answer: its status, and its JSON.
+#[derive(Clone)]
+struct Answer(StatusCode, Bytes);
+
+impl Answer {
+    fn of(mut response: HttpResponse) -> Self {
+        let body = match response.take_body() {
+            ResponseBody::Body(Body::Bytes(bytes)) | ResponseBody::Other(Body::Bytes(bytes)) => bytes,
+            _ => Bytes::new(),
+        };
+        Self(response.status(), body)
+    }
+
+    fn response(&self) -> HttpResponse {
+        HttpResponse::builder(self.0).content_type("application/json").body(self.1.clone())
+    }
+}
+
+/// The changes still running for a client that was told so, and those ended
+/// since, by id.
+#[derive(Default)]
+pub struct Operations(Mutex<HashMap<String, watch::Receiver<Option<Answer>>>>);
+
+#[derive(Deserialize)]
+pub struct Wait {
+    /// Seconds.
+    wait: Option<u64>,
+}
+
+impl Wait {
+    fn time(&self) -> Option<Duration> {
+        self.wait.map(|s| Duration::from_secs(s.clamp(1, MAX_WAIT)))
+    }
+}
+
+fn running(id: &str) -> HttpResponse {
+    HttpResponse::Accepted().json(&serde_json::json!({ "operation": id }))
+}
+
+/// `handler`, answered as the module says.
+pub(crate) fn polled<B: 'static>(
+    handler: impl AsyncFn(HttpRequest, B, Arc<AppState>) -> Result<HttpResponse, WebError> + Clone + 'static,
+) -> impl AsyncFn(HttpRequest, web::types::Query<Wait>, B, Arc<AppState>) -> Result<HttpResponse, WebError> + 'static {
+    async move |req, wait, body, state| {
+        let Some(wait) = wait.time() else {
+            return handler(req, body, state).await;
+        };
+        let (handler, operations) = (handler.clone(), state.operations.clone());
+        let mut change = ntex::rt::spawn(async move { handler(req, body, state).await });
+        let ended = |answer: Result<Result<HttpResponse, WebError>, _>| match answer {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) | Err(_) => HttpResponse::InternalServerError().build(),
+        };
+        if let Ok(answer) = tokio::time::timeout(wait, &mut change).await {
+            return Ok(ended(answer));
+        }
+        let id = uuid_v4();
+        let (done, answer) = watch::channel(None);
+        operations.0.locked().insert(id.clone(), answer);
+        let told = running(&id);
+        ntex::rt::spawn_detached(async move {
+            done.send_replace(Some(Answer::of(ended(change.await))));
+            tokio::time::sleep(KEPT_FOR).await;
+            operations.0.locked().remove(&id);
+        });
+        Ok(told)
+    }
+}
+
+pub async fn get(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    wait: web::types::Query<Wait>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    if let Err(refused) = authz::acting_caller(&req, &state).await {
+        return Ok(refused);
+    }
+    let found = state.operations.0.locked().get(id.as_str()).cloned();
+    let Some(mut answer) = found else {
+        return Ok(authz::error(
+            StatusCode::NOT_FOUND,
+            "unknown_operation",
+            "The agent restarted while this was running. Look at the host for how it ended.",
+        ));
+    };
+    let ended = tokio::time::timeout(wait.time().unwrap_or(Duration::from_secs(1)), answer.wait_for(Option::is_some)).await;
+    Ok(match ended {
+        Ok(Ok(answer)) => answer.as_ref().map_or_else(|| running(&id), Answer::response),
+        _ => running(&id),
+    })
+}
