@@ -73,9 +73,6 @@ export interface DeskPreferences {
   theme?: string | null
 }
 
-/// A color as a theme writes one: ARGB, or a palette role.
-export type ThemeColor = number | string
-
 /// One theme of an installed package (`fl_theme::Theme`): the package, or
 /// one of its variants.
 export interface PackageTheme {
@@ -174,6 +171,50 @@ export interface DeskNotification {
   kind?: string | null
   params?: Record<string, unknown> | null
   read: boolean
+}
+
+export interface AppDepHostEnv {
+  os: string
+  osRaw: string
+  distroId?: string | null
+  distroName: string
+  packageManager?: string | null
+  isRoot: boolean
+  canAutoInstall: boolean
+}
+
+export type AppDepStatus =
+  | { kind: 'installed' }
+  | { kind: 'missing' }
+  | { kind: 'outdated'; reason: string }
+
+export interface AppDepItem {
+  tool: string
+  required: boolean
+  group?: string | null
+  groupSatisfied: boolean
+  recommended: boolean
+  purpose?: string | null
+  status: AppDepStatus
+  packages: string[]
+  manualOnly: boolean
+  manualCommand?: string | null
+  note?: string | null
+}
+
+export interface AppDepCheckReport {
+  host: AppDepHostEnv
+  items: AppDepItem[]
+  missingRequiredCount: number
+  outdatedRequiredCount: number
+  missingOptionalCount: number
+}
+
+export interface AppDepInstallPlan {
+  packages: string[]
+  displayCommand: string
+  rootScript?: string
+  canAutoInstall: boolean
 }
 
 export const deskApi = {
@@ -294,6 +335,56 @@ export const deskApi = {
       },
       undefined,
       70_000,
+    ),
+
+  /// Probes host-mediated CLI dependencies declared in an app's manifest.
+  /// Returns `null` when the app declares none or the agent predates `/deps`.
+  appDeps: async (entry: ServerEntry, id: string, locale: string): Promise<AppDepCheckReport | null> => {
+    try {
+      const res = await requestFor<{ report: AppDepCheckReport | null }>(
+        entry,
+        `/apps/${encodeURIComponent(id)}/deps?locale=${encodeURIComponent(locale)}`,
+        {},
+      )
+      return res.report ?? null
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }
+  },
+
+  /// Computes the exact preview command & deduplicated package list for selected tools.
+  planAppDeps: (
+    entry: ServerEntry,
+    id: string,
+    tools: string[],
+    locale: string,
+  ) =>
+    requestFor<{ plan: AppDepInstallPlan }>(
+      entry,
+      `/apps/${encodeURIComponent(id)}/deps/plan`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ tools, locale }),
+      },
+    ).then((r) => r.plan),
+
+  /// Starts a host-mediated dependency installation job (no plugin `root` needed).
+  installAppDeps: (
+    entry: ServerEntry,
+    id: string,
+    tools: string[],
+    locale: string,
+    sudo?: AppSudo,
+    expectedPackages?: string[],
+  ) =>
+    requestFor<AppJobView>(
+      entry,
+      `/apps/${encodeURIComponent(id)}/deps/install`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ tools, locale, sudo, expectedPackages }),
+      },
     ),
 
   /// Starts one of its `jobs`; its view.

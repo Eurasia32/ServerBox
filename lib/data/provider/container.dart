@@ -5,9 +5,11 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/plugin/plugin_guards.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -16,7 +18,10 @@ import 'package:server_box/data/model/container/image.dart';
 import 'package:server_box/data/model/container/ps.dart';
 import 'package:server_box/data/model/container/type.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
+import 'package:server_box/data/model/server/server_private_info.dart'
+    show ServerTransport;
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/plugin/plugin_guards.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -103,6 +108,10 @@ class ContainerNotifier extends _$ContainerNotifier {
   /// command's output, but only the command can release the log it holds.
   Object? _runOwner;
 
+  /// The exec most recently used by a container probe/refresh/command so sudo
+  /// prompts can probe the live OS user on the exact transport that ran.
+  CommandExec? _lastExec;
+
   /// A refresh asked for while another ran, one per target: queued requests
   /// for different targets never displace each other.
   final _pending = <ContainerRefreshTarget, _PendingRefresh>{};
@@ -163,7 +172,30 @@ class ContainerNotifier extends _$ContainerNotifier {
     _refreshing = false;
     _awaitingInteraction = false;
     _rejectedSavedPassword = null;
+    _lastExec = null;
     return ++_refreshGeneration;
+  }
+
+  /// Resolves the live OS account label for sudo prompts using the exec
+  /// instance from the recent container command (avoiding a second transport
+  /// probe), falling back to the SSH route's username only when running over
+  /// SSH, and otherwise the server name.
+  Future<String> resolveSudoLabel() async {
+    final serverState = ref.read(serverProvider(serverId));
+    final spi = serverState.spi;
+    final exec = _lastExec;
+    if (exec != null) {
+      try {
+        final identity = await PrivilegedExec.resolveIdentity(exec, spi: spi);
+        if (identity.user != null) return identity.user!;
+      } catch (_) {}
+      return exec is SshExec
+          ? (SpiRouteQuery.primarySshUserOf(spi) ?? spi.name)
+          : spi.name;
+    }
+    return serverState.effectiveTransport == ServerTransport.ssh
+        ? (SpiRouteQuery.primarySshUserOf(spi) ?? spi.name)
+        : spi.name;
   }
 
   bool _awaitingInteraction = false;
@@ -237,6 +269,9 @@ class ContainerNotifier extends _$ContainerNotifier {
       exec = isAuto
           ? await serverNotifier.ensureUnattendedExec()
           : await serverNotifier.ensureExec();
+      if (identical(_sudoCompleters[target], completer)) {
+        _lastExec = exec;
+      }
     } catch (e, trace) {
       Loggers.app.warning('Container sudo check skipped: exec unavailable', e, trace);
       if (identical(_sudoCompleters[target], completer)) {
@@ -576,6 +611,7 @@ class ContainerNotifier extends _$ContainerNotifier {
           refreshGeneration,
           serverChanged: () => serverChanged() || !serverNotifier.isExecCurrent(exec, spi),
         );
+        _lastExec = exec;
         result = await exec.runWithSudo(cmd, password: sudoPassword);
         _ensureRefreshCurrent(
           refreshGeneration,
@@ -1054,6 +1090,7 @@ class ContainerNotifier extends _$ContainerNotifier {
       try {
         final exec = await ref.read(serverProvider(serverId).notifier).ensureExec();
         if (_isStaleRefresh(generation)) return null;
+        _lastExec = exec;
         result = await exec.runWithSudo(
           _wrap(cmd, sudo: needSudo, type: type, containerHost: containerHost),
           password: sudoPassword,

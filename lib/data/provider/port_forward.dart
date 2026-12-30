@@ -1,32 +1,31 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show VoidCallback, listEquals;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/listener.dart';
 import 'package:server_box/core/monitor/tunnel.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/tcp_connect.dart';
 import 'package:server_box/core/utils/cancel_scope.dart';
-import 'package:server_box/core/utils/server_tcp.dart';
-import 'package:server_box/core/utils/tcp_connect.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/tcp_dialer.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
 import 'package:server_box/data/store/stores.dart';
 
 part 'port_forward.g.dart';
@@ -35,18 +34,18 @@ part 'port_forward.g.dart';
 /// connection dialled from the server per connection; [listen] a remote one,
 /// the server listening.
 ///
-/// Asked of [ServerCapabilities.forwardsOf], so a server carrying both
+/// Asked of [SpiCapabilities.forwardsOf], so a server carrying both
 /// transports can fail over across SSH and the agent in either direction. An
 /// agent-only server that has not answered yet is given the benefit of the
 /// doubt: it refuses for itself, and a forward started before the first poll
 /// should not fail on an answer nobody has heard.
 ({bool relay, bool listen}) portForwardKinds(ServerState server) {
-  final caps = ServerCapabilities.forwardsOf(
+  final caps = SpiCapabilities.forwardsOf(
     server.spi,
     granted: server.agentAccess,
   );
   final unknown =
-      ServerCapabilities.forwardsViaAgent(server.spi) && server.agentAccess == null;
+      SpiCapabilities.forwardsViaAgent(server.spi) && server.agentAccess == null;
   return (
     relay: caps.tcpRelay || unknown,
     listen: caps.remoteListen || unknown,
@@ -70,6 +69,7 @@ String? portForwardUnavailable(ServerState server, {required bool listen}) {
 @Riverpod(keepAlive: true)
 class PortForwardNotifier extends _$PortForwardNotifier {
   final Map<String, _ForwardEntry> _forwards = {};
+  final Map<String, VoidCallback> _keepAlives = {};
   final Map<String, CancelScope> _scopes = {};
   final Map<String, ({CancelScope scope, Future<void> future})> _starts = {};
   final Map<String, Set<Future<void>>> _localTeardowns = {};
@@ -80,19 +80,23 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   final Map<String, Future<void>> _remoteReclaims = {};
   final Map<String, Object> _stops = {};
   Future<void>? _clearFuture;
+  Future<void>? _renameFuture;
   var _clearing = false;
+  var _renaming = false;
 
-  /// Set once, by [dispose], and never unset.
+  /// Set once, by [_dispose], and never unset.
   var _disposed = false;
 
   static const _remoteReclaimWait = Duration(seconds: 2);
 
   @override
   PortForwardState build(String serverId) {
-    final unregisterDelete = ref.read(serverLifecycleProvider).onBeforeDelete((
-      id,
-    ) async {
+    final lifecycle = ref.read(serverLifecycleProvider);
+    final unregisterDelete = lifecycle.onBeforeDelete((id) async {
       if (id == serverId) await clear();
+    });
+    final unregisterRename = lifecycle.onBeforeRename((oldId, _) async {
+      if (oldId == serverId) await _stopAllActive();
     });
     final storeSub = Stores.portForward.watch().listen((_) {
       if (_disposed || _clearing || !ref.mounted) return;
@@ -104,9 +108,13 @@ class PortForwardNotifier extends _$PortForwardNotifier {
     ref.onDispose(() {
       unawaited(storeSub.cancel());
       unregisterDelete();
-      dispose();
+      unregisterRename();
+      _dispose();
     });
     ref.listen(serverProvider(serverId), (prev, next) {
+      if (prev != null && prev.spi.name != next.spi.name && _forwards.isNotEmpty) {
+        PortForwardKeepAlive.updateServerName(serverId, next.spi.name);
+      }
       if (next.client == null && prev?.client != null) {
         // Only what SSH carried. A forward through the agent never used the
         // session, and went down with it all the same.
@@ -126,11 +134,13 @@ class PortForwardNotifier extends _$PortForwardNotifier {
         );
         for (final MapEntry(:key, :value) in pending) {
           _scopes.remove(key);
+          _releaseKeepAlive(key);
           active.remove(key);
           unawaited(_cancelScope(key, value));
         }
         for (final MapEntry(:key, :value) in dropped) {
           _forwards.remove(key);
+          _releaseKeepAlive(key);
           active.remove(key);
           final scope = _scopes.remove(key);
           if (scope != null) {
@@ -151,7 +161,11 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   String get _serverId => state.serverId;
 
   bool _isCurrent(String id, CancelScope scope) =>
-      !_disposed && !_clearing && !scope.isCanceled && identical(_scopes[id], scope);
+      !_disposed &&
+      !_clearing &&
+      !_renaming &&
+      !scope.isCanceled &&
+      identical(_scopes[id], scope);
 
   void _trackRemoteReclaim(String id, CancelScope scope) {
     final pending = _remoteReclaims[id];
@@ -179,8 +193,78 @@ class PortForwardNotifier extends _$PortForwardNotifier {
     return tracked;
   }
 
+  void _releaseKeepAlive(String id) {
+    _keepAlives.remove(id)?.call();
+  }
+
+  void _releaseAllKeepAlives() {
+    final releases = _keepAlives.values.toList();
+    _keepAlives.clear();
+    for (final release in releases) {
+      release();
+    }
+  }
+
+  static String _activeDisplayAddr(
+    PortForwardConfig config,
+    _ForwardEntry entry,
+  ) {
+    if (entry is _TunnelForwardEntry && config.localPort == 0) {
+      return config.copyWith(localPort: entry.tunnel.port).displayAddr;
+    }
+    if (entry is _AgentRemoteForwardEntry && (config.remotePort ?? 0) == 0) {
+      return config.copyWith(remotePort: entry.listener.port).displayAddr;
+    }
+    if (entry is _RemoteForwardEntry && (config.remotePort ?? 0) == 0) {
+      return config.copyWith(remotePort: entry.forward.port).displayAddr;
+    }
+    return config.displayAddr;
+  }
+
+  /// Stops every active forward on this server without deleting saved DB
+  /// configurations (used when a server ID is renamed so migrated rules do not
+  /// collide with orphaned listeners or keep-alive entries).
+  Future<void> _stopAllActive() {
+    final existing = _renameFuture;
+    if (existing != null) return existing;
+    if (_disposed) return Future.value();
+    if (_clearing) return _clearFuture ?? Future.value();
+
+    late final Future<void> rename;
+    rename = _doStopAllActive().whenComplete(() {
+      if (identical(_renameFuture, rename)) _renameFuture = null;
+    });
+    _renameFuture = rename;
+    return rename;
+  }
+
+  Future<void> _doStopAllActive() async {
+    _renaming = true;
+    _stops.clear();
+    final entries = _scopes.entries.toList();
+    _scopes.clear();
+    _forwards.clear();
+    _releaseAllKeepAlives();
+    try {
+      await Future.wait([
+        for (final pending in _localTeardowns.values) ...pending,
+        for (final MapEntry(:key, :value) in entries) _cancelScope(key, value),
+      ]);
+      if (!ref.mounted || _disposed || _clearing) return;
+      state = state.copyWith(
+        activeForwards: {
+          for (final e in state.activeForwards.entries)
+            if (_scopes.containsKey(e.key)) e.key: e.value,
+        },
+      );
+    } finally {
+      _renaming = false;
+    }
+  }
+
   Future<void> _cancelScope(String id, CancelScope scope) {
     _forwards.remove(id);
+    _releaseKeepAlive(id);
     _sshOwners.remove(scope);
     // Invoke `cancel` first (synchronously initializes `remoteDone`), register
     // the reclaim immediately so an overlapping `startForward` sees it, then
@@ -198,13 +282,14 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   Future<SSHClient> _connectedClient() =>
       ref.read(serverProvider(_serverId).notifier).ensureShellClient();
 
-  void dispose() {
+  void _dispose() {
     // Permanent, and not [_clearing]: a clear running underneath ends with a
     // `finally` that puts that flag back.
     _disposed = true;
     final scopes = _scopes.values.toList();
     _scopes.clear();
     _forwards.clear();
+    _releaseAllKeepAlives();
     _sshOwners.clear();
     _remoteReclaims.clear();
     _starts.clear();
@@ -237,6 +322,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
     final entries = _scopes.entries.toList();
     _scopes.clear();
     _forwards.clear();
+    _releaseAllKeepAlives();
     try {
       // Cancel every registered scope right away: local listeners and sockets
       // close immediately while remote close handshakes finish in the
@@ -256,6 +342,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   bool get _isInactive =>
       _disposed ||
       _clearing ||
+      _renaming ||
       !ref.mounted ||
       ref.read(serverLifecycleProvider).isDeleting(_serverId);
 
@@ -284,8 +371,9 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   }
 
   Future<void> removeConfig(String id) async {
+    if (_isInactive) return;
     await stopForward(id);
-    if (!ref.mounted) return;
+    if (_isInactive) return;
     final config = state.configs.firstWhereOrNull((c) => c.id == id);
     if (config != null) {
       Stores.portForward.delete(config);
@@ -305,13 +393,21 @@ class PortForwardNotifier extends _$PortForwardNotifier {
       return start.future;
     }
     _stops.remove(id);
-    // Register a fresh scope synchronously before the first await so `stop` or
-    // `clear` can immediately cancel this start and supersede any prior scope.
+    // Register a fresh scope synchronously before the first await so `stop`,
+    // `clear`, or `Stop All` can immediately cancel this start and supersede
+    // any prior scope.
     final prior = _scopes[id];
     final scope = CancelScope();
     _scopes[id] = scope;
+    final releasePending = PortForwardKeepAlive.registerPending(() {
+      if (identical(_scopes[id], scope)) {
+        unawaited(stopForward(id));
+      }
+    });
+    scope.onLocalDispose(releasePending);
     late final Future<void> future;
     future = _startForward(id, scope, prior: prior).whenComplete(() {
+      releasePending();
       if (identical(_starts[id]?.future, future)) _starts.remove(id);
     });
     _starts[id] = (scope: scope, future: future);
@@ -377,6 +473,16 @@ class PortForwardNotifier extends _$PortForwardNotifier {
       if (config.type == PortForwardType.remote) {
         scope.onLocalDispose(() => entry.close(waitRemote: false));
       }
+      final serverName = ref.read(serverProvider(_serverId)).spi.name;
+      _releaseKeepAlive(config.id);
+      _keepAlives[config.id] = PortForwardKeepAlive.register(
+        key: '$_serverId:${config.id}',
+        serverId: _serverId,
+        serverName: serverName,
+        name: config.name,
+        displayAddr: _activeDisplayAddr(config, entry),
+        stop: () => unawaited(stopForward(config.id)),
+      );
       // A forward can end from the far side — the agent stopping its listener,
       // its grant taken away — and is no longer active once it has.
       unawaited(
@@ -386,6 +492,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
           if (!_isCurrent(config.id, scope)) return;
           _scopes.remove(config.id);
           _forwards.remove(config.id);
+          _releaseKeepAlive(config.id);
           _updateStatus(
             config.id,
             PortForwardStatus(id: config.id, isActive: false),
@@ -563,6 +670,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
         // dropped SSH session stops the forwards it carried (see [build]).
         sshDone: Completer<void>().future,
         dialer: () => dialer.open(config.remoteHost!, config.remotePort!),
+        onBytes: PortForwardKeepAlive.byteRecorder,
       ),
     );
     if (entry == null || scope.isCanceled) return null;
@@ -674,6 +782,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
         forward: forward,
         remoteHost: localHost,
         remotePort: config.localPort,
+        onBytes: PortForwardKeepAlive.byteRecorder,
       );
       if (!scope.isCanceled) {
         Loggers.app.info(
@@ -756,6 +865,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
           listener = l;
           scope.onLocalDispose(() => l.close(waitRemote: false));
         },
+        onBytes: PortForwardKeepAlive.byteRecorder,
       );
       if (scope.isCanceled) {
         await started.close(waitRemote: false).catchError((_) {});
@@ -798,6 +908,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
         bindPort: config.localPort,
         sshDone: Completer<void>().future,
         dial: dialer.open,
+        onBytes: PortForwardKeepAlive.byteRecorder,
       ),
     );
     if (entry == null || scope.isCanceled) return null;
@@ -838,8 +949,9 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   }
 
   Future<void> stopForward(String id) async {
-    if (_disposed || _clearing) return;
+    if (_disposed || _clearing || _renaming) return;
     final stop = _stops[id] = Object();
+    _releaseKeepAlive(id);
     final scope = _scopes.remove(id);
     if (scope != null) {
       await _cancelScope(id, scope);
@@ -853,7 +965,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
     }
     if (!identical(_stops[id], stop)) return;
     _stops.remove(id);
-    if (_disposed || _clearing || _scopes.containsKey(id)) return;
+    if (_disposed || _clearing || _renaming || !ref.mounted || _scopes.containsKey(id)) return;
     _updateStatus(id, PortForwardStatus(id: id, isActive: false));
   }
 
@@ -899,6 +1011,9 @@ class _TunnelForwardEntry extends _ForwardEntry {
   final bool viaSsh;
 
   @override
+  Future<void> get ended => tunnel.done;
+
+  @override
   Future<void> close({bool waitRemote = true}) async {
     await tunnel.close(waitRemote: waitRemote);
     dialer.close();
@@ -937,7 +1052,9 @@ class _RemoteForwardEntry extends _ForwardEntry {
   final SSHRemoteForward forward;
   final String remoteHost;
   final int remotePort;
-  final List<_ActiveConnection> _connections = [];
+  final void Function(int bytes)? onBytes;
+  final List<SshTunnelBridge> _connections = [];
+  final _ended = Completer<void>();
   StreamSubscription<SSHForwardChannel>? _subscription;
   Future<void>? _localClose;
   Future<void>? _remoteClose;
@@ -948,42 +1065,53 @@ class _RemoteForwardEntry extends _ForwardEntry {
     required this.forward,
     required this.remoteHost,
     required this.remotePort,
+    this.onBytes,
   });
 
+  @override
+  Future<void> get ended => _ended.future;
+
+  void _markEnded() {
+    if (!_ended.isCompleted) _ended.complete();
+  }
+
   void start() {
-    _subscription = forward.connections.listen((channel) async {
-      if (_closed) {
-        unawaited(channel.close().catchError((_) {}));
-        return;
-      }
-      try {
-        final socket = await connectTcpSocket(remoteHost, remotePort);
+    _subscription = forward.connections.listen(
+      (channel) async {
         if (_closed) {
-          socket.destroy();
-          unawaited(channel.close().catchError((_) {}));
+          channel.destroy();
           return;
         }
-        final conn = _ActiveConnection(socket: socket, forward: channel);
-        _connections.add(conn);
-        final pipe1 = channel.stream
-            .cast<List<int>>()
-            .pipe(socket)
-            .catchError((_) {});
-        final pipe2 = socket
-            .cast<List<int>>()
-            .pipe(channel.sink)
-            .catchError((_) {});
-        unawaited(
-          Future.wait([pipe1, pipe2]).whenComplete(() {
-            _connections.remove(conn);
-            return conn.close();
-          }),
-        );
-      } catch (e, s) {
-        Loggers.app.warning('Remote forward connection failed', e, s);
-        unawaited(channel.close().catchError((_) {}));
-      }
-    });
+        try {
+          final socket = await connectTcpSocket(remoteHost, remotePort);
+          if (_closed) {
+            socket.destroy();
+            channel.destroy();
+            return;
+          }
+          final conn = SshTunnelBridge(
+            socket,
+            DartSshTunnelChannel(channel),
+            onBytes: onBytes,
+          );
+          _connections.add(conn);
+          unawaited(
+            conn.pipe().whenComplete(() {
+              _connections.remove(conn);
+              return conn.close();
+            }),
+          );
+        } catch (e, s) {
+          Loggers.app.warning('Remote forward connection failed', e, s);
+          channel.destroy();
+        }
+      },
+      onError: (Object e, StackTrace s) {
+        Loggers.app.warning('Remote forward listener stream failed', e, s);
+        _markEnded();
+      },
+      onDone: _markEnded,
+    );
   }
 
   @override
@@ -994,6 +1122,7 @@ class _RemoteForwardEntry extends _ForwardEntry {
 
   Future<void> _close() async {
     _closed = true;
+    _markEnded();
     final subscription = _subscription?.cancel();
     final connections = _connections.toList();
     _connections.clear();
@@ -1014,22 +1143,6 @@ class _RemoteForwardEntry extends _ForwardEntry {
       // Cancel removed the handle from the client, so close only its stream.
       forward.close();
     }
-  }
-}
-
-class _ActiveConnection {
-  final Socket socket;
-  final SSHForwardChannel forward;
-
-  _ActiveConnection({required this.socket, required this.forward});
-
-  Future<void> close() async {
-    try {
-      socket.destroy();
-    } catch (_) {}
-    try {
-      await forward.close();
-    } catch (_) {}
   }
 }
 

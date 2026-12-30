@@ -1,13 +1,16 @@
 part of 'tab.dart';
 
 /// Scheme A left sidebar matching the Terminal and Snippet tabs: compact
-/// `SearchPill` bar + 1px hairline, `Browsing` open-pane list with slot badges,
-/// horizontal `TagOptionChip` strip, and `StatusSideTile` server list with
-/// privacy-preserving hover address and 1-click split button.
+/// `SearchPill` + sort/transfers bar + 1px hairline, `Browsing` open-pane list
+/// with slot badges, `Servers` header, horizontal `TagOptionChip` strip, and
+/// `StatusSideTile` server list with privacy-preserving hover address and
+/// 1-click split button.
 final class _FileSideRail extends ConsumerWidget {
   const _FileSideRail({
     required this.sessions,
     required this.visiblePaneIds,
+    required this.refreshListenable,
+    required this.sortAction,
     required this.search,
     required this.tag,
     required this.canSplitMore,
@@ -22,6 +25,8 @@ final class _FileSideRail extends ConsumerWidget {
 
   final SessionTabsController<FileSession> sessions;
   final List<String> visiblePaneIds;
+  final Listenable refreshListenable;
+  final BarAction sortAction;
   final InlineSearchController search;
   final ValueNotifier<String> tag;
   final bool canSplitMore;
@@ -42,50 +47,32 @@ final class _FileSideRail extends ConsumerWidget {
         .where((t) => t.status != FileTransferStage.finished && t.error == null)
         .length;
     final hasTransferError = transfers.any((t) => t.error != null);
-    final browsable = [
+    final browsableIds = [
       for (final id in state.serverOrder)
-        if (state.servers[id] case final spi? when _canBrowse(ref, spi)) spi,
+        if (state.servers[id] case final spi? when _canBrowse(ref, spi)) id,
     ];
 
     return ListenBuilder(
-      listenable: Listenable.merge([sessions, search, tag]),
+      listenable: refreshListenable,
       builder: () {
         final needle = search.needle;
         final activeTag = tagRegistry.resolveFilter(tag.value);
-
-        final tagCounts = <String, int>{};
-        var ungroupedCount = 0;
-        for (final spi in browsable) {
-          final itemTags = spi.tags;
-          if (itemTags == null || itemTags.isEmpty) {
-            ungroupedCount++;
-          } else {
-            for (final t in itemTags.toSet()) {
-              tagCounts[t] = (tagCounts[t] ?? 0) + 1;
-            }
-          }
-        }
-        final visibleTags = <String>[
-          ...tagRegistry.enabledNames,
-          for (final t in tagCounts.keys)
-            if (tagRegistry.isEnabled(t) &&
-                !tagRegistry.enabledNames.contains(t))
-              t,
-          if (!isAllTagFilter(activeTag) &&
-              !isUngroupedTagFilter(activeTag) &&
-              !tagRegistry.enabledNames.contains(activeTag) &&
-              !tagCounts.containsKey(activeTag))
-            activeTag,
+        final orderedIds = ServerPickerSortPref.file.read().apply(
+          browsableIds,
+          state.servers,
+        );
+        final browsable = [
+          for (final id in orderedIds) ?state.servers[id],
         ];
-        final showUngrouped =
-            tagRegistry.hasUngroupedFilter &&
-            (isUngroupedTagFilter(activeTag) ||
-                (ungroupedCount > 0 &&
-                    (visibleTags.isNotEmpty ||
-                        ungroupedCount < browsable.length)));
+        final tagSummary = TagFilterSummary.of(
+          browsable.map((s) => s.tags),
+          registry: tagRegistry,
+          includeEmptyRegistered: true,
+          preserveActiveTag: activeTag,
+        );
         final showTagStrip =
-            visibleTags.isNotEmpty ||
-            showUngrouped ||
+            tagSummary.visibleTags.isNotEmpty ||
+            tagSummary.showUngrouped ||
             tagRegistry.entries.isNotEmpty;
 
         final filtered = [
@@ -100,185 +87,189 @@ final class _FileSideRail extends ConsumerWidget {
         final multiPane = visiblePaneIds.length > 1;
         final showDevice = needle.isEmpty && isAllTagFilter(activeTag);
 
-        return Scaffold(
-          appBar: CustomAppBar(
-            title: SearchPill(
-              controller: search.text,
-              hint: libL10n.search,
-              compact: true,
-              onChanged: (v) => search.value = v.isEmpty ? null : v,
-            ),
-            actions: [
-              if (!showTagStrip)
-                Btn.icon(
-                  text: l10n.tagManage,
-                  icon: Icon(
-                    Icons.tune_rounded,
-                    size: 17,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  onTap: () => unawaited(
-                    showTagManagerSheet(context, scope: TagScope.server),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final showTransferCount = constraints.maxWidth >= 196;
+            return Scaffold(
+              appBar: CustomAppBar(
+                titleSpacing: 0,
+                title: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+                  child: SearchPill(
+                    controller: search.text,
+                    hint: libL10n.search,
+                    compact: true,
+                    onChanged: (v) => search.value = v.isEmpty ? null : v,
                   ),
                 ),
-              _GlobalTransfersButton(
-                activeCount: activeTransferCount,
-                hasError: hasTransferError,
-                selected: transfersOpen,
-                onTap: onToggleTransfers,
+                actions: [
+                  sortAction.button(),
+                  _GlobalTransfersButton(
+                    activeCount: activeTransferCount,
+                    hasError: hasTransferError,
+                    selected: transfersOpen,
+                    showCount: showTransferCount,
+                    onTap: onToggleTransfers,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                bottom: PreferredSize(
+                  preferredSize: const Size.fromHeight(Hairline.thickness),
+                  child: Divider(
+                    height: Hairline.thickness,
+                    thickness: Hairline.thickness,
+                    color: Hairline.color(context),
+                  ),
+                ),
               ),
-              const SizedBox(width: 4),
-            ],
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(Hairline.thickness),
-              child: Divider(
-                height: Hairline.thickness,
-                thickness: Hairline.thickness,
-                color: Hairline.color(context),
-              ),
-            ),
-          ),
-          body: ListView(
-            padding: context.padBottom(const EdgeInsets.fromLTRB(8, 8, 8, 16)),
-            children: [
-              if (sessions.tabs.isNotEmpty) ...[
-                GroupTitle(
-                  libL10n.browsing,
-                  right: '${sessions.tabs.length}',
-                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+              body: ListView(
+                padding: context.padBottom(
+                  const EdgeInsets.fromLTRB(8, 8, 8, 16),
                 ),
-                for (var i = 0; i < sessions.tabs.length; i++)
-                  _buildOpenSessionTile(
-                    context,
-                    tab: sessions.tabs[i],
-                    sessionIndex: i + 1,
-                    multiPane: multiPane,
-                  ),
-              ],
-              if (showDevice) ...[
-                GroupTitle(
-                  libL10n.device,
-                  padding: EdgeInsets.fromLTRB(
-                    8,
-                    sessions.tabs.isEmpty ? 2 : 12,
-                    8,
-                    6,
-                  ),
-                ),
-                StatusSideTile(
-                  title: libL10n.device,
-                  leadingWidth: 24,
-                  leading: const SideRowMark(
-                    child: Icon(Icons.smartphone, size: 14),
-                  ),
-                  trailingAction: canSplitMore
-                      ? SideHoverButton(
-                          icon: Icons.vertical_split_outlined,
-                          tooltip: l10n.workspaceSplitRight,
-                          onTap: () => onLocal(true),
-                        )
-                      : null,
-                  showTrailingActionOnHover: true,
-                  outerPadding: const EdgeInsets.only(bottom: 2),
-                  contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                    9,
-                    7,
-                    6,
-                    7,
-                  ),
-                  useSidebarTheme: true,
-                  onTap: () => onLocal(false),
-                  onMenu: (pos) => showContextMenu(
-                    context,
-                    [
-                      ContextMenuAction(
-                        icon: Icons.folder_open_outlined,
-                        text: l10n.workspaceIntoFocused,
-                        onTap: () => onLocal(false),
+                children: [
+                  if (sessions.tabs.isNotEmpty) ...[
+                    GroupTitle(
+                      libL10n.browsing,
+                      right: '${sessions.tabs.length}',
+                      padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                    ),
+                    for (var i = 0; i < sessions.tabs.length; i++)
+                      _buildOpenSessionTile(
+                        context,
+                        tab: sessions.tabs[i],
+                        sessionIndex: i + 1,
+                        multiPane: multiPane,
                       ),
-                      if (canSplitMore)
-                        ContextMenuAction(
-                          icon: Icons.vertical_split_outlined,
-                          text: l10n.workspaceNewPane,
-                          onTap: () => onLocal(true),
-                        ),
-                    ],
-                    title: pos == null ? libL10n.device : null,
-                    at: pos,
-                  ),
-                ),
-              ],
-              GroupTitle(
-                libL10n.servers,
-                right: '${filtered.length}',
-                padding: EdgeInsets.fromLTRB(
-                  8,
-                  (sessions.tabs.isEmpty && !showDevice) ? 2 : 12,
-                  8,
-                  6,
-                ),
-              ),
-              if (showTagStrip)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: EdgeFadeRow(
-                    child: Row(
-                      spacing: 6,
-                      children: [
-                        TagOptionChip(
-                          label: libL10n.all,
-                          showHashPrefix: false,
-                          compact: true,
-                          selected: isAllTagFilter(activeTag),
-                          onTap: () => tag.value = TagSwitcher.kDefaultTag,
-                        ),
-                        for (final t in visibleTags)
-                          TagOptionChip(
-                            label: t,
-                            showHashPrefix: false,
-                            compact: true,
-                            selected: t == activeTag,
-                            onTap: () => tag.value = t,
+                  ],
+                  if (showDevice) ...[
+                    GroupTitle(
+                      libL10n.device,
+                      padding: EdgeInsets.fromLTRB(
+                        8,
+                        sessions.tabs.isEmpty ? 2 : 12,
+                        8,
+                        6,
+                      ),
+                    ),
+                    StatusSideTile(
+                      title: libL10n.device,
+                      leadingWidth: 24,
+                      leading: const SideRowMark(
+                        child: Icon(Icons.smartphone, size: 14),
+                      ),
+                      trailingAction: canSplitMore
+                          ? SideHoverButton(
+                              icon: Icons.vertical_split_outlined,
+                              tooltip: l10n.workspaceSplitRight,
+                              onTap: () => onLocal(true),
+                            )
+                          : null,
+                      showTrailingActionOnHover: true,
+                      outerPadding: const EdgeInsets.only(bottom: 2),
+                      contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                        9,
+                        7,
+                        6,
+                        7,
+                      ),
+                      useSidebarTheme: true,
+                      onTap: () => onLocal(false),
+                      onMenu: (pos) => showContextMenu(
+                        context,
+                        [
+                          ContextMenuAction(
+                            icon: Icons.folder_open_outlined,
+                            text: l10n.workspaceIntoFocused,
+                            onTap: () => onLocal(false),
                           ),
-                        if (showUngrouped)
-                          TagOptionChip(
-                            label: l10n.ungrouped,
-                            leadingIcon: Icons.label_off_outlined,
-                            showHashPrefix: false,
-                            compact: true,
-                            selected: isUngroupedTagFilter(activeTag),
-                            onTap: () => tag.value = kUngroupedTag,
-                          ),
-                        Btn.icon(
-                          text: l10n.tagManage,
-                          icon: Icon(
-                            Icons.tune_rounded,
-                            size: 15,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          onTap: () => unawaited(
-                            showTagManagerSheet(
-                              context,
-                              scope: TagScope.server,
+                          if (canSplitMore)
+                            ContextMenuAction(
+                              icon: Icons.vertical_split_outlined,
+                              text: l10n.workspaceNewPane,
+                              onTap: () => onLocal(true),
+                            ),
+                        ],
+                        title: pos == null ? libL10n.device : null,
+                        at: pos,
+                      ),
+                    ),
+                  ],
+                  if (showTagStrip)
+                    GroupTitle(
+                      libL10n.servers,
+                      right: '${filtered.length}',
+                      padding: EdgeInsets.fromLTRB(
+                        8,
+                        (sessions.tabs.isEmpty && !showDevice) ? 2 : 12,
+                        8,
+                        6,
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: EdgeInsetsDirectional.fromSTEB(
+                        8,
+                        (sessions.tabs.isEmpty && !showDevice) ? 2 : 12,
+                        4,
+                        6,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: GroupTitle(
+                              libL10n.servers,
+                              right: '${filtered.length}',
+                              padding: EdgeInsets.zero,
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 2),
+                          Btn.icon(
+                            text: l10n.tagManage,
+                            padding: const EdgeInsets.all(4),
+                            icon: Icon(
+                              Icons.tune_rounded,
+                              size: 15,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            onTap: () => unawaited(
+                              showTagManagerSheet(
+                                context,
+                                scope: TagScope.server,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ),
-              if (filtered.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: EmptyPane(
-                    icon: needle.isEmpty ? Icons.dns_outlined : Icons.search_off,
-                    label: needle.isEmpty ? null : needle,
-                  ),
-                )
-              else
-                for (final spi in filtered) _buildServerRow(context, spi),
-            ],
-          ),
+                  if (showTagStrip)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                      child: CompactTagFilterStrip(
+                        tags: tagSummary.visibleTags,
+                        activeTag: activeTag,
+                        showUngrouped: tagSummary.showUngrouped,
+                        onSelect: (t) => tag.value = t,
+                        onManage: () => unawaited(
+                          showTagManagerSheet(context, scope: TagScope.server),
+                        ),
+                      ),
+                    ),
+                  if (filtered.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: EmptyPane(
+                        icon: needle.isEmpty
+                            ? Icons.dns_outlined
+                            : Icons.search_off,
+                        label: needle.isEmpty ? null : needle,
+                      ),
+                    )
+                  else
+                    for (final spi in filtered) _buildServerRow(context, spi),
+                ],
+              ),
+            );
+          },
         );
       },
     );

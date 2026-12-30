@@ -98,22 +98,6 @@ final class _HwBaseNotifier extends Notifier<_HwBaseState> {
   void bumpPane() => state = state.copyWith(paneRev: state.paneRev + 1);
 }
 
-final _removeDiskDeleteProvider = NotifierProvider.autoDispose
-    .family<_RemoveDiskDeleteNotifier, bool, Object>(
-      _RemoveDiskDeleteNotifier.new,
-    );
-
-final class _RemoveDiskDeleteNotifier extends Notifier<bool> {
-  _RemoveDiskDeleteNotifier(this.key);
-
-  final Object key;
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
-}
-
 final _macEditTextProvider = NotifierProvider.autoDispose
     .family<_MacEditTextNotifier, String, (Object, String)>(
       _MacEditTextNotifier.new,
@@ -305,6 +289,29 @@ mixin VirtHardwareBaseMixin<W extends ConsumerStatefulWidget>
     );
   }
 
+  /// Why what a picker offers could not be read, with another try.
+  Widget hwReadFailed(Object e, {required String retryKey, required VoidCallback onRetry}) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: virtPaneRowGap),
+        child: paneText(
+          e is VirtErr ? [e.title, ?e.detail].join('\n') : '$e',
+          indent: true,
+          error: true,
+        ),
+      ),
+      paneActions(indent: true, [
+        VirtPaneAction(
+          libL10n.retry,
+          key: retryKey,
+          icon: Icons.refresh,
+          onTap: onRetry,
+        ),
+      ]),
+    ],
+  );
+
   /// A picker over [hwIsos]: loading, a read that failed with its retry, or
   /// [choices] of the media with the storages that could not be listed.
   Widget hwIsoPicker(Widget Function(List<VirtPoolVolume> isos) choices) {
@@ -320,31 +327,14 @@ mixin VirtHardwareBaseMixin<W extends ConsumerStatefulWidget>
           );
         }
         if (snap.error case final e?) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: virtPaneRowGap),
-                child: paneText(
-                  e is VirtErr ? [e.title, ?e.detail].join('\n') : '$e',
-                  indent: true,
-                  error: true,
-                ),
-              ),
-              paneActions(indent: true, [
-                VirtPaneAction(
-                  libL10n.retry,
-                  key: 'hw:isos:retry',
-                  icon: Icons.refresh,
-                  onTap: () {
-                    // The storages are read again too: their read may be
-                    // what failed.
-                    ref.invalidate(virtStoragePoolsProvider(editServerId));
-                    _hwBaseNotifier.setIsos(hwLoadIsos());
-                  },
-                ),
-              ]),
-            ],
+          return hwReadFailed(
+            e,
+            retryKey: 'hw:isos:retry',
+            onRetry: () {
+              // The storages are read again too: their read may be what failed.
+              ref.invalidate(virtStoragePoolsProvider(editServerId));
+              _hwBaseNotifier.setIsos(hwLoadIsos());
+            },
           );
         }
         final read = snap.data!;
@@ -404,38 +394,29 @@ Future<({bool confirmed, bool deleteVolume})> showVirtRemoveDiskSheet(
   String guestName,
 ) async {
   final cdrom = d.kind == VirtHwDiskKind.cdrom;
-  final stateKey = Object();
   var delete = false;
   final ok = await context.showSheet<bool>(
     title: libL10n.attention,
-    child: ProviderScope(
-      child: Consumer(
-        builder: (context, ref, _) {
-          final checked = ref.watch(_removeDiskDeleteProvider(stateKey));
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.virtHwRemoveDiskAsk(d.key, guestName)),
-              if (!cdrom && d.source != null)
-                CheckboxListTile(
-                  key: const ValueKey('hw:disk:delete-volume'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: checked,
-                  title: Text(l10n.virtHwDeleteVolume),
-                  subtitle: Text(d.source!, style: UIs.text12Grey),
-                  onChanged: (v) {
-                    delete = v ?? false;
-                    ref
-                        .read(_removeDiskDeleteProvider(stateKey).notifier)
-                        .set(delete);
-                  },
-                ),
-            ],
-          );
-        },
-      ),
+    child: StatefulBuilder(
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.virtHwRemoveDiskAsk(d.key, guestName)),
+            if (!cdrom && d.source != null)
+              CheckboxListTile(
+                key: const ValueKey('hw:disk:delete-volume'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: delete,
+                title: Text(l10n.virtHwDeleteVolume),
+                subtitle: Text(d.source!, style: UIs.text12Grey),
+                onChanged: (v) => setSheetState(() => delete = v ?? false),
+              ),
+          ],
+        );
+      },
     ),
     actions: Btnx.cancelRedOk,
   );

@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/tag_group.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -15,14 +14,15 @@ import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/remote_desktop.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/remote_desktop.dart' as ffi;
 import 'package:server_box/view/page/remote_desktop/hub.dart';
 import 'package:server_box/view/page/remote_desktop/pane_slide.dart';
 import 'package:server_box/view/page/remote_desktop/profile_edit.dart';
 import 'package:server_box/view/page/remote_desktop/profiles.dart';
 import 'package:server_box/view/page/remote_desktop/viewer.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/server_picker_sort.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
@@ -83,21 +83,14 @@ final class _RemoteDesktopTabUiState {
 
 final class _RemoteDesktopTabUiNotifier
     extends Notifier<_RemoteDesktopTabUiState> {
-  _RemoteDesktopTabUiNotifier(this._key);
+  _RemoteDesktopTabUiNotifier(Object _);
 
-  // ignore: unused_field
-  final Object _key;
-  late final _sortBySetting = Stores.setting.remoteDesktopSortBy.listenable();
-  late final _sortAscSetting = Stores.setting.remoteDesktopSortAsc.listenable();
+  late final _sortListenable = ServerPickerSortPref.remoteDesktop.listenable();
 
   @override
   _RemoteDesktopTabUiState build() {
-    _sortBySetting.addListener(_onSortChanged);
-    _sortAscSetting.addListener(_onSortChanged);
-    ref.onDispose(() {
-      _sortBySetting.removeListener(_onSortChanged);
-      _sortAscSetting.removeListener(_onSortChanged);
-    });
+    _sortListenable.addListener(_onSortChanged);
+    ref.onDispose(() => _sortListenable.removeListener(_onSortChanged));
     return const _RemoteDesktopTabUiState();
   }
 
@@ -161,10 +154,7 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
   (String sessionId, String sha256)? _shownCertificate;
   int _certificateAskToken = 0;
   String? _testingSessionId;
-  late final _sortPref = ServerPickerSortPref(
-    sortBy: Stores.setting.remoteDesktopSortBy,
-    sortAsc: Stores.setting.remoteDesktopSortAsc,
-  );
+  late final _sortListenable = ServerPickerSortPref.remoteDesktop.listenable();
 
   /// Read once and kept, because [dispose] cannot read it.
   ///
@@ -231,7 +221,10 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     final state = ref.read(remoteDesktopSessionsProvider);
     final profiles = ref.watch(allRemoteDesktopProfilesProvider);
     final servers = ref.watch(serversProvider);
-    final order = _sortPref.read().apply(servers.serverOrder, servers.servers);
+    final order = ServerPickerSortPref.remoteDesktop.read().apply(
+      servers.serverOrder,
+      servers.servers,
+    );
     final tagOrder = ref.watch(
       tagRegistryProvider(TagScope.server).select((s) => s.allNames),
     );
@@ -269,9 +262,18 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     final selectedMissing =
         ui.selectedServerId != null &&
         !servers.servers.containsKey(ui.selectedServerId);
-    if (selectedMissing) {
+    final editingMissing =
+        ui.selectedServerId == null &&
+        !ui.addingNewProfile &&
+        ui.editingProfileId != null &&
+        !profiles.any((p) => p.id == ui.editingProfileId);
+    if (selectedMissing || editingMissing) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _ui.selectedServerId == ui.selectedServerId) {
+        if (!mounted) return;
+        if (selectedMissing && _ui.selectedServerId == ui.selectedServerId) {
+          _clearSelection();
+        } else if (editingMissing &&
+            _ui.editingProfileId == ui.editingProfileId) {
           _clearSelection();
         }
       });
@@ -279,17 +281,17 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     return SbPaneList(
       sideBuilder: (_) => _buildRail(ui, state, profiles, servers, groups),
       builder: (_, split) {
-        final surface = _buildSurface(
-          ui,
-          state,
-          profiles,
-          servers,
-          groups,
-          split,
-        );
+        final selectionId = _selectionId(ui, profiles, servers);
+        final surface = selectionId != null
+            ? _buildSelectionSurface(ui, profiles, servers)
+            : NestedNavigator(
+                rootId: _baseSurfaceId(ui, state),
+                rootBuilder: (_) =>
+                    _buildBaseSurface(ui, state, profiles, servers, groups, split),
+              );
         return RemoteDesktopPaneSlide(
           child: NestedNavigator(
-            rootId: _surfaceId(ui, state, servers, split),
+            rootId: selectionId,
             rootBuilder: (_) => surface,
           ),
         );
@@ -297,22 +299,33 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  Object _surfaceId(
+  Object? _selectionId(
+    _RemoteDesktopTabUiState ui,
+    List<RemoteDesktopProfile> profiles,
+    ServersState servers,
+  ) {
+    if (ui.selectedServerId case final id?) {
+      return servers.servers.containsKey(id)
+          ? ('server', id, ui.editToken)
+          : null;
+    }
+    if (ui.addingNewProfile) {
+      return ('standalone-edit', null, ui.editToken);
+    }
+    if (ui.editingProfileId case final id?
+        when profiles.any((p) => p.id == id)) {
+      return ('standalone-edit', id, ui.editToken);
+    }
+    return null;
+  }
+
+  Object? _baseSurfaceId(
     _RemoteDesktopTabUiState ui,
     RemoteDesktopSessionsState state,
-    ServersState servers,
-    bool split,
   ) {
-    if (ui.selectedServerId case final id?
-        when servers.servers.containsKey(id)) {
-      return ('server', id, ui.editToken);
-    }
-    if (ui.addingNewProfile || ui.editingProfileId != null) {
-      return ('standalone-edit', ui.editingProfileId, ui.editToken);
-    }
-    if (ui.showPicker || (!split && state.active == null)) return #picker;
-    if (state.activeId case final id?) return ('session', id);
-    return #empty;
+    if (ui.showPicker) return null;
+    if (state.active case final active?) return ('session', active.id);
+    return null;
   }
 
   Widget _buildRail(
@@ -323,13 +336,10 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     List<TagGroup<String>> groups,
   ) => Scaffold(body: _rail(ui, state, profiles, servers, groups));
 
-  Widget _buildSurface(
+  Widget _buildSelectionSurface(
     _RemoteDesktopTabUiState ui,
-    RemoteDesktopSessionsState state,
     List<RemoteDesktopProfile> profiles,
     ServersState servers,
-    List<TagGroup<String>> groups,
-    bool split,
   ) {
     if (ui.selectedServerId case final serverId?) {
       if (servers.servers[serverId] case final spi?) {
@@ -350,28 +360,28 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
         );
       }
     }
-    if (ui.addingNewProfile || ui.editingProfileId != null) {
-      final editing = ui.editingProfileId == null
-          ? null
-          : profiles.firstWhereOrNull((p) => p.id == ui.editingProfileId);
-      if (!ui.addingNewProfile && editing == null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _ui.editingProfileId == ui.editingProfileId) {
-            _clearSelection();
-          }
-        });
-      } else {
-        return RemoteDesktopProfileEditPage(
-          key: ValueKey(('standalone', ui.editingProfileId, ui.editToken)),
-          args: RemoteDesktopProfileEditArgs(
-            serverId: editing?.serverId,
-            profile: editing,
-            onClose: _clearSelection,
-            onTestSessionOpening: (id) => _testingSessionId = id,
-          ),
-        );
-      }
-    }
+    final editing = ui.editingProfileId == null
+        ? null
+        : profiles.firstWhereOrNull((p) => p.id == ui.editingProfileId);
+    return RemoteDesktopProfileEditPage(
+      key: ValueKey(('standalone', ui.editingProfileId, ui.editToken)),
+      args: RemoteDesktopProfileEditArgs(
+        serverId: editing?.serverId,
+        profile: editing,
+        onClose: _clearSelection,
+        onTestSessionOpening: (id) => _testingSessionId = id,
+      ),
+    );
+  }
+
+  Widget _buildBaseSurface(
+    _RemoteDesktopTabUiState ui,
+    RemoteDesktopSessionsState state,
+    List<RemoteDesktopProfile> profiles,
+    ServersState servers,
+    List<TagGroup<String>> groups,
+    bool split,
+  ) {
     if (!split && (ui.showPicker || state.active == null)) {
       return _buildPicker(state, profiles, servers, groups);
     }
@@ -494,10 +504,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  BarAction get _sortAction => BarAction(
-    icon: _sortPref.read().icon,
-    label: libL10n.sort,
-    onTap: _showSortSheet,
+  BarAction get _sortAction => ServerPickerSortPref.remoteDesktop.barAction(
+    listenable: _sortListenable,
   );
 
   String _sessionDetail(RemoteDesktopSessionView session) =>
@@ -599,26 +607,39 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  Future<void> _showSortSheet() =>
-      showServerPickerSortSheet(context, _sortPref);
-
-  void _selectServer(Spi spi) {
+  Future<void> _selectServer(Spi spi) async {
+    final ui = _ui;
+    // Shown already, and nothing for it to replace.
+    if (ui.selectedServerId == spi.id &&
+        ui.editingProfileId == null &&
+        !ui.addingNewProfile) {
+      return;
+    }
+    if (!await _mayReplace()) return;
     _uiNotifier.selectServer(spi.id);
     _sessions.setSurfaceVisible(false);
   }
 
+  /// Whether what the tab shows may be replaced: an editor with unsaved edits
+  /// asks first.
+  Future<bool> _mayReplace() async =>
+      await EditGuard.mayReplace(context) && mounted;
+
   Future<void> _connectProfile(RemoteDesktopProfile profile) async {
+    if (!await _mayReplace()) return;
     if (await openRemoteDesktop(context, ref, profile) && mounted) {
       _showActiveSession();
     }
   }
 
-  void _editProfile(RemoteDesktopProfile profile) {
+  Future<void> _editProfile(RemoteDesktopProfile profile) async {
+    if (!await _mayReplace()) return;
     _uiNotifier.editProfile(profile.serverId, profile.id);
     _sessions.setSurfaceVisible(false);
   }
 
-  void _addNewProfile() {
+  Future<void> _addNewProfile() async {
+    if (!await _mayReplace()) return;
     _uiNotifier.addNewProfile();
     _sessions.setSurfaceVisible(false);
   }
@@ -643,7 +664,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  void _selectSession(String id) {
+  Future<void> _selectSession(String id) async {
+    if (!await _mayReplace()) return;
     _sessions.select(id);
     _showActiveSession();
   }
@@ -655,7 +677,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  void _openPicker() {
+  Future<void> _openPicker() async {
+    if (!await _mayReplace()) return;
     _uiNotifier.openPicker();
     _sessions.setSurfaceVisible(false);
   }
@@ -846,7 +869,7 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     if (accepted == true) {
       await _sessions.trustCertificate(session.id);
     } else {
-      await _sessions.close(session.id);
+      _sessions.close(session.id);
     }
   }
 }

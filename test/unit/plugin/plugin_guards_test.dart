@@ -1,7 +1,10 @@
+import 'dart:io';
+
+import 'package:fl_lib/fl_lib.dart' show Paths;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/plugin/plugin_guards.dart';
 import 'package:server_box/core/plugin/plugin_objection.dart';
+import 'package:server_box/data/provider/plugin/plugin_guards.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
@@ -12,6 +15,15 @@ import '../../helpers/test_db.dart';
 const _reboot = PluginGuardedAction.power(action: PluginPowerAction.reboot);
 
 void main() {
+  late Directory tempDir;
+
+  setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('sbm-plugin-guards-');
+    Paths.doc = tempDir.path;
+  });
+
+  tearDownAll(() async => tempDir.delete(recursive: true));
+
   setUp(openTestDb);
   tearDown(closeTestDb);
 

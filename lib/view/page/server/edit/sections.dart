@@ -1,8 +1,10 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/ssh/mosh.dart'
+    show isValidMoshPort, isValidMoshServerPath;
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -34,8 +36,9 @@ enum BmcValidationError {
   missingAccount,
 }
 
-enum MonitorValidationError {
-  missingAddr,
+enum SshUsageValidationError {
+  invalidMoshPort,
+  invalidMoshServerPath,
 }
 
 /// Form state for the Proxmox VE section in [ServerEditPage].
@@ -58,6 +61,16 @@ final class PveSectionState {
   Iterable<TextEditingController> get secretControllers => [
     pwdCtrl,
     tokenSecretCtrl,
+  ];
+
+  /// What the user can change here.
+  List<Listenable> get fields => [
+    addrCtrl,
+    pwdCtrl,
+    tokenIdCtrl,
+    tokenSecretCtrl,
+    useToken,
+    cert,
   ];
 
   void init(PveConfig? pve) {
@@ -201,6 +214,9 @@ final class BmcSectionState {
   final cert = ValueNotifier<String?>(null);
   String? _certAddr;
 
+  /// What the user can change here.
+  List<Listenable> get fields => [addrCtrl, credId, cert];
+
   String? get pinnedCertForCurrentAddr =>
       _certAddr?.trim() == addrCtrl.text.trim() ? cert.value : null;
 
@@ -259,6 +275,9 @@ final class MonitorSectionState {
 
   Iterable<TextEditingController> get secretControllers => [pwdCtrl];
 
+  /// What the user can change here.
+  List<Listenable> get fields => [addrCtrl, pwdCtrl, cert, allowInsecure];
+
   /// The Monitor URL when it uses `https://`.
   String? get tlsAddr {
     final addr = addrCtrl.text.trim();
@@ -273,7 +292,7 @@ final class MonitorSectionState {
     return _certAddr?.trim() == addr ? cert.value : null;
   }
 
-  void initFromNode(MonitorNode node, rc.MonitorCredential? cred) {
+  void initFromNode(MonitorNode node, MonitorCredential? cred) {
     addrCtrl.text = node.url.toString();
     pwdCtrl.text = cred?.pwd ?? '';
     cert.value = node.certSha256;
@@ -323,6 +342,9 @@ final class WolSectionState {
 
   Iterable<TextEditingController> get secretControllers => [pwdCtrl];
 
+  /// What the user can change here.
+  List<Listenable> get fields => [macCtrl, ipCtrl, pwdCtrl];
+
   void init(WakeOnLanCfg? wol) {
     if (wol == null) return;
     macCtrl.text = wol.mac;
@@ -353,5 +375,78 @@ final class WolSectionState {
     macCtrl.dispose();
     ipCtrl.dispose();
     pwdCtrl.dispose();
+  }
+}
+
+/// Form state for the per-server SSH usage preferences (`Spi.sshUsage`) in
+/// [ServerEditPage].
+final class SshUsageSectionState {
+  final fileTransport = ValueNotifier(SshFileTransport.sftp);
+  final moshEnabled = ValueNotifier(false);
+  final moshPrediction = ValueNotifier(MoshPrediction.adaptive);
+  final moshPortCtrl = TextEditingController();
+  final moshServerPathCtrl = TextEditingController();
+
+  /// What the user can change here.
+  List<Listenable> get fields => [
+    fileTransport,
+    moshEnabled,
+    moshPrediction,
+    moshPortCtrl,
+    moshServerPathCtrl,
+  ];
+
+  void init(SshUsage? usage) {
+    fileTransport.value = usage?.fileTransport ?? SshFileTransport.sftp;
+    moshEnabled.value = usage?.moshEnabled ?? false;
+    moshPortCtrl.text = usage?.moshPort ?? '';
+    moshServerPathCtrl.text = usage?.moshServerPath ?? '';
+    moshPrediction.value = usage?.moshPrediction ?? MoshPrediction.adaptive;
+  }
+
+  /// Validates and builds [SshUsage] from the form fields.
+  ///
+  /// When [hasDirectSsh] is false, Mosh is disabled on save while preserving
+  /// any previously saved [existing] port / server path values.
+  SectionResult<SshUsage, SshUsageValidationError> validate({
+    required bool hasDirectSsh,
+    required SshUsage? existing,
+  }) {
+    final rawMoshPort = moshPortCtrl.text.trim().selfNotEmptyOrNull;
+    final rawMoshServerPath = moshServerPathCtrl.text.trim().selfNotEmptyOrNull;
+    if (hasDirectSsh && moshEnabled.value) {
+      if (rawMoshPort != null && !isValidMoshPort(rawMoshPort)) {
+        return const SectionInvalid(SshUsageValidationError.invalidMoshPort);
+      }
+      if (rawMoshServerPath != null &&
+          !isValidMoshServerPath(rawMoshServerPath)) {
+        return const SectionInvalid(
+          SshUsageValidationError.invalidMoshServerPath,
+        );
+      }
+    } else if (hasDirectSsh &&
+        rawMoshPort != null &&
+        !isValidMoshPort(rawMoshPort)) {
+      return const SectionInvalid(SshUsageValidationError.invalidMoshPort);
+    }
+    return SectionValid(
+      SshUsage(
+        fileTransport: fileTransport.value,
+        moshEnabled: hasDirectSsh ? moshEnabled.value : false,
+        moshPort: hasDirectSsh ? rawMoshPort : existing?.moshPort,
+        moshServerPath: hasDirectSsh
+            ? rawMoshServerPath
+            : existing?.moshServerPath,
+        moshPrediction: moshPrediction.value,
+      ),
+    );
+  }
+
+  void dispose() {
+    fileTransport.dispose();
+    moshEnabled.dispose();
+    moshPrediction.dispose();
+    moshPortCtrl.dispose();
+    moshServerPathCtrl.dispose();
   }
 }

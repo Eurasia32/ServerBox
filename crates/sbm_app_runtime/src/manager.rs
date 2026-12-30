@@ -353,6 +353,7 @@ pub struct PluginSnapshot {
     pub has_settings: bool,
     /// What it offers to run ([`PluginManager::run_command`]), in one language.
     pub commands: Vec<CommandDef>,
+    pub has_dependencies: bool,
     pub methods: Vec<ExportedMethod>,
     pub source_path: String,
 }
@@ -715,6 +716,7 @@ impl LivePlugin {
             has_web_ui: self.has_web_ui,
             has_settings: !self.manifest.settings.is_empty(),
             commands: self.manifest.commands.iter().map(|c| c.clone().localized(locale)).collect(),
+            has_dependencies: !self.manifest.dependencies.is_empty(),
             methods: self.methods.clone(),
             source_path,
         }
@@ -2831,6 +2833,39 @@ impl PluginManager {
             .get(id)
             .map(|p| p.manifest.http_allow.clone())
             .unwrap_or_default()
+    }
+
+    /// Returns the `(generation, dependencies)` declared by an enabled,
+    /// approved, non-withdrawn plugin [id].
+    pub fn dependencies(
+        &self,
+        id: &str,
+    ) -> Result<(u64, Vec<crate::deps::ManifestDependency>), ManagerError> {
+        let withdrawn_check = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let plugin = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if plugin.withdrawn {
+                Some((plugin.manifest.clone(), plugin.publisher_key.clone()))
+            } else {
+                if !plugin.enabled {
+                    return Err(ManagerError::Disabled(id.to_string()));
+                }
+                if !plugin.pending_permissions().is_empty() {
+                    return Err(ManagerError::PermissionsChanged);
+                }
+                return Ok((plugin.generation, plugin.manifest.dependencies.clone()));
+            }
+        };
+        if let Some((manifest, pub_key)) = withdrawn_check {
+            let reason = self
+                .revoked_reason(&manifest, pub_key.as_deref(), "en")
+                .unwrap_or_else(|| "plugin withdrawn".to_string());
+            return Err(ManagerError::Revoked { reason });
+        }
+        Err(ManagerError::NotFound(id.to_string()))
     }
 
     /// Evicts idle resident Wasmtime Stores older than [max_age] across all

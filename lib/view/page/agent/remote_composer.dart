@@ -7,13 +7,31 @@ import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/monitor/http_agent.dart';
 import 'package:server_box/data/model/server/monitor/monitor_agent.dart';
 import 'package:server_box/data/provider/ai/remote_agent.dart';
 
 const _unset = Object();
 
+/// What was written and not sent, by [RemoteComposer.draft]: it outlives the
+/// box, which goes when something else is shown. In memory alone.
+final _drafts = <String, _Draft>{};
+
+typedef _Draft = ({TextEditingValue text, List<String> files});
+
+@visibleForTesting
+void clearRemoteDrafts() => _drafts.clear();
+
+/// One box on screen.
+final class _ComposerId {
+  _ComposerId(this.files);
+
+  /// What it starts with.
+  final List<String> files;
+}
+
 final _remoteComposerProvider = NotifierProvider.autoDispose
-    .family<_RemoteComposerNotifier, _RemoteComposerStateData, Object>(
+    .family<_RemoteComposerNotifier, _RemoteComposerStateData, _ComposerId>(
       _RemoteComposerNotifier.new,
     );
 
@@ -62,14 +80,14 @@ final class _RemoteComposerStateData {
 }
 
 final class _RemoteComposerNotifier extends Notifier<_RemoteComposerStateData> {
-  _RemoteComposerNotifier(this.key);
+  _RemoteComposerNotifier(this.id);
 
-  final Object key;
+  final _ComposerId id;
   String? _activeServerId;
   var _choicesSeq = 0;
 
   @override
-  _RemoteComposerStateData build() => const _RemoteComposerStateData();
+  _RemoteComposerStateData build() => _RemoteComposerStateData(files: id.files);
 
   Future<void> loadChoices(String serverId, {bool reset = false}) async {
     _activeServerId = serverId;
@@ -78,14 +96,18 @@ final class _RemoteComposerNotifier extends Notifier<_RemoteComposerStateData> {
       state = state.copyWith(choices: null, model: null, thinking: null);
     }
     try {
-      final c = await RemoteAgentTasks.run(
+      final result = await ref.read(remoteAgentTasksProvider.notifier).run(
         serverId,
         (client) => client.agentChoices(),
       );
       if (!ref.mounted || seq != _choicesSeq || _activeServerId != serverId) {
         return;
       }
-      if (c != null) state = state.copyWith(choices: c);
+      if (result case RemoteAgentRan(:final value)) {
+        state = state.copyWith(choices: value);
+      }
+    } on RemoteAgentSwitchedException {
+      return;
     } catch (e) {
       Loggers.app.warning('Agent choices of $serverId', e);
     }
@@ -97,8 +119,18 @@ final class _RemoteComposerNotifier extends Notifier<_RemoteComposerStateData> {
   void setThinking(String thinking) =>
       state = state.copyWith(thinking: thinking);
 
-  void clearAfterSend() {
-    state = state.copyWith(files: const [], model: null, thinking: null);
+  /// Empties the box for what is being sent.
+  void take() {
+    state = state.copyWith(sending: true, files: const [], model: null, thinking: null);
+  }
+
+  /// Puts back what was not sent, a model or level picked meanwhile aside.
+  void putBack(_RemoteComposerStateData taken, List<String> files) {
+    state = state.copyWith(
+      files: files,
+      model: state.model ?? taken.model,
+      thinking: state.thinking ?? taken.thinking,
+    );
   }
 
   void removeFile(String file) {
@@ -129,6 +161,7 @@ typedef RemoteMessage = ({
 class RemoteComposer extends ConsumerStatefulWidget {
   const RemoteComposer({
     super.key,
+    required this.draft,
     required this.serverId,
     required this.hint,
     required this.onSend,
@@ -137,6 +170,10 @@ class RemoteComposer extends ConsumerStatefulWidget {
     this.onStop,
     this.expectedAgentEndpoints,
   });
+
+  /// What the words are for. Those not sent are here again when a box with the
+  /// same is shown.
+  final String draft;
 
   final String serverId;
   final String hint;
@@ -163,13 +200,13 @@ class RemoteComposer extends ConsumerStatefulWidget {
 }
 
 class _RemoteComposerState extends ConsumerState<RemoteComposer> {
-  final _stateKey = Object();
+  late _ComposerId _id;
   final _text = TextEditingController();
 
   _RemoteComposerStateData get _st =>
-      ref.read(_remoteComposerProvider(_stateKey));
+      ref.read(_remoteComposerProvider(_id));
   _RemoteComposerNotifier get _notifier =>
-      ref.read(_remoteComposerProvider(_stateKey).notifier);
+      ref.read(_remoteComposerProvider(_id).notifier);
 
   /// A new task waits for the mode being saved: it starts in the one shown.
   bool _holdNewTask(_RemoteComposerStateData st) =>
@@ -178,9 +215,16 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   /// As many files as one task takes at once (the agent's `MAX_PER_TASK`).
   static const _maxFiles = 10;
 
+  /// Mounted composers indexed by draft key so a failed send restores into a
+  /// replacement composer reopened for the same draft before `onSend` settled.
+  static final _active = <String, _RemoteComposerState>{};
+
   @override
   void initState() {
     super.initState();
+    _active[widget.draft] = this;
+    _restore();
+    _text.addListener(_keep);
     Future.microtask(() {
       if (mounted) unawaited(_notifier.loadChoices(widget.serverId));
     });
@@ -189,10 +233,17 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   @override
   void didUpdateWidget(RemoteComposer old) {
     super.didUpdateWidget(old);
-    if (old.serverId != widget.serverId) {
+    final draftChanged = old.draft != widget.draft;
+    final serverChanged = old.serverId != widget.serverId;
+    if (draftChanged) {
+      if (identical(_active[old.draft], this)) _active.remove(old.draft);
+      _active[widget.draft] = this;
+      _restore();
+    }
+    if (draftChanged || serverChanged) {
       Future.microtask(() {
         if (mounted) {
-          unawaited(_notifier.loadChoices(widget.serverId, reset: true));
+          unawaited(_notifier.loadChoices(widget.serverId, reset: serverChanged));
         }
       });
     }
@@ -200,8 +251,49 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
 
   @override
   void dispose() {
+    if (identical(_active[widget.draft], this)) _active.remove(widget.draft);
     _text.dispose();
     super.dispose();
+  }
+
+  void _restore() {
+    final draft = _drafts[widget.draft];
+    _id = _ComposerId(draft?.files ?? const []);
+    _text.value = draft?.text ?? TextEditingValue.empty;
+  }
+
+  /// Keeps what is in the box for the next one with the same [RemoteComposer.draft].
+  void _keep() => _store(widget.draft, (text: _text.value, files: _st.files));
+
+  static void _store(String key, _Draft draft) {
+    if (draft.text.text.isEmpty && draft.files.isEmpty) {
+      _drafts.remove(key);
+    } else {
+      _drafts[key] = draft;
+    }
+  }
+
+  /// What was to be sent, back in the box and before what was typed since, or
+  /// for the next box where this one is gone.
+  void _putBack(String key, String text, _RemoteComposerStateData taken) {
+    final active = _active[key];
+    final target = mounted && widget.draft == key
+        ? this
+        : (active != null && active.mounted && active.widget.draft == key
+              ? active
+              : null);
+    final since = target != null
+        ? (text: target._text.value, files: target._st.files)
+        : _drafts[key];
+    final typed = since?.text.text ?? '';
+    final whole = [text, typed].where((s) => s.isNotEmpty).join('\n');
+    final files = [...taken.files, ...?since?.files].take(_maxFiles).toList();
+    final value = TextEditingValue(text: whole, selection: TextSelection.collapsed(offset: whole.length));
+    if (target != null) {
+      target._notifier.putBack(taken, files);
+      target._text.value = value;
+    }
+    _store(key, (text: value, files: files));
   }
 
   /// The model the next message goes to: picked, the task's, the machine's.
@@ -213,23 +305,26 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
 
   /// The mode the server's new tasks start in: `bypass` only where the
   /// server allows it.
-  static LlmPermissionMode _effectiveMode(({LlmPermissionMode defaultMode, bool bypassAllowed}) server) =>
+  static LlmPermissionMode _effectiveMode(RemoteAgentMode server) =>
       server.defaultMode == LlmPermissionMode.bypass && !server.bypassAllowed ? LlmPermissionMode.manual : server.defaultMode;
 
   /// Makes [mode] the one the server's new tasks start in, as its
   /// permissions page does.
   Future<void> _pickMode(LlmPermissionMode mode) async {
     final serverId = widget.serverId;
-    if (!RemoteAgentTasks.hasServer(serverId) || _st.savingMode) return;
+    final remote = ref.read(remoteAgentTasksProvider.notifier);
+    if (!remote.hasServer(serverId) || _st.savingMode) return;
     _notifier.setSavingMode(true);
     try {
-      await RemoteAgentTasks.run(serverId, (client) async {
+      await remote.run(serverId, (client) async {
         final view = await client.agentPermissions();
         final saved = await client.saveAgentPermissions(
           view.permissions.copyWith(defaultMode: mode),
         );
-        RemoteAgentTasks.setDefaultMode(serverId, saved.permissions.mode);
+        remote.setDefaultMode(serverId, saved.permissions.mode);
       });
+    } on RemoteAgentSwitchedException {
+      if (mounted) Toast.show(context.l10n.agentRemoteGone);
     } catch (e) {
       if (mounted) context.showErrSheet(e);
     } finally {
@@ -267,8 +362,9 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   Future<void> _send() async {
     final st = _st;
     final text = _text.text.trim();
+    final remote = ref.read(remoteAgentTasksProvider.notifier);
     if ((text.isEmpty && st.files.isEmpty) ||
-        !RemoteAgentTasks.hasServer(widget.serverId) ||
+        !remote.hasServer(widget.serverId) ||
         st.sending ||
         widget.blocked ||
         _holdNewTask(st)) {
@@ -277,60 +373,67 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
     final files = st.files;
     final model = st.model;
     final thinking = st.thinking;
-    _notifier.setSending(true);
+    final draft = widget.draft;
+    final sentId = _id;
+    // Taken out now: what is typed and added while it goes is the next message.
+    _notifier.take();
+    _text.clear();
+    var sent = false;
     try {
       Set<String>? uploadAgentEndpoints;
       final List<String> ids;
       if (files.isEmpty) {
         ids = const <String>[];
       } else {
-        final uploaded = await RemoteAgentTasks.run(
+        final uploaded = await remote.run(
           widget.serverId,
           (client) async => [
             for (final f in files) await client.agentUpload(File(f)),
           ],
           expectedAgentEndpoints: widget.expectedAgentEndpoints,
           onAgentEndpoints: (eps) => uploadAgentEndpoints = eps,
-          throwOnAgentSwitch: true,
         );
-        if (uploaded == null) return;
-        ids = uploaded;
+        if (uploaded is! RemoteAgentRan<List<String>>) return;
+        ids = uploaded.value;
       }
-      final sent = await widget.onSend((
+      sent = await widget.onSend((
         text: text,
         files: ids,
         model: model != null && !model.same(widget.flow?.model) ? model : null,
         thinkingLevel: thinking,
         agentEndpoints: uploadAgentEndpoints ?? widget.expectedAgentEndpoints,
       ));
-      if (sent && mounted) {
-        _text.clear();
-        _notifier.clearAfterSend();
-      }
     } on RemoteAgentSwitchedException {
       if (mounted) Toast.show(context.l10n.agentRemoteGone);
     } catch (e) {
       Toast.show('$e');
     } finally {
-      if (mounted) _notifier.setSending(false);
+      if (mounted && identical(_id, sentId)) {
+        _notifier.setSending(false);
+      }
+      if (!sent) _putBack(draft, text, st);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final st = ref.watch(_remoteComposerProvider(_stateKey));
+    final st = ref.watch(_remoteComposerProvider(_id));
+    // Only a new task takes a mode: a task keeps the one it began in.
+    final server = ref.watch(
+      remoteAgentTasksProvider.select(
+        (s) => widget.flow == null ? s.modes[widget.serverId] : null,
+      ),
+    );
+    final mode = server == null ? null : _effectiveMode(server);
     final scheme = Theme.of(context).colorScheme;
     final blocked = widget.blocked;
     final holdNewTask = _holdNewTask(st);
     final effectiveModel = _effectiveModel(st);
     final effectiveThinking = _effectiveThinking(st);
     return ListenableBuilder(
-      listenable: Listenable.merge([_text, RemoteAgentTasks.modes]),
+      listenable: _text,
       builder: (context, _) {
         final empty = _text.text.isEmpty && st.files.isEmpty;
-        // Only a new task takes a mode: a task keeps the one it began in.
-        final server = widget.flow == null ? RemoteAgentTasks.modes.value[widget.serverId] : null;
-        final mode = server == null ? null : _effectiveMode(server);
         return ComposerBox(
           controller: _text,
           enabled: !blocked,
@@ -365,7 +468,10 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
                           for (final f in st.files)
                             InputChip(
                               label: Text(f.split(RegExp(r'[/\\]')).last, style: UIs.text12),
-                              onDeleted: () => _notifier.removeFile(f),
+                              onDeleted: () {
+                                _notifier.removeFile(f);
+                                _keep();
+                              },
                             ),
                         ],
                       ),
@@ -373,7 +479,12 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
                 ),
           actions: [
             if (!blocked)
-              AttachButton(onPicked: (paths) => _notifier.addFiles(paths, _maxFiles)),
+              AttachButton(
+                onPicked: (paths) {
+                  _notifier.addFiles(paths, _maxFiles);
+                  _keep();
+                },
+              ),
             if (server != null && mode != null)
               PermissionModeChip(mode: mode, bypassAllowed: server.bypassAllowed, onPick: blocked || st.savingMode ? null : _pickMode),
             if (effectiveModel case final m?) Flexible(child: ComposerModelChip(name: m.label, onTap: blocked ? null : _pickModel)),

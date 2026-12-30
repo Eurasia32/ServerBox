@@ -7,6 +7,7 @@ pub mod background;
 pub mod breaker;
 pub mod clock;
 pub mod commands;
+pub mod deps;
 pub mod engine;
 pub mod guards;
 pub mod hooks;

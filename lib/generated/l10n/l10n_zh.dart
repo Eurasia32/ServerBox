@@ -361,9 +361,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startMinimized => '启动时最小化到托盘';
 
   @override
-  String get bgRunNeedsNotification => '后台运行需要显示常驻通知，但 App 尚未获得通知权限。点击授权。';
-
-  @override
   String get clearAllStatsContent => '确定要清空所有服务器的连接统计数据吗？此操作无法撤销。';
 
   @override
@@ -1884,6 +1881,29 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pushJsonInvalid => '不是合法的 JSON';
 
   @override
+  String get pushAddThisDevice => '添加本机';
+
+  @override
+  String get pushFillThisDeviceToken => '填入本机 Token';
+
+  @override
+  String get pushTokenUnavailable => '无法获取本机 APNs Token';
+
+  @override
+  String get pushPermissionDenied =>
+      'ServerBox 的通知权限已关闭，请在系统设置中开启后再获取本机 APNs Token。';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return '以下 iOS 通道已设置 Token，但服务器隐藏了其值，无法确认是否已使用本机 Token：\n$names\n\n仍要再添加一个吗？';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return '本机已添加（$name）';
+  }
+
+  @override
   String get dataRetention => '数据保留';
 
   @override
@@ -2059,16 +2079,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get remoteDesktopPassword => '密码（可选）';
 
   @override
-  String get remoteDesktopSavePassword => '保存密码';
-
-  @override
-  String get remoteDesktopSavePasswordTip => '保存在加密数据库中。备份会包含已保存的密码，并始终加密。';
-
-  @override
   String get remoteDesktopShareSession => '共享会话';
 
   @override
   String get remoteDesktopProtocol => '协议';
+
+  @override
+  String get remoteDesktopRoute => '路由';
 
   @override
   String get remoteDesktopUniqueName => '此服务器的配置名称不能重复。';
@@ -4334,11 +4351,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inRange => '区间内';
 
   @override
-  String threadsFmt(int count) {
-    return '$count 个线程';
-  }
-
-  @override
   String get workspace => '工作区';
 
   @override
@@ -6046,11 +6058,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return '显示移动设备 ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => '批量导入';
 
   @override
@@ -7341,6 +7348,196 @@ class AppLocalizationsZh extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return '此备份包含 $count 条 ProxyCommand，恢复后不会自动执行，首次连接前需要你确认批准。';
   }
+
+  @override
+  String get terminalImageUploading => '正在上传图片…';
+
+  @override
+  String get terminalImageUploadTimeout => '图片上传超时';
+
+  @override
+  String get terminalImageUploadFailed => '图片上传失败';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '图片超过 $maxMb MiB 上限';
+  }
+
+  @override
+  String get routeVia => '连接路径';
+
+  @override
+  String get routeViaPrivateTip => '内网地址，局域网外需中转或备用路由';
+
+  @override
+  String get routeMultiShort => '多路由';
+
+  @override
+  String get routeMultiTitle => '多条路由（内外网切换）';
+
+  @override
+  String get routeMultiDesc => '保留直连，再添加 Tailscale、跳板或代理备用路线';
+
+  @override
+  String get routeGuideTitle => '路由图解';
+
+  @override
+  String get routeGuideJumpShort => '跳板机';
+
+  @override
+  String get routeGuideJumpWhen => '目标在内网，经由可直连的公网跳板服务器转发。';
+
+  @override
+  String get routeGuideJumpChain => '点击拓扑连线或路由行可串联多跳中继（如 代理 → 跳板机 → 目标）。';
+
+  @override
+  String get routeGuideJumpBatch => '配好后可用「应用到其他服务器」批量套用到整组内网机器。';
+
+  @override
+  String get routeGuideProxyWhen => '经本地或公司 SOCKS5 / HTTP 代理访问受限网络中的服务器。';
+
+  @override
+  String get routeGuideProxyReuse => '代理会保存为共享节点，其他服务器可直接一键复用。';
+
+  @override
+  String get routeGuideTsWhen =>
+      '已开系统 Tailscale VPN 时保持直连即可；未开系统 VPN 或使用 Headscale 时选内置 Tailscale。';
+
+  @override
+  String get routeGuideTsSubnet => '若目标在子网路由后方（不在节点列表中），请改用「通过服务器」经网关中转。';
+
+  @override
+  String get routeGuideMultiWhen =>
+      '同一台服务器可配置多条路由（如在家直连内网 + 外出走 Tailscale 或跳板），无需重复建卡片。';
+
+  @override
+  String get routeGuideMultiDial => '「按顺序」依次故障转移；「竞速」并行拨号并取最快连上的路线。';
+
+  @override
+  String get routeGuideConfigureJump => '配置跳板服务器';
+
+  @override
+  String get routeGuideConfigureProxy => '配置代理';
+
+  @override
+  String get routeGuideConfigureTs => '配置 Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => '添加备用路由（高级模式）';
+
+  @override
+  String get routeQuickAddHop => '添加代理 / 跳板 / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => '已切换到高级模式';
+
+  @override
+  String get routeFailedSetupHop => '配置代理 / 跳板';
+
+  @override
+  String get routeFailedSetupTailscale => '配置 Tailscale';
+
+  @override
+  String get routeFailedAddFallback => '添加备用路由';
+
+  @override
+  String get smoothChart => '平滑图表';
+
+  @override
+  String get smoothChartTip => '使用平滑曲线绘制指标历史折线，而非直线连接';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 认证失败，或当前账号无 sudo 权限。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 认证失败，或账号 $user 无 sudo 权限。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '此主机无法使用 sudo。';
+
+  @override
+  String get pluginDeps => '依赖组件';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '缺少必需组件：$tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '缺少 $count 个可选组件';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '组件版本过老：$tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '已安装';
+
+  @override
+  String get pluginDepsOutdated => '版本过老';
+
+  @override
+  String get pluginDepsManual => '需手动';
+
+  @override
+  String get pluginDepsRequired => '必需';
+
+  @override
+  String get pluginDepsOptional => '可选';
+
+  @override
+  String get pluginDepsRecommended => '推荐';
+
+  @override
+  String get pluginDepsCommand => '将执行的精确命令';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '安装 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '合并为 $count 个包';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '仅手动';
+
+  @override
+  String get pluginDepsInstallFailedHint => '软件源可能已过期或不可达，可复制命令在终端手动处理。';
+
+  @override
+  String get pluginDepsOpenTerminal => '终端';
+
+  @override
+  String get pluginDepsAllInstalled => '所有依赖组件已就绪';
+
+  @override
+  String get pluginDepsTargetChanged => '目标服务器配置已变更，请重新检测依赖后再安装。';
+
+  @override
+  String get drive => '硬盘';
+
+  @override
+  String get interface => '接口';
+
+  @override
+  String get link => '链路';
+
+  @override
+  String get metric => '指标';
+
+  @override
+  String get detail => '详情';
+
+  @override
+  String get guest => '虚拟机';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -7698,9 +7895,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get startMinimized => '啟動時最小化到系統匣';
-
-  @override
-  String get bgRunNeedsNotification => '背景執行需要顯示常駐通知，但 App 尚未取得通知權限。點一下即可授權。';
 
   @override
   String get clearAllStatsContent => '確定要清空所有伺服器的連線統計資料嗎？此操作無法撤銷。';
@@ -9223,6 +9417,29 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get pushJsonInvalid => '不是合法的 JSON';
 
   @override
+  String get pushAddThisDevice => '新增本機';
+
+  @override
+  String get pushFillThisDeviceToken => '填入本機 Token';
+
+  @override
+  String get pushTokenUnavailable => '無法取得本機 APNs Token';
+
+  @override
+  String get pushPermissionDenied =>
+      'ServerBox 的通知權限已關閉，請在系統設定中開啟後再取得本機 APNs Token。';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return '以下 iOS 通道已設定 Token，但伺服器隱藏了其值，無法確認是否已使用本機 Token：\n$names\n\n仍要再新增一個嗎？';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return '本機已新增（$name）';
+  }
+
+  @override
   String get dataRetention => '資料保留';
 
   @override
@@ -9398,16 +9615,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get remoteDesktopPassword => '密碼（選填）';
 
   @override
-  String get remoteDesktopSavePassword => '儲存密碼';
-
-  @override
-  String get remoteDesktopSavePasswordTip => '儲存於加密資料庫。備份會包含已儲存的密碼，並一律加密。';
-
-  @override
   String get remoteDesktopShareSession => '共用工作階段';
 
   @override
   String get remoteDesktopProtocol => '通訊協定';
+
+  @override
+  String get remoteDesktopRoute => '路由';
 
   @override
   String get remoteDesktopUniqueName => '此伺服器的設定檔名稱不可重複。';
@@ -11673,11 +11887,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get inRange => '區間內';
 
   @override
-  String threadsFmt(int count) {
-    return '$count 個執行緒';
-  }
-
-  @override
   String get workspace => '工作區';
 
   @override
@@ -13390,11 +13599,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return '顯示行動裝置 ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => '批次匯入';
 
   @override
@@ -14685,4 +14889,194 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String proxyCommandRestoreNotice(int count) {
     return '此備份包含 $count 筆 ProxyCommand，還原後不會自動執行，首次連線前需要你確認核准。';
   }
+
+  @override
+  String get terminalImageUploading => '正在上傳圖片…';
+
+  @override
+  String get terminalImageUploadTimeout => '圖片上傳逾時';
+
+  @override
+  String get terminalImageUploadFailed => '圖片上傳失敗';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '圖片超過 $maxMb MiB 上限';
+  }
+
+  @override
+  String get routeVia => '連線路徑';
+
+  @override
+  String get routeViaPrivateTip => '內網位址，區域網路外需中繼或備用路由';
+
+  @override
+  String get routeMultiShort => '多路由';
+
+  @override
+  String get routeMultiTitle => '多條路由（內外網切換）';
+
+  @override
+  String get routeMultiDesc => '保留直連，再新增 Tailscale、跳板或代理備用路線';
+
+  @override
+  String get routeGuideTitle => '路由圖解';
+
+  @override
+  String get routeGuideJumpShort => '跳板機';
+
+  @override
+  String get routeGuideJumpWhen => '目標位於內網，經由可直連的公網跳板伺服器轉發。';
+
+  @override
+  String get routeGuideJumpChain => '點擊拓撲連線或路由列可串聯多跳中繼（如 代理 → 跳板機 → 目標）。';
+
+  @override
+  String get routeGuideJumpBatch => '設定完成後可用「套用到其他伺服器」批次套用至整組內網主機。';
+
+  @override
+  String get routeGuideProxyWhen => '經本機或公司 SOCKS5 / HTTP 代理連線至受限網路中的伺服器。';
+
+  @override
+  String get routeGuideProxyReuse => '代理會儲存為共享節點，其他伺服器可直接一鍵複用。';
+
+  @override
+  String get routeGuideTsWhen =>
+      '已開啟系統 Tailscale VPN 時保持直連即可；未開啟或使用 Headscale 時請選內建 Tailscale。';
+
+  @override
+  String get routeGuideTsSubnet => '若目標位於子網路路由後方（不在節點清單中），請改用「透過伺服器」經閘道中繼。';
+
+  @override
+  String get routeGuideMultiWhen =>
+      '同一台伺服器可設定多條路由（如在家直連內網 + 外出走 Tailscale 或跳板），無需重複建立卡片。';
+
+  @override
+  String get routeGuideMultiDial => '「依順序」自動容錯切換；「競速」平行撥號並使用最快連上的路線。';
+
+  @override
+  String get routeGuideConfigureJump => '設定跳板伺服器';
+
+  @override
+  String get routeGuideConfigureProxy => '設定代理';
+
+  @override
+  String get routeGuideConfigureTs => '設定 Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => '新增備用路由（進階模式）';
+
+  @override
+  String get routeQuickAddHop => '新增代理 / 跳板 / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => '已切換至進階模式';
+
+  @override
+  String get routeFailedSetupHop => '設定代理 / 跳板';
+
+  @override
+  String get routeFailedSetupTailscale => '設定 Tailscale';
+
+  @override
+  String get routeFailedAddFallback => '新增備用路由';
+
+  @override
+  String get smoothChart => '平滑圖表';
+
+  @override
+  String get smoothChartTip => '使用平滑曲線繪製指標歷史折線，而非直線連接';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 驗證失敗，或目前帳號無 sudo 權限。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 驗證失敗，或帳號 $user 無 sudo 權限。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '此主機無法使用 sudo。';
+
+  @override
+  String get pluginDeps => '依賴元件';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '缺少必需元件：$tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '缺少 $count 個可選元件';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '元件版本過舊：$tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '已安裝';
+
+  @override
+  String get pluginDepsOutdated => '版本過舊';
+
+  @override
+  String get pluginDepsManual => '需手動';
+
+  @override
+  String get pluginDepsRequired => '必需';
+
+  @override
+  String get pluginDepsOptional => '可選';
+
+  @override
+  String get pluginDepsRecommended => '推薦';
+
+  @override
+  String get pluginDepsCommand => '將執行的精確命令';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '安裝 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '合併為 $count 個套件';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '僅手動';
+
+  @override
+  String get pluginDepsInstallFailedHint => '軟體源可能已過期或無法連線，可複製命令在終端機手動處理。';
+
+  @override
+  String get pluginDepsOpenTerminal => '終端機';
+
+  @override
+  String get pluginDepsAllInstalled => '所有依賴元件已就緒';
+
+  @override
+  String get pluginDepsTargetChanged => '目標伺服器設定已變更，請重新偵測依賴後再安裝。';
+
+  @override
+  String get drive => '硬碟';
+
+  @override
+  String get interface => '介面';
+
+  @override
+  String get link => '鏈路';
+
+  @override
+  String get metric => '指標';
+
+  @override
+  String get detail => '詳情';
+
+  @override
+  String get guest => '虛擬機器';
 }

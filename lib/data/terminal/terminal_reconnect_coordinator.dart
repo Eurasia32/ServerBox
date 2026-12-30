@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
@@ -178,11 +178,6 @@ final class TerminalReconnectCoordinator {
 
   void ensureHealthTimerRunning() {
     if (!isHealthTimerActive) startHealthTimer();
-  }
-
-  void stopHealthTimer() {
-    _discontinuityTimer?.cancel();
-    _discontinuityTimer = null;
   }
 
   /// Asks the far side whether it is still there.

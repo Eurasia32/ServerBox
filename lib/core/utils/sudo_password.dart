@@ -1,7 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/data/model/admin/sudo_error.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -105,6 +104,7 @@ abstract final class SudoPassword {
     required Future<T?> Function(String? password) attempt,
     required bool Function(T result) rejected,
     String? label,
+    Future<String?> Function()? resolveLabel,
   }) async {
     var result = await attempt(null);
     if (result == null || !rejected(result)) return result;
@@ -114,37 +114,20 @@ abstract final class SudoPassword {
       forget(serverId, onlyIf: pwd);
     }
     if (!context.mounted) return null;
-    final pwd = await ask(context, serverId, label: label);
+    String? resolvedLabel;
+    if (resolveLabel != null) {
+      try {
+        resolvedLabel = await resolveLabel();
+      } catch (_) {
+        resolvedLabel = null;
+      }
+    }
+    if (!context.mounted) return null;
+    final pwd = await ask(context, serverId, label: resolvedLabel ?? label);
     if (pwd == null) return null;
     result = await attempt(pwd);
     if (result != null && rejected(result)) forget(serverId, onlyIf: pwd);
     return result;
-  }
-
-  /// [retry] for an [attempt] that throws [SudoRejected] rather than
-  /// answering a result that says so. Only [SudoRejected] moves on to the next
-  /// password; the last one is rethrown, and every other exception propagates
-  /// at once. Null when the user declined to type one.
-  static Future<T?> retryOnRejected<T extends Object>(
-    BuildContext context,
-    String serverId, {
-    required Future<T> Function(String? password) attempt,
-    String? label,
-  }) async {
-    final outcome = await retry<_Tried<T>>(
-      context,
-      serverId,
-      label: label,
-      attempt: (password) async {
-        try {
-          return _Tried.value(await attempt(password));
-        } on SudoRejected catch (e, s) {
-          return _Tried.rejected(e, s);
-        }
-      },
-      rejected: (tried) => tried.rejection != null,
-    );
-    return outcome?.unwrap();
   }
 
   /// The one saved with [serverId] (the server editor's), if any.
@@ -251,23 +234,6 @@ abstract final class SudoPassword {
         .replaceAll(RegExp(r'\x1B\[[0-?]*[ -/]*[@-~]'), '')
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n');
-  }
-}
-
-final class _Tried<T extends Object> {
-  const _Tried.value(T this.value) : rejection = null, stackTrace = null;
-  const _Tried.rejected(SudoRejected this.rejection, StackTrace this.stackTrace)
-    : value = null;
-
-  final T? value;
-  final SudoRejected? rejection;
-  final StackTrace? stackTrace;
-
-  T unwrap() {
-    if (rejection case final rejection?) {
-      Error.throwWithStackTrace(rejection, stackTrace!);
-    }
-    return value!;
   }
 }
 

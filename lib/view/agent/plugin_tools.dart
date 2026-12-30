@@ -5,13 +5,17 @@ import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/local/device.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/data/provider/ai/tool_helpers.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/src/rust/api/digest.dart' as digest_ffi;
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
-import 'package:server_box/view/agent/tools.dart';
 import 'package:server_box/view/page/plugin/error.dart';
-import 'package:server_box/view/widget/plugin_command.dart';
+import 'package:server_box/view/page/plugin/plugin_command.dart';
 
 /// Dynamically exposes enabled Wasm plugins' `api` exports as AI Agent tools.
 ///
@@ -86,8 +90,7 @@ abstract final class PluginAgentTools {
 /// Whether [plugin] can run what the Agent's own command rules never see: its
 /// calls then ask as something dangerous does.
 bool _runsAnything(ffi.PluginInfo plugin) =>
-    plugin.approvedPermissions.contains('root') ||
-    plugin.approvedPermissions.contains('process');
+    PluginPermissions.hasHighRisk(plugin.approvedPermissions);
 
 /// A command its plugin calls fit for an agent and the user allows.
 final class PluginCommandAgentTool extends ToolFunc {
@@ -164,7 +167,7 @@ final class PluginCommandAgentTool extends ToolFunc {
     final server = args['server_id'];
     final cancel = service.createCancelHandle();
     unawaited(ctx.cancel.whenCancelled.then((_) => cancel.cancel()));
-    return AgentTools.cancellable(ctx.cancel, () async {
+    return cancellable(ctx.cancel, () async {
       try {
         final said = await service.runAgentCommand(
           container: container,
@@ -256,9 +259,12 @@ final class PluginAgentTool extends ToolFunc {
 
   @override
   String summary(Map<String, Object?> args) {
-    final server = args['server_id'];
-    final target = server is String && server.isNotEmpty
-        ? '${plugin.title}.${method.name} @ $server'
+    final rawServer = args['server_id'];
+    final server = rawServer is String && rawServer.trim().isNotEmpty
+        ? rawServer.trim()
+        : null;
+    final target = server != null
+        ? '${plugin.title}.${method.name} @ ${serverDisplayName(server)}'
         : '${plugin.title}.${method.name}';
     final paramPairs = <String>[
       for (final p in method.params)
@@ -292,19 +298,32 @@ final class PluginAgentTool extends ToolFunc {
   }
 
   @override
-  Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) {
+  Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
     final container = AppContainer.container;
-    final svc = container.read(pluginServiceProvider);
     final rawServer = args['server_id'];
     final serverId = rawServer is String && rawServer.trim().isNotEmpty
         ? rawServer.trim()
         : null;
+    if (serverId != null && !LocalDevice.isOffered) {
+      final isLocal =
+          serverId == LocalDevice.id ||
+          switch (container.read(serversProvider).servers[serverId]) {
+            final spi? => SpiRouteQuery.isLocalServer(spi),
+            null => false,
+          };
+      if (isLocal) {
+        throw const LlmException(
+          'Local device execution is unavailable or disabled in ServerBox settings.',
+        );
+      }
+    }
+    final svc = container.read(pluginServiceProvider);
     final callArgs = <String, Object?>{
       for (final param in method.params)
         if (args.containsKey(param)) param: _coerceArg(args[param]),
     };
 
-    return AgentTools.cancellable(ctx.cancel, () async {
+    return cancellable(ctx.cancel, () async {
       try {
         final raw = await svc.invoke(
           container: container,

@@ -5,13 +5,11 @@
 /// fit, and a machine without swap has no swap row rather than an empty one.
 library;
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -19,6 +17,7 @@ import 'package:server_box/data/model/server/status/cpu.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/model/server/status/memory.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
+import 'package:server_box/data/model/server/status/swap_area.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -26,12 +25,15 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/detail/cpu_core_bars.dart';
+import 'package:server_box/view/page/server/detail/detail_header.dart';
+import 'package:server_box/view/page/server/detail/detail_tables.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/page/server/widget/server_func_btns.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
@@ -269,7 +271,7 @@ void main() {
     );
 
     final given = tester.getRect(find.byType(MetricChart));
-    final plot = tester.getRect(find.byType(LineChart));
+    final plot = tester.getRect(find.byType(MetricChartPlot));
     expect(plot.left, given.left);
     expect(plot.right, given.right);
     // And what it is given is the card's own inset and the page's, no more.
@@ -584,9 +586,9 @@ void main() {
     // a red and an amber fixed at build time, so the one chart on the page
     // with two lines was the one with none of the theme in it.
     final lines = tester
-        .widget<LineChart>(find.byType(LineChart))
+        .widget<MetricChartPlot>(find.byType(MetricChartPlot))
         .data
-        .lineBarsData;
+        .series;
     expect(lines, hasLength(2));
     expect(lines.first.color, ChartPalette.accent);
     expect(lines.last.color, isNot(ChartPalette.accent));
@@ -1166,5 +1168,500 @@ void main() {
     final lastRowY = rtl.cellRect(9).center.dy;
     final emptySlotX = rtl.cellRect(rtl.cols - 1).center.dx;
     expect(rtl.hitTest(Offset(emptySlotX, lastRowY)), isNull);
+  });
+
+  testWidgets('swap device picker switches plotted swap chart series (#2435)', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      size: const Size(1200, 900),
+      status: () {
+        final status = statusOf()
+          ..swap = const Swap(total: 4 << 20, free: 2 << 20, cached: 0)
+          ..swapAreas = const [
+            SwapArea(
+              path: '/dev/zram0',
+              kind: 'partition',
+              size: 2 << 30,
+              used: 1536 << 20, // 75%
+              priority: 100,
+            ),
+            SwapArea(
+              path: '/swapfile',
+              kind: 'file',
+              size: 2 << 30,
+              used: 512 << 20, // 25%
+              priority: -2,
+            ),
+          ];
+        final now = DateTime.now().millisecondsSinceEpoch;
+        for (var i = 0; i < 3; i++) {
+          status.history.add(
+            StatusHistorySample(
+              timeMs: now - (3 - i) * 3000,
+              cpu: 10,
+              mem: 50,
+              swap: 50,
+              swaps: const {'/dev/zram0': 75, '/swapfile': 25},
+            ),
+          );
+        }
+        return status;
+      },
+    );
+
+    // Promote Swap into the focus chart.
+    await tester.tap(find.text('Swap').first);
+    await settle(tester);
+
+    MetricChartSpec currentSpec() =>
+        tester.widget<MetricChart>(find.byType(MetricChart).first).spec;
+
+    // Default draws Total only, without a redundant single-series legend.
+    expect(currentSpec().series.map((s) => s.label), [libL10n.total]);
+    expect(currentSpec().series.single.values, [50.0, 50.0, 50.0]);
+    expect(
+      find.descendant(
+        of: find.byType(MetricChart).first,
+        matching: find.text(libL10n.total),
+      ),
+      findsNothing,
+    );
+
+    // Open device picker, enable /dev/zram0, then disable Total.
+    await tester.tap(find.byType(ServerDetailDeviceButton));
+    await settle(tester);
+    expect(find.text('/dev/zram0'), findsOneWidget);
+    expect(find.text('/swapfile'), findsOneWidget);
+
+    await tester.tap(find.text('/dev/zram0'));
+    await settle(tester);
+    expect(currentSpec().series.map((s) => s.label), [
+      libL10n.total,
+      '/dev/zram0',
+    ]);
+
+    await tester.tap(find.text(libL10n.total).last);
+    await settle(tester);
+    expect(currentSpec().series.map((s) => s.label), ['/dev/zram0']);
+    expect(currentSpec().series.single.values, [75.0, 75.0, 75.0]);
+    expect(currentSpec().singleLegendExcept, {'Swap', libL10n.total});
+
+    // Attempting to uncheck the last selected swap keeps it selected.
+    await tester.tap(find.text('/dev/zram0').last);
+    await settle(tester);
+    expect(currentSpec().series.map((s) => s.label), ['/dev/zram0']);
+
+    // Close sheet and confirm single-device legend is visible on the chart.
+    Navigator.of(tester.element(find.text('/dev/zram0').last)).pop();
+    await settle(tester);
+    final chart = find.byType(MetricChart).first;
+    expect(
+      find.descendant(of: chart, matching: find.text('/dev/zram0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: chart, matching: find.text(ReadingFmt.pct(75.0))),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'multi-selected devices with one empty series still show legend for the lone drawn line',
+    (tester) async {
+      await pump(
+        tester,
+        size: const Size(1200, 900),
+        status: () {
+          final status = statusOf()
+            ..swap = const Swap(total: 4 << 20, free: 2 << 20, cached: 0)
+            ..swapAreas = const [
+              SwapArea(
+                path: '/dev/zram0',
+                kind: 'partition',
+                size: 2 << 30,
+                used: 1536 << 20,
+                priority: 100,
+              ),
+              SwapArea(
+                path: '/swapfile',
+                kind: 'file',
+                size: 2 << 30,
+                used: 0,
+                priority: -2,
+              ),
+            ];
+          final now = DateTime.now().millisecondsSinceEpoch;
+          // Only /dev/zram0 has samples; /swapfile has none in the window.
+          for (var i = 0; i < 3; i++) {
+            status.history.add(
+              StatusHistorySample(
+                timeMs: now - (3 - i) * 3000,
+                cpu: 10,
+                mem: 50,
+                swap: 50,
+                swaps: const {'/dev/zram0': 75},
+              ),
+            );
+          }
+          return status;
+        },
+      );
+
+      await tester.tap(find.text('Swap').first);
+      await settle(tester);
+      await tester.tap(find.byType(ServerDetailDeviceButton));
+      await settle(tester);
+
+      // Select both /dev/zram0 and /swapfile, then uncheck Total.
+      await tester.tap(find.text('/dev/zram0'));
+      await settle(tester);
+      await tester.tap(find.text('/swapfile'));
+      await settle(tester);
+      await tester.tap(find.text(libL10n.total).last);
+      await settle(tester);
+
+      Navigator.of(tester.element(find.text('/dev/zram0').last)).pop();
+      await settle(tester);
+
+      // Even though 2 series were selected, /swapfile is empty so only
+      // /dev/zram0 is rendered — its persistent legend must still appear.
+      final chart = find.byType(MetricChart).first;
+      expect(
+        find.descendant(of: chart, matching: find.text('/dev/zram0')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: chart, matching: find.text(ReadingFmt.pct(75.0))),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'phone: long single-device swap legend constrains within chart width without overflow',
+    (tester) async {
+      const longPath =
+          '/dev/mapper/production--storage--volume--group-encrypted--swap--logical--volume';
+      await pump(
+        tester,
+        size: const Size(390, 844),
+        status: () {
+          final status = statusOf()
+            ..swap = const Swap(total: 4 << 20, free: 2 << 20, cached: 0)
+            ..swapAreas = const [
+              SwapArea(
+                path: longPath,
+                kind: 'partition',
+                size: 2 << 30,
+                used: 1536 << 20,
+                priority: 100,
+              ),
+              SwapArea(
+                path: '/sw0',
+                kind: 'file',
+                size: 2 << 30,
+                used: 512 << 20,
+                priority: -2,
+              ),
+            ];
+          final now = DateTime.now().millisecondsSinceEpoch;
+          for (var i = 0; i < 3; i++) {
+            status.history.add(
+              StatusHistorySample(
+                timeMs: now - (3 - i) * 3000,
+                cpu: 10,
+                mem: 50,
+                swap: 50,
+                swaps: const {longPath: 75, '/sw0': 25},
+              ),
+            );
+          }
+          return status;
+        },
+      );
+
+      await tester.tap(find.text('Swap').first);
+      await settle(tester);
+      await tester.tap(find.byType(ServerDetailDeviceButton));
+      await settle(tester);
+
+      // Keep short labels side-by-side when Total + /sw0 are selected.
+      await tester.tap(find.text('/sw0'));
+      await settle(tester);
+      Navigator.of(tester.element(find.text('/sw0').last)).pop();
+      await settle(tester);
+
+      final chart = find.byType(MetricChart).first;
+      final totalLegend = find.descendant(
+        of: chart,
+        matching: find.text(libL10n.total),
+      );
+      final shortLegend = find.descendant(
+        of: chart,
+        matching: find.text('/sw0'),
+      );
+      expect(totalLegend, findsOneWidget);
+      expect(shortLegend, findsOneWidget);
+      expect(
+        tester.getTopLeft(totalLegend).dy,
+        tester.getTopLeft(shortLegend).dy,
+      );
+
+      // Now select only the very long LVM swap path at phone width.
+      await tester.tap(find.byType(ServerDetailDeviceButton));
+      await settle(tester);
+      await tester.tap(find.text(longPath));
+      await settle(tester);
+      await tester.tap(find.text(libL10n.total).last);
+      await settle(tester);
+      await tester.tap(find.text('/sw0').last);
+      await settle(tester);
+      Navigator.of(tester.element(find.text(longPath).last)).pop();
+      await settle(tester);
+
+      expect(tester.takeException(), isNull);
+      final chartRect = tester.getRect(chart);
+      final longLabel = find.descendant(
+        of: chart,
+        matching: find.text(longPath),
+      );
+      final pctLabel = find.descendant(
+        of: chart,
+        matching: find.text(ReadingFmt.pct(75.0)),
+      );
+      expect(longLabel, findsOneWidget);
+      expect(pctLabel, findsOneWidget);
+      expect(
+        tester.getRect(pctLabel).right,
+        lessThanOrEqualTo(chartRect.right + 0.5),
+      );
+    },
+  );
+
+  testWidgets('stale swap selection falls back to Total when removed and picker keeps row order during live polls', (
+    tester,
+  ) async {
+    ServerStatus buildStatus({
+      required List<SwapArea> areas,
+      required Map<String, double> temps,
+      StatusHistory? history,
+    }) {
+      final status = statusOf()
+        ..swap = const Swap(total: 6 << 20, free: 3 << 20, cached: 0)
+        ..swapAreas = areas;
+      status.temps.setAll(temps);
+      if (history != null) {
+        for (var i = 0; i < history.timeSnapshot.length; i++) {
+          status.history.add(
+            StatusHistorySample(
+              timeMs: history.timeSnapshot[i],
+              cpu: history.cpuSnapshot[i],
+              mem: history.memSnapshot[i],
+              swap: history.swapSnapshot[i],
+              swaps: {
+                for (final e in history.swapsByDevice.entries)
+                  e.key: ?e.value[i],
+              },
+              temp: history.tempSnapshot[i],
+              temps: {
+                for (final e in history.tempsByDevice.entries)
+                  e.key: ?e.value[i],
+              },
+            ),
+          );
+        }
+      } else {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        for (var i = 0; i < 2; i++) {
+          status.history.add(
+            StatusHistorySample(
+              timeMs: now - (2 - i) * 3000,
+              cpu: 10,
+              mem: 50,
+              swap: 50,
+              swaps: const {'/dev/zram0': 75, '/swapfile': 25, '/swap2': 25},
+              temp: 70,
+              temps: const {'coretemp': 70, 'nvme': 40},
+            ),
+          );
+        }
+      }
+      return status;
+    }
+
+    const initialAreas = [
+      SwapArea(
+        path: '/dev/zram0',
+        kind: 'partition',
+        size: 2 << 30,
+        used: 1536 << 20,
+        priority: 100,
+      ),
+      SwapArea(
+        path: '/swapfile',
+        kind: 'file',
+        size: 2 << 30,
+        used: 512 << 20,
+        priority: -2,
+      ),
+      SwapArea(
+        path: '/swap2',
+        kind: 'file',
+        size: 2 << 30,
+        used: 512 << 20,
+        priority: -3,
+      ),
+    ];
+    late ServerStatus initial;
+    final notifier = await pump(
+      tester,
+      size: const Size(1200, 900),
+      status: () {
+        initial = buildStatus(
+          areas: initialAreas,
+          temps: const {'coretemp': 70.0, 'nvme': 40.0},
+        );
+        return initial;
+      },
+    );
+
+    // 1. Verify temperature picker pins row order while live polls flip rankings.
+    await tester.tap(find.text(libL10n.temperature).first);
+    await settle(tester);
+    await tester.tap(find.byType(ServerDetailDeviceButton));
+    await settle(tester);
+
+    final coreTile = find.descendant(
+      of: find.byType(ListTile),
+      matching: find.text('coretemp'),
+    );
+    final nvmeTile = find.descendant(
+      of: find.byType(ListTile),
+      matching: find.text('nvme'),
+    );
+    final coreBefore = tester.getTopLeft(coreTile).dy;
+    final nvmeBefore = tester.getTopLeft(nvmeTile).dy;
+    expect(coreBefore, lessThan(nvmeBefore));
+
+    // Poll flips hottest sensor: nvme (80°C) > coretemp (45°C).
+    notifier.updateStatus(
+      buildStatus(
+        areas: initialAreas,
+        temps: const {'coretemp': 45.0, 'nvme': 80.0},
+        history: initial.history,
+      ),
+    );
+    await settle(tester);
+
+    // Row order stays pinned even though subtitle readings updated live.
+    expect(tester.getTopLeft(coreTile).dy, coreBefore);
+    expect(tester.getTopLeft(nvmeTile).dy, nvmeBefore);
+    expect(find.text(ReadingFmt.temp(80.0)), findsWidgets);
+    Navigator.of(tester.element(coreTile)).pop();
+    await settle(tester);
+
+    // 2. Select only /dev/zram0 on Swap, then simulate swapoff removing it.
+    await tester.tap(find.text('Swap').first);
+    await settle(tester);
+    await tester.tap(find.byType(ServerDetailDeviceButton));
+    await settle(tester);
+    await tester.tap(find.text('/dev/zram0'));
+    await settle(tester);
+    await tester.tap(find.text(libL10n.total).last);
+    await settle(tester);
+    Navigator.of(tester.element(find.text('/dev/zram0').last)).pop();
+    await settle(tester);
+
+    notifier.updateStatus(
+      buildStatus(
+        areas: const [
+          SwapArea(
+            path: '/swapfile',
+            kind: 'file',
+            size: 2 << 30,
+            used: 512 << 20,
+            priority: -2,
+          ),
+          SwapArea(
+            path: '/swap2',
+            kind: 'file',
+            size: 2 << 30,
+            used: 512 << 20,
+            priority: -3,
+          ),
+        ],
+        temps: const {'coretemp': 45.0, 'nvme': 80.0},
+        history: initial.history,
+      ),
+    );
+    await settle(tester);
+
+    MetricChartSpec currentSpec() =>
+        tester.widget<MetricChart>(find.byType(MetricChart).first).spec;
+    // Stale pick recovers cleanly to Total, and subsequent toggle adds /swapfile.
+    expect(currentSpec().series.map((s) => s.label), [libL10n.total]);
+    await tester.tap(find.byType(ServerDetailDeviceButton));
+    await settle(tester);
+    await tester.tap(find.text('/swapfile'));
+    await settle(tester);
+    expect(currentSpec().series.map((s) => s.label), [
+      libL10n.total,
+      '/swapfile',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('single swap area exposes detail sheet with path and priority (#2435)', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      size: const Size(1200, 900),
+      status: () {
+        final status = statusOf()
+          ..swap = const Swap(total: 2 << 20, free: 1536 << 10, cached: 0)
+          ..swapAreas = const [
+            SwapArea(
+              path: '/swapfile',
+              kind: 'file',
+              size: 2 << 30,
+              used: 512 << 20,
+              priority: -2,
+            ),
+          ];
+        final now = DateTime.now().millisecondsSinceEpoch;
+        for (var i = 0; i < 2; i++) {
+          status.history.add(
+            StatusHistorySample(
+              timeMs: now - (2 - i) * 3000,
+              cpu: 10,
+              mem: 50,
+              swap: 25,
+              swaps: const {'/swapfile': 25},
+            ),
+          );
+        }
+        return status;
+      },
+    );
+
+    await tester.tap(find.text('Swap').first);
+    await settle(tester);
+
+    // Single swap exposes the detail button even though there is only one area.
+    expect(find.byType(ServerDetailDeviceButton), findsOneWidget);
+    await tester.tap(find.byType(ServerDetailDeviceButton));
+    await settle(tester);
+
+    expect(find.text('/swapfile'), findsOneWidget);
+    expect(find.textContaining(' · file · '), findsOneWidget);
+    expect(find.textContaining('-2'), findsOneWidget);
+    // Read-only detail row has no selection check icon.
+    expect(find.byIcon(Icons.check), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

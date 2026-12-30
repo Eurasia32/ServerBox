@@ -26,6 +26,7 @@ import 'package:server_box/src/rust/api/plugin.dart'
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 const _sid = 'box';
 
@@ -107,8 +108,7 @@ void main() {
   late ProviderContainer container;
 
   setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     Stores.setting.containerTrySudo.put(false);
     Stores.setting.containerParseStat.put(false);
     exec = _Exec();
@@ -121,8 +121,7 @@ void main() {
 
   tearDown(() async {
     container.dispose();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   _Server server() => container.read(serverProvider(_sid).notifier) as _Server;
@@ -420,6 +419,36 @@ void main() {
         dfGate.complete();
         await lateDf;
         expect(SudoPassword.typed(_sid), goodPw);
+      },
+    );
+
+    test(
+      'resolveSudoLabel reuses last exec to probe live user and avoids SSH user on non-SSH failure',
+      () async {
+        exec.onRun = (script, _) {
+          if (script.startsWith('id -u')) {
+            return const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: '');
+          }
+          return null;
+        };
+        final n = notifier();
+        expect(await n.refreshContainers(), isNull);
+        expect(await n.resolveSudoLabel(), 'sbm');
+
+        // Fresh non-SSH exec whose identity probe fails falls back to server name,
+        // not an unrelated SSH route username.
+        final failingExec = _Exec()
+          ..onRun = (script, _) => script.startsWith('id -u')
+              ? const ExecResult(exitCode: 1, stdout: '', stderr: 'no sh')
+              : null;
+        final c2 = ProviderContainer(
+          overrides: [serverProvider(_sid).overrideWith(() => _Server(failingExec))],
+        );
+        addTearDown(c2.dispose);
+        c2.listen(containerProvider(_sid), (_, _) {});
+        final n2 = c2.read(containerProvider(_sid).notifier);
+        expect(await n2.refreshContainers(), isNull);
+        expect(await n2.resolveSudoLabel(), _sid);
       },
     );
   });

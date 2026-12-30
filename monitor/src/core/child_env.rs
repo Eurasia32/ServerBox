@@ -72,6 +72,8 @@ const MINIMAL_ALLOWLIST: &[&str] = &[
     "TMPDIR",
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
+    "WSL_INTEROP",
+    "WSL_DISTRO_NAME",
 ];
 
 #[cfg(windows)]
@@ -123,7 +125,7 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
     if SENSITIVE_SUFFIXES.iter().any(|s| upper.ends_with(s)) {
         return true;
     }
-    if is_basic_runtime_var(key) {
+    if is_basic_runtime_var(key) || crate::core::config::AMBIENT.contains(&upper.as_str()) {
         return false;
     }
     crate::core::config::loaded_dotenv_keys()
@@ -213,8 +215,25 @@ mod tests {
             assert!(is_sensitive_env_key(sensitive), "expected sensitive: {sensitive}");
         }
 
-        for safe in ["PATH", "HOME", "USER", "SHELL", "TERM", "LANG", "LC_ALL", "TZ", "TMPDIR"] {
+        for safe in [
+            "PATH",
+            "HOME",
+            "USER",
+            "SHELL",
+            "TERM",
+            "LANG",
+            "LC_ALL",
+            "TZ",
+            "TMPDIR",
+            "WSL_INTEROP",
+            "WSL_DISTRO_NAME",
+        ] {
             assert!(!is_sensitive_env_key(safe), "expected safe: {safe}");
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(MINIMAL_ALLOWLIST.contains(&"WSL_INTEROP"));
+            assert!(MINIMAL_ALLOWLIST.contains(&"WSL_DISTRO_NAME"));
         }
     }
 

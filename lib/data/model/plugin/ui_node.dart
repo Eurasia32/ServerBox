@@ -124,6 +124,7 @@ sealed class PluginUiActionSpec {
       ),
       'popPage' => const PluginUiActionPopPage(),
       'copy' => PluginUiActionCopy(text: _str(map, 'text')),
+      'openDeps' => PluginUiActionOpenDeps(tools: _stringList(map['tools'])),
       'remote' => PluginUiActionRemote(
         action: _str(map, 'action'),
         sendKeys: _stringList(map['sendKeys']),
@@ -183,6 +184,11 @@ final class PluginUiActionPopPage extends PluginUiActionSpec {
 final class PluginUiActionCopy extends PluginUiActionSpec {
   final String text;
   const PluginUiActionCopy({required this.text});
+}
+
+final class PluginUiActionOpenDeps extends PluginUiActionSpec {
+  final List<String> tools;
+  const PluginUiActionOpenDeps({this.tools = const []});
 }
 
 final class PluginUiActionRemote extends PluginUiActionSpec {
@@ -1413,14 +1419,6 @@ final class PluginUiSpec {
     this.fab,
   }) : derivedById = {for (final d in derived) d.id: d};
 
-  static PluginUiSpec parseJson(String raw) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException('UI spec must be a JSON object');
-    }
-    return fromMap(decoded);
-  }
-
   static PluginUiSpec fromMap(Map<String, Object?> map) {
     final sheetsRaw = _optMap(map, 'sheets');
     final sheets = <String, PluginUiSheetSpec>{};
@@ -1493,6 +1491,7 @@ sealed class PluginUiEffect {
           args: _objectMap(map['args']),
           title: _optStr(map, 'title'),
         ),
+        'openDeps' => PluginUiEffectOpenDeps(tools: _stringList(map['tools'])),
         final type => throw FormatException('Unsupported UI effect: $type'),
       };
 }
@@ -1542,6 +1541,11 @@ final class PluginUiEffectRunJob extends PluginUiEffect {
   });
 }
 
+final class PluginUiEffectOpenDeps extends PluginUiEffect {
+  final List<String> tools;
+  const PluginUiEffectOpenDeps({this.tools = const []});
+}
+
 /// Sparse state patch + host side effects returned by `ui.action`.
 final class PluginUiActionResult {
   final Map<String, Object?> patch;
@@ -1551,14 +1555,6 @@ final class PluginUiActionResult {
     this.patch = const {},
     this.effects = const [],
   });
-
-  static PluginUiActionResult parseJson(String raw) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException('UI action result must be a JSON object');
-    }
-    return fromMap(decoded);
-  }
 
   static PluginUiActionResult fromMap(Map<String, Object?> map) =>
       PluginUiActionResult(

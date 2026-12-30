@@ -11,8 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/extension/context/route.dart';
+import 'package:server_box/core/service/widget_sync.dart';
 import 'package:server_box/core/sync/sync.dart';
-import 'package:server_box/core/utils/desktop_shortcuts.dart';
 import 'package:server_box/core/wake_lock.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -33,12 +33,14 @@ import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/floating_panels.dart';
 import 'package:server_box/view/page/home/android_system.dart';
 import 'package:server_box/view/page/home/app_link.dart';
+import 'package:server_box/view/page/home/desktop_shortcuts.dart';
 import 'package:server_box/view/page/home/incoming.dart';
 import 'package:server_box/view/page/home_tab.dart';
 import 'package:server_box/view/page/home_tab_page.dart';
 import 'package:server_box/view/page/macos_menu_bar.dart';
 import 'package:server_box/view/page/notice/sandbox_import_notice.dart';
 import 'package:server_box/view/page/notice/store_unreadable_notice.dart';
+import 'package:server_box/view/page/plugin/plugin_command.dart';
 import 'package:server_box/view/page/server/widget/legacy_status_notice.dart';
 import 'package:server_box/view/page/server/widget/server_share.dart';
 import 'package:server_box/view/page/setting/entries/home_tabs.dart';
@@ -46,7 +48,6 @@ import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/tray.dart';
 import 'package:server_box/view/widget/nav_bar.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
-import 'package:server_box/view/widget/plugin_command.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 
 part 'home/lifecycle.dart';
@@ -382,7 +383,7 @@ class _HomePageState extends ConsumerState<HomePage>
 
   void _handleRefreshIntervalChanged() {
     if (_canRefreshServers) {
-      unawaited(_restartServerRefreshCycle());
+      _restartServerRefreshCycle();
     } else {
       _stopServerRefreshCycle();
     }
@@ -402,6 +403,7 @@ class _HomePageState extends ConsumerState<HomePage>
       _winter.value = Season.winter;
       unawaited(_consumePending());
       unawaited(_notifier.checkNetworkChange());
+      unawaited(WidgetSync.instance.pushIfMissing());
       if (mounted) {
         final locale =
             Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
@@ -772,12 +774,14 @@ class _HomePageState extends ConsumerState<HomePage>
     // already laid out — this runs after the first frame.
     unawaited(_showLaunchNotices(authed));
 
-    unawaited(_restartServerRefreshCycle());
+    _restartServerRefreshCycle();
 
-    // Warm the plugin runtime after the first frame so ServerFuncBar and
-    // ServerDetail cards do not pay cold-start latency when opening a server.
+    // Warm the plugin runtime and catalog after the first frame so
+    // ServerFuncBar / ServerDetail cards avoid cold-start latency and due
+    // catalog checks, official revocations, and auto-updates fire on launch.
     ref.read(pluginsProvider);
     if (mounted) setState(() => _pluginsUp = true);
+    ref.read(pluginCatalogProvider);
 
     bakSync.syncSoon();
   }

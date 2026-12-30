@@ -1,7 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/node.dart' show nodeDependants, serversRoutingThrough;
+import 'package:server_box/data/store/node_graph_query.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -106,6 +106,19 @@ class CredentialStore extends EntityStore<Credential> {
     for (final c in fetch())
       if (c.ownerServerId == serverId) c,
   ];
+
+  /// Whether writing an owned credential of [kind] under [id] for
+  /// [ownerServerId] would collide with an unrelated, shared, held, mismatched-
+  /// kind, or pending sync row.
+  bool collidesForOwned(
+    String id, {
+    required String ownerServerId,
+    required CredentialKind kind,
+  }) => hasOwnedRowCollision(
+    id,
+    ownerServerId: ownerServerId,
+    expectedKind: kind.name,
+  );
 
   Map<String, List<String>> _group(String sql, String col) =>
       _groupWhere(sql, const [], col);
@@ -307,17 +320,6 @@ class CredentialStore extends EntityStore<Credential> {
         : _serversDependingOnNodes(db, nodes);
     return (referencingNodeIds: nodes, affectedServerIds: servers);
   }
-
-  /// How many active (non-held) nodes reference [credId].
-  int nodesUsing(String credId) =>
-      db.select(
-            'SELECT COUNT(*) AS n FROM node n '
-            'LEFT JOIN server s ON s.id = n.owner_server_id '
-            'WHERE n.credential_id = ? AND n.held = 0 '
-            '  AND (s.id IS NULL OR s.held = 0);',
-            [credId],
-          ).single['n']
-          as int;
 
   @override
   void deleteById(String id, {bool notify = true}) {

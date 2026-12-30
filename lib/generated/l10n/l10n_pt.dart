@@ -383,10 +383,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get startMinimized => 'Iniciar minimizado na bandeja';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Correr em segundo plano precisa de uma notificação permanente, e esta app não tem permissão de notificações. Toca para a conceder.';
-
-  @override
   String get clearAllStatsContent =>
       'Tem certeza de que deseja limpar todas as estatísticas de conexão do servidor? Esta ação não pode ser desfeita.';
 
@@ -2028,6 +2024,30 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pushJsonInvalid => 'não é um JSON válido';
 
   @override
+  String get pushAddThisDevice => 'Adicionar este dispositivo';
+
+  @override
+  String get pushFillThisDeviceToken => 'Usar o token deste dispositivo';
+
+  @override
+  String get pushTokenUnavailable =>
+      'Não foi possível ler o token APNs deste dispositivo';
+
+  @override
+  String get pushPermissionDenied =>
+      'As notificações do ServerBox estão desativadas. Ative-as nas Configurações do sistema para ler o token APNs deste dispositivo.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return 'Estes canais iOS já têm um token definido, mas o servidor oculta seu valor, então o app não pode saber se usam o token deste dispositivo:\n$names\n\nAdicionar outro canal mesmo assim?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Este dispositivo já foi adicionado ($name)';
+  }
+
+  @override
   String get dataRetention => 'Retenção de dados';
 
   @override
@@ -2213,17 +2233,13 @@ class AppLocalizationsPt extends AppLocalizations {
   String get remoteDesktopPassword => 'Senha (opcional)';
 
   @override
-  String get remoteDesktopSavePassword => 'Salvar senha';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Armazenada no banco de dados criptografado. Os backups incluem senhas salvas e são sempre criptografados.';
-
-  @override
   String get remoteDesktopShareSession => 'Compartilhar sessão';
 
   @override
   String get remoteDesktopProtocol => 'Protocolo';
+
+  @override
+  String get remoteDesktopRoute => 'Rota';
 
   @override
   String get remoteDesktopUniqueName =>
@@ -4646,11 +4662,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get inRange => 'no período';
 
   @override
-  String threadsFmt(int count) {
-    return '$count threads';
-  }
-
-  @override
   String get workspace => 'Espaço de trabalho';
 
   @override
@@ -6428,11 +6439,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mostrar móveis ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => 'Importar em lote';
 
   @override
@@ -7838,4 +7844,214 @@ class AppLocalizationsPt extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Este backup contém $count ProxyCommand(s). Eles não serão executados automaticamente e exigirão aprovação antes da primeira conexão.';
   }
+
+  @override
+  String get terminalImageUploading => 'Enviando imagem...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Tempo limite excedido ao enviar a imagem';
+
+  @override
+  String get terminalImageUploadFailed => 'Falha ao enviar a imagem';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'A imagem excede o limite de $maxMb MiB';
+  }
+
+  @override
+  String get routeVia => 'Caminho de conexão';
+
+  @override
+  String get routeViaPrivateTip =>
+      'IP privado — fora da LAN precisa de um salto ou rota alternativa';
+
+  @override
+  String get routeMultiShort => 'Multirrota';
+
+  @override
+  String get routeMultiTitle => 'Múltiplas rotas (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Mantenha LAN direta e adicione fallback com Tailscale, salto ou proxy';
+
+  @override
+  String get routeGuideTitle => 'Guia de rotas';
+
+  @override
+  String get routeGuideJumpShort => 'Salto';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'O destino está numa sub-rede privada acessível via servidor bastion público.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Toque em + numa ligação ou rota para encadear saltos (ex. Proxy → Bastion → Destino).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Use «Aplicar a outros» para copiar a mesma cadeia de saltos para vários servidores.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Conecte SSH ou Monitor através de um proxy SOCKS5 / HTTP local ou corporativo.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxies são salvos como nós compartilhados para reutilização em um toque.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Mantenha Direto se a VPN do sistema Tailscale estiver ativa; escolha Tailscale integrado sem VPN do sistema ou com Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Para destinos atrás de um roteador de sub-rede (fora dos peers), use «Através de um servidor» pelo gateway.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Configure várias rotas em um único servidor (ex. LAN direta em casa + Tailscale/salto fora) sem duplicar cartões.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequencial faz failover na ordem; Corrida disca todas as rotas ativas em paralelo e usa a mais rápida.';
+
+  @override
+  String get routeGuideConfigureJump => 'Configurar servidor de salto';
+
+  @override
+  String get routeGuideConfigureProxy => 'Configurar proxy';
+
+  @override
+  String get routeGuideConfigureTs => 'Configurar Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Adicionar rota alternativa (Avançado)';
+
+  @override
+  String get routeQuickAddHop => 'Adicionar proxy / salto / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Alternado para modo avançado';
+
+  @override
+  String get routeFailedSetupHop => 'Configurar proxy / salto';
+
+  @override
+  String get routeFailedSetupTailscale => 'Configurar Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Adicionar rota alternativa';
+
+  @override
+  String get smoothChart => 'Gráficos suaves';
+
+  @override
+  String get smoothChartTip =>
+      'Desenhar linhas do histórico de métricas com curvas suaves em vez de segmentos retos';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Falha na autenticação sudo ou esta conta não tem permissão para executar sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Falha na autenticação sudo ou a conta $user não tem permissão para executar sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo não está disponível neste host.';
+
+  @override
+  String get pluginDeps => 'Dependências';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Ferramentas obrigatórias ausentes: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ferramentas opcionais ausentes',
+      one: '1 ferramenta opcional ausente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Ferramenta desatualizada: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Instalado';
+
+  @override
+  String get pluginDepsOutdated => 'Desatualizado';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Obrigatório';
+
+  @override
+  String get pluginDepsOptional => 'Opcional';
+
+  @override
+  String get pluginDepsRecommended => 'Recomendado';
+
+  @override
+  String get pluginDepsCommand => 'Comando exato';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Instalar ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count pac.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Somente manual';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'O repositório pode estar inacessível ou EOL — copie o comando para resolver no terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Todas as dependências instaladas';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'A configuração do servidor de destino mudou; verifique as dependências novamente antes de instalar.';
+
+  @override
+  String get drive => 'Unidade';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Ligação';
+
+  @override
+  String get metric => 'Métrica';
+
+  @override
+  String get detail => 'Detalhe';
+
+  @override
+  String get guest => 'Convidado';
 }

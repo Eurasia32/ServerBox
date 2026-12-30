@@ -257,9 +257,7 @@ extension _Navigation on _FileBrowserPageState {
       _syncPathField();
       return;
     }
-    final before = _path.path;
     await goTo(target);
-    if (_path.path != before) widget.args.pathHistory?.add(target);
     // A refusal leaves the old path in place, so the field has to be told —
     // otherwise it keeps showing somewhere the browser is not.
     _syncPathField();
@@ -274,6 +272,7 @@ extension _Navigation on _FileBrowserPageState {
   /// Forgets what the listing just left behind: its names, joined onto the
   /// directory now open, are files nobody picked there.
   void _moved() {
+    _watchClosedPath = null;
     _clearSelection();
     _shown = const [];
   }

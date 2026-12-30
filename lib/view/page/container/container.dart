@@ -4,7 +4,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/core/utils/refresh_interval.dart';
@@ -24,11 +23,12 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/container/resource_views.dart';
+import 'package:server_box/view/page/plugin/plugin_command.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/widget/actions_sink.dart';
 import 'package:server_box/view/widget/grant_permission_sheet.dart';
-import 'package:server_box/view/widget/plugin_command.dart';
 
 part 'actions.dart';
 part 'types.dart';
@@ -59,6 +59,7 @@ class _ContainerPageState extends ConsumerState<ContainerPage>
   var _lastResourceTab = _ContainerTabs.ps;
 
   Timer? _autoRefreshTimer;
+  var _promptingSudo = false;
 
   @override
   void dispose() {
