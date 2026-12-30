@@ -8,10 +8,11 @@ extension on _ServerDetailPageState {
   List<String> _plottedDevices(ServerMetricKind kind, MetricDevices devices) {
     final picked = _devicePick[kind];
     if (picked == null) return devices.defaults;
-    return [
+    final selected = [
       for (final name in devices.names)
         if (picked.contains(name)) name,
     ];
+    return selected.isEmpty ? devices.defaults : selected;
   }
 
   /// One line per device, or null where the aggregate is what there is: a
@@ -278,6 +279,8 @@ extension on _ServerDetailPageState {
           selected: focus.kind,
           status: srv.status,
           staleAt: serverStaleSince(srv),
+          times: window.times,
+          windowOf: (m) => _chartWindow(srv, m, window).window,
           onSelect: _selectMetric,
         ),
         if (wide && hasCompanion)
@@ -390,7 +393,7 @@ extension on _ServerDetailPageState {
     ),
     standalone: standalone,
     meta: meta,
-    onOpen: ServerCapabilities.ofSpi(srv.spi, granted: srv.agentAccess).shell
+    onOpen: SpiCapabilities.ofSpi(srv.spi, granted: srv.agentAccess).shell
         ? () => unawaited(
             PluginRunPage.route.go(
               context,
@@ -405,7 +408,7 @@ extension on _ServerDetailPageState {
     List<ffi.PluginInfo> inlinePlugins = const [],
   }) {
     if (srv.status.topProcs.isEmpty) return null;
-    final hasShell = ServerCapabilities.ofSpi(
+    final hasShell = SpiCapabilities.ofSpi(
       srv.spi,
       granted: srv.agentAccess,
     ).shell;
@@ -897,6 +900,7 @@ extension on _ServerDetailPageState {
         visible: !widget.hideChart,
         child: RepaintBoundary(
           child: MetricChart(
+            key: ValueKey(m.kind),
             MetricChartSpec(
               series: m.series,
               format: m.format,
@@ -906,6 +910,8 @@ extension on _ServerDetailPageState {
               binaryScale: m.binary,
               height: height,
               fill: true,
+              singleLegendExcept: {m.label, libL10n.total},
+              animate: _custom == null && _range == HistoryRange.live,
             ),
           ),
         ),
@@ -966,7 +972,17 @@ extension on _ServerDetailPageState {
       window: window,
       computeSeries: false,
     );
-    if (devices == null) return null;
+    if (devices == null) {
+      // A single swap area has no separate line to toggle against the total,
+      // but still exposes its path, type, usage, and priority in the sheet.
+      if (m.kind == ServerMetricKind.swap && ss.swapAreas.length == 1) {
+        return ServerDetailDeviceButton(
+          label: l10n.devicesFmt(1),
+          onTap: () => _showDevicePicker(m.kind),
+        );
+      }
+      return null;
+    }
     final label = hasSeries
         ? l10n.devicesPlottedFmt(
             _plottedDevices(m.kind, devices).length,
@@ -975,32 +991,67 @@ extension on _ServerDetailPageState {
         : l10n.devicesFmt(devices.names.length);
     return ServerDetailDeviceButton(
       label: label,
-      onTap: () => _showDevicePicker(srv, m.kind),
+      onTap: () => _showDevicePicker(m.kind),
     );
   }
 
-  Future<void> _showDevicePicker(ServerState srv, ServerMetricKind kind) async {
+  Future<void> _showDevicePicker(ServerMetricKind kind) async {
     final scheme = Theme.of(context).colorScheme;
+    // Pin row order for the lifetime of the sheet so live polls updating
+    // throughput/temperature rankings do not reshuffle rows under the user's tap.
+    List<String>? pinnedOrder;
     await showRowsSheet<void>(
       context,
       rows: (_) => [
         Consumer(
           builder: (_, sheetRef, _) {
             sheetRef.watch(_detailViewProvider(_viewKey));
-            final currentSrv = sheetRef.read(serverProvider(widget.args.spi.id));
+            final currentSrv = sheetRef.watch(
+              serverProvider(widget.args.spi.id),
+            );
             final devices = MetricDevices.of(
               currentSrv,
               kind,
               window: _window(currentSrv),
               computeSeries: false,
             );
-            if (devices == null) return UIs.placeholder;
+            if (devices == null) {
+              pinnedOrder = null;
+              if (kind == ServerMetricKind.swap &&
+                  currentSrv.status.swapAreas.isNotEmpty) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final area in currentSrv.status.swapAreas)
+                      ListTile(
+                        title: Text(area.path),
+                        subtitle: Text(
+                          swapAreaSubtitle(area),
+                          style: UIs.text12Grey,
+                        ),
+                      ),
+                  ],
+                );
+              }
+              return UIs.placeholder;
+            }
+            final currentNames = devices.names.toSet();
+            if (pinnedOrder == null) {
+              pinnedOrder = [...devices.names];
+            } else {
+              pinnedOrder = [
+                for (final n in pinnedOrder!)
+                  if (currentNames.contains(n)) n,
+                for (final n in devices.names)
+                  if (!pinnedOrder!.contains(n)) n,
+              ];
+            }
             final plotted = _plottedDevices(kind, devices).toSet();
 
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final name in devices.names)
+                for (final name in pinnedOrder!)
                   ListTile(
                     selected: plotted.contains(name),
                     title: Text(name),
@@ -1027,8 +1078,9 @@ extension on _ServerDetailPageState {
       return;
     }
     _rebuild(() {
-      final picked = _devicePick.putIfAbsent(kind, () => {...plotted});
-      if (!picked.remove(name)) picked.add(name);
+      final next = {...plotted};
+      if (!next.remove(name)) next.add(name);
+      _devicePick[kind] = next;
     });
   }
 

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/server_picker_sort.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/store/stores.dart';
 
 export 'package:server_box/data/model/server/server_picker_sort.dart'
     show ServerPickerSortField;
@@ -11,8 +12,31 @@ export 'package:server_box/data/model/server/server_picker_sort.dart'
 final class ServerPickerSortPref {
   const ServerPickerSortPref({required this.sortBy, required this.sortAsc});
 
+  /// Terminal tab's server picker sort preference.
+  static ServerPickerSortPref get ssh => ServerPickerSortPref(
+    sortBy: Stores.setting.sshPageSortBy,
+    sortAsc: Stores.setting.sshPageSortAsc,
+  );
+
+  /// File tab's server picker sort preference.
+  static ServerPickerSortPref get file => ServerPickerSortPref(
+    sortBy: Stores.setting.filePageSortBy,
+    sortAsc: Stores.setting.filePageSortAsc,
+  );
+
+  /// Remote desktop tab's server picker sort preference.
+  static ServerPickerSortPref get remoteDesktop => ServerPickerSortPref(
+    sortBy: Stores.setting.remoteDesktopSortBy,
+    sortAsc: Stores.setting.remoteDesktopSortAsc,
+  );
+
   final SqlitePropDefault<String> sortBy;
   final SqlitePropDefault<bool> sortAsc;
+
+  /// Merged listenable notified whenever either stored property changes (from
+  /// the sort sheet, sync restore, or MCP).
+  Listenable listenable() =>
+      Listenable.merge([sortBy.listenable(), sortAsc.listenable()]);
 
   ServerPickerSortOrder read() {
     final field = ServerPickerSortField.fromStored(sortBy.fetch());
@@ -26,6 +50,24 @@ final class ServerPickerSortPref {
     sortBy.put(order.field.name);
     sortAsc.put(order.field.directional ? order.ascending : true);
   }
+
+  /// Presents the shared server-picker sort sheet for this preference.
+  Future<void> showSheet(BuildContext context) =>
+      showServerPickerSortSheet(context, this);
+
+  /// Shared toolbar/bar [BarAction] that updates its icon whenever this
+  /// preference changes and opens [showSheet] on tap.
+  ///
+  /// Pass a caller-cached [listenable] when reusing the action across rebuilds.
+  BarAction barAction({Key? key, Listenable? listenable}) => BarAction.listen(
+    key: key,
+    listenable: listenable ?? this.listenable(),
+    build: (context) => BarAction(
+      icon: read().icon,
+      label: libL10n.sort,
+      onTap: () => showSheet(context),
+    ),
+  );
 }
 
 /// Presents the shared server-picker sort sheet for [pref].
@@ -33,6 +75,7 @@ Future<void> showServerPickerSortSheet(
   BuildContext context,
   ServerPickerSortPref pref,
 ) async {
+  if (!context.mounted) return;
   final current = pref.read();
   await showRowsSheet<void>(
     context,

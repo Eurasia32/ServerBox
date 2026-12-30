@@ -14,13 +14,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/monitor/exec.dart';
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/exec.dart';
-import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
-import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/core/wake_lock.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -40,8 +37,10 @@ import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/provider/virtual_keyboard.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/program_status_alerts.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
+import 'package:server_box/data/terminal/snippet_runner.dart';
 import 'package:server_box/data/terminal/terminal_a11y.dart';
 import 'package:server_box/data/terminal/terminal_reconnect_coordinator.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
@@ -420,6 +419,7 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// notifier and `ref` is not usable once the state is going away. Captured
   /// while it still is — see [_attachAgentHost].
   VoidCallback? _releaseAgentHost;
+  TerminalHost? _agentHost;
 
   /// What closes the reconnecting sheet, and only it: the sheet's own handle,
   /// because this page's context is not enough — the sheet outlives the page
@@ -1135,14 +1135,12 @@ class SSHPageState extends ConsumerState<SSHPage>
           // The app's own chords, ahead of the shell: one whose command has
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
-          shortcuts: {
-            ...defaultTerminalShortcuts,
-            ...appShortcuts,
-          },
+          shortcuts: mergeTerminalShortcuts(context, appShortcuts),
           toolbarBuilder: _buildTerminalToolbar,
           onCopied: _onTerminalCopied,
           onCopyFailed: (e, s) => context.showErrSheet(e, s, libL10n.copy),
           onSelectAll: _onTerminalSelectAll,
+          onPaste: () => unawaited(_onTerminalPaste()),
           predictionOverlay: _sess.predictionOverlay,
         ),
       ),
@@ -1719,8 +1717,15 @@ class SSHPageState extends ConsumerState<SSHPage>
     _termKey.currentState?.laidOutRenderTerminal?.selectAll();
   }
 
-  Future<void> _onTerminalPaste() =>
-      pasteClipboard(_terminal, _terminalController);
+  Future<void> _onTerminalPaste() => pasteIntoTerminal(
+    termKey: _termKey,
+    isLocal: isLocalHostTerminalSource(widget.args.source),
+    shellPath: resolveTerminalFallbackShellPath(
+      widget.args.source,
+      session: _sess,
+    ),
+    session: _sess,
+  );
 
   Future<void> _onClipboardAction() async {
     if (_terminalController.selection != null) {

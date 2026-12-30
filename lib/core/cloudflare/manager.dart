@@ -1,12 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/cloudflare/login_sheet.dart';
 import 'package:server_box/core/cloudflare/socket.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
-import 'package:server_box/core/route/route_transport.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
+import 'package:server_box/core/route/prompt_queue.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/store/cloudflare_token.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/cloudflare.dart';
@@ -573,9 +572,6 @@ class CloudflareAccessManager {
       throw CloudflareAccessErr.fromBridge(e, host: host);
     }
   }
-
-  @visibleForTesting
-  void clearInFlightForTesting() => _inFlightLogins.clear();
 }
 
 final class _InFlightLogin {

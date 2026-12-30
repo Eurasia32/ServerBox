@@ -360,6 +360,10 @@ pub struct Manifest {
     /// What it is asked about before the host does it (`sbm:app/guards`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guards: Option<GuardDef>,
+    /// Optional server-side CLI dependencies probed and installed by the host
+    /// without granting `root` permission to the plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<crate::deps::ManifestDependency>,
 }
 
 impl Manifest {
@@ -484,6 +488,8 @@ impl Manifest {
         if let Some(guards) = &self.guards {
             guards.validate(&self.permissions).map_err(PackageError::InvalidManifest)?;
         }
+        crate::deps::validate_dependencies(&self.dependencies)
+            .map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }

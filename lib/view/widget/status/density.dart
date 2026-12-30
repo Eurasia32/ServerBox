@@ -46,10 +46,6 @@ enum ServerListDensity {
   static const cardBmc = 144.0;
   static const cardBmcFailed = 128.0;
 
-  /// Minimum fraction of items that must fit completely inside the viewport
-  /// (`bottom <= viewportHeight`) for [auto] to keep [cards] or [rows].
-  static const minVisibleRatio = 0.9;
-
   String get label => switch (this) {
     auto => libL10n.auto,
     cards => l10n.densityCards,
@@ -345,4 +341,30 @@ abstract final class ServerDensityPref {
     map[_key(tag)] = density.name;
     Stores.setting.serverListDensity.put(map);
   }
+}
+
+/// Position of a row inside a contiguous rows-density group so adjacent rows
+/// can merge visually into a single rounded [CardX] container.
+enum RowCardPosition {
+  single,
+  first,
+  middle,
+  last;
+
+  static RowCardPosition of(int index, int length) {
+    if (length <= 1) return single;
+    if (index <= 0) return first;
+    if (index >= length - 1) return last;
+    return middle;
+  }
+
+  bool get isFirst => this == single || this == first;
+  bool get isLast => this == single || this == last;
+
+  BorderRadius get rowRadius => switch (this) {
+    single => CardX.borderRadius,
+    first => const BorderRadius.vertical(top: Radius.circular(13)),
+    middle => BorderRadius.zero,
+    last => const BorderRadius.vertical(bottom: Radius.circular(13)),
+  };
 }

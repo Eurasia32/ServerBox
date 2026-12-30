@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/hop_pool.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
@@ -977,6 +977,63 @@ void main() {
       authGate.completeError(authErr);
       await expectLater(pendingAuth, throwsA(same(authErr)));
       expect(authCalls, 1);
+
+      const keyAuthDisconnect =
+          HopPoolKey(nodeId: 'n-err-auth-disconnect', configDigest: 'd1');
+      final authDisconnectGate = Completer<_FakeHopConn>();
+      var authDisconnectCalls = 0;
+      final authDisconnectErr = SSHAuthAbortError(
+        'aborted',
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+          description: 'No more auth methods',
+          message:
+              'Disconnected by peer (No more auth methods available, code 14)',
+        ),
+      );
+      final pendingAuthDisconnect = pool.acquire(
+        keyAuthDisconnect,
+        dial: (_) {
+          authDisconnectCalls++;
+          return authDisconnectGate.future;
+        },
+        isAlive: (c) => !c.closed,
+        close: (c) => c.close(),
+        cancel: DialCancel(),
+      );
+      pool.invalidateAll();
+      authDisconnectGate.completeError(authDisconnectErr);
+      await expectLater(pendingAuthDisconnect, throwsA(same(authDisconnectErr)));
+      expect(authDisconnectCalls, 1);
+
+      const keyTransientDisconnect =
+          HopPoolKey(nodeId: 'n-err-transient-disconnect', configDigest: 'd1');
+      final transientGate = Completer<_FakeHopConn>();
+      var transientCalls = 0;
+      final recoveredConn = _FakeHopConn(99);
+      final pendingTransient = pool.acquire(
+        keyTransientDisconnect,
+        dial: (_) {
+          transientCalls++;
+          if (transientCalls == 1) return transientGate.future;
+          return Future.value(recoveredConn);
+        },
+        isAlive: (c) => !c.closed,
+        close: (c) => c.close(),
+        cancel: DialCancel(),
+      );
+      pool.invalidateAll();
+      transientGate.completeError(
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.connectionLost.code,
+          description: 'Connection lost',
+          message: 'Disconnected by peer (Connection lost, code 10)',
+        ),
+      );
+      final recoveredLease = await pendingTransient;
+      expect(transientCalls, 2);
+      expect(identical(recoveredLease.value, recoveredConn), isTrue);
+      recoveredLease.release();
     });
 
     test('captureRevision shares flight for same revision and blocks stale revision from overwriting newer lookup', () async {

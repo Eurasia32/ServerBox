@@ -381,10 +381,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get startMinimized => 'شروع به صورت کوچک‌شده در سینی سیستم';
 
   @override
-  String get bgRunNeedsNotification =>
-      'اجرا در پس‌زمینه نیازمند یک اعلان مداوم است و این برنامه مجوز اعلان ندارد. برای مجاز کردن اعلان‌ها ضربه بزنید.';
-
-  @override
   String get clearAllStatsContent =>
       'آیا مطمئن هستید که می‌خواهید تمام آمارهای اتصال سرور را پاک کنید؟ این عمل غیرقابل‌بازگشت است.';
 
@@ -2033,6 +2029,29 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pushJsonInvalid => 'یک JSON معتبر نیست';
 
   @override
+  String get pushAddThisDevice => 'افزودن این دستگاه';
+
+  @override
+  String get pushFillThisDeviceToken => 'استفاده از توکن این دستگاه';
+
+  @override
+  String get pushTokenUnavailable => 'خواندن توکن APNs این دستگاه ممکن نشد';
+
+  @override
+  String get pushPermissionDenied =>
+      'اعلان‌های ServerBox خاموش است. برای خواندن Token مربوط به APNs این دستگاه، آن‌ها را در تنظیمات سیستم فعال کنید.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return 'برای کانال‌های iOS زیر Token تنظیم شده است، اما سرور مقدار آن را پنهان می‌کند و نمی‌توان تشخیص داد که آیا Token این دستگاه است:\n$names\n\nبا این حال کانال دیگری اضافه شود؟';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'این دستگاه قبلاً اضافه شده است ($name)';
+  }
+
+  @override
   String get dataRetention => 'نگهداری داده‌ها';
 
   @override
@@ -2216,17 +2235,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get remoteDesktopPassword => 'گذرواژه (اختیاری)';
 
   @override
-  String get remoteDesktopSavePassword => 'ذخیره گذرواژه';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'در پایگاه داده رمزگذاری‌شده ذخیره می‌شود. پشتیبان‌ها شامل گذرواژه‌های ذخیره‌شده هستند و همیشه رمزگذاری می‌شوند.';
-
-  @override
   String get remoteDesktopShareSession => 'اشتراک‌گذاری جلسه';
 
   @override
   String get remoteDesktopProtocol => 'پروتکل';
+
+  @override
+  String get remoteDesktopRoute => 'مسیر';
 
   @override
   String get remoteDesktopUniqueName =>
@@ -4657,11 +4672,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get inRange => 'در محدوده';
 
   @override
-  String threadsFmt(int count) {
-    return '$count رشته';
-  }
-
-  @override
   String get workspace => 'فضای کاری';
 
   @override
@@ -6434,11 +6444,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'نمایش موبایل ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => 'ورود دسته‌ای';
 
   @override
@@ -7831,4 +7836,207 @@ class AppLocalizationsFa extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'این نسخه پشتیبان شامل $count مورد ProxyCommand است. آن‌ها به‌طور خودکار اجرا نمی‌شوند و پیش از نخستین اتصال نیازمند تأیید هستند.';
   }
+
+  @override
+  String get terminalImageUploading => 'در حال بارگذاری تصویر...';
+
+  @override
+  String get terminalImageUploadTimeout => 'زمان بارگذاری تصویر به پایان رسید';
+
+  @override
+  String get terminalImageUploadFailed => 'بارگذاری تصویر ناموفق بود';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'حجم تصویر بیش از سقف $maxMb MiB است';
+  }
+
+  @override
+  String get routeVia => 'مسیر اتصال';
+
+  @override
+  String get routeViaPrivateTip =>
+      'آی‌پی خصوصی — خارج از شبکه محلی به میانی یا مسیر جایگزین نیاز است';
+
+  @override
+  String get routeMultiShort => 'چندمسیره';
+
+  @override
+  String get routeMultiTitle => 'چند مسیر (داخلی + بیرونی)';
+
+  @override
+  String get routeMultiDesc =>
+      'اتصال مستقیم شبکه محلی را نگه دارید و مسیر جایگزین Tailscale، جامپ یا پروکسی اضافه کنید';
+
+  @override
+  String get routeGuideTitle => 'راهنمای مسیریابی';
+
+  @override
+  String get routeGuideJumpShort => 'جامپ';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'هدف در شبکه خصوصی است و از طریق سرور واسط عمومی قابل دسترس است.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'روی + در خط توپولوژی یا ردیف مسیر بزنید تا چند میانی زنجیر شوند (مثلاً پروکسی ← واسط ← هدف).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'با «اعمال به سرورهای دیگر» همین زنجیره را به چند سرور اعمال کنید.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'اتصال SSH یا Monitor از طریق پروکسی SOCKS5 / HTTP محلی یا سازمانی.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'پروکسی‌ها به‌عنوان گره اشتراکی ذخیره می‌شوند تا سرورهای دیگر با یک لمس از آن استفاده کنند.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'اگر VPN سیستمی Tailscale روشن است مستقیم بماند؛ بدون VPN سیستمی یا برای Headscale گزینه Tailscale داخلی را انتخاب کنید.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'برای اهداف پشت subnet router (خارج از فهرست گره‌ها)، از «از طریق سرور» روی دروازه استفاده کنید.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'به‌جای ساخت کارت تکراری، چند مسیر روی یک سرور تنظیم کنید (مستقیم در خانه + Tailscale یا جامپ بیرون).';
+
+  @override
+  String get routeGuideMultiDial =>
+      '«متوالی» هنگام خطا به مسیر بعدی می‌رود؛ «رقابتی» همه مسیرها را هم‌زمان می‌گیرد و سریع‌ترین را نگه می‌دارد.';
+
+  @override
+  String get routeGuideConfigureJump => 'تنظیم سرور جامپ';
+
+  @override
+  String get routeGuideConfigureProxy => 'تنظیم پروکسی';
+
+  @override
+  String get routeGuideConfigureTs => 'تنظیم Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'افزودن مسیر جایگزین (پیشرفته)';
+
+  @override
+  String get routeQuickAddHop => 'افزودن پروکسی / جامپ / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'به حالت پیشرفته تغییر یافت';
+
+  @override
+  String get routeFailedSetupHop => 'تنظیم پروکسی / جامپ';
+
+  @override
+  String get routeFailedSetupTailscale => 'تنظیم Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
+
+  @override
+  String get smoothChart => 'نمودارهای نرم';
+
+  @override
+  String get smoothChartTip =>
+      'رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'احراز هویت sudo ناموفق بود یا این حساب مجوز اجرای sudo را ندارد.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'احراز هویت sudo ناموفق بود یا حساب $user مجوز اجرای sudo را ندارد.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo در این میزبان در دسترس نیست.';
+
+  @override
+  String get pluginDeps => 'وابستگی‌ها';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'ابزارهای ضروری یافت نشد: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count ابزار اختیاری نصب نیست';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'ابزار قدیمی: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'نصب‌شده';
+
+  @override
+  String get pluginDepsOutdated => 'قدیمی';
+
+  @override
+  String get pluginDepsManual => 'دستی';
+
+  @override
+  String get pluginDepsRequired => 'ضروری';
+
+  @override
+  String get pluginDepsOptional => 'اختیاری';
+
+  @override
+  String get pluginDepsRecommended => 'پیشنهادی';
+
+  @override
+  String get pluginDepsCommand => 'دستور دقیق';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'نصب ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count بسته';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'فقط دستی';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'مخزن ممکن است در دسترس نباشد یا منقضی شده باشد — دستور را برای اجرا در ترمینال کپی کنید.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'ترمینال';
+
+  @override
+  String get pluginDepsAllInstalled => 'همه وابستگی‌ها نصب شده‌اند';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'پیکربندی سرور مقصد تغییر کرده است؛ پیش از نصب، وابستگی‌ها را دوباره بررسی کنید.';
+
+  @override
+  String get drive => 'درایو';
+
+  @override
+  String get interface => 'رابط';
+
+  @override
+  String get link => 'اتصال';
+
+  @override
+  String get metric => 'معیار';
+
+  @override
+  String get detail => 'جزئیات';
+
+  @override
+  String get guest => 'مهمان';
 }

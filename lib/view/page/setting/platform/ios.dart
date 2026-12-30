@@ -1,11 +1,11 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:plain_notification_token/plain_notification_token.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/watch_sync.dart';
+import 'package:server_box/core/utils/apns_token.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/setting/group.dart';
@@ -79,7 +79,7 @@ class _PushTokenTile extends StatefulWidget {
 
 class _PushTokenTileState extends State<_PushTokenTile> {
   final _pushToken = ValueNotifier<String?>(null);
-  late final _pushTokenFuture = _requestPushToken();
+  late final _pushTokenFuture = requestApnsPushToken();
 
   @override
   void dispose() {
@@ -173,7 +173,7 @@ class _AutoUpdateHomeWidgetTile extends StatelessWidget {
 }
 
 final _watchPairedProvider = FutureProvider.autoDispose<bool>(
-  (_) => WatchSync.instance.isWatchPaired,
+  (_) => WatchSync.instance.checkWatchPaired(),
   retry: (_, _) => null,
 );
 
@@ -268,16 +268,4 @@ class _WatchAppTile extends ConsumerWidget {
       onTap: () => _onTapWatchApp(context, ref),
     );
   }
-}
-
-/// The APNs token, asking for notification permission first: showing it is
-/// what this page is for, and iOS issues none without.
-Future<String?> _requestPushToken() async {
-  if (!isIOS) return null;
-  final instance = ApnsToken();
-  // Listened to first: the answer can come before the request's own does.
-  final registered = instance.onIosSettingsRegistered.first;
-  await instance.requestPermission();
-  await registered;
-  return await instance.getToken();
 }

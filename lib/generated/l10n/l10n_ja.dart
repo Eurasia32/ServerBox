@@ -368,10 +368,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get startMinimized => 'トレイに最小化して起動';
 
   @override
-  String get bgRunNeedsNotification =>
-      'バックグラウンド実行には常駐通知が必要ですが、このアプリには通知の許可がありません。タップして通知を許可してください。';
-
-  @override
   String get clearAllStatsContent => 'すべてのサーバー接続統計を削除してもよろしいですか？この操作は元に戻せません。';
 
   @override
@@ -1931,6 +1927,29 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pushJsonInvalid => '有効な JSON ではありません';
 
   @override
+  String get pushAddThisDevice => 'このデバイスを追加';
+
+  @override
+  String get pushFillThisDeviceToken => 'このデバイスのトークンを使用';
+
+  @override
+  String get pushTokenUnavailable => 'このデバイスの APNs トークンを取得できませんでした';
+
+  @override
+  String get pushPermissionDenied =>
+      'ServerBox の通知が無効になっています。システム設定で通知を許可してから、このデバイスの APNs Token を取得してください。';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return '次の iOS チャンネルには Token が設定されていますが、サーバーが値を隠しているため、このデバイスの Token かどうかを確認できません：\n$names\n\nそれでも新しいチャンネルを追加しますか？';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'このデバイスは既に追加されています（$name）';
+  }
+
+  @override
   String get dataRetention => 'データ保持';
 
   @override
@@ -2112,17 +2131,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get remoteDesktopPassword => 'パスワード（任意）';
 
   @override
-  String get remoteDesktopSavePassword => 'パスワードを保存';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      '暗号化データベースに保存されます。バックアップには保存済みのパスワードが含まれ、常に暗号化されます。';
-
-  @override
   String get remoteDesktopShareSession => 'セッションを共有';
 
   @override
   String get remoteDesktopProtocol => 'プロトコル';
+
+  @override
+  String get remoteDesktopRoute => 'ルート';
 
   @override
   String get remoteDesktopUniqueName => 'このサーバーではプロファイル名を重複させられません。';
@@ -4416,11 +4431,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get inRange => '期間内';
 
   @override
-  String threadsFmt(int count) {
-    return '$count スレッド';
-  }
-
-  @override
   String get workspace => 'ワークスペース';
 
   @override
@@ -6151,11 +6161,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'モバイルを表示 ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => '一括インポート';
 
   @override
@@ -7489,4 +7494,200 @@ class AppLocalizationsJa extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'このバックアップには $count 件の ProxyCommand が含まれています。自動実行はされず、初回接続前に承認が必要です。';
   }
+
+  @override
+  String get terminalImageUploading => '画像をアップロード中...';
+
+  @override
+  String get terminalImageUploadTimeout => '画像のアップロードがタイムアウトしました';
+
+  @override
+  String get terminalImageUploadFailed => '画像のアップロードに失敗しました';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '画像が上限の $maxMb MiB を超えています';
+  }
+
+  @override
+  String get routeVia => '接続経路';
+
+  @override
+  String get routeViaPrivateTip => 'プライベート IP — LAN 外からは中継または予備ルートが必要です';
+
+  @override
+  String get routeMultiShort => '複数ルート';
+
+  @override
+  String get routeMultiTitle => '複数ルート（LAN + WAN 切替）';
+
+  @override
+  String get routeMultiDesc => 'LAN 直結を残したまま Tailscale・踏み台・プロキシの予備ルートを追加';
+
+  @override
+  String get routeGuideTitle => 'ルーティングガイド';
+
+  @override
+  String get routeGuideJumpShort => '踏み台';
+
+  @override
+  String get routeGuideJumpWhen => '接続先がプライベートサブネットにあり、公開踏み台サーバー経由で到達する場合。';
+
+  @override
+  String get routeGuideJumpChain =>
+      'トポロジの線やルート行の + から多段中継を連結できます（例: プロキシ → 踏み台 → 接続先）。';
+
+  @override
+  String get routeGuideJumpBatch => '「他のサーバーに適用」で同じ中継構成を複数のサーバーへ一括適用できます。';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'ローカルまたは社内の SOCKS5 / HTTP プロキシ経由で SSH / Monitor に接続する場合。';
+
+  @override
+  String get routeGuideProxyReuse => 'プロキシは共有ノードとして保存され、他のサーバーからワンタップで再利用できます。';
+
+  @override
+  String get routeGuideTsWhen =>
+      'システムの Tailscale VPN が有効なら「直接」のままで接続できます。VPN なしや Headscale では内蔵 Tailscale を選択してください。';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'サブネットルーター配下（ピア一覧にない）ホストへは、ゲートウェイの「サーバー経由」を使用してください。';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'カードを複製せず、1 台のサーバーに複数ルート（自宅 LAN 直結 + 外出時 Tailscale/踏み台）を設定できます。';
+
+  @override
+  String get routeGuideMultiDial =>
+      '「順次」は順番にフェイルオーバーし、「並列競合」は有効なルートを並列試行して最速を採用します。';
+
+  @override
+  String get routeGuideConfigureJump => '踏み台サーバーを設定';
+
+  @override
+  String get routeGuideConfigureProxy => 'プロキシを設定';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale を設定';
+
+  @override
+  String get routeGuideEnableMulti => '予備ルートを追加（詳細モード）';
+
+  @override
+  String get routeQuickAddHop => 'プロキシ / 踏み台 / Tailscale を追加';
+
+  @override
+  String get routeSwitchAdvancedTitle => '詳細モードに切り替えました';
+
+  @override
+  String get routeFailedSetupHop => 'プロキシ / 踏み台を設定';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale を設定';
+
+  @override
+  String get routeFailedAddFallback => '予備ルートを追加';
+
+  @override
+  String get smoothChart => '滑らかなグラフ';
+
+  @override
+  String get smoothChartTip => 'メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 認証に失敗したか、このアカウントに sudo 権限がありません。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 認証に失敗したか、アカウント $user に sudo 権限がありません。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'このホストでは sudo を利用できません。';
+
+  @override
+  String get pluginDeps => '依存コンポーネント';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '必須ツールが不足しています: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'オプションツール $count 件が未インストール';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'バージョンが古すぎます: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '導入済み';
+
+  @override
+  String get pluginDepsOutdated => '古いバージョン';
+
+  @override
+  String get pluginDepsManual => '手動';
+
+  @override
+  String get pluginDepsRequired => '必須';
+
+  @override
+  String get pluginDepsOptional => '任意';
+
+  @override
+  String get pluginDepsRecommended => '推奨';
+
+  @override
+  String get pluginDepsCommand => '実行するコマンド';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'インストール ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count パッケージ';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '手動のみ';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。';
+
+  @override
+  String get pluginDepsOpenTerminal => 'ターミナル';
+
+  @override
+  String get pluginDepsAllInstalled => 'すべての依存コンポーネントが揃っています';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      '対象サーバーの構成が変更されました。インストール前に依存関係を再確認してください。';
+
+  @override
+  String get drive => 'ドライブ';
+
+  @override
+  String get interface => 'インターフェース';
+
+  @override
+  String get link => 'リンク';
+
+  @override
+  String get metric => 'メトリック';
+
+  @override
+  String get detail => '詳細';
+
+  @override
+  String get guest => 'ゲスト';
 }

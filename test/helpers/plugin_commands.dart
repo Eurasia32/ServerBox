@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
 
 import 'plugin_hooks.dart';

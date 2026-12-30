@@ -2,6 +2,7 @@ pub mod custom_cmds;
 mod adapt;
 pub(crate) mod detail;
 mod metrics;
+mod samples;
 mod script;
 #[path = "monitoring.rs"]
 mod service;
@@ -15,5 +16,6 @@ pub mod velocity;
 
 pub use adapt::*;
 pub use metrics::*;
+pub use samples::SampleLog;
 pub use script::*;
 pub use service::*;

@@ -69,6 +69,60 @@ describe('the desk Dialog', () => {
     expect(onclose).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'Dialog' })).toBeInTheDocument()
   })
+
+  it('keeps focus on a successor dialog when handing off synchronously', async () => {
+    render(DialogHarness, { showHandoff: true })
+    const opener = screen.getByRole('button', { name: 'Open' })
+    opener.focus()
+    await fireEvent.click(opener)
+
+    const handoff = screen.getByRole('button', { name: 'Handoff' })
+    handoff.focus()
+    await fireEvent.click(handoff)
+    expect(screen.queryByRole('dialog', { name: 'Dialog' })).not.toBeInTheDocument()
+    const successor = screen.getByRole('dialog', { name: 'Successor dialog' })
+    expect(successor).toHaveFocus()
+
+    await fireEvent.keyDown(successor, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Successor dialog' })).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
+
+  it('hands off opener across the dialog stack when a successor mounts before predecessor cleanup', async () => {
+    render(DialogHarness, { showHandoff: true })
+    const opener = screen.getByRole('button', { name: 'Open' })
+    opener.focus()
+    await fireEvent.click(opener)
+
+    // Pre-declared successor dialog mounts and focuses before predecessor cleanup runs.
+    const handoffPrior = screen.getByRole('button', { name: 'Handoff prior' })
+    handoffPrior.focus()
+    await fireEvent.click(handoffPrior)
+    expect(screen.queryByRole('dialog', { name: 'Dialog' })).not.toBeInTheDocument()
+    const prior = screen.getByRole('dialog', { name: 'Prior successor dialog' })
+    expect(prior).toHaveFocus()
+
+    await fireEvent.keyDown(prior, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Prior successor dialog' })).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+
+    // Overlapping lifecycle: successor opens while predecessor is still on the
+    // stack, then predecessor closes before successor does.
+    await fireEvent.click(opener)
+    const openPrior = screen.getByRole('button', { name: 'Open prior' })
+    openPrior.focus()
+    await fireEvent.click(openPrior)
+    const overlapping = screen.getByRole('dialog', { name: 'Prior successor dialog' })
+    expect(overlapping).toHaveFocus()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Close outer' }))
+    expect(screen.queryByRole('dialog', { name: 'Dialog' })).not.toBeInTheDocument()
+    expect(overlapping).toHaveFocus()
+
+    await fireEvent.keyDown(overlapping, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Prior successor dialog' })).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
 })
 
 describe('LineChart', () => {
@@ -128,6 +182,23 @@ describe('LineChart', () => {
     expect(slider.getAttribute('aria-valuetext')).toContain('CPU: 20%')
     await fireEvent.keyDown(slider, { key: 'ArrowLeft' })
     expect(slider).toHaveAttribute('aria-valuenow', '0')
+  })
+
+  it('puts points where their times are, and draws nothing over time without any', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 9, 17, 10, minute)).toISOString()
+    // Stopped from 10:02 to 10:08.
+    const labels = [0, 1, 2, 8, 9, 10].map(at)
+    render(LineChart, { ...props, labels, series: [{ ...props.series[0], values: [1, 2, 3, 4, 5, 6] }] })
+    const svg = document.querySelector('svg')!
+    const lines = [...svg.querySelectorAll('polyline')].map((l) => l.getAttribute('points')!.split(' ').map((p) => Number(p.split(',')[0])))
+    // 266 units from 46: a tenth of them a minute.
+    expect(lines).toEqual([
+      [46, 72.6, 99.2],
+      [258.8, 285.4, 312],
+    ])
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 220 }) as DOMRect
+    await fireEvent.pointerMove(svg, { clientX: 46 + 26.6 * 6 })
+    expect(screen.getByRole('slider', { name: 'Usage' })).toHaveAttribute('aria-valuenow', '3')
   })
 
   it('lists every point in a table, built only once opened', async () => {

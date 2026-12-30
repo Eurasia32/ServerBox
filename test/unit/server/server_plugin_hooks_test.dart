@@ -13,6 +13,7 @@ import 'package:server_box/src/rust/api/plugin.dart';
 
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 /// Servers added, removed and edited, as the plugins hear of them.
 void main() {
@@ -30,8 +31,7 @@ void main() {
   tearDownAll(() async => tempDir.delete(recursive: true));
 
   setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     hooks = RecordingHooks(const [
       PluginHookKind.serverAdded,
       PluginHookKind.serverRemoved,
@@ -44,8 +44,7 @@ void main() {
     await WidgetSync.instance.editsSettledForTest;
     await pumpEventQueue();
     container.dispose();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   /// The servers and the plugin loaded, as once the app has started.

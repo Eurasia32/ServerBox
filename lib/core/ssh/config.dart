@@ -496,9 +496,19 @@ abstract final class SSHConfig {
     for (var i = 0; i < servers.length; i++) {
       final specs = jumpSpecs[servers[i].id];
       if (specs == null) continue;
+      final parsedSpecs = [
+        for (final raw in specs) (raw: raw, spec: _parseJumpSpec(raw)),
+      ];
+      final bad = parsedSpecs.firstWhereOrNull((e) => e.spec.invalid);
+      if (bad != null) {
+        Loggers.app.warning(
+          'SSH config ProxyJump "${bad.raw}" is not a valid jump specification',
+        );
+        invalidJumpOwners.add(servers[i].id);
+        continue;
+      }
       final jumpIds = <String>[];
-      for (final raw in specs) {
-        final spec = _parseJumpSpec(raw);
+      for (final (:raw, :spec) in parsedSpecs) {
         var base = byName[spec.host] ?? byHostname[spec.host];
         var createdDirect = false;
         if (base == null) {
@@ -586,6 +596,11 @@ abstract final class SSHConfig {
           servers.removeAt(i);
           dropped = true;
         } else {
+          final removedCount = jumps.length - filtered.length;
+          Loggers.app.warning(
+            'SSH config host "${servers[i].name}" dropped $removedCount '
+            'invalid ProxyJump hop(s)',
+          );
           servers[i] = servers[i].withJumps(filtered);
         }
       }
@@ -692,36 +707,111 @@ abstract final class SSHConfig {
         .toList();
   }
 
-  static ({String host, String? user, int? port}) _parseJumpSpec(String value) {
+  static const _invalidJumpSpec = (
+    host: '',
+    user: null,
+    port: null,
+    invalid: true,
+  );
+  static final _controlChar = RegExp(r'[\x00-\x1F\x7F]');
+  static final _invalidJumpHostChar = RegExp(r'[\x00-\x20\x7F\[\]/\?#]');
+  static final _signedDigitsOnly = RegExp(r'^\+?[0-9]+$');
+
+  static int? _parseJumpPort(String raw) {
+    if (raw == 'ssh') return 22;
+    if (!_signedDigitsOnly.hasMatch(raw)) return null;
+    final parsed = int.tryParse(raw);
+    if (parsed == null || parsed < 1 || parsed > 65535) return null;
+    return parsed;
+  }
+
+  static ({String host, String? user, int? port, bool invalid}) _parseJumpSpec(
+    String value,
+  ) {
     var hostPort = value.trim();
+    // OpenSSH accepts the lowercase `ssh://` URI form in `ProxyJump` with an
+    // optional trailing slash, optional `;connection-params` and percent-encoded
+    // user, and no path/query/fragment on the host portion.
+    final isUri = hostPort.startsWith('ssh://');
+    if (isUri) {
+      hostPort = hostPort.substring('ssh://'.length);
+      if (hostPort.endsWith('/')) {
+        hostPort = hostPort.substring(0, hostPort.length - 1);
+      }
+      if (hostPort.isEmpty || hostPort.contains('#')) return _invalidJumpSpec;
+    } else if (hostPort.contains('://')) {
+      return _invalidJumpSpec;
+    }
+
     String? user;
     final at = hostPort.lastIndexOf('@');
     if (at >= 0) {
-      user = hostPort.substring(0, at).selfNotEmptyOrNull;
+      var rawUser = hostPort.substring(0, at);
+      if (isUri) {
+        if (rawUser.contains('@')) return _invalidJumpSpec;
+        final semi = rawUser.indexOf(';');
+        if (semi >= 0) rawUser = rawUser.substring(0, semi);
+        if (rawUser.isEmpty) return _invalidJumpSpec;
+        if (rawUser.contains('%')) {
+          try {
+            user = Uri.decodeComponent(rawUser).selfNotEmptyOrNull;
+          } on ArgumentError {
+            return _invalidJumpSpec;
+          } on FormatException {
+            return _invalidJumpSpec;
+          }
+        } else {
+          user = rawUser.selfNotEmptyOrNull;
+        }
+        if (user == null) return _invalidJumpSpec;
+      } else {
+        user = rawUser.selfNotEmptyOrNull;
+      }
+      if (user != null && _controlChar.hasMatch(user)) {
+        return _invalidJumpSpec;
+      }
       hostPort = hostPort.substring(at + 1);
     }
+
+    if (hostPort.isEmpty ||
+        hostPort.contains('/') ||
+        hostPort.contains('?') ||
+        hostPort.contains('#')) {
+      return _invalidJumpSpec;
+    }
+
     String host = hostPort;
     int? port;
     if (hostPort.startsWith('[')) {
       final end = hostPort.indexOf(']');
-      if (end > 0) {
-        host = hostPort.substring(1, end);
-        if (end + 1 < hostPort.length && hostPort[end + 1] == ':') {
-          port = int.tryParse(hostPort.substring(end + 2));
-        }
+      if (end <= 1) return _invalidJumpSpec;
+      host = hostPort.substring(1, end);
+      if (end + 1 < hostPort.length) {
+        if (hostPort[end + 1] != ':') return _invalidJumpSpec;
+        port = _parseJumpPort(hostPort.substring(end + 2));
+        if (port == null) return _invalidJumpSpec;
       }
     } else {
       final colon = hostPort.lastIndexOf(':');
-      if (colon > 0 && hostPort.indexOf(':') == colon) {
-        final parsed = int.tryParse(hostPort.substring(colon + 1));
-        if (parsed != null) {
+      if (colon == 0) return _invalidJumpSpec;
+      if (colon > 0) {
+        if (hostPort.indexOf(':') != colon) {
+          if (isUri) return _invalidJumpSpec;
+        } else {
+          final rawPort = hostPort.substring(colon + 1);
           host = hostPort.substring(0, colon);
-          port = parsed;
+          if (rawPort.isNotEmpty) {
+            port = _parseJumpPort(rawPort);
+            if (port == null) return _invalidJumpSpec;
+          }
         }
       }
     }
-    if (port != null && (port < 1 || port > 65535)) port = null;
-    return (host: host, user: user, port: port);
+
+    if (host.isEmpty || _invalidJumpHostChar.hasMatch(host)) {
+      return _invalidJumpSpec;
+    }
+    return (host: host, user: user, port: port, invalid: false);
   }
 
   static String stripInlineComment(String line) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/generated/l10n/lib_l10n.dart';
@@ -7,14 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/provider/app/keybindings.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
-import 'package:server_box/view/widget/plugin_command.dart';
+import 'package:server_box/view/page/plugin/plugin_command.dart';
 
 import '../helpers/plugin_commands.dart';
 import '../helpers/plugin_hooks.dart';
@@ -46,8 +47,16 @@ const _note = PluginCommand(
 const _file = PluginCommandTarget.file(path: '/a', directory: false);
 
 void main() {
+  late Directory tempDir;
   late RecordingCommands plugin;
   late BuildContext context;
+
+  setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('sbm-plugin-cmd-');
+    Paths.doc = tempDir.path;
+  });
+
+  tearDownAll(() async => tempDir.delete(recursive: true));
 
   setUp(() async {
     await openTestDb();

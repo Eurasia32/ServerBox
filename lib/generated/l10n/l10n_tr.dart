@@ -382,10 +382,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get startMinimized => 'Tepsiye küçültülmüş olarak başlat';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Arka planda çalışmak kalıcı bir bildirim gerektirir ve bu uygulamanın bildirim izni yok. İzin vermek için dokunun.';
-
-  @override
   String get clearAllStatsContent =>
       'Tüm sunucu bağlantı istatistiklerini temizlemek istediğinizden emin misiniz? Bu işlem geri alınamaz.';
 
@@ -2020,6 +2016,29 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pushJsonInvalid => 'geçerli bir JSON değil';
 
   @override
+  String get pushAddThisDevice => 'Bu cihazı ekle';
+
+  @override
+  String get pushFillThisDeviceToken => 'Bu cihazın jetonunu kullan';
+
+  @override
+  String get pushTokenUnavailable => 'Bu cihazın APNs jetonu okunamadı';
+
+  @override
+  String get pushPermissionDenied =>
+      'ServerBox bildirimleri kapalı. Bu cihazın APNs Token değerini okumak için Sistem Ayarları\'ndan bildirimlere izin verin.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return 'Bu iOS kanallarında zaten bir Token ayarlı, ancak sunucu değerini gizlediği için bu uygulama bu cihazın Token değerini kullanıp kullanmadıklarını bilemez:\n$names\n\nYine de başka bir kanal eklensin mi?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Bu cihaz zaten eklendi ($name)';
+  }
+
+  @override
   String get dataRetention => 'Veri saklama';
 
   @override
@@ -2204,17 +2223,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get remoteDesktopPassword => 'Parola (isteğe bağlı)';
 
   @override
-  String get remoteDesktopSavePassword => 'Parolayı kaydet';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Şifrelenmiş veritabanında saklanır. Yedekler kaydedilmiş parolaları içerir ve her zaman şifrelenir.';
-
-  @override
   String get remoteDesktopShareSession => 'Oturumu paylaş';
 
   @override
   String get remoteDesktopProtocol => 'Protokol';
+
+  @override
+  String get remoteDesktopRoute => 'Rota';
 
   @override
   String get remoteDesktopUniqueName =>
@@ -4612,11 +4627,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get inRange => 'aralıkta';
 
   @override
-  String threadsFmt(int count) {
-    return '$count iş parçacığı';
-  }
-
-  @override
   String get workspace => 'Çalışma alanı';
 
   @override
@@ -6372,11 +6382,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mobilleri göster ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => 'Toplu içe aktar';
 
   @override
@@ -7760,4 +7765,209 @@ class AppLocalizationsTr extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Bu yedek $count adet ProxyCommand içeriyor. Otomatik çalıştırılmazlar ve ilk bağlantıdan önce onayınızı gerektirirler.';
   }
+
+  @override
+  String get terminalImageUploading => 'Görüntü yükleniyor...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Görüntü yükleme zaman aşımına uğradı';
+
+  @override
+  String get terminalImageUploadFailed => 'Görüntü yüklenemedi';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Görüntü $maxMb MiB sınırını aşıyor';
+  }
+
+  @override
+  String get routeVia => 'Bağlantı yolu';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Özel IP — yerel ağ dışında atlama noktası veya yedek rota gerekir';
+
+  @override
+  String get routeMultiShort => 'Çoklu rota';
+
+  @override
+  String get routeMultiTitle => 'Çoklu rota (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Doğrudan LAN\'ı koruyup Tailscale, atlama veya proxy yedeği ekleyin';
+
+  @override
+  String get routeGuideTitle => 'Yönlendirme rehberi';
+
+  @override
+  String get routeGuideJumpShort => 'Atlama';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Hedef özel alt ağda ve herkese açık bir bastion sunucusu üzerinden erişilebiliyorsa.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Birden çok atlama zincirlemek için bağlantı çizgisindeki veya rota satırındaki + simgesine dokunun (ör. Proxy → Bastion → Hedef).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Aynı zinciri birden çok sunucuya uygulamak için «Diğerlerine uygula» seçeneğini kullanın.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'SSH veya Monitor\'e yerel ya da kurumsal SOCKS5 / HTTP proxy üzerinden bağlanmak için.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxy\'ler paylaşılan düğüm olarak kaydedilir; diğer sunucular tek dokunuşla yeniden kullanabilir.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Sistem Tailscale VPN açıksa Doğrudan kalsın; sistem VPN yoksa veya Headscale için yerleşik Tailscale seçin.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Alt ağ yönlendiricisi arkasındaki (eş listesinde olmayan) hedefler için ağ geçidi üzerinden «Sunucu aracılığıyla» kullanın.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Kartları çoğaltmak yerine tek sunucuda birden çok rota tanımlayın (evde LAN + dışarıda Tailscale/atlama).';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sıralı, hata durumunda sırayla dener; Yarış, etkin rotaları paralel dener ve en hızlısını kullanır.';
+
+  @override
+  String get routeGuideConfigureJump => 'Atlama sunucusu yapılandır';
+
+  @override
+  String get routeGuideConfigureProxy => 'Proxy yapılandır';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale yapılandır';
+
+  @override
+  String get routeGuideEnableMulti => 'Yedek rota ekle (Gelişmiş)';
+
+  @override
+  String get routeQuickAddHop => 'Proxy / atlama / Tailscale ekle';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Gelişmiş moda geçildi';
+
+  @override
+  String get routeFailedSetupHop => 'Proxy / atlama yapılandır';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale yapılandır';
+
+  @override
+  String get routeFailedAddFallback => 'Yedek rota ekle';
+
+  @override
+  String get smoothChart => 'Yumuşak grafikler';
+
+  @override
+  String get smoothChartTip =>
+      'Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'sudo kimlik doğrulaması başarısız oldu veya bu hesabın sudo yetkisi yok.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo kimlik doğrulaması başarısız oldu veya $user hesabının sudo yetkisi yok.';
+  }
+
+  @override
+  String get pluginSudoUnavailable =>
+      'Bu ana bilgisayarda sudo kullanılamıyor.';
+
+  @override
+  String get pluginDeps => 'Bağımlılıklar';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Gerekli araçlar eksik: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count isteğe bağlı araç eksik';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Eski araç sürümü: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Kurulu';
+
+  @override
+  String get pluginDepsOutdated => 'Eski';
+
+  @override
+  String get pluginDepsManual => 'Manuel';
+
+  @override
+  String get pluginDepsRequired => 'Gerekli';
+
+  @override
+  String get pluginDepsOptional => 'İsteğe bağlı';
+
+  @override
+  String get pluginDepsRecommended => 'Önerilen';
+
+  @override
+  String get pluginDepsCommand => 'Tam komut';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Kur ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Yalnızca manuel';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Depo erişilemiyor veya destek süresi dolmuş olabilir — terminalde incelemek için komutu kopyalayın.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Tüm bağımlılıklar kurulu';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Hedef sunucu yapılandırması değişti; yüklemeden önce bağımlılıkları yeniden denetleyin.';
+
+  @override
+  String get drive => 'Sürücü';
+
+  @override
+  String get interface => 'Arayüz';
+
+  @override
+  String get link => 'Bağlantı';
+
+  @override
+  String get metric => 'Metrik';
+
+  @override
+  String get detail => 'Ayrıntı';
+
+  @override
+  String get guest => 'Konuk';
 }

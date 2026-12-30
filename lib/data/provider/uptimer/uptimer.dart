@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/lkc.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/model/uptimer/uptimer.dart';
 import 'package:server_box/data/provider/uptimer/client.dart';
 import 'package:server_box/data/provider/uptimer/selection.dart';
@@ -38,15 +39,30 @@ class Uptimer extends _$Uptimer {
   Timer? _pollTimer;
   AppLifecycleListener? _lifecycle;
   bool _resumed = true;
+  bool _authBlocked = false;
   DateTime? _lastRefreshAt;
   Future<void>? _inFlightRefresh;
   Future<void>? _inFlightConfigs;
+
+  static bool _isAuthError(Object error) =>
+      error is LkcException &&
+      (error.isPerm || error.status == 401 || error.status == 403);
+
+  static bool _isForeground() {
+    try {
+      return isAppForeground();
+    } catch (_) {
+      // Non-widget test environments may lack an initialized WidgetsBinding.
+      return true;
+    }
+  }
 
   UptimerApi get _api => ref.read(uptimerApiProvider);
 
   @override
   UptimerState build() {
     _auth = ref.read(uptimerAuthSourceProvider);
+    _resumed = _isForeground();
     final userListenable = _auth.enabled ? _auth.user : null;
     final initialUser = userListenable?.value;
     _userId = initialUser?.id;
@@ -54,10 +70,10 @@ class Uptimer extends _$Uptimer {
     if (userListenable != null) {
       userListenable.addListener(_onUserChanged);
       _attachLifecycle();
-      if (initialUser != null) {
+      if (initialUser != null && _resumed) {
         _startPolling();
         Future.microtask(() {
-          if (ref.mounted && state.signedIn) {
+          if (ref.mounted && state.signedIn && _resumed && _isForeground()) {
             unawaited(refresh());
           }
         });
@@ -78,9 +94,11 @@ class Uptimer extends _$Uptimer {
     if (_lifecycle != null) return;
     try {
       _lifecycle = AppLifecycleListener(
+        onShow: _onAppResume,
         onResume: _onAppResume,
-        onPause: _onAppPause,
         onHide: _onAppPause,
+        onPause: _onAppPause,
+        onDetach: _onAppPause,
       );
     } catch (_) {
       // Non-widget test environments may lack a full SchedulerBinding.
@@ -93,8 +111,9 @@ class Uptimer extends _$Uptimer {
   }
 
   void _onAppResume() {
+    final wasResumed = _resumed;
     _resumed = true;
-    if (!ref.mounted || !state.signedIn) return;
+    if (wasResumed || !ref.mounted || !state.signedIn || _authBlocked) return;
     _startPolling();
     final last = _lastRefreshAt;
     if (last == null || DateTime.now().difference(last) >= _resumeStaleAfter) {
@@ -114,6 +133,7 @@ class Uptimer extends _$Uptimer {
     _configsSeq++;
     _inFlightRefresh = null;
     _inFlightConfigs = null;
+    _authBlocked = false;
     _lastRefreshAt = null;
     _stopPolling();
 
@@ -132,9 +152,11 @@ class Uptimer extends _$Uptimer {
 
   void _startPolling() {
     _stopPolling();
-    if (!_resumed) return;
+    if (!_resumed || !_isForeground()) return;
     _pollTimer = Timer.periodic(_pollInterval, (_) {
-      if (!ref.mounted || !state.signedIn || !_resumed) return;
+      if (!ref.mounted || !state.signedIn || !_resumed || !_isForeground()) {
+        return;
+      }
       unawaited(refresh());
     });
   }
@@ -147,6 +169,7 @@ class Uptimer extends _$Uptimer {
   /// Refreshes `/api/v1/me/page`. Deduplicates overlapping calls unless [force].
   Future<void> refresh({bool force = false}) {
     if (!_auth.enabled || !state.signedIn) return Future.value();
+    if (!force && _authBlocked) return Future.value();
     if (!force && _inFlightRefresh != null) return _inFlightRefresh!;
     final gen = _authGeneration;
     final seq = ++_refreshSeq;
@@ -167,7 +190,9 @@ class Uptimer extends _$Uptimer {
         page.monitors.map((m) => MapEntry(m.id, m)),
       );
       final unmod = UnmodifiableMapView(map);
+      _authBlocked = false;
       _lastRefreshAt = DateTime.now();
+      if (_resumed && _pollTimer == null) _startPolling();
       state = state.copyWith(
         isLoading: false,
         hasLoaded: true,
@@ -182,6 +207,11 @@ class Uptimer extends _$Uptimer {
       }
     } catch (e, s) {
       if (!ref.mounted || gen != _authGeneration || seq != _refreshSeq) return;
+      _lastRefreshAt = DateTime.now();
+      if (_isAuthError(e)) {
+        _authBlocked = true;
+        _stopPolling();
+      }
       Loggers.app.warning('Uptimer refresh failed', e, s);
       state = state.copyWith(isLoading: false, error: () => e);
     }
@@ -189,33 +219,31 @@ class Uptimer extends _$Uptimer {
 
   /// Loads editable monitor configurations and account quota.
   ///
-  /// When [rethrowOnError] is true, failures from `listMonitors` are propagated
-  /// so callers such as the editor can refuse to overwrite unknown config.
-  Future<void> loadConfigs({bool force = false, bool rethrowOnError = false}) {
+  /// Failures from `listMonitors` always propagate while overlapping
+  /// non-forced calls coalesce onto [_inFlightConfigs].
+  Future<void> loadConfigs({bool force = false}) {
     if (!_auth.enabled || !state.signedIn) return Future.value();
     if (!force && state.configs.isNotEmpty && state.quota != null) {
       return Future.value();
     }
-    if (!force && !rethrowOnError && _inFlightConfigs != null) {
+    if (!force && _inFlightConfigs != null) {
       return _inFlightConfigs!;
     }
     final gen = _authGeneration;
     final seq = ++_configsSeq;
-    final task = _doLoadConfigs(gen, seq, rethrowOnError: rethrowOnError);
-    if (!rethrowOnError) {
-      _inFlightConfigs = task;
-      task.whenComplete(() {
+    late final Future<void> task;
+    task = () async {
+      try {
+        await _doLoadConfigs(gen, seq);
+      } finally {
         if (identical(_inFlightConfigs, task)) _inFlightConfigs = null;
-      });
-    }
+      }
+    }();
+    _inFlightConfigs = task;
     return task;
   }
 
-  Future<void> _doLoadConfigs(
-    int gen,
-    int seq, {
-    required bool rethrowOnError,
-  }) async {
+  Future<void> _doLoadConfigs(int gen, int seq) async {
     try {
       final listFuture = _api.listMonitors();
       final quotaFuture = _api.fetchAccount().then<UptimerAccountQuota?>(
@@ -238,17 +266,14 @@ class Uptimer extends _$Uptimer {
     } catch (e, s) {
       if (!ref.mounted || gen != _authGeneration || seq != _configsSeq) return;
       Loggers.app.warning('Uptimer listMonitors failed', e, s);
-      if (rethrowOnError) rethrow;
+      rethrow;
     }
   }
 
-  Future<UptimerMonitorConfig?> ensureConfig(
-    int id, {
-    bool rethrowOnError = false,
-  }) async {
+  Future<UptimerMonitorConfig?> ensureConfig(int id) async {
     final cached = state.configs[id];
     if (cached != null) return cached;
-    await loadConfigs(force: true, rethrowOnError: rethrowOnError);
+    await loadConfigs(force: true);
     if (!ref.mounted) return null;
     return state.configs[id];
   }
@@ -407,7 +432,10 @@ class Uptimer extends _$Uptimer {
     final gen = _authGeneration;
     await _api.assignGroup(monitorIds, groupName);
     if (ref.mounted && gen == _authGeneration) {
-      await Future.wait([refresh(force: true), loadConfigs(force: true)]);
+      await Future.wait([
+        refresh(force: true),
+        loadConfigs(force: true).then<void>((_) {}, onError: (_, _) {}),
+      ]);
     }
   }
 }

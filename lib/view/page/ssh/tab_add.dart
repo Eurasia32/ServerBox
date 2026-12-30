@@ -69,7 +69,7 @@ _ServerFilterResult _filterServers({
 }) {
   final state = ref.watch(serversProvider);
   final registry = ref.watch(tagRegistryProvider(TagScope.server));
-  final orderedIds = _sshSortPref.read().apply(
+  final orderedIds = ServerPickerSortPref.ssh.read().apply(
     state.serverOrder,
     state.servers,
   );
@@ -77,37 +77,11 @@ _ServerFilterResult _filterServers({
     for (final id in orderedIds) ?state.servers[id],
   ];
 
-  final tagCounts = <String, int>{};
-  var ungroupedCount = 0;
-  for (final spi in all) {
-    final itemTags = spi.tags;
-    if (itemTags == null || itemTags.isEmpty) {
-      ungroupedCount++;
-    } else {
-      for (final tag in itemTags.toSet()) {
-        tagCounts[tag] = (tagCounts[tag] ?? 0) + 1;
-      }
-    }
-  }
-
-  final tags = <String>[
-    for (final tag in registry.enabledNames)
-      if (tagCounts.containsKey(tag)) tag,
-    for (final tag in tagCounts.keys)
-      if (registry.isEnabled(tag) && !registry.enabledNames.contains(tag)) tag,
-  ];
-  final showUngrouped =
-      registry.hasUngroupedFilter &&
-      ungroupedCount > 0 &&
-      (tags.isNotEmpty || ungroupedCount < all.length);
-
-  final activeTag = switch (selectedTag) {
-    final t when isAllTagFilter(t) => t,
-    final t when isUngroupedTagFilter(t) =>
-      showUngrouped ? t : TagSwitcher.kDefaultTag,
-    final t when tags.contains(t) => t,
-    _ => TagSwitcher.kDefaultTag,
-  };
+  final summary = TagFilterSummary.of(
+    all.map((spi) => spi.tags),
+    registry: registry,
+  );
+  final activeTag = summary.resolveVisibleTag(selectedTag);
 
   final filtered = <Spi>[
     for (final spi in all)
@@ -120,8 +94,8 @@ _ServerFilterResult _filterServers({
 
   return (
     servers: filtered,
-    tags: tags,
-    showUngrouped: showUngrouped,
+    tags: summary.visibleTags,
+    showUngrouped: summary.showUngrouped,
     activeTag: activeTag,
   );
 }
@@ -243,8 +217,10 @@ class _Launchpad extends StatelessWidget {
               if (filtered.tags.isNotEmpty || filtered.showUngrouped)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 9),
-                  child: _TagFilterStrip(
-                    filtered: filtered,
+                  child: CompactTagFilterStrip(
+                    tags: filtered.tags,
+                    activeTag: filtered.activeTag,
+                    showUngrouped: filtered.showUngrouped,
                     onSelect: (t) => tag.value = t,
                   ),
                 ),
@@ -307,34 +283,14 @@ class _Launchpad extends StatelessWidget {
 
   Widget _buildDeviceHeading({required bool first}) {
     final top = first ? 4.0 : 16.0;
+    final padding = EdgeInsets.fromLTRB(3, top, 3, 7);
     if (!Rootfs.isAvailable) {
-      return GroupTitle(
-        libL10n.device,
-        padding: EdgeInsets.fromLTRB(3, top, 3, 7),
-      );
+      return GroupTitle(libL10n.device, padding: padding);
     }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(3, top, 3, 7),
-      child: Row(
-        children: [
-          Flexible(
-            child: MarkedTitle(
-              LocalShellBackend.isSupported
-                  ? '${libL10n.device} & Linux'.toUpperCase()
-                  : 'LINUX',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.9,
-                color: UIs.textGrey.color,
-              ),
-              mark: Feature.linux.mark(),
-            ),
-          ),
-          const SizedBox(width: 9),
-          const Expanded(child: Divider(height: 1)),
-        ],
-      ),
+    return GroupTitle(
+      LocalShellBackend.isSupported ? '${libL10n.device} & Linux' : 'Linux',
+      mark: Feature.linux.mark(),
+      padding: padding,
     );
   }
 
@@ -712,8 +668,10 @@ class _SideBar extends StatelessWidget {
                 if (filtered.tags.isNotEmpty || filtered.showUngrouped)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    child: _TagFilterStrip(
-                      filtered: filtered,
+                    child: CompactTagFilterStrip(
+                      tags: filtered.tags,
+                      activeTag: filtered.activeTag,
+                      showUngrouped: filtered.showUngrouped,
                       onSelect: (t) => tag.value = t,
                     ),
                   ),
@@ -1035,28 +993,11 @@ final class _LinuxLaunchTile extends StatelessWidget {
   }
 }
 
-final class _ServerTileRevealNotifier extends Notifier<bool> {
-  _ServerTileRevealNotifier(this._serverId);
-
-  // ignore: unused_field
-  final String _serverId;
-
-  @override
-  bool build() => false;
-
-  void toggle() => state = !state;
-}
-
-final _serverTileRevealProvider = NotifierProvider.autoDispose
-    .family<_ServerTileRevealNotifier, bool, String>(
-      _ServerTileRevealNotifier.new,
-    );
-
 /// Server row inside the phone launchpad's Servers card.
 ///
 /// Remote server addresses remain hidden at rest for screenshot privacy, and
 /// can be revealed on pointer hover or via the row's accessible details menu.
-final class _ServerLaunchTile extends ConsumerWidget {
+final class _ServerLaunchTile extends ConsumerStatefulWidget {
   const _ServerLaunchTile({
     super.key,
     required this.spi,
@@ -1072,28 +1013,42 @@ final class _ServerLaunchTile extends ConsumerWidget {
   final VoidCallback onJumpLive;
   final VoidCallback onEdit;
 
-  List<ContextMenuAction> _menuActions(WidgetRef ref, bool revealAddress) => [
-    if (!SpiRouteQuery.isLocalServer(spi))
+  @override
+  ConsumerState<_ServerLaunchTile> createState() => _ServerLaunchTileState();
+}
+
+final class _ServerLaunchTileState extends ConsumerState<_ServerLaunchTile> {
+  bool _revealAddress = false;
+
+  @override
+  void didUpdateWidget(covariant _ServerLaunchTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.spi.id != oldWidget.spi.id) {
+      _revealAddress = false;
+    }
+  }
+
+  List<ContextMenuAction> _menuActions() => [
+    if (!SpiRouteQuery.isLocalServer(widget.spi))
       ContextMenuAction(
-        icon: revealAddress
+        icon: _revealAddress
             ? Icons.visibility_off_outlined
             : Icons.visibility_outlined,
         text: libL10n.host,
-        onTap: () =>
-            ref.read(_serverTileRevealProvider(spi.id).notifier).toggle(),
+        onTap: () => setState(() => _revealAddress = !_revealAddress),
       ),
     ContextMenuAction(
       icon: Icons.edit_outlined,
       text: libL10n.edit,
-      onTap: onEdit,
+      onTap: widget.onEdit,
     ),
   ];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final spi = widget.spi;
     final scheme = Theme.of(context).colorScheme;
     final muted = scheme.onSurfaceVariant;
-    final revealAddress = ref.watch(_serverTileRevealProvider(spi.id));
     final proto = _spiProtocol(
       spi,
       effectiveTransport: ref.watchPresentEffectiveTransport(spi.id),
@@ -1103,7 +1058,7 @@ final class _ServerLaunchTile extends ConsumerWidget {
     return Hover(
       builder: (hovered) {
         final showAddr =
-            SpiRouteQuery.isLocalServer(spi) || hovered || revealAddress;
+            SpiRouteQuery.isLocalServer(spi) || hovered || _revealAddress;
         return ListTile(
           contentPadding: const EdgeInsets.fromLTRB(13, 0, 4, 0),
           leading: SideRowMark(
@@ -1138,15 +1093,15 @@ final class _ServerLaunchTile extends ConsumerWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (liveCount > 0)
+              if (widget.liveCount > 0)
                 _LiveCountPill(
-                  count: liveCount,
-                  onTap: onJumpLive,
+                  count: widget.liveCount,
+                  onTap: widget.onJumpLive,
                   mobileTarget: true,
                 ),
               ContextMenuButton(
                 tooltip: libL10n.more,
-                actions: () => _menuActions(ref, revealAddress),
+                actions: _menuActions,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
                   child: Icon(Icons.more_vert, size: 18, color: muted),
@@ -1154,16 +1109,16 @@ final class _ServerLaunchTile extends ConsumerWidget {
               ),
             ],
           ),
-          onTap: onTap,
+          onTap: widget.onTap,
           onLongPress: () => showContextMenu(
             context,
-            _menuActions(ref, revealAddress),
+            _menuActions(),
             title: spi.name,
           ),
         ).onSecondary(
           (pos) => showContextMenu(
             context,
-            _menuActions(ref, revealAddress),
+            _menuActions(),
             at: pos,
           ),
         );
@@ -1412,49 +1367,6 @@ final class _GroupedCardList extends StatelessWidget {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Horizontal tag filter strip reusing shared [TagOptionChip] components.
-final class _TagFilterStrip extends StatelessWidget {
-  const _TagFilterStrip({required this.filtered, required this.onSelect});
-
-  final _ServerFilterResult filtered;
-  final ValueChanged<String> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    return EdgeFadeRow(
-      child: Row(
-        spacing: 6,
-        children: [
-          TagOptionChip(
-            label: libL10n.all,
-            showHashPrefix: false,
-            compact: true,
-            selected: isAllTagFilter(filtered.activeTag),
-            onTap: () => onSelect(TagSwitcher.kDefaultTag),
-          ),
-          for (final tag in filtered.tags)
-            TagOptionChip(
-              label: tag,
-              showHashPrefix: false,
-              compact: true,
-              selected: tag == filtered.activeTag,
-              onTap: () => onSelect(tag),
-            ),
-          if (filtered.showUngrouped)
-            TagOptionChip(
-              label: l10n.ungrouped,
-              leadingIcon: Icons.label_off_outlined,
-              showHashPrefix: false,
-              compact: true,
-              selected: isUngroupedTagFilter(filtered.activeTag),
-              onTap: () => onSelect(kUngroupedTag),
-            ),
-        ],
       ),
     );
   }

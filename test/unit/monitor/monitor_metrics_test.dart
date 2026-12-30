@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/dist.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics_mapper.dart';
+import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/res/status.dart';
 
 import '../../helpers/rust_lib_helper.dart';
@@ -222,6 +223,26 @@ void main() {
       expect(status.osId, 'gentoo');
       expect(status.osIdLike, isEmpty);
     });
+  });
+
+  test('a rate is over the time between two samples, to the millisecond', () {
+    ServerStatus sample(ServerStatus prev, String at, int rx) =>
+        applyMonitorMetrics(
+          prev,
+          MonitorMetrics.fromJson({
+            'timestamp': at,
+            'server_name': 'test-server',
+            'cpu_usage': 0.0,
+            'memory': const {'total': 1, 'used': 0, 'free': 1, 'usage_percent': 0.0},
+            'swap': const {'total': 0, 'used': 0, 'usage_percent': 0.0},
+            'disk': const {'total': 1, 'used': 0, 'free': 1, 'usage_percent': 0.0},
+            'network': {'rx_bytes': rx, 'tx_bytes': 0},
+          }),
+        );
+    // 7.05 s, over which the seconds moved by 8.
+    var status = sample(InitStatus.status, '2026-08-22T00:00:00.960Z', 0);
+    status = sample(status, '2026-08-22T00:00:08.010Z', 70500);
+    expect(status.netSpeed.speedInBytesOf(), closeTo(10000, 1));
   });
 
   group('a payload from an agent older than this build', () {
@@ -493,6 +514,84 @@ void main() {
       expect(status.cpuFreqMhz, 2400);
       expect(status.topProcs.single.command, 'java');
       expect(status.topProcs.single.cpuPercent, 100);
+    });
+  });
+
+  group('MonitorMetrics tcp_states and iface_speeds converters', () {
+    Map<String, Object?> minimalBody(Map<String, Object?> extra) => {
+      'timestamp': '2026-08-22T00:00:00Z',
+      'server_name': 'test-server',
+      'cpu_usage': 0.0,
+      'memory': const {'total': 1, 'used': 0, 'free': 1, 'usage_percent': 0.0},
+      'swap': const {'total': 0, 'used': 0, 'usage_percent': 0.0},
+      'disk': const {'total': 1, 'used': 0, 'free': 1, 'usage_percent': 0.0},
+      'network': const {'rx_bytes': 0, 'tx_bytes': 0},
+      ...extra,
+    };
+
+    test('decodes typed tuple lists, skips malformed entries, and round-trips toJson', () {
+      final metrics = MonitorMetrics.fromJson(
+        minimalBody({
+          'tcp_states': [
+            ['ESTAB', 42],
+            ['LISTEN', '3'],
+            'not-a-list',
+            ['SHORT'],
+            [123, 5],
+            ['', 5],
+            ['ZERO', 0],
+            ['NEG', -4],
+            ['NAN', double.nan],
+            ['BAD', 'abc'],
+          ],
+          'iface_speeds': [
+            ['eth0', 2500],
+            ['eth1', '1000'],
+            'not-a-list',
+            ['SHORT'],
+            [99, 1000],
+            ['', 1000],
+            ['eth2', 0],
+            ['eth3', -100],
+            ['eth4', double.infinity],
+            ['eth5', 'fast'],
+          ],
+        }),
+      );
+
+      expect(metrics.tcpStates, const [
+        (state: 'ESTAB', count: 42),
+        (state: 'LISTEN', count: 3),
+      ]);
+      expect(metrics.ifaceSpeeds, const {'eth0': 2500, 'eth1': 1000});
+
+      final status = applyMonitorMetrics(InitStatus.status, metrics);
+      expect(status.tcpStates, const [
+        (state: 'ESTAB', count: 42),
+        (state: 'LISTEN', count: 3),
+      ]);
+      expect(status.ifaceSpeeds, const {'eth0': 2500, 'eth1': 1000});
+
+      final encoded = metrics.toJson();
+      expect(encoded['tcp_states'], const [
+        ['ESTAB', 42],
+        ['LISTEN', 3],
+      ]);
+      expect(encoded['iface_speeds'], const [
+        ['eth0', 2500],
+        ['eth1', 1000],
+      ]);
+    });
+
+    test('treats non-list tcp_states and iface_speeds as null', () {
+      final metrics = MonitorMetrics.fromJson(
+        minimalBody({
+          'tcp_states': 'corrupt',
+          'iface_speeds': {'eth0': 1000},
+        }),
+      );
+      expect(metrics.tcpStates, isNull);
+      expect(metrics.ifaceSpeeds, isNull);
     });
   });
 }

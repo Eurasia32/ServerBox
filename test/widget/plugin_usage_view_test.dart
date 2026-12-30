@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
-import 'package:server_box/view/widget/plugin_diagnostics_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_diagnostics_sheet.dart';
 
 void main() {
   testWidgets('what called a plugin is listed by the time it took', (

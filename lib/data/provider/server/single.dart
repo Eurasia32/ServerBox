@@ -10,11 +10,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/exec.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
+import 'package:server_box/core/route/connection_result.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/bounded_exec.dart';
@@ -23,6 +23,7 @@ import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/ssh/system_detector.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -42,8 +43,9 @@ import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/monitor_http_source.dart';
 import 'package:server_box/data/provider/server/script_source.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
@@ -52,7 +54,6 @@ import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/persistent_shell.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
-import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/src/rust/api/script.dart' as ffi;
 
 part 'single.g.dart';
@@ -149,7 +150,7 @@ abstract class ServerState with _$ServerState {
   /// hiding half of them behind a preference about *ordering* would take
   /// features away for no reason the user could see.
   ServerCapabilities get capabilities =>
-      ServerCapabilities.ofSpi(spi, granted: agentAccess);
+      SpiCapabilities.ofSpi(spi, granted: agentAccess);
 
   /// The transport currently carrying this server, falling back to the
   /// configured primary before any poll has answered.
@@ -263,36 +264,32 @@ mixin _ServerCore on _$ServerNotifier {
           ? state.clientViaHop
           : (same && state.activeRouteHasVia),
     );
-    unawaited(
-      ref.read(pluginHookDispatcherProvider).onServerRefreshed(
-        container: ref.container,
-        serverId: state.spi.id,
-        justConnected: !wasConnected,
-        transport: transport.name,
-      ),
-    );
+    final CommandExec? probeExec;
+    final String? probeTargetOs;
     if (transport == ServerTransport.ssh &&
         state.status.system != SystemType.windows) {
       final client = state.client;
       if (client != null && !client.isClosed) {
-        unawaited(
-          ref.read(pluginServiceProvider).runScheduledSshProbes(
-            container: ref.container,
-            serverId: state.spi.id,
-            targetOs: resolveCanonicalServerOs(state.status),
-            exec: SshExec(client),
-          ),
-        );
+        probeExec = SshExec(client);
+        probeTargetOs = resolveCanonicalServerOs(state.status);
+      } else {
+        probeExec = null;
+        probeTargetOs = null;
       }
     } else if (transport == ServerTransport.local) {
-      unawaited(
-        ref.read(pluginServiceProvider).runScheduledLocalProbes(
-          container: ref.container,
-          serverId: state.spi.id,
-          targetOs: resolveCanonicalServerOs(state.status, isLocal: true),
-        ),
-      );
+      probeExec = null;
+      probeTargetOs = resolveCanonicalServerOs(state.status, isLocal: true);
+    } else {
+      probeExec = null;
+      probeTargetOs = null;
     }
+    ref.read(serverLifecycleProvider).notifyServerRefreshed(
+      serverId: state.spi.id,
+      justConnected: !wasConnected,
+      transport: transport,
+      targetOs: probeTargetOs,
+      sshExec: probeExec,
+    );
   }
 
   SSHClient _adoptConnectedClient(SSHClient client, {bool viaHop = false}) {
@@ -307,7 +304,8 @@ mixin _ServerCore on _$ServerNotifier {
   }
   void _setFailedState(ServerStatus status);
   void _disconnectStatusSession(String serverId);
-  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial, bool unattended = false});
+  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial});
+  Future<CommandExec> ensureUnattendedScriptExec();
 }
 
 /// Result of attempting a single transport during [_refreshStatus].
@@ -432,11 +430,13 @@ class ServerNotifier extends _$ServerNotifier
         spi,
         preferNodeId: state.activeRouteNodeId,
         cancel: dialCancel,
-        timeout: timeout,
-        onKeyboardInteractive: onKeyboardInteractive,
-        unattended: unattended,
-        allowBrowserAuth: allowBrowserAuth,
-        allowProxyCommandPrompt: allowProxyCommandPrompt,
+        options: RouteDialOptions(
+          timeout: timeout,
+          onKeyboardInteractive: onKeyboardInteractive,
+          unattended: unattended,
+          allowBrowserAuth: allowBrowserAuth,
+          allowProxyCommandPrompt: allowProxyCommandPrompt,
+        ),
       );
       return (
         client: conn.client,
@@ -661,7 +661,8 @@ class ServerNotifier extends _$ServerNotifier
       mem: source.mem,
       disk: source.disk.toList(),
       tcp: source.tcp,
-      netSpeed: NetSpeed.copy(source.netSpeed),
+      netSpeed: NetSpeed.copy(source.netSpeed)
+        ..counted = state.spi.custom?.netDev,
       swap: source.swap,
       temps: Temperatures.copy(source.temps),
       system: system ?? source.system,
@@ -750,7 +751,12 @@ class ServerNotifier extends _$ServerNotifier
     if (spi.customSystemType != old.customSystemType) _systemDetected = false;
 
     if (!reconnect) {
-      state = state.copyWith(spi: spi);
+      if (spi.custom?.netDev != old.custom?.netDev) {
+        state.status.history.recountNetwork(spi.custom?.netDev);
+        state = state.copyWith(spi: spi, status: _copyStatus(state.status));
+      } else {
+        state = state.copyWith(spi: spi);
+      }
       // Installed now, not eventually. Clearing the flag is enough while the
       // server is between connections — the next one writes the script on its
       // way up — but on a connection that is staying open nothing else asks:
@@ -800,7 +806,7 @@ class ServerNotifier extends _$ServerNotifier
       agentVersion: null,
       agentCapabilities: null,
     );
-    _tellPluginsClosed(ffi_plugin.PluginDisconnectReason.edited);
+    _notifyServerClosed(ServerCloseReason.edited);
   }
 
   /// Publishes [caps] fetched outside the status poller (for example by a
@@ -976,12 +982,9 @@ class ServerNotifier extends _$ServerNotifier
     );
     if (!_deleted && ref.mounted) {
       publishCoreServerOffline(ref, state.spi.id);
-      unawaited(
-        ref.read(pluginHookDispatcherProvider).onServerFailed(
-          container: ref.container,
-          serverId: state.spi.id,
-          error: status.err,
-        ),
+      ref.read(serverLifecycleProvider).notifyServerFailed(
+        serverId: state.spi.id,
+        error: status.err,
       );
     }
   }
@@ -1007,17 +1010,14 @@ class ServerNotifier extends _$ServerNotifier
     );
     if (!_deleted && ref.mounted) {
       publishCoreServerOffline(ref, state.spi.id);
-      _tellPluginsClosed(ffi_plugin.PluginDisconnectReason.closed);
+      _notifyServerClosed(ServerCloseReason.closed);
     }
   }
 
-  void _tellPluginsClosed(ffi_plugin.PluginDisconnectReason reason) {
-    unawaited(
-      ref.read(pluginHookDispatcherProvider).onServerClosed(
-        container: ref.container,
-        serverId: state.spi.id,
-        reason: reason,
-      ),
+  void _notifyServerClosed(ServerCloseReason reason) {
+    ref.read(serverLifecycleProvider).notifyServerClosed(
+      serverId: state.spi.id,
+      reason: reason,
     );
   }
 
@@ -1523,7 +1523,17 @@ class ServerNotifier extends _$ServerNotifier
   /// [unattended]: connecting asks the person nothing, as
   /// [ensureUnattendedExec].
   @override
-  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial, bool unattended = false}) async {
+  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial}) =>
+      _ensureScriptExec(onSshDial: onSshDial);
+
+  @override
+  Future<CommandExec> ensureUnattendedScriptExec() =>
+      _ensureScriptExec(unattended: true);
+
+  Future<CommandExec> _ensureScriptExec({
+    VoidCallback? onSshDial,
+    bool unattended = false,
+  }) async {
     // Before the connect: a server edited or reconnected while it is pending
     // must not have this one's script written for it.
     final gen = _operationGeneration;
@@ -1679,10 +1689,13 @@ class ServerNotifier extends _$ServerNotifier
       // reason.
       if (!_isRefreshCurrent(gen, origSpi)) {
         Loggers.app.info('Discarded superseded shell connect for ${spi.name}: $e');
-        // The person's own answer stays theirs; a failure is the old server's.
-        if (e is SSHAuthAbortError ||
-            e is SshInteractionRequired ||
-            isSshAuthCancelled(e)) {
+        // The person's own answer stays theirs; a failure (or an edit
+        // cancelling the dial) is the old server's.
+        final isDialCancelled = e is DialCancelledException ||
+            (e is NodeDialFailure && e.error is DialCancelledException);
+        if (!isDialCancelled &&
+            (classifyDialFailure(e) == DialFailureClass.userDecision ||
+                isSshAuthCancelled(e))) {
           Error.throwWithStackTrace(e, s);
         }
         throw const ServerChangedConcurrently();
@@ -1705,6 +1718,4 @@ class ServerNotifier extends _$ServerNotifier
 
 extension IndividualServerStateExtension on ServerState {
   bool get canViewDetails => conn == ServerConn.finished;
-
-  String get id => spi.id;
 }

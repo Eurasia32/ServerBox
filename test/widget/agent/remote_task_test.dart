@@ -12,8 +12,6 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/provider/ai/remote_agent.dart';
-import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
@@ -36,6 +34,9 @@ class _FakeAgent {
   int flowStatusCode = 200;
   int flowReads = 0;
   Future<void> Function(int readIndex)? onFlowRead;
+
+  /// Before an answer's own request is answered.
+  Future<void> Function()? onAnswer;
   StreamController<String>? sseController;
   final List<HttpResponse> _sseResponses = [];
   final List<Map<String, dynamic>> answers = [];
@@ -46,7 +47,7 @@ class _FakeAgent {
 
   static Future<_FakeAgent> start() async {
     final agent = _FakeAgent._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
-    agent._server.listen(agent._serve);
+    listenAgentTestServer(agent._server, agent._serve);
     return agent;
   }
 
@@ -77,9 +78,13 @@ class _FakeAgent {
           ..contentType = ContentType('text', 'event-stream')
           ..chunkedTransferEncoding = false;
         final socket = await res.detachSocket();
-        socket.write(': ping\n\n');
-        await socket.drain<void>().catchError((_) {});
-        socket.destroy();
+        socket.done.ignore();
+        try {
+          socket.write(': ping\n\n');
+          await socket.drain<void>().catchError((_) {});
+        } finally {
+          socket.destroy();
+        }
         return;
       }
       res
@@ -127,6 +132,7 @@ class _FakeAgent {
       }
     } else if (path == '/api/v1/agent/flows/f1/answer') {
       answers.add(jsonDecode(bodyStr) as Map<String, dynamic>);
+      await onAnswer?.call();
       res.write(jsonEncode({'ok': true}));
     } else if (path == '/api/v1/agent/flows/f1/reply') {
       replies.add(jsonDecode(bodyStr) as Map<String, dynamic>);
@@ -144,6 +150,13 @@ class _FakeAgent {
       res.statusCode = 404;
     }
     await res.close();
+  }
+
+  /// Ends the event streams, as a lost connection does.
+  Future<void> dropStreams() async {
+    for (final r in [..._sseResponses]) {
+      await r.close().catchError((_) {});
+    }
   }
 
   Future<void> close() async {
@@ -182,20 +195,7 @@ void main() {
   late _FakeAgent agent;
   late HttpOverrides? prevHttp;
 
-  setUpAll(() async {
-    await initRustLibForTest();
-    container = ProviderContainer(
-      overrides: [
-        serversProvider.overrideWith(_FakeServersNotifier.new),
-        serverProvider.overrideWith2((_) => _FakeServerNotifier()),
-      ],
-    );
-    final unbind = AppContainer.bind(container);
-    addTearDown(() {
-      unbind();
-      container.dispose();
-    });
-  });
+  setUpAll(initRustLibForTest);
 
   setUp(() async {
     prevHttp = HttpOverrides.current;
@@ -210,12 +210,16 @@ void main() {
         url: agent.addr,
         pwd: 'pw',
       );
-    container.invalidate(serversProvider);
-    container.invalidate(serverProvider('s1'));
+    container = ProviderContainer(
+      overrides: [
+        serversProvider.overrideWith(_FakeServersNotifier.new),
+        serverProvider.overrideWith2((_) => _FakeServerNotifier()),
+      ],
+    );
   });
 
   tearDown(() async {
-    RemoteAgentTasks.reset();
+    container.dispose();
     await agent.close();
     await closeTestDb();
     HttpOverrides.global = prevHttp;
@@ -227,7 +231,8 @@ void main() {
     List<String>? capturedTitles,
   }) async {
     await tester.pumpWidget(
-      ProviderScope(
+      UncontrolledProviderScope(
+        container: container,
         child: MaterialApp(
           locale: const Locale('en'),
           localizationsDelegates: app_locale.appLocalizationsDelegates,
@@ -270,7 +275,6 @@ void main() {
   );
 
   Future<void> finishTest(WidgetTester tester) async {
-    RemoteAgentTasks.reset();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 15));
   }
@@ -445,6 +449,115 @@ void main() {
     expect(agent.answers.length, 1);
     expect(agent.answers.single['id'], 'p1');
     expect(agent.answers.single['action'], 'run');
+    await finishTest(tester);
+  });
+
+  testWidgets('an answer leaves the question that came after it', (tester) async {
+    final sse = agent.sseController = StreamController<String>.broadcast();
+    agent.flowDetail = {
+      'flow': {'id': 'f1', 'title': 'Restart nginx', 'status': 'waiting', 'line': '', 'mode': 'manual', 'waiting': 'confirm'},
+      'entries': const <Object?>[],
+      'pending': {'id': 'p1', 'kind': 'confirm', 'title': 'Approve command', 'command': 'sudo systemctl reload nginx'},
+    };
+    // The next question is on its way before the answer's request is done.
+    agent.onAnswer = () async {
+      sse.add(jsonEncode({
+        'type': 'pending',
+        'id': 'f1',
+        'pending': {'id': 'p2', 'kind': 'sudo', 'title': 'Password needed', 'user': 'admin', 'command': 'systemctl reload nginx'},
+      }));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    };
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    await pumpUntil(tester, () => sse.hasListener);
+
+    await tester.tap(find.text(libL10n.run));
+    await pumpUntil(tester, () => find.text('Password needed').evaluate().isNotEmpty);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    expect(agent.answers.single['id'], 'p1');
+    expect(find.text('Password needed'), findsOneWidget);
+    await finishTest(tester);
+  });
+
+  testWidgets('a stream that was lost and comes back reads the task again', (tester) async {
+    final sse = agent.sseController = StreamController<String>.broadcast();
+    Map<String, Object?> detail(String status, List<String> said) => {
+      'flow': {'id': 'f1', 'title': 'Live task', 'status': status, 'line': '', 'mode': 'auto'},
+      'entries': [
+        for (final (i, text) in said.indexed)
+          {
+            'id': 'e$i',
+            'seq': i + 1,
+            'type': 'message',
+            'message': {'role': 'user', 'content': [{'type': 'text', 'text': text}]},
+          },
+      ],
+    };
+    agent.flowDetail = detail('running', ['first']);
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    await pumpUntil(tester, () => sse.hasListener);
+    expect(find.text('first'), findsOneWidget);
+    final read = agent.flowReads;
+
+    agent.flowDetail = detail('done', ['first', 'said meanwhile']);
+    await tester.runAsync(agent.dropStreams);
+    await pumpUntil(tester, () => !sse.hasListener);
+    await tester.pump(const Duration(seconds: 2));
+    await pumpUntil(tester, () => agent.flowReads > read);
+    expect(find.text('said meanwhile'), findsOneWidget);
+    await finishTest(tester);
+  });
+
+  testWidgets('a read that fails leaves the task there, with another try', (tester) async {
+    final sse = agent.sseController = StreamController<String>.broadcast();
+    agent.flowDetail = {
+      'flow': {'id': 'f1', 'title': 'Live task', 'status': 'done', 'line': '', 'mode': 'auto'},
+      'entries': [
+        {
+          'id': 'e1',
+          'seq': 1,
+          'type': 'message',
+          'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'first'}]},
+        },
+      ],
+    };
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    await pumpUntil(tester, () => sse.hasListener);
+
+    agent.flowStatusCode = 500;
+    sse.add(jsonEncode({'type': 'resync'}));
+    await pumpUntil(tester, () => find.text(libL10n.retry).evaluate().isNotEmpty);
+    expect(find.text(libL10n.retry), findsOneWidget);
+    expect(find.text('first'), findsOneWidget);
+
+    agent.flowStatusCode = 200;
+    agent.flowDetail = {
+      'flow': {'id': 'f1', 'title': 'Live task', 'status': 'done', 'line': '', 'mode': 'auto'},
+      'entries': [
+        {
+          'id': 'e1',
+          'seq': 1,
+          'type': 'message',
+          'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'first'}]},
+        },
+        {
+          'id': 'e2',
+          'seq': 2,
+          'type': 'message',
+          'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'recovered'}]},
+        },
+      ],
+    };
+    final read = agent.flowReads;
+    await tester.tap(find.text(libL10n.retry));
+    await pumpUntil(tester, () => agent.flowReads > read && find.text('recovered').evaluate().isNotEmpty);
+    expect(agent.flowReads, greaterThan(read));
+    expect(find.text(libL10n.retry), findsNothing);
+    expect(find.text('recovered'), findsOneWidget);
     await finishTest(tester);
   });
 

@@ -2060,6 +2060,7 @@ ffi.PluginInfo _fakePlugin(String id, String title) => ffi.PluginInfo(
   hasWebUi: false,
   hasSettings: false,
   commands: const [],
+  hasDependencies: false,
   methods: const [],
   sourcePath: '',
 );

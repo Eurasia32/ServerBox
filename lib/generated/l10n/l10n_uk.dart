@@ -383,10 +383,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get startMinimized => 'Запускати згорнутим у трей';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Робота у фоні потребує постійного сповіщення, а застосунок не має дозволу на сповіщення. Натисніть, щоб дозволити.';
-
-  @override
   String get clearAllStatsContent =>
       'Ви впевнені, що хочете очистити всю статистику з\'єднань сервера? Цю дію не можна скасувати.';
 
@@ -2035,6 +2031,30 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pushJsonInvalid => 'не є припустимим JSON';
 
   @override
+  String get pushAddThisDevice => 'Додати цей пристрій';
+
+  @override
+  String get pushFillThisDeviceToken => 'Використати токен цього пристрою';
+
+  @override
+  String get pushTokenUnavailable =>
+      'Не вдалося отримати APNs-токен цього пристрою';
+
+  @override
+  String get pushPermissionDenied =>
+      'Сповіщення ServerBox вимкнено. Увімкніть їх у системних налаштуваннях, щоб отримати APNs Token цього пристрою.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return 'Для наступних iOS-каналів задано Token, але сервер приховує його значення, тому неможливо визначити, чи належить він цьому пристрою:\n$names\n\nУсе одно додати ще один канал?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Цей пристрій уже додано ($name)';
+  }
+
+  @override
   String get dataRetention => 'Зберігання даних';
 
   @override
@@ -2222,17 +2242,13 @@ class AppLocalizationsUk extends AppLocalizations {
   String get remoteDesktopPassword => 'Пароль (необов\'язково)';
 
   @override
-  String get remoteDesktopSavePassword => 'Зберегти пароль';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Зберігається в зашифрованій базі даних. Резервні копії містять збережені паролі й завжди зашифровані.';
-
-  @override
   String get remoteDesktopShareSession => 'Поділитися сеансом';
 
   @override
   String get remoteDesktopProtocol => 'Протокол';
+
+  @override
+  String get remoteDesktopRoute => 'Маршрут';
 
   @override
   String get remoteDesktopUniqueName =>
@@ -4657,11 +4673,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get inRange => 'за період';
 
   @override
-  String threadsFmt(int count) {
-    return 'Потоків: $count';
-  }
-
-  @override
   String get workspace => 'Робочий простір';
 
   @override
@@ -6435,11 +6446,6 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Показати мобільні ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => 'Пакетний імпорт';
 
   @override
@@ -7865,4 +7871,208 @@ class AppLocalizationsUk extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Ця резервна копія містить $count ProxyCommand. Вони не запускатимуться автоматично й вимагатимуть підтвердження перед першим підключенням.';
   }
+
+  @override
+  String get terminalImageUploading => 'Завантаження зображення...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Час очікування завантаження зображення вичерпано';
+
+  @override
+  String get terminalImageUploadFailed => 'Не вдалося завантажити зображення';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Розмір зображення перевищує ліміт $maxMb МіБ';
+  }
+
+  @override
+  String get routeVia => 'Шлях підключення';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Приватна IP — поза локальною мережею потрібен посередник або резервний маршрут';
+
+  @override
+  String get routeMultiShort => 'Мультимаршрут';
+
+  @override
+  String get routeMultiTitle => 'Кілька маршрутів (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Зберегти прямий LAN і додати резервний Tailscale, jump або проксі';
+
+  @override
+  String get routeGuideTitle => 'Схема маршрутизації';
+
+  @override
+  String get routeGuideJumpShort => 'Jump-хост';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Ціль у приватній підмережі та доступна через публічний бастіон-сервер.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Натисніть + на лінії чи маршруті, щоб об\'єднати ланцюжок (напр. Проксі → Бастіон → Ціль).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Через «Застосувати до інших» можна передати той самий ланцюжок групі серверів.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Підключення SSH або Monitor через локальний чи корпоративний SOCKS5 / HTTP проксі.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Проксі зберігаються як спільні вузли — інші сервери можуть обрати їх в один дотик.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Якщо системний Tailscale VPN увімкнено, залиште «Напряму»; без нього або для Headscale оберіть вбудований Tailscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Для цілей за subnet router (немає серед вузлів) скористайтеся «Через сервер» через шлюз.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Налаштуйте кілька маршрутів на одному сервері (прямий LAN удома + Tailscale/jump зовні) без дублювання карток.';
+
+  @override
+  String get routeGuideMultiDial =>
+      '«Послідовно» перемикається по черзі; «Гонка» підключається паралельно та обирає найшвидший.';
+
+  @override
+  String get routeGuideConfigureJump => 'Налаштувати jump-сервер';
+
+  @override
+  String get routeGuideConfigureProxy => 'Налаштувати проксі';
+
+  @override
+  String get routeGuideConfigureTs => 'Налаштувати Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Додати резервний маршрут (Розширений)';
+
+  @override
+  String get routeQuickAddHop => 'Додати проксі / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Перемкнуто у розширений режим';
+
+  @override
+  String get routeFailedSetupHop => 'Налаштувати проксі / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Налаштувати Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Додати резервний маршрут';
+
+  @override
+  String get smoothChart => 'Плавні графіки';
+
+  @override
+  String get smoothChartTip =>
+      'Малювати лінії історії метрик плавними кривими замість прямих відрізків';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Помилка автентифікації sudo або цей обліковий запис не має прав sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Помилка автентифікації sudo або обліковий запис $user не має прав sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo недоступний на цьому хості.';
+
+  @override
+  String get pluginDeps => 'Залежності';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Відсутні обов\'язкові утиліти: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'Відсутньо опціональних утиліт: $count';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Застаріла утиліта: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Встановлено';
+
+  @override
+  String get pluginDepsOutdated => 'Застаріла';
+
+  @override
+  String get pluginDepsManual => 'Вручну';
+
+  @override
+  String get pluginDepsRequired => 'Обов\'язково';
+
+  @override
+  String get pluginDepsOptional => 'Опціонально';
+
+  @override
+  String get pluginDepsRecommended => 'Рекомендовано';
+
+  @override
+  String get pluginDepsCommand => 'Точна команда';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Встановити ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count пак.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Лише вручну';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Репозиторій може бути недоступний або застарілий (EOL) — скопіюйте команду для виконання в терміналі.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Термінал';
+
+  @override
+  String get pluginDepsAllInstalled => 'Усі залежності встановлено';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Конфігурацію цільового сервера змінено; повторно перевірте залежності перед встановленням.';
+
+  @override
+  String get drive => 'Диск';
+
+  @override
+  String get interface => 'Інтерфейс';
+
+  @override
+  String get link => 'Зв\'язок';
+
+  @override
+  String get metric => 'Метрика';
+
+  @override
+  String get detail => 'Деталі';
+
+  @override
+  String get guest => 'Гість';
 }

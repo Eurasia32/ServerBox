@@ -1,6 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores;
-import 'package:flutter/foundation.dart';
+import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/data/store/picked_files.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -72,9 +72,6 @@ enum SyncCategory {
   /// Whether this device syncs it now.
   bool get on => group.on;
 
-  /// The switches that decide [on], to listen to.
-  Listenable get changes => group.changes;
-
   /// The category of a record of collection [c] (see `SyncRecorder`); null
   /// for one every sync carries.
   static SyncCategory? of(String c) => _byCollection[c];
@@ -88,6 +85,7 @@ enum SyncCategory {
     SyncThemes.c: settings,
     PickedFiles.c: files,
     SyncSkills.c: files,
+    PluginBackup.syncCollection: plugins,
     for (final store in [LlmStores.llm, LlmStores.tool, LlmStores.memory]) 'kv:${store.name}': ai,
     for (final store in [LlmStores.credential, LlmStores.mcpSecret]) 'kv:${store.name}': secrets,
     'kv:sudoPassword': secrets,

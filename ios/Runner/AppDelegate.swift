@@ -2,6 +2,7 @@ import UIKit
 import WidgetKit
 import Flutter
 import ActivityKit
+import BackgroundTasks
 import FileProvider
 import UserNotifications
 
@@ -166,6 +167,61 @@ import UserNotifications
         return out
     }
 
+    /// Maps a local directory path under `<App Group>/File Provider Storage/files`
+    /// to its `NSFileProviderItemIdentifier` (`files:/...`) and every ancestor
+    /// up to `files:/`, checking both the lexical and symlink-resolved forms so
+    /// aliased subdirectories and newly created parents also refresh in Files.
+    private static func fileProviderFilesIdentifiers(for rawPath: String) -> [NSFileProviderItemIdentifier] {
+        guard rawPath.hasPrefix("/"),
+              let groupURL = FileManager.default.containerURL(
+                  forSecurityApplicationGroupIdentifier: appGroupId
+              )
+        else { return [] }
+
+        func normalize(_ url: URL) -> String {
+            var p = url.standardizedFileURL.path
+            if p.hasPrefix("/private/") { p = String(p.dropFirst("/private".count)) }
+            while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+            return p
+        }
+
+        let filesURL = groupURL
+            .appendingPathComponent("File Provider Storage", isDirectory: true)
+            .appendingPathComponent("files", isDirectory: true)
+        let targetURL = URL(fileURLWithPath: rawPath)
+
+        let pairs: [(base: String, target: String)] = [
+            (normalize(filesURL), normalize(targetURL)),
+            (
+                normalize(filesURL.resolvingSymlinksInPath()),
+                normalize(targetURL.resolvingSymlinksInPath())
+            ),
+        ]
+
+        var seen = Set<String>()
+        var ids: [NSFileProviderItemIdentifier] = []
+        func append(_ raw: String) {
+            if seen.insert(raw).inserted {
+                ids.append(NSFileProviderItemIdentifier(raw))
+            }
+        }
+
+        for (base, target) in pairs {
+            if target == base {
+                append("files:/")
+                continue
+            }
+            guard target.hasPrefix(base + "/") else { continue }
+            let parts = target.dropFirst(base.count + 1).split(separator: "/")
+            for count in stride(from: parts.count, through: 1, by: -1) {
+                let rel = parts.prefix(count).joined(separator: "/")
+                append("files:/\(rel)")
+            }
+            append("files:/")
+        }
+        return ids
+    }
+
     /// The `aps-environment` of the embedded provisioning profile.
     private static func apsEnvironment() -> String {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
@@ -280,6 +336,11 @@ import UserNotifications
         }
 
         let mainChannel = FlutterMethodChannel(name: "tech.lolli.toolbox/main_chan", binaryMessenger: binaryMessenger)
+        PortForwardBackgroundTask.setOnCancelled { done in
+            mainChannel.invokeMethod("portForwardBgCancelled", arguments: nil) { _ in
+                done()
+            }
+        }
         mainChannel.setMethodCallHandler({(call: FlutterMethodCall, result: @escaping FlutterResult) -> Void in
             switch call.method {
             case "updateHomeWidget":
@@ -347,14 +408,45 @@ import UserNotifications
                     DynamicIslandBrand.shared.setColors(background: bg, foreground: fg)
                 }
                 result(nil)
-            // The Files app lists the systems again (`ios/LinuxFiles`).
+            // The Files app lists installed systems under `Linux/` (`ios/LinuxFiles`).
             case "linuxSystemsChanged":
-                NSFileProviderManager.default.signalEnumerator(for: .rootContainer) { _ in }
+                NSFileProviderManager.default.signalEnumerator(
+                    for: NSFileProviderItemIdentifier("linux:")
+                ) { _ in }
+                result(nil)
+            // Refreshes the unified `ServerBox` File Provider in the iOS Files app.
+            // With a directory path argument, signals that `files:/...` container;
+            // without one, refreshes `.rootContainer` and `files:/` after migration.
+            case "fileProviderChanged":
+                if let path = call.arguments as? String {
+                    for id in Self.fileProviderFilesIdentifiers(for: path) {
+                        NSFileProviderManager.default.signalEnumerator(for: id) { _ in }
+                    }
+                } else {
+                    NSFileProviderManager.default.signalEnumerator(for: .rootContainer) { _ in }
+                    NSFileProviderManager.default.signalEnumerator(
+                        for: NSFileProviderItemIdentifier("files:/")
+                    ) { _ in }
+                }
                 result(nil)
             // Whether something is in flight that suspension would cut off:
             // see [InFlightWork].
             case "setInFlightWork":
                 InFlightWork.set(call.arguments as? Bool ?? false)
+                result(nil)
+            case "syncPortForwardBgTask":
+                if let args = call.arguments as? [String: Any] {
+                    let active = args["active"] as? Bool ?? false
+                    let title = args["title"] as? String ?? ""
+                    let subtitle = args["subtitle"] as? String ?? ""
+                    let bytes = (args["transferredBytes"] as? NSNumber)?.int64Value ?? 0
+                    PortForwardBackgroundTask.sync(
+                        active: active,
+                        title: title,
+                        subtitle: subtitle,
+                        transferredBytes: bytes
+                    )
+                }
                 result(nil)
             case "setPrivacyBlur":
                 PrivacyBlur.shared.isEnabled = call.arguments as? Bool ?? false
@@ -444,12 +536,14 @@ import UserNotifications
         // raises NSInvalidArgumentException and terminates the app. Checked
         // with `otool -oV Flutter`: the selector is in the protocol's name
         // table with no imp behind it.
+        PortForwardBackgroundTask.shutdown()
         if #available(iOS 16.2, *) {
             stopLiveActivitySync()
         }
     }
 
     override func applicationWillTerminate(_ application: UIApplication) {
+        PortForwardBackgroundTask.shutdown()
         if #available(iOS 16.2, *) {
             stopLiveActivitySync()
         }
@@ -503,6 +597,320 @@ private enum InFlightWork {
         UIApplication.shared.endBackgroundTask(id)
         if task == id { task = .invalid }
     }
+}
+
+/// Extends background execution for active port forwards on iOS 26+ via
+/// `BGContinuedProcessingTask`, showing system progress and cancel UI while
+/// traffic flows. On iOS < 26 or if submission is declined, [InFlightWork]
+/// remains active as the fallback.
+///
+/// All task state transitions, progress updates, and completion calls are
+/// serialized on a single dedicated [DispatchQueue] so launch, channel syncs,
+/// expiration, and cancellation can never race or double-complete a task.
+private enum PortForwardBackgroundTask {
+    private static let queue = DispatchQueue(label: "tech.lolli.toolbox.port-forward-bg")
+    private static var onCancelled: ((@escaping () -> Void) -> Void)?
+
+    private static var desiredActive = false
+    private static var latestTitle = ""
+    private static var latestSubtitle = ""
+    private static var latestBytes: Int64 = 0
+    private static var activeObserver: NSObjectProtocol?
+
+    #if compiler(>=6.2)
+    private static var registeredIdentifier: String?
+    private static var submitInFlight = false
+    private static var submitGeneration: UInt64 = 0
+    private static var attemptedInForeground = false
+    private static var activeTaskObj: AnyObject?
+    private static var taskBaseBytes: Int64 = 0
+    private static var lastReportedTitle = ""
+    private static var lastReportedSubtitle = ""
+    #endif
+
+    static func setOnCancelled(_ handler: @escaping (@escaping () -> Void) -> Void) {
+        queue.async {
+            onCancelled = handler
+        }
+    }
+
+    static func sync(
+        active: Bool,
+        title: String,
+        subtitle: String,
+        transferredBytes: Int64
+    ) {
+        #if compiler(>=6.2)
+        guard #available(iOS 26.0, *) else { return }
+        ensureActiveObserver()
+        let isForegroundActive = UIApplication.shared.applicationState == .active
+        let normalizedTitle = title.isEmpty ? "Port Forward" : title
+        let clampedBytes = max(0, transferredBytes)
+
+        queue.async {
+            let becameActive = active && !desiredActive
+            desiredActive = active
+            latestTitle = normalizedTitle
+            latestSubtitle = subtitle
+            latestBytes = clampedBytes
+
+            if !active {
+                attemptedInForeground = false
+                submitInFlight = false
+                submitGeneration &+= 1
+                if let id = registeredIdentifier {
+                    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+                }
+                if let task = activeTaskObj as? BGContinuedProcessingTask {
+                    settleOnQueue(task, success: true, userCancelled: false)
+                }
+                return
+            }
+
+            if let running = activeTaskObj as? BGContinuedProcessingTask {
+                applyProgressAndCopyOnQueue(to: running)
+                return
+            }
+
+            // Only submit on the inactive->active transition (or when returning
+            // to foreground via `didBecomeActiveNotification`), never on every
+            // 1s byte-progress refresh after a prior submission failed.
+            if becameActive {
+                attemptedInForeground = false
+            }
+            if isForegroundActive && !submitInFlight && !attemptedInForeground {
+                submitOnQueue()
+            }
+        }
+        #endif
+    }
+
+    static func shutdown() {
+        #if compiler(>=6.2)
+        guard #available(iOS 26.0, *) else { return }
+        queue.sync {
+            desiredActive = false
+            attemptedInForeground = false
+            submitInFlight = false
+            submitGeneration &+= 1
+            if let id = registeredIdentifier {
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+            }
+            if let task = activeTaskObj as? BGContinuedProcessingTask {
+                settleOnQueue(task, success: false, userCancelled: false)
+            }
+        }
+        #endif
+    }
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private static func ensureActiveObserver() {
+        guard activeObserver == nil else { return }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            guard UIApplication.shared.applicationState == .active else { return }
+            queue.async {
+                attemptedInForeground = false
+                if desiredActive, activeTaskObj == nil, !submitInFlight {
+                    submitOnQueue()
+                }
+            }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func ensureRegisteredOnQueue() -> String? {
+        if let existing = registeredIdentifier {
+            return existing
+        }
+        guard let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty else {
+            return nil
+        }
+        // Single concrete identifier matching `$(PRODUCT_BUNDLE_IDENTIFIER).portForward.*`
+        // registered once for the process lifetime so repeated sessions never
+        // accumulate orphaned launch handlers in `BGTaskScheduler`.
+        let identifier = "\(bundleId).portForward.active"
+        let registered = BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: identifier,
+            using: queue
+        ) { task in
+            handleLaunchOnQueue(task: task)
+        }
+        guard registered else {
+            NSLog("PortForwardBackgroundTask: failed to register %@", identifier)
+            return nil
+        }
+        registeredIdentifier = identifier
+        return identifier
+    }
+
+    @available(iOS 26.0, *)
+    private static func submitOnQueue() {
+        guard desiredActive, activeTaskObj == nil, !submitInFlight else { return }
+        attemptedInForeground = true
+        guard let identifier = ensureRegisteredOnQueue() else { return }
+
+        let request = BGContinuedProcessingTaskRequest(
+            identifier: identifier,
+            title: latestTitle.isEmpty ? "Port Forward" : latestTitle,
+            subtitle: latestSubtitle
+        )
+        request.strategy = .fail
+        request.requiredResources = []
+        submitInFlight = true
+        submitGeneration &+= 1
+        let gen = submitGeneration
+
+        if #available(iOS 27.0, *) {
+            BGTaskScheduler.shared.submitTaskRequest(request) { error in
+                queue.async {
+                    if submitGeneration == gen {
+                        submitInFlight = false
+                    }
+                    if let error = error {
+                        NSLog("PortForwardBackgroundTask: submit failed (%@): %@", identifier, error.localizedDescription)
+                    }
+                }
+            }
+        } else {
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                if submitGeneration == gen {
+                    submitInFlight = false
+                }
+            } catch {
+                if submitGeneration == gen {
+                    submitInFlight = false
+                }
+                NSLog("PortForwardBackgroundTask: submit failed (%@): %@", identifier, error.localizedDescription)
+            }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func handleLaunchOnQueue(task: BGTask) {
+        submitInFlight = false
+        guard let continued = task as? BGContinuedProcessingTask else {
+            task.setTaskCompleted(success: false)
+            return
+        }
+
+        if !desiredActive {
+            continued.setTaskCompleted(success: true)
+            return
+        }
+
+        if let previous = activeTaskObj as? BGContinuedProcessingTask, previous !== continued {
+            settleOnQueue(previous, success: true, userCancelled: false)
+        }
+
+        activeTaskObj = continued
+        taskBaseBytes = latestBytes
+        lastReportedTitle = continued.title
+        lastReportedSubtitle = continued.subtitle
+
+        continued.progress.totalUnitCount = 10_000
+        continued.progress.completedUnitCount = 1
+
+        continued.progress.cancellationHandler = {
+            queue.async {
+                settleOnQueue(continued, success: false, userCancelled: true)
+            }
+        }
+        continued.expirationHandler = {
+            queue.async {
+                let userCancelled = continued.progress.isCancelled
+                settleOnQueue(continued, success: false, userCancelled: userCancelled)
+            }
+        }
+
+        if continued.progress.isCancelled {
+            settleOnQueue(continued, success: false, userCancelled: true)
+            return
+        }
+
+        applyProgressAndCopyOnQueue(to: continued)
+    }
+
+    @available(iOS 26.0, *)
+    private static func applyProgressAndCopyOnQueue(to task: BGContinuedProcessingTask) {
+        guard (activeTaskObj as? BGContinuedProcessingTask) === task else { return }
+
+        // Smooth, strictly non-regressing logarithmic progress on a fixed
+        // 10,000-unit scale relative to bytes transferred during this task.
+        let deltaBytes = max(Int64(0), latestBytes - taskBaseBytes)
+        let deltaKiB = Double(deltaBytes) / 1024.0
+        let units = min(Int64(9_999), max(Int64(1), Int64(1.0 + 180.0 * log1p(deltaKiB))))
+        let progress = task.progress
+        if progress.totalUnitCount != 10_000 {
+            progress.totalUnitCount = 10_000
+        }
+        if units > progress.completedUnitCount {
+            progress.completedUnitCount = units
+        }
+
+        if latestTitle != lastReportedTitle || latestSubtitle != lastReportedSubtitle {
+            lastReportedTitle = latestTitle
+            lastReportedSubtitle = latestSubtitle
+            task.updateTitle(latestTitle, subtitle: latestSubtitle)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func settleOnQueue(
+        _ task: BGContinuedProcessingTask,
+        success: Bool,
+        userCancelled: Bool
+    ) {
+        guard (activeTaskObj as? BGContinuedProcessingTask) === task else { return }
+        activeTaskObj = nil
+        lastReportedTitle = ""
+        lastReportedSubtitle = ""
+        task.progress.cancellationHandler = nil
+        if userCancelled {
+            desiredActive = false
+            attemptedInForeground = false
+        }
+
+        if success {
+            let progress = task.progress
+            if progress.totalUnitCount <= 0 {
+                progress.totalUnitCount = 1
+            }
+            progress.completedUnitCount = progress.totalUnitCount
+            task.setTaskCompleted(success: true)
+            return
+        }
+
+        if userCancelled, let cancelHandler = onCancelled {
+            // Deliver cancellation to Dart on the main thread before completing
+            // the background task so listeners close before iOS suspends the
+            // process, bounded by a short timeout to honor expiration deadlines.
+            var completed = false
+            let finish = {
+                queue.async {
+                    guard !completed else { return }
+                    completed = true
+                    task.setTaskCompleted(success: false)
+                }
+            }
+            DispatchQueue.main.async {
+                cancelHandler(finish)
+            }
+            queue.asyncAfter(deadline: .now() + .milliseconds(300)) {
+                guard !completed else { return }
+                completed = true
+                task.setTaskCompleted(success: false)
+            }
+        } else {
+            task.setTaskCompleted(success: false)
+        }
+    }
+    #endif
 }
 
 /// The app's `UIApplication`, for the one action it has to see first: paste.

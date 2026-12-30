@@ -22,11 +22,17 @@ import 'package:server_box/data/model/app/error.dart';
 /// and a connection nobody claims is dropped by the agent after a few
 /// seconds. Closing the control socket stops the listener.
 class MonitorRemoteListener {
-  MonitorRemoteListener._(this._socket, this._claim, this._connectLocal);
+  MonitorRemoteListener._(
+    this._socket,
+    this._claim,
+    this._connectLocal, {
+    this.onBytes,
+  });
 
   final WebSocket _socket;
   final Future<SshTunnelChannel> Function(String id) _claim;
   final Future<Socket> Function() _connectLocal;
+  final void Function(int bytes)? onBytes;
 
   final _ready = Completer<int>();
   final _done = Completer<void>();
@@ -63,9 +69,15 @@ class MonitorRemoteListener {
     required Future<SshTunnelChannel> Function(String id) claim,
     required Future<Socket> Function() connectLocal,
     void Function(MonitorRemoteListener listener)? onCreated,
+    void Function(int bytes)? onBytes,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    final listener = MonitorRemoteListener._(socket, claim, connectLocal);
+    final listener = MonitorRemoteListener._(
+      socket,
+      claim,
+      connectLocal,
+      onBytes: onBytes,
+    );
     listener._sub = socket.listen(
       listener._onFrame,
       onError: (Object e, StackTrace s) {
@@ -92,9 +104,13 @@ class MonitorRemoteListener {
       );
       listener.port = await listener._ready.future.timeout(
         timeout,
-        onTimeout: () => throw const MonitorHttpErr(
+        onTimeout: () => throw MonitorHttpErr(
           type: MonitorHttpErrType.net,
           message: 'The Monitor did not start listening in time',
+          cause: TimeoutException(
+            'The Monitor did not start listening in time',
+            timeout,
+          ),
         ),
       );
     } catch (_) {
@@ -165,7 +181,7 @@ class MonitorRemoteListener {
         await channel.close();
         return;
       }
-      final bridge = SshTunnelBridge(socket, channel);
+      final bridge = SshTunnelBridge(socket, channel, onBytes: onBytes);
       _bridges.add(bridge);
       await bridge.pipe();
       _bridges.remove(bridge);

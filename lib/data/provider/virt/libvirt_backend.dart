@@ -5,6 +5,8 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:meta/meta.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/local/server.dart';
+import 'package:server_box/core/monitor/detached_run.dart' show DetachedRunUnavailable;
+import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
@@ -12,8 +14,6 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/virt/virt.dart';
-import 'package:server_box/data/model/virt/virt_backup.dart';
-import 'package:server_box/data/model/virt/virt_backup_schedule.dart';
 import 'package:server_box/data/model/virt/virt_console.dart';
 import 'package:server_box/data/model/virt/virt_create.dart';
 import 'package:server_box/data/model/virt/virt_detail.dart';
@@ -119,6 +119,7 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
 
   /// Loads host state without raising interactive prompts (for periodic
   /// automatic refreshes).
+  @override
   Future<VirtSnapshot> loadUnattended() => _load(unattended: true);
 
   Future<VirtSnapshot> _load({required bool unattended}) async {
@@ -226,7 +227,7 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
 
 /// What every part of [LibvirtBackend] stands on: how it reaches the host,
 /// sudo, and running a script.
-abstract class _LibvirtCore implements VirtBackend {
+abstract class _LibvirtCore extends VirtBackend {
   _LibvirtCore({
     required this.serverId,
     required this._exec,
@@ -372,6 +373,7 @@ abstract class _LibvirtCore implements VirtBackend {
   /// [VirtErrType.sudoPasswordRequired]. Kept in memory for this backend's
   /// life, and by `SudoPassword` for the session (the provider's
   /// `provideSudoPassword`); a rejected one is forgotten by both.
+  @override
   void provideSudoPassword(String password) {
     final value = password.isEmpty ? null : password;
     if (_rememberSudoPassword?.call() ?? true) {
@@ -387,6 +389,7 @@ abstract class _LibvirtCore implements VirtBackend {
   }
 
   /// Drops a one-time sudo password supplied while in-memory retention is off.
+  @override
   void clearTransientSudoPassword() {
     _transientSudoPassword = null;
   }
@@ -410,7 +413,11 @@ abstract class _LibvirtCore implements VirtBackend {
 
     ffi.VirtFfiError? refused;
     if (!_viaSudo) {
-      final result = await _exec1(() => exec.run(script, entry: 'sh'));
+      final result = await _exec1(
+        () async =>
+            (action ? await _runLong(exec, script, SudoEntry.direct) : null) ??
+            await exec.run(script, entry: 'sh'),
+      );
       try {
         return await parse(raw: result.combined);
       } on ffi.VirtFfiError catch (e) {
@@ -424,14 +431,25 @@ abstract class _LibvirtCore implements VirtBackend {
     }
 
     final password = _currentSudoPassword;
-    final result = await _exec1(
-      () => PrivilegedExec.run(
+    final result = await _exec1(() async {
+      if (action && exec is MonitorExec) {
+        final let = await PrivilegedExec.run(exec, 'true', isRoot: false, password: password);
+        if (!let.succeeded) return let;
+        final done = await _runLong(
+          exec,
+          script,
+          password == null ? SudoEntry.sudoNoPassword : SudoEntry.sudoPassword,
+          password: password,
+        );
+        if (done != null) return done;
+      }
+      return PrivilegedExec.run(
         exec,
         script,
         isRoot: false,
         password: password,
-      ),
-    );
+      );
+    });
     if (result.sudoRejected) {
       if (password == null) {
         throw const VirtErr(
@@ -463,6 +481,26 @@ abstract class _LibvirtCore implements VirtBackend {
         );
       }
       throw _toErr(e, action: action);
+    }
+  }
+
+  /// Runs a [script] that changes something for as long as it takes. A Monitor
+  /// ends a command after a minute, and the copy of a disk half way: its
+  /// clean-up goes with it, while libvirt goes on. Null where [exec] needs
+  /// nothing of the kind, or cannot: nothing was run then.
+  Future<ExecResult?> _runLong(
+    CommandExec exec,
+    String script,
+    SudoEntry entry, {
+    String? password,
+  }) async {
+    if (exec is! MonitorExec) return null;
+    final out = StringBuffer();
+    try {
+      final code = await exec.runLong(script, entry: entry, password: password, onOutput: out.write);
+      return ExecResult(exitCode: code, stdout: out.toString(), stderr: '');
+    } on DetachedRunUnavailable {
+      return null;
     }
   }
 
