@@ -77,7 +77,7 @@ Monitor 只有一个账号，只用密码登录；它可以做 Monitor 运行所
 
 客户端会按 Monitor 保存 `device` token（App 保存在 Keychain 或 Keystore，面板保存在 `localStorage`），并在之后每次登录时发送。`name` 是设备在 `GET /live` 中显示的名称；未提供时使用 User-Agent，最多 80 个字符，并会丢弃控制字符。每次登录，无论成功或被拒绝，都会写入 audit（`login`、地址，以及 `device known`、`new device`、`wrong password` 或 `throttled`）；其中不保存密码或 token。
 
-登录会按来源地址和调用方限流：已知设备（其 token 以 SHA-256 形式保存，自上次使用起保留 180 天，最多保留最近使用的 64 个设备）使用独立计数器；其他客户端共用一个计数器；已登录调用方再次输入密码时，使用这些调用方共用的另一个计数器。因此，未知客户端的失败不会锁定之前登录过的设备。每个地址和设备可有 3 次失败，共享计数器可有 20 次；超过后延迟从 1 秒开始逐次翻倍，最高 5 分钟。修改密码会清除所有设备。
+登录会按调用方限流：已知设备（其 token 以 SHA-256 形式保存，自上次使用起保留 180 天，最多保留最近使用的 64 个设备）使用独立计数器；已登录调用方再次输入密码时，使用这些调用方共用的计数器；其他客户端同时使用两个计数器，一个按来源地址，一个由它们共用。因此，未知客户端的失败不会锁定之前登录过的设备。请求来自本机代理或 `[server] trusted_proxies` 中的代理时，来源地址取 `X-Forwarded-For` 或 `Forwarded` 中最后一个不是代理的地址，否则取连接自身的地址。每个地址和设备可有 3 次失败，共享计数器可有 20 次；超过后延迟从 1 秒开始逐次翻倍，最高 5 分钟。修改密码会清除所有设备。
 
 `server_box_monitor password` 在命令行中直接修改数据库中的密码（`--password-env VAR` 从环境变量读取），没有账号时会创建它。
 
@@ -169,6 +169,10 @@ MCP 通道不接收 `sudo` 密码：需要 root 的操作会返回 `sudo_rejecte
 `/api/v1/fs/*` 可以访问 Monitor 的系统账户能访问的一切，但不包括 Monitor 自身的状态：数据库及其 journal 文件、`jwt.secret`、`credentials.key`、`initial-admin-credentials.txt`、`config.toml` 及其备份、`.env`、TLS 证书和私钥、自定义命令目录、blob 存储、stack 的 `.env` 文件和容器备份。这些路径在解析 symlink 后匹配，访问时返回 `403`，不出现在列表中，其所在目录也不能重命名、删除或 chmod。
 
 `PUT /fs/write`（query）和 `POST /fs/rename`（body）接受 `no_replace`：写入或重命名落地时目标已存在，则返回 `409 exists`，不替换（feature `fs_no_replace`）。
+
+### 整体保存的列表
+
+`/snippets`、`/desktops`、`/bmc`、`/custom-cmds`、`/push`、`/settings`、`/agent/settings`、`/agent/mcp` 和 `/agent/permissions` 整体读取、整体替换。`GET` 返回 `revision`，标识所读到的内容。`PUT …?revision=<revision>` 在已存储的列表与之不同时返回 `409 changed_elsewhere`；此时应重新读取，并在新的内容上修改。不带 `revision` 的 `PUT` 会直接替换已存储的内容。
 
 ### Terminal endpoint
 

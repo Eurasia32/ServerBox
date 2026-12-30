@@ -4,13 +4,11 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/tailscale/manager.dart';
-import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/entity_helpers.dart';
-import 'package:server_box/data/provider/file_transfer.dart';
-import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
-import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
+import 'package:server_box/data/provider/server/reconnect.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -85,86 +83,77 @@ class TailscaleAccountNotifier extends _$TailscaleAccountNotifier {
   }
 
   void refreshAffectedServers(String accountId) {
-    final affectedIds = Stores.tailscaleAccount.serverIdsUsing(accountId);
-    final servers = ref.read(serversProvider);
-    for (final serverId in affectedIds) {
-      TryLimiter.reset(serverId);
-      final spi = servers.servers[serverId];
-      if (spi == null) continue;
-      // The person's to connect again, or never connected by itself.
-      if (servers.manualDisconnectedIds.contains(serverId)) continue;
-      if (spi.autoConnect != true &&
-          ref.read(serverProvider(serverId)).conn == ServerConn.disconnected) {
-        continue;
-      }
-      unawaited(
-        ref.read(serverProvider(serverId).notifier).refresh().catchError((Object e, StackTrace s) {
-          Loggers.app.warning('tailscale refresh server ($serverId)', e, s);
-        }),
-      );
-    }
+    final affected = Stores.tailscaleAccount.serverIdsUsing(accountId);
+    affected.forEach(TryLimiter.reset);
+    reconnectServers(
+      ref.read,
+      serversKeptConnected(ref.read, affected),
+      why: 'tailscale account',
+      drop: false,
+    );
   }
 
-  /// Deletes [account] and its device-local `tsnet` node and state directory.
+  /// Deletes the account with [id] and its device-local `tsnet` node and state
+  /// directory.
   ///
   /// Throws `SharedObjectInUseException` if any active `TailscaleNode` or
-  /// server still references [account] (clearing the deletion mark and
-  /// rethrowing without detaching those routes — callers must handle the
-  /// exception and ask the user to remove references before retrying).
-  void delete(TailscaleAccount account) {
+  /// server still references [id] (clearing the deletion mark and rethrowing
+  /// without detaching those routes — callers must handle the exception and ask
+  /// the user to remove references before retrying).
+  Future<void> delete(String id) async {
+    final account =
+        state.accounts.firstWhereOrNull((e) => e.id == id) ??
+        Stores.tailscaleAccount.fetchOne(id);
     // Block cross-isolate worker dials before tearing down storage; reverse
     // the native + Dart deletion mark if the transaction fails so the account
     // stays usable.
-    TailscaleManager.shared.markAccountDeleted(account.id);
+    TailscaleManager.shared.markAccountDeleted(id);
 
     late final Set<String> affectedIds;
     try {
-      affectedIds = Stores.tailscaleAccount.serverIdsUsing(account.id);
-      Stores.tailscaleAccount.deleteById(account.id, notify: false);
+      affectedIds = Stores.tailscaleAccount.serverIdsUsing(id);
+      Stores.tailscaleAccount.deleteById(id, notify: false);
     } catch (_) {
-      TailscaleManager.shared.clearAccountDeleted(account.id);
+      TailscaleManager.shared.clearAccountDeleted(id);
       rethrow;
     }
 
-    final pendingCommitting = ref
-        .read(fileTransferProvider.notifier)
-        .cancelUsingTailscaleAccount(account.id, account: account);
+    final pendingCommitting = account == null
+        ? Future<void>.value()
+        : ref
+              .read(serverLifecycleProvider)
+              .notifyTailscaleAccountDeleted(account);
 
     Stores.tailscaleAccount.invalidate();
     state = state.copyWith(
-      accounts: state.accounts.where((e) => e.id != account.id).toList(),
+      accounts: state.accounts.withoutId(id, (e) => e.id),
     );
-    unawaited(
-      TailscaleManager.shared
-          .onAccountDeleted(account, waitFor: pendingCommitting)
-          .catchError((Object e, StackTrace s) {
-            Loggers.app.warning('tailscale delete cleanup (${account.id})', e, s);
-          }),
-    );
-    try {
-      ref.read(routeNodesProvider.notifier).reload();
-    } catch (e, s) {
-      Loggers.app.warning(
-        'Reload route nodes after deleting Tailscale account ${account.id}',
-        e,
-        s,
+    if (account != null) {
+      unawaited(
+        TailscaleManager.shared
+            .onAccountDeleted(account, waitFor: pendingCommitting)
+            .catchError((Object e, StackTrace s) {
+              Loggers.app.warning('tailscale delete cleanup ($id)', e, s);
+            }),
       );
     }
-
     if (affectedIds.isNotEmpty) {
       for (final serverId in affectedIds) {
         TryLimiter.reset(serverId);
       }
-      unawaited(
-        ref
-            .read(serversProvider.notifier)
-            .reloadRoutes()
-            .catchError((Object e, StackTrace s) {
-              Loggers.app.warning('tailscale reload servers after delete', e, s);
-            }),
+    }
+    try {
+      Stores.node.dropCache();
+      ref.read(serverLifecycleProvider).notifyTopologyChanged();
+      await ref
+          .read(serversProvider.notifier)
+          .reloadRoutes(refreshConnections: false);
+    } catch (e, s) {
+      Loggers.app.warning(
+        'Reload route nodes after deleting Tailscale account $id',
+        e,
+        s,
       );
     }
   }
-
-  int serversUsing(String id) => Stores.tailscaleAccount.serversUsing(id);
 }

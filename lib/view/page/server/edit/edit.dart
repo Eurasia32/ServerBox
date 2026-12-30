@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:fl_lib_scan/fl_lib_scan.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:icons_plus/icons_plus.dart';
@@ -13,11 +12,8 @@ import 'package:server_box/core/cloudflare/manager.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/server.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
-import 'package:server_box/core/ssh/mosh.dart'
-    show isValidMoshPort, isValidMoshServerPath;
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/ssh_discovery/sources.dart';
 import 'package:server_box/core/ssh_discovery/ssh_config.dart';
@@ -32,8 +28,7 @@ import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
-
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
@@ -42,7 +37,6 @@ import 'package:server_box/data/model/server/geo.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart' show SshProxy;
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/model/server/wol_cfg.dart';
@@ -60,70 +54,38 @@ import 'package:server_box/src/rust/api/cloudflare.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
+import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/private_key/edit.dart';
-import 'package:server_box/view/page/route/nodes_page.dart' show nodeKindIcon;
+import 'package:server_box/view/page/route/node_kind_ui.dart' show nodeKindIcon;
+import 'package:server_box/view/page/route/route_draft.dart';
+import 'package:server_box/view/page/route/tailcat_qr.dart' as tailcat_qr;
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/custom_cmds.dart';
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
+import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/server/edit/route_switch_sheet.dart';
 import 'package:server_box/view/page/server/edit/sections.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/proxy_command_sheet.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
-part 'actions.dart';
-part 'widget.dart';
+export 'package:server_box/view/page/edit_args.dart'
+    show ServerDraft, ServerEditArgs, ServerEditSection;
 
-/// A group of the editor to open on arrival, for a page that sent the user
-/// here to fill in that group.
-enum ServerEditSection {
-  /// Proxmox VE, from a server the Virtualization tab found running it.
-  /// Gets the local API address when nothing is configured yet.
-  pve,
-}
-
-/// What a new server's form starts with, from outside the app. Nothing
-/// secret: see `AddServerLink`.
-typedef ServerDraft = ({String? name, String? host, int? port, String? user});
-
-final class ServerEditArgs {
-  /// The server being edited. Null for a new one.
-  final Spi? spi;
-
-  /// Filled into a new server's form. Saved only by the user.
-  final ServerDraft? draft;
-
-  /// Pre-selects a userspace Tailscale account for SSH when drafting from a peer.
-  final String? tailscaleAccountId;
-
-  /// Pre-filled Tailcat peer address (`tc...`), opening the editor in Advanced mode.
-  final String? tailcatAddress;
-
-  /// Opened and scrolled to once the page is laid out.
-  final ServerEditSection? section;
-
-  const ServerEditArgs(Spi this.spi, {this.section})
-    : draft = null,
-      tailscaleAccountId = null,
-      tailcatAddress = null;
-
-  const ServerEditArgs.draft(
-    ServerDraft this.draft, {
-    this.tailscaleAccountId,
-  }) : spi = null,
-       tailcatAddress = null,
-       section = null;
-
-  const ServerEditArgs.tailcat(String this.tailcatAddress)
-    : spi = null,
-      draft = null,
-      tailscaleAccountId = null,
-      section = null;
-}
+part 'actions_discovery.dart';
+part 'actions_routes.dart';
+part 'actions_save.dart';
+part 'actions_sections.dart';
+part 'widget_behaviour.dart';
+part 'widget_connection.dart';
+part 'widget_monitor.dart';
+part 'widget_sections.dart';
+part 'widget_ssh.dart';
 
 final class _SwitchSimpleUndo {
   const _SwitchSimpleUndo({
@@ -147,6 +109,22 @@ final class _SwitchSimpleUndo {
   final String? addedPersistedCredId;
 }
 
+final class _SwitchAdvancedUndo {
+  const _SwitchAdvancedUndo({
+    required this.previousDraft,
+    required this.previousClearedPending,
+    required this.previousIpText,
+    required this.previousMonitorUrl,
+    required this.previousNeedsDirectHost,
+  });
+
+  final RouteDraftState previousDraft;
+  final Set<String> previousClearedPending;
+  final String previousIpText;
+  final String previousMonitorUrl;
+  final bool previousNeedsDirectHost;
+}
+
 class ServerEditPage extends ConsumerStatefulWidget {
   final ServerEditArgs? args;
 
@@ -159,7 +137,15 @@ class ServerEditPage extends ConsumerStatefulWidget {
 
   @visibleForTesting
   static Future<String?> Function(BuildContext context)?
-  tailcatQrScannerOverride;
+  // ignore: invalid_use_of_visible_for_testing_member
+  get tailcatQrScannerOverride => tailcat_qr.tailcatQrScannerOverride;
+
+  @visibleForTesting
+  static set tailcatQrScannerOverride(
+    Future<String?> Function(BuildContext context)? fn,
+  ) =>
+      // ignore: invalid_use_of_visible_for_testing_member
+      tailcat_qr.tailcatQrScannerOverride = fn;
 
   @visibleForTesting
   static bool? tailcatAvailableOverride;
@@ -170,28 +156,11 @@ class ServerEditPage extends ConsumerStatefulWidget {
 
   /// Whether QR scanning for Tailcat addresses is available on this platform
   /// (or overridden in tests).
-  static bool get canScanTailcatQr =>
-      isMobile || tailcatQrScannerOverride != null;
+  static bool get canScanTailcatQr => tailcat_qr.canScanTailcatQr;
 
   /// Scans and validates a Tailcat QR code (or bare `tc...` payload).
-  static Future<String?> scanTailcatQr(BuildContext context) async {
-    final raw = tailcatQrScannerOverride != null
-        ? await tailcatQrScannerOverride!(context)
-        : (await BarcodeScannerPage.route.go(
-            context,
-            args: const BarcodeScannerPageArgs(
-              formats: [BarcodeFormat.qrCode],
-            ),
-          ))?.text;
-    if (raw == null || raw.trim().isEmpty) return null;
-    final parsed = TailcatAddress.extractFromQr(raw);
-    if (parsed == null ||
-        !TailscaleManager.shared.verifyTailcatAddressIfAvailable(parsed)) {
-      Toast.show(l10n.tailcatAddressInvalid);
-      return null;
-    }
-    return parsed;
-  }
+  static Future<String?> scanTailcatQr(BuildContext context) =>
+      tailcat_qr.scanTailcatQr(context);
 
   @override
   ConsumerState<ServerEditPage> createState() => _ServerEditPageState();
@@ -264,14 +233,11 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _local = ValueNotifier(false);
   final _simpleNeedsDirectHost = ValueNotifier(false);
   final _switchUndo = ValueNotifier<_SwitchSimpleUndo?>(null);
+  final _advancedSwitchUndo = ValueNotifier<_SwitchAdvancedUndo?>(null);
   bool _switchingMode = false;
 
   // SshUsage (shared by Simple and Advanced modes)
-  final _fileTransport = ValueNotifier(SshFileTransport.sftp);
-  final _moshEnabled = ValueNotifier(false);
-  final _moshPrediction = ValueNotifier(MoshPrediction.adaptive);
-  final _moshPortCtrl = TextEditingController();
-  final _moshServerPathCtrl = TextEditingController();
+  final _sshUsage = SshUsageSectionState();
 
   final _tempIsCelsius = ValueNotifier(false);
   final _diskCountsNetwork = ValueNotifier(false);
@@ -280,12 +246,13 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _systemType = ValueNotifier<SystemType?>(null);
   final _disabledCmdTypes = <String>{}.vn;
   final _hasStoredSudoPassword = ValueNotifier<bool?>(null);
+  final _sudoPasswordRev = ValueNotifier<int>(0);
   String? _pendingSudoPassword;
 
   final _storedSecrets = <TextEditingController>{};
   final _persistedCredIdsWithPwd = <String>{};
   final _clearedPendingViaNodeIds = <String>{};
-  Map<String, rc.Credential>? _initialOwnedCredentials;
+  Map<String, Credential>? _initialOwnedCredentials;
   Map<String, Node>? _initialOwnedNodes;
   bool _sudoPasswordDirty = false;
   final _saving = ValueNotifier<bool>(false);
@@ -298,6 +265,62 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _dismissedMonHintKey = ValueNotifier<String?>(null);
   int _cfProbeSeq = 0;
   String? _cfProbingHost;
+
+  /// What the user can change, the route draft and the sudo password aside:
+  /// neither is a value to compare.
+  late final List<Listenable> _fields = [
+    _nameController,
+    _ipController,
+    _portController,
+    _usernameController,
+    _passwordController,
+    ..._pve.fields,
+    ..._monitor.fields,
+    ..._bmc.fields,
+    ..._wol.fields,
+    _preferTempDevCtrl,
+    _logoUrlCtrl,
+    _netDevCtrl,
+    _scriptDirCtrl,
+    _geoCtrl,
+    _useKeyAuth,
+    _keyIds,
+    _keyPath,
+    _useAgent,
+    _forwardAgent,
+    _identityAgentCtrl,
+    _autoConnect,
+    _useSsh,
+    _useMonitorHttp,
+    _preferMonitorHttp,
+    _local,
+    ..._sshUsage.fields,
+    _tempIsCelsius,
+    _diskCountsNetwork,
+    _env,
+    _tags,
+    _systemType,
+    _disabledCmdTypes,
+  ];
+  late final _fieldChanges = Listenable.merge([
+    ..._fields,
+    _routeDraft,
+    _hasStoredSudoPassword,
+    _sudoPasswordRev,
+  ]);
+  late final _baseline = EditBaseline(() {
+    final draft = _routeDraft.value;
+    return [
+      ...fieldValues(_fields),
+      draft.routes,
+      draft.ownedNodes,
+      draft.ownedCredentials,
+      draft.pendingTailscaleNodes,
+      draft.authoredProxyCommands,
+      draft.dialMode,
+      _sudoPasswordDirty,
+    ];
+  });
 
   @override
   void initState() {
@@ -328,7 +351,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
           ),
         },
         ownedCredentials: {
-          credId: rc.SshCredential(
+          credId: SshCredential(
             id: credId,
             ownerServerId: _serverId,
             user: 'root',
@@ -386,11 +409,8 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _local.dispose();
     _simpleNeedsDirectHost.dispose();
     _switchUndo.dispose();
-    _fileTransport.dispose();
-    _moshEnabled.dispose();
-    _moshPrediction.dispose();
-    _moshPortCtrl.dispose();
-    _moshServerPathCtrl.dispose();
+    _advancedSwitchUndo.dispose();
+    _sshUsage.dispose();
     _tempIsCelsius.dispose();
     _diskCountsNetwork.dispose();
     _env.dispose();
@@ -398,6 +418,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _systemType.dispose();
     _disabledCmdTypes.dispose();
     _hasStoredSudoPassword.dispose();
+    _sudoPasswordRev.dispose();
     _cfProbing.dispose();
     _cfVerifiedApp.dispose();
     _dismissedSshHintKey.dispose();
@@ -425,11 +446,15 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
       _buildSaveBtn(),
     ];
 
-    return Scaffold(
-      appBar: CustomAppBar(title: Text(libL10n.edit), actions: actions),
-      body: GestureDetector(
-        onTap: () => _focusScope.unfocus(),
-        child: _buildForm(),
+    return EditGuard(
+      listenable: _fieldChanges,
+      isDirty: () => _baseline.isDirty,
+      child: Scaffold(
+        appBar: CustomAppBar(title: Text(libL10n.edit), actions: actions),
+        body: GestureDetector(
+          onTap: () => _focusScope.unfocus(),
+          child: _buildForm(),
+        ),
       ),
     );
   }
@@ -540,10 +565,26 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
 
   @override
   void afterFirstLayout(BuildContext context) {
+    _fillIn(context);
+    _baseline.mark();
+  }
+
+  void _fillIn(BuildContext context) {
+    final initialAction = widget.args?.initialRouteAction;
     if (spi != null) {
       _initWithSpi(spi!);
       if (widget.args?.section case final section?) {
         _openSection(section);
+      } else if (initialAction != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            _runRouteQuickAction(
+              initialAction,
+              forMonitor: !_useSsh.value && _useMonitorHttp.value,
+            ),
+          );
+        });
       } else {
         _nameFocus.requestFocus();
       }
@@ -554,7 +595,19 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
         draft,
         tailscaleAccountId: widget.args?.tailscaleAccountId,
       );
-      _nameFocus.requestFocus();
+      if (initialAction != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            _runRouteQuickAction(
+              initialAction,
+              forMonitor: !_useSsh.value && _useMonitorHttp.value,
+            ),
+          );
+        });
+      } else {
+        _nameFocus.requestFocus();
+      }
       return;
     }
     if (widget.args?.tailcatAddress != null) {

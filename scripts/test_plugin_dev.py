@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import http.server
 import importlib.util
@@ -12,12 +13,14 @@ import io
 import json
 import os
 import re
+import socket
 import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -607,6 +610,335 @@ class PrebuiltTests(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_a_server_that_does_not_answer_is_asked_for_one_package_only(self) -> None:
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/"
+        budget = pd._DownloadBudget(total=60, read=0.2)
+        with self.assertRaisesRegex(RuntimeError, "failed to fetch"):
+            pd._download_prebuilt_bytes(url + "a.fsba", budget=budget)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "earlier package"):
+            pd._download_prebuilt_bytes(url + "b.fsba", budget=budget)
+        self.assertLess(time.monotonic() - started, 0.1)
+
+    def test_a_server_that_answers_drop_by_drop_does_not_hold_the_run(self) -> None:
+        class Dripping(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    while True:
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Dripping)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd.server_address[1]}/a.fsba",
+                budget=pd._DownloadBudget(total=1, read=0.5),
+            )
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_outdated_packages_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base_dir, pkg_dir = self._make_fake_repo(root, is_desk=False)
+            out_dir = root / "out"
+            out_dir.mkdir()
+
+            def outdated() -> list[str]:
+                return pd._outdated_packages(base_dir, out_dir, is_desk=False, repo_root=root)
+
+            self.assertEqual(outdated(), ["serverbox.alpha: missing, 0.1.0 in the source"])
+            manifest = (pkg_dir / "manifest.json").read_bytes()
+            files = {"backend.wasm": b"\x00asm\x01\x00\x00\x00", "manifest.json": manifest}
+            valid_fsba = pd.pack_fsba(pkg_dir, files=files)
+            (out_dir / "serverbox.alpha.fsba").write_bytes(valid_fsba)
+            self.assertEqual(outdated(), [])
+
+            # Corrupt archive and missing manifest.json must be reported, not raise.
+            (out_dir / "serverbox.alpha.fsba").write_bytes(b"not-a-gzip")
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            no_manifest = io.BytesIO()
+            with tarfile.open(fileobj=no_manifest, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("backend.wasm")
+                ti.size = 4
+                tf.addfile(ti, io.BytesIO(b"\x00asm"))
+            (out_dir / "serverbox.alpha.fsba").write_bytes(no_manifest.getvalue())
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            # Archive containing only manifest.json (missing backend.wasm) must be flagged.
+            manifest_only = io.BytesIO()
+            with tarfile.open(fileobj=manifest_only, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("manifest.json")
+                ti.size = len(manifest)
+                tf.addfile(ti, io.BytesIO(manifest))
+            (out_dir / "serverbox.alpha.fsba").write_bytes(manifest_only.getvalue())
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            # Non-regular or empty backend.wasm must be flagged.
+            empty_wasm = pd.pack_fsba(pkg_dir, files={"manifest.json": manifest, "backend.wasm": b""})
+            (out_dir / "serverbox.alpha.fsba").write_bytes(empty_wasm)
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            symlink_wasm = io.BytesIO()
+            with tarfile.open(fileobj=symlink_wasm, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("manifest.json")
+                ti.size = len(manifest)
+                tf.addfile(ti, io.BytesIO(manifest))
+                sym = tarfile.TarInfo("backend.wasm")
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = "manifest.json"
+                tf.addfile(sym)
+            (out_dir / "serverbox.alpha.fsba").write_bytes(symlink_wasm.getvalue())
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            # Desk archives also require ui/index.html as a regular file.
+            desk_out = root / "desk_out"
+            desk_out.mkdir()
+            desk_dir = root / "desk" / "apps"
+            desk_pkg = desk_dir / "alpha"
+            desk_pkg.mkdir(parents=True)
+            (desk_pkg / "manifest.json").write_bytes(manifest)
+            (desk_out / "serverbox.alpha.fsba").write_bytes(valid_fsba)
+            desk_missing_ui = pd._outdated_packages(desk_dir, desk_out, is_desk=True, repo_root=root)
+            self.assertEqual(len(desk_missing_ui), 1)
+            self.assertIn("unreadable archive", desk_missing_ui[0])
+            desk_complete = pd.pack_fsba(
+                desk_pkg,
+                files={
+                    "manifest.json": manifest,
+                    "backend.wasm": b"\x00asm\x01\x00\x00\x00",
+                    "ui/index.html": b"<!doctype html>",
+                },
+            )
+            (desk_out / "serverbox.alpha.fsba").write_bytes(desk_complete)
+            self.assertEqual(
+                pd._outdated_packages(desk_dir, desk_out, is_desk=True, repo_root=root),
+                [],
+            )
+
+            # Wrong package ID (publisher.name mismatch) at the same version must be flagged.
+            wrong_id_manifest = manifest.replace(b'"alpha"', b'"other"')
+            wrong_id_fsba = pd.pack_fsba(
+                pkg_dir,
+                files={"backend.wasm": b"\x00asm\x01\x00\x00\x00", "manifest.json": wrong_id_manifest},
+            )
+            (out_dir / "serverbox.alpha.fsba").write_bytes(wrong_id_fsba)
+            self.assertEqual(
+                outdated(),
+                ["serverbox.alpha: archive id 'serverbox.other', expected 'serverbox.alpha'"],
+            )
+
+            # Stale archive for a removed plugin must be flagged.
+            (out_dir / "serverbox.alpha.fsba").write_bytes(valid_fsba)
+            (out_dir / "serverbox.removed.fsba").write_bytes(valid_fsba)
+            self.assertEqual(
+                outdated(),
+                ["serverbox.removed: stale archive not in plugins/"],
+            )
+            (out_dir / "serverbox.removed.fsba").unlink()
+
+            # Same-version content drift against pinned prebuilt.json must be flagged
+            # when source inputs match prebuilt.json, skipped when BUILD_FROM_SOURCE=1,
+            # and allowed when local source differs.
+            inputs_b3 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=False)
+            alt_files = {"backend.wasm": b"\x00asm\x01\x00\x00\x01", "manifest.json": manifest}
+            alt_fsba = pd.pack_fsba(pkg_dir, files=alt_files)
+            pd._write_prebuilt_manifest(
+                base_dir,
+                {
+                    "serverbox.alpha": {
+                        "version": "0.1.0",
+                        "url": "serverbox.alpha-0.1.0.fsba",
+                        "blake3": pd._blake3_hex(alt_fsba),
+                        "outputBlake3": pd._blake3_hex(alt_fsba),
+                        "inputsBlake3": inputs_b3,
+                    }
+                },
+            )
+            self.assertEqual(
+                outdated(),
+                ["serverbox.alpha: content differs from prebuilt 0.1.0"],
+            )
+            with mock.patch.dict(os.environ, {"BUILD_FROM_SOURCE": "1"}, clear=False):
+                self.assertEqual(outdated(), [])
+            (pkg_dir / "src" / "lib.rs").write_text("// local edit\n", encoding="utf-8")
+            self.assertEqual(outdated(), [])
+            (out_dir / "serverbox.alpha.fsba").write_bytes(alt_fsba)
+            self.assertEqual(outdated(), [])
+
+            # Version mismatch is still reported.
+            (pkg_dir / "manifest.json").write_bytes(manifest.replace(b"0.1.0", b"0.2.0"))
+            self.assertEqual(outdated(), ["serverbox.alpha: 0.1.0, 0.2.0 in the source"])
+
+    def test_download_budget_bounds_trickled_headers_and_slow_redirects(self) -> None:
+        # 1. Server trickling response headers 1 byte at a time must stop at the total budget.
+        def accept_trickle_headers(srv: socket.socket) -> None:
+            with contextlib.suppress(OSError):
+                conn, _ = srv.accept()
+                with conn:
+                    conn.recv(4096)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                    for _ in range(200):
+                        conn.sendall(b"a")
+                        time.sleep(0.05)
+
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+        threading.Thread(target=accept_trickle_headers, args=(srv,), daemon=True).start()
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{srv.getsockname()[1]}/hdr.fsba",
+                budget=pd._DownloadBudget(total=0.5, read=5.0),
+            )
+        self.assertLess(time.monotonic() - started, 2.0)
+
+        # 2. Slow redirect followed by a hanging target must still respect the total budget.
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        silent_port = silent.getsockname()[1]
+
+        class SlowRedirect(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                time.sleep(0.35)
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{silent_port}/hang.fsba")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlowRedirect)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd.server_address[1]}/go.fsba",
+                budget=pd._DownloadBudget(total=0.7, read=5.0),
+            )
+        self.assertLess(time.monotonic() - started, 2.0)
+
+        # 3. 301/303/307/308 redirects with a slow/stalled body must close fp
+        # immediately rather than draining the body before following Location.
+        class FastTarget(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                body = b"redirect-target-ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        target_srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FastTarget)
+        target_srv.daemon_threads = True
+        threading.Thread(target=target_srv.serve_forever, daemon=True).start()
+        self.addCleanup(target_srv.server_close)
+        self.addCleanup(target_srv.shutdown)
+        target_url = f"http://127.0.0.1:{target_srv.server_address[1]}/ok.fsba"
+
+        for code in (301, 303, 307, 308):
+            def accept_stalled_redirect(srv_sock: socket.socket, status: int = code) -> None:
+                with contextlib.suppress(OSError):
+                    conn, _ = srv_sock.accept()
+                    with conn:
+                        conn.recv(4096)
+                        conn.sendall(
+                            f"HTTP/1.1 {status} Redirect\r\n"
+                            f"Location: {target_url}\r\n"
+                            f"Content-Length: 1000000\r\n"
+                            f"\r\n".encode("ascii")
+                        )
+                        # Hold socket open without sending body; handler must close it.
+                        time.sleep(2.0)
+
+            r_srv = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(r_srv.close)
+            threading.Thread(target=accept_stalled_redirect, args=(r_srv,), daemon=True).start()
+            started = time.monotonic()
+            got = pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{r_srv.getsockname()[1]}/go.fsba",
+                budget=pd._DownloadBudget(total=1.0, read=1.0),
+            )
+            self.assertEqual(got, b"redirect-target-ok")
+            self.assertLess(time.monotonic() - started, 0.8)
+
+    def test_download_retries_truncated_body_and_enforces_budget_during_read(self) -> None:
+        calls = {"n": 0}
+
+        class TruncateThenOk(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                calls["n"] += 1
+                self.send_response(200)
+                self.send_header("Content-Length", "10")
+                self.end_headers()
+                if calls["n"] == 1:
+                    self.wfile.write(b"1234")
+                else:
+                    self.wfile.write(b"0123456789")
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TruncateThenOk)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        data = pd._download_prebuilt_bytes(
+            f"http://127.0.0.1:{httpd.server_address[1]}/a.fsba",
+            budget=pd._DownloadBudget(total=10, read=2),
+        )
+        self.assertEqual(data, b"0123456789")
+        self.assertEqual(calls["n"], 2)
+
+        # Oversized Content-Length fails fast without retrying.
+        cl_calls = {"n": 0}
+
+        class TooLarge(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                cl_calls["n"] += 1
+                self.send_response(200)
+                self.send_header("Content-Length", "9999")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd2 = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TooLarge)
+        httpd2.daemon_threads = True
+        threading.Thread(target=httpd2.serve_forever, daemon=True).start()
+        self.addCleanup(httpd2.server_close)
+        self.addCleanup(httpd2.shutdown)
+        with self.assertRaisesRegex(RuntimeError, "exceeded 100 bytes"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd2.server_address[1]}/big.fsba",
+                max_bytes=100,
+                budget=pd._DownloadBudget(total=10, read=2),
+            )
+        self.assertEqual(cl_calls["n"], 1)
 
     def test_write_prebuilt_preserves_custom_base_url_on_merge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

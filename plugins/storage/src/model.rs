@@ -5,8 +5,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use sbm_plugin_sdk::i18n::Lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::l10n::L10n;
 
 pub use sbm_plugin_sdk::shell::quote_unix as shell_quote_unix;
 
@@ -16,7 +19,7 @@ use shell_quote_unix as q;
 // Probe commands
 // -----------------------------------------------------------------------------
 
-pub const LSBLK_COMMAND: &str = "lsblk -J -b -o NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS,FSSIZE,FSAVAIL,FSUSED 2>/dev/null || lsblk -J -b -o NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINT,FSSIZE,FSAVAIL,FSUSED";
+pub const LSBLK_COMMAND: &str = "lsblk -J -b -o NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS,FSSIZE,FSAVAIL,FSUSED 2>/dev/null || lsblk -J -b -o NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINT,FSSIZE,FSAVAIL,FSUSED 2>/dev/null || lsblk -J -b -p -o NAME,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINT 2>/dev/null || lsblk -P -b -p -o NAME,KNAME,PKNAME,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINT 2>/dev/null || lsblk -P -b -p -o NAME,KNAME,PKNAME,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,FSTYPE,LABEL,UUID,MOUNTPOINT";
 pub const ZPOOL_LIST_COMMAND: &str = "zpool list -Hp -o name,size,alloc,free,health";
 pub const ZPOOL_STATUS_COMMAND: &str = "zpool status -P";
 /// The device each path in the pools is a link to, tab separated: a pool made of
@@ -29,10 +32,10 @@ pub const TOOLS_COMMAND: &str = "for t in mdadm zpool smartctl mkfs.ext4 mkfs.xf
 /// `{"sbm_locked":true}` for disks that require root privileges without
 /// invoking `sudo -n` (preventing `mail_badpass` spam on Debian/OMV hosts),
 /// so the UI can offer an explicit root unlock button.
-pub const HEALTH_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; SMARTCTL=$(PATH="$PATH:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; if [ "$(id -u)" = 0 ] || [ -r "$d" ]; then out=$("$SMARTCTL" -n standby -a -j "$d" 2>&1); if printf '%s' "$out" | grep -qiE 'Permission denied|Operation not permitted'; then echo '{"sbm_locked":true}'; else printf '%s\n' "$out"; fi; else echo '{"sbm_locked":true}'; fi; done; true"####;
+pub const HEALTH_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; SMARTCTL=$(PATH="$PATH:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(lsblk -dnp -o NAME,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; if [ "$(id -u)" = 0 ] || [ -r "$d" ]; then out=$("$SMARTCTL" -n standby -a -j "$d" 2>&1); if printf '%s' "$out" | grep -qiE 'Permission denied|Operation not permitted'; then echo '{"sbm_locked":true}'; else printf '%s\n' "$out"; fi; else echo '{"sbm_locked":true}'; fi; done; true"####;
 
 /// Root SMART probe (run via `exec_root` after explicit user confirmation).
-pub const HEALTH_ROOT_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; PATH="$PATH:/usr/sbin:/sbin"; command -v smartctl >/dev/null || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; smartctl -n standby -a -j "$d"; done; true"####;
+pub const HEALTH_ROOT_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; PATH="$PATH:/usr/sbin:/sbin"; command -v smartctl >/dev/null || exit 0; for d in $(lsblk -dnp -o NAME,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; smartctl -n standby -a -j "$d"; done; true"####;
 
 /// Background slow SMART probe for Linux (never invokes `sudo -n` to avoid
 /// auth failure emails on Debian/OMV hosts, and uses `-n standby` so spun-down
@@ -43,7 +46,7 @@ pub const SMART_PROBE_LINUX_COMMAND: &str = HEALTH_COMMAND;
 /// `smartctl -n standby -a -j` requires no root on macOS).
 pub const SMART_PROBE_DARWIN_COMMAND: &str = r####"SMARTCTL=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(diskutil list 2>/dev/null | awk '/\(internal, physical\)|\(external, physical\)/{print $1}'); do echo "### $d"; "$SMARTCTL" -n standby -a -j "$d" 2>/dev/null; done; true"####;
 
-/// Full non-root storage probe script (`os`, `lsblk`, `mdstat`, `zpool`, `zstatus`, `zlinks`, `tools`, `user`).
+/// Full non-root storage probe script (`os`, `user`, `lsblk`, `df`, `mdstat`, `zpool`, `zstatus`, `zlinks`, `tools`).
 pub fn probe_script() -> String {
     format!(
         "LC_ALL=C; export LC_ALL\n\
@@ -51,6 +54,7 @@ pub fn probe_script() -> String {
          echo '### os'; uname -s 2>/dev/null\n\
          echo '### user'; id -un 2>/dev/null\n\
          echo '### lsblk'; {LSBLK_COMMAND} 2>/dev/null\n\
+         echo '### df'; d=$(df -lkP 2>/dev/null); [ -n \"$d\" ] && printf '%s\\n' \"$d\" || df -kP 2>/dev/null\n\
          echo '### mdstat'; cat /proc/mdstat 2>/dev/null\n\
          echo '### zpool'; {ZPOOL_LIST_COMMAND} 2>/dev/null\n\
          echo '### zstatus'; {ZPOOL_STATUS_COMMAND} 2>/dev/null\n\
@@ -81,6 +85,10 @@ pub struct BlockDevice {
     /// Partition table type: GPT GUID or MBR `0x..` id (lowercased).
     #[serde(default)]
     pub part_type: Option<String>,
+    /// True when `lsblk` lacked the `PARTTYPE` column (`util-linux < 2.25`),
+    /// so system-partition protection cannot rule out an EFI/BIOS partition.
+    #[serde(default)]
+    pub part_type_unknown: bool,
     pub fstype: Option<String>,
     pub label: Option<String>,
     pub uuid: Option<String>,
@@ -123,8 +131,29 @@ fn flag(v: &Value) -> bool {
     }
 }
 
+fn split_name_and_path(raw_name: String, explicit_path: Option<String>) -> (String, String) {
+    match explicit_path {
+        Some(path) => (raw_name, path),
+        None if raw_name.starts_with('/') => (
+            raw_name.rsplit('/').next().unwrap_or(&raw_name).to_string(),
+            raw_name,
+        ),
+        None => {
+            let path = format!("/dev/{raw_name}");
+            (raw_name, path)
+        }
+    }
+}
+
+fn recompute_expandable(dev: &mut BlockDevice) {
+    dev.expandable = growable(dev)
+        && dev
+            .fs_size
+            .is_some_and(|fs| dev.size.saturating_sub(fs) > (dev.size / 10).max(256 << 20));
+}
+
 fn device(v: &Value) -> Option<BlockDevice> {
-    let name = text(&v["name"])?;
+    let (name, path) = split_name_and_path(text(&v["name"])?, text(&v["path"]));
     let mountpoints: Vec<String> = match &v["mountpoints"] {
         Value::Array(items) => items.iter().filter_map(text).collect(),
         _ => text(&v["mountpoint"]).into_iter().collect(),
@@ -134,7 +163,7 @@ fn device(v: &Value) -> Option<BlockDevice> {
     let mountable =
         !mounted && fstype.as_deref().is_some_and(|f| f != "swap" && !is_member_fs(f));
     let mut dev = BlockDevice {
-        path: text(&v["path"]).unwrap_or_else(|| format!("/dev/{name}")),
+        path,
         name,
         kind: text(&v["type"]).unwrap_or_default(),
         size: number(&v["size"]).unwrap_or(0),
@@ -145,6 +174,7 @@ fn device(v: &Value) -> Option<BlockDevice> {
         removable: flag(&v["rm"]),
         read_only: flag(&v["ro"]),
         part_type: text(&v["parttype"]).map(|t| t.to_ascii_lowercase()),
+        part_type_unknown: false,
         fstype,
         label: text(&v["label"]),
         uuid: text(&v["uuid"]),
@@ -160,15 +190,279 @@ fn device(v: &Value) -> Option<BlockDevice> {
             .map(|c| c.iter().filter_map(device).collect())
             .unwrap_or_default(),
     };
-    dev.expandable = growable(&dev)
-        && dev
-            .fs_size
-            .is_some_and(|fs| dev.size.saturating_sub(fs) > (dev.size / 10).max(256 << 20));
+    recompute_expandable(&mut dev);
     Some(dev)
 }
 
+fn parse_pairs_line(line: &str) -> Option<HashMap<String, String>> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut map = HashMap::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key_start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-') {
+            i += 1;
+        }
+        if i == key_start || i + 1 >= bytes.len() || bytes[i] != b'=' || bytes[i + 1] != b'"' {
+            return None;
+        }
+        let key = std::str::from_utf8(&bytes[key_start..i]).ok()?.to_ascii_uppercase();
+        i += 2; // skip `="`
+        let mut val_bytes = Vec::new();
+        let mut closed = false;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                b'\\' if i + 3 < bytes.len() && bytes[i + 1] == b'x' => {
+                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4])
+                        && let Ok(byte) = u8::from_str_radix(hex, 16)
+                    {
+                        val_bytes.push(byte);
+                        i += 4;
+                        continue;
+                    }
+                    val_bytes.push(b'\\');
+                    i += 1;
+                }
+                b'\\' if i + 1 < bytes.len() && matches!(bytes[i + 1], b'"' | b'\\') => {
+                    val_bytes.push(bytes[i + 1]);
+                    i += 2;
+                }
+                b => {
+                    val_bytes.push(b);
+                    i += 1;
+                }
+            }
+        }
+        if !closed {
+            return None;
+        }
+        map.insert(key, String::from_utf8_lossy(&val_bytes).into_owned());
+    }
+    (!map.is_empty()).then_some(map)
+}
+
+fn parse_lsblk_pairs(stdout: &str) -> Option<Vec<BlockDevice>> {
+    struct StackEntry {
+        dev: BlockDevice,
+        kname_short: Option<String>,
+    }
+
+    fn flush_one(stack: &mut Vec<StackEntry>, roots: &mut Vec<BlockDevice>) {
+        if let Some(entry) = stack.pop() {
+            if let Some(parent) = stack.last_mut() {
+                parent.dev.children.push(entry.dev);
+            } else {
+                roots.push(entry.dev);
+            }
+        }
+    }
+
+    let mut roots = Vec::new();
+    let mut stack: Vec<StackEntry> = Vec::new();
+    let mut parsed_any = false;
+
+    for raw_line in stdout.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let fields = parse_pairs_line(line)?;
+        let field = |k: &str| {
+            fields
+                .get(k)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        };
+        let raw_name = field("NAME")?;
+        parsed_any = true;
+        let (name, path) = split_name_and_path(raw_name, field("PATH"));
+        let kname_short = field("KNAME")
+            .map(|k| k.rsplit('/').next().unwrap_or(&k).to_string());
+        let pkname = field("PKNAME");
+        let mountpoints: Vec<String> = field("MOUNTPOINT").into_iter().collect();
+        let fstype = field("FSTYPE");
+        let mounted = mountpoints.iter().any(|m| m.starts_with('/'));
+        let mountable =
+            !mounted && fstype.as_deref().is_some_and(|f| f != "swap" && !is_member_fs(f));
+        let kind = field("TYPE").unwrap_or_default();
+        let part_type_unknown = kind == "part" && !fields.contains_key("PARTTYPE");
+        let mut dev = BlockDevice {
+            path,
+            name,
+            kind,
+            size: field("SIZE").and_then(|s| s.parse().ok()).unwrap_or(0),
+            model: field("MODEL"),
+            serial: field("SERIAL"),
+            rotational: field("ROTA").as_deref() == Some("1"),
+            transport: field("TRAN"),
+            removable: field("RM").as_deref() == Some("1"),
+            read_only: field("RO").as_deref() == Some("1"),
+            part_type: field("PARTTYPE").map(|t| t.to_ascii_lowercase()),
+            part_type_unknown,
+            fstype,
+            label: field("LABEL"),
+            uuid: field("UUID"),
+            mountpoints,
+            mounted,
+            mountable,
+            expandable: false,
+            fs_size: field("FSSIZE").and_then(|s| s.parse().ok()),
+            available: field("FSAVAIL").and_then(|s| s.parse().ok()),
+            used: field("FSUSED").and_then(|s| s.parse().ok()),
+            children: Vec::new(),
+        };
+        recompute_expandable(&mut dev);
+
+        match pkname {
+            None => {
+                while !stack.is_empty() {
+                    flush_one(&mut stack, &mut roots);
+                }
+            }
+            Some(pk) => {
+                let pk_short = pk.rsplit('/').next().unwrap_or(&pk);
+                while let Some(top) = stack.last() {
+                    let matches = top.dev.path == pk
+                        || top.dev.name == pk
+                        || top.dev.name == pk_short
+                        || top.kname_short.as_deref() == Some(pk_short);
+                    if matches {
+                        break;
+                    }
+                    flush_one(&mut stack, &mut roots);
+                }
+            }
+        }
+        stack.push(StackEntry { dev, kname_short });
+    }
+
+    while !stack.is_empty() {
+        flush_one(&mut stack, &mut roots);
+    }
+
+    parsed_any.then_some(roots)
+}
+
+/// Parses `lsblk` JSON (util-linux >= 2.27) or `--pairs` (util-linux 2.23–2.26).
+fn parse_lsblk_checked(stdout: &str) -> Option<Vec<BlockDevice>> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('{') {
+        let v = serde_json::from_str::<Value>(trimmed).ok()?;
+        v["blockdevices"].as_array()?;
+        return Some(block_devices(&v));
+    }
+    parse_lsblk_pairs(trimmed)
+}
+
+struct DfUsage {
+    by_path: HashMap<String, (u64, u64, u64)>,
+    by_mount: HashMap<String, (u64, u64, u64)>,
+}
+
+/// Parses `df -lkP` / `df -kP` lines for `/dev/` block devices into
+/// `(size_bytes, used_bytes, avail_bytes)` keyed by device path and mountpoint.
+/// Ignores non-`/dev/` pseudo filesystems and zero-block rows.
+fn parse_df_kib(stdout: &str) -> DfUsage {
+    let mut by_path = HashMap::new();
+    let mut by_mount = HashMap::new();
+    for line in stdout.lines().skip(1) {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("/dev/") {
+            continue;
+        }
+        // Locate `(blocks, used, avail, cap%)` so spaces in filesystem or mountpoint are preserved.
+        let mut tokens: Vec<(usize, usize, &str)> = Vec::new();
+        let mut start = None;
+        for (idx, ch) in trimmed.char_indices() {
+            if ch.is_ascii_whitespace() {
+                if let Some(s) = start.take() {
+                    tokens.push((s, idx, &trimmed[s..idx]));
+                }
+            } else if start.is_none() {
+                start = Some(idx);
+            }
+        }
+        if let Some(s) = start {
+            tokens.push((s, trimmed.len(), &trimmed[s..]));
+        }
+        if tokens.len() < 6 {
+            continue;
+        }
+        for i in 1..=tokens.len() - 5 {
+            let cap = tokens[i + 3].2;
+            let cap_ok = cap == "-"
+                || (cap.ends_with('%')
+                    && cap.len() > 1
+                    && cap[..cap.len() - 1].bytes().all(|b| b.is_ascii_digit()));
+            if !cap_ok {
+                continue;
+            }
+            if let (Ok(blocks), Ok(used), Ok(avail)) = (
+                tokens[i].2.parse::<u64>(),
+                tokens[i + 1].2.parse::<u64>(),
+                tokens[i + 2].2.parse::<u64>(),
+            ) {
+                if blocks == 0 {
+                    break;
+                }
+                let source = trimmed[..tokens[i].0].trim();
+                let mount = trimmed[tokens[i + 4].0..].trim();
+                if mount.starts_with('/') {
+                    let stats = (
+                        blocks.saturating_mul(1024),
+                        used.saturating_mul(1024),
+                        avail.saturating_mul(1024),
+                    );
+                    if !source.is_empty() {
+                        by_path.insert(source.to_string(), stats);
+                    }
+                    by_mount.insert(mount.to_string(), stats);
+                }
+                break;
+            }
+        }
+    }
+    DfUsage { by_path, by_mount }
+}
+
+fn merge_df_usage(disks: &mut [BlockDevice], df: &DfUsage) {
+    if df.by_path.is_empty() && df.by_mount.is_empty() {
+        return;
+    }
+    for dev in disks {
+        if dev.mounted
+            && (dev.fs_size.is_none() || dev.used.is_none() || dev.available.is_none())
+            && let Some(&(size, used, avail)) = df
+                .by_path
+                .get(&dev.path)
+                .or_else(|| dev.mountpoints.iter().find_map(|m| df.by_mount.get(m)))
+        {
+            dev.fs_size.get_or_insert(size);
+            dev.used.get_or_insert(used);
+            dev.available.get_or_insert(avail);
+            recompute_expandable(dev);
+        }
+        merge_df_usage(&mut dev.children, df);
+    }
+}
+
 pub fn parse_lsblk(stdout: &str) -> Vec<BlockDevice> {
-    serde_json::from_str::<Value>(stdout).map_or_else(|_| Vec::new(), |v| block_devices(&v))
+    parse_lsblk_checked(stdout).unwrap_or_default()
 }
 
 pub fn block_devices(lsblk: &Value) -> Vec<BlockDevice> {
@@ -320,6 +614,9 @@ pub fn in_use(devices: &[BlockDevice], path: &str, held: &Held) -> Option<&'stat
             .is_some_and(|t| SYSTEM_PART_TYPES.contains(&t))
         {
             return Some("systemPartition");
+        }
+        if d.part_type_unknown {
+            return Some("unknownPartType");
         }
         if d.fstype.as_deref() == Some("LVM2_member") {
             return Some("lvmMember");
@@ -1096,20 +1393,21 @@ pub enum StorageError {
 
 impl StorageError {
     pub fn message(self) -> &'static str {
+        self.localized(Lang::En)
+    }
+
+    pub fn localized(self, lang: Lang) -> &'static str {
+        let t = L10n(lang);
         match self {
-            Self::InvalidDevice => "Invalid device path (expected /dev/...)",
-            Self::InvalidMountpoint => {
-                "Invalid mountpoint (must be an absolute non-system path without spaces)"
-            }
-            Self::InvalidLabel => {
-                "Invalid label (1–16 ASCII letters, digits, '_' or '-'; max 12 for xfs)"
-            }
-            Self::InvalidFilesystem => "Unsupported filesystem (choose ext4, xfs, or btrfs)",
-            Self::InvalidName => "Invalid array or pool name",
-            Self::InvalidLevel => "Unsupported RAID level or ZFS layout",
-            Self::TooFewDevices => "Not enough distinct devices selected",
-            Self::KeyRequired => "A LUKS passphrase is required",
-            Self::InvalidPassphrase => "Passphrase must be 8–512 bytes on a single line",
+            Self::InvalidDevice => t.err_invalid_device(),
+            Self::InvalidMountpoint => t.err_invalid_mountpoint(),
+            Self::InvalidLabel => t.err_invalid_label(),
+            Self::InvalidFilesystem => t.err_invalid_filesystem(),
+            Self::InvalidName => t.err_invalid_name(),
+            Self::InvalidLevel => t.err_invalid_level(),
+            Self::TooFewDevices => t.err_too_few_devices(),
+            Self::KeyRequired => t.err_key_required(),
+            Self::InvalidPassphrase => t.err_invalid_passphrase(),
         }
     }
 }
@@ -1639,10 +1937,11 @@ pub fn parse_probe(stdout: &str) -> ProbeOutcome {
         .filter(|s| !s.is_empty())
         .map(String::from);
     let lsblk = section("lsblk");
-    if serde_json::from_str::<Value>(lsblk).is_err() {
+    let Some(mut disks) = parse_lsblk_checked(lsblk) else {
         return ProbeOutcome::MissingLsblk;
-    }
-    let disks = parse_lsblk(lsblk);
+    };
+    let df_usage = parse_df_kib(section("df"));
+    merge_df_usage(&mut disks, &df_usage);
     let arrays = parse_mdstat(section("mdstat"));
     let mut pools = parse_zpool_list(section("zpool"));
     if !pools.is_empty() {
@@ -1776,23 +2075,26 @@ pub struct Refusal {
 
 impl Refusal {
     pub fn message(&self) -> String {
+        self.localized(Lang::En)
+    }
+
+    pub fn localized(&self, lang: Lang) -> String {
+        let t = L10n(lang);
         match self.error {
             RefusalCode::InUse => match (&self.device, &self.why) {
-                (Some(d), Some(w)) => format!("{d} is in use ({w})"),
-                (Some(d), None) => format!("{d} is in use"),
-                _ => "Device is in use".into(),
+                (Some(d), Some(w)) => {
+                    t.refusal_in_use_reason(d, busy_reason_label(w, lang))
+                }
+                (Some(d), None) => t.refusal_in_use_device(d),
+                _ => t.refusal_in_use_generic().to_string(),
             },
-            RefusalCode::SystemMount => "Refused: system mountpoint cannot be unmounted".into(),
-            RefusalCode::NotMounted => "Filesystem is not mounted".into(),
-            RefusalCode::Mounted => "Unmount all filesystems on this volume first".into(),
-            RefusalCode::NotFound => "Device not found in latest probe".into(),
-            RefusalCode::NotRemovable => {
-                "Only spare or cache devices can be removed from a ZFS pool".into()
-            }
-            RefusalCode::NotGrowable => "This device or RAID level cannot be grown".into(),
-            RefusalCode::Overlapping => {
-                "Cannot select both a disk and one of its partitions together".into()
-            }
+            RefusalCode::SystemMount => t.refusal_system_mount().to_string(),
+            RefusalCode::NotMounted => t.refusal_not_mounted().to_string(),
+            RefusalCode::Mounted => t.refusal_mounted().to_string(),
+            RefusalCode::NotFound => t.refusal_not_found().to_string(),
+            RefusalCode::NotRemovable => t.refusal_not_removable().to_string(),
+            RefusalCode::NotGrowable => t.refusal_not_growable().to_string(),
+            RefusalCode::Overlapping => t.refusal_overlapping().to_string(),
         }
     }
 }
@@ -1805,9 +2107,13 @@ pub enum CheckError {
 
 impl CheckError {
     pub fn message(&self) -> String {
+        self.localized(Lang::En)
+    }
+
+    pub fn localized(&self, lang: Lang) -> String {
         match self {
-            Self::Invalid(e) => e.message().to_string(),
-            Self::Refused(r) => r.message(),
+            Self::Invalid(e) => e.localized(lang).to_string(),
+            Self::Refused(r) => r.localized(lang),
         }
     }
 }
@@ -1914,18 +2220,20 @@ pub fn suggest_mountpoint(dev: &BlockDevice) -> String {
     }
 }
 
-pub fn busy_reason_label(code: &str) -> &'static str {
+pub fn busy_reason_label(code: &str, lang: Lang) -> &'static str {
+    let t = L10n(lang);
     match code {
-        "mounted" => "Mounted",
-        "swap" => "Swap",
-        "raidMember" => "RAID member",
-        "poolMember" => "ZFS pool member",
-        "systemPartition" => "System partition",
-        "lvmMember" => "LVM volume group member",
-        "holdsVolume" => "Holds active volume",
-        "readOnly" => "Read-only",
-        "notFound" => "Not found",
-        _ => "In use",
+        "mounted" => t.mounted(),
+        "swap" => t.busy_swap(),
+        "raidMember" => t.busy_raid_member(),
+        "poolMember" => t.busy_pool_member(),
+        "systemPartition" => t.busy_system_partition(),
+        "unknownPartType" => t.busy_unknown_part_type(),
+        "lvmMember" => t.busy_lvm_member(),
+        "holdsVolume" => t.busy_holds_volume(),
+        "readOnly" => t.busy_read_only(),
+        "notFound" => t.busy_not_found(),
+        _ => t.busy_in_use(),
     }
 }
 
@@ -1954,10 +2262,15 @@ impl Maintenance {
     }
 
     pub fn label(self) -> &'static str {
+        self.localized_label(Lang::En)
+    }
+
+    pub fn localized_label(self, lang: Lang) -> &'static str {
+        let t = L10n(lang);
         match self {
-            Self::Scrub => "ZFS scrub & RAID check",
-            Self::SmartShort => "SMART short self-test",
-            Self::SmartLong => "SMART long self-test",
+            Self::Scrub => t.task_scrub(),
+            Self::SmartShort => t.task_smart_short(),
+            Self::SmartLong => t.task_smart_long(),
         }
     }
 
@@ -2188,16 +2501,24 @@ pub fn evaluate_disks(state: &mut SmartWatchState, disks: &[DiskHealth]) -> Vec<
     out
 }
 
-/// Formats a human-readable schedule summary such as `Weekly · Sun 03:00`.
-pub fn format_schedule_summary(every: &str, day: u8, at_time: &str) -> String {
+/// Formats a localized schedule summary such as `Weekly · Sun 03:00`.
+pub fn format_schedule_summary(every: &str, day: u8, at_time: &str, lang: Lang) -> String {
+    let t = L10n(lang);
     match every {
         "weekly" => {
-            const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-            let d = DAYS.get(usize::from(day)).copied().unwrap_or("Sun");
-            format!("Weekly · {d} {at_time}")
+            let d = match day {
+                0 => t.weekday_mon_short(),
+                1 => t.weekday_tue_short(),
+                2 => t.weekday_wed_short(),
+                3 => t.weekday_thu_short(),
+                4 => t.weekday_fri_short(),
+                5 => t.weekday_sat_short(),
+                _ => t.weekday_sun_short(),
+            };
+            t.schedule_summary_weekly(d, at_time)
         }
-        "monthly" => format!("Monthly · Day {} {at_time}", day.clamp(1, 28)),
-        _ => "Off".into(),
+        "monthly" => t.schedule_summary_monthly(day.clamp(1, 28), at_time),
+        _ => t.off().to_string(),
     }
 }
 
@@ -2554,7 +2875,160 @@ md127 : inactive sdg[0](S)\n      976630488 blocks super 1.2\n\nunused devices: 
         assert!(delete_raid.contains("rc=0\nfor m in $members; do mdadm --zero-superblock \"$m\" || rc=$?; done"));
         assert!(delete_raid.ends_with("exit \"$rc\""));
         assert!(HEALTH_COMMAND.starts_with("LC_ALL=C;"));
+        assert!(HEALTH_COMMAND.contains("lsblk -dnp -o NAME,TYPE"));
+        assert!(!HEALTH_COMMAND.contains("-o PATH,TYPE"));
+        assert!(HEALTH_ROOT_COMMAND.contains("lsblk -dnp -o NAME,TYPE"));
+        assert!(!HEALTH_ROOT_COMMAND.contains("-o PATH,TYPE"));
         assert_eq!(SMART_PROBE_LINUX_COMMAND, HEALTH_COMMAND);
         assert!(probe_script().starts_with("LC_ALL=C;"));
+        assert!(probe_script().contains("echo '### df'; d=$(df -lkP 2>/dev/null)"));
+        assert!(LSBLK_COMMAND.contains("|| lsblk -J -b -p -o NAME,TYPE"));
+        assert!(LSBLK_COMMAND.contains("|| lsblk -P -b -p -o NAME,KNAME,PKNAME,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINT"));
+        assert!(LSBLK_COMMAND.contains("|| lsblk -P -b -p -o NAME,KNAME,PKNAME,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,RO,FSTYPE,LABEL,UUID,MOUNTPOINT"));
+    }
+
+    #[test]
+    fn legacy_util_linux_232_json_paths_and_df_merge() {
+        // CentOS Stream 8 / RHEL 8 (util-linux 2.32.1): has `-J` and `-p`,
+        // lacks PATH / FSSIZE / FSAVAIL / FSUSED / MOUNTPOINTS.
+        let probe = r#"### os
+Linux
+### user
+root
+### lsblk
+{
+   "blockdevices": [
+      {"name": "/dev/sda", "type": "disk", "size": "107374182400", "model": "QEMU HARDDISK", "serial": "abc", "rota": "1", "tran": "sata", "rm": "0", "ro": "0", "parttype": null, "fstype": null, "label": null, "uuid": null, "mountpoint": null,
+         "children": [
+            {"name": "/dev/sda1", "type": "part", "size": "1073741824", "model": null, "serial": null, "rota": "1", "tran": null, "rm": "0", "ro": "0", "parttype": "0x83", "fstype": "xfs", "label": null, "uuid": "boot-uuid", "mountpoint": "/boot"},
+            {"name": "/dev/sda2", "type": "part", "size": "106300440576", "model": null, "serial": null, "rota": "1", "tran": null, "rm": "0", "ro": "0", "parttype": "0x8e", "fstype": "LVM2_member", "label": null, "uuid": "pv-uuid", "mountpoint": null,
+               "children": [
+                  {"name": "/dev/mapper/cl-root", "type": "lvm", "size": "100000000000", "model": null, "serial": null, "rota": "1", "tran": null, "rm": "0", "ro": "0", "parttype": null, "fstype": "xfs", "label": null, "uuid": "root-uuid", "mountpoint": "/"},
+                  {"name": "/dev/mapper/cl-data", "type": "lvm", "size": "5000000000", "model": null, "serial": null, "rota": "1", "tran": null, "rm": "0", "ro": "0", "parttype": null, "fstype": "ext4", "label": "My Data", "uuid": "data-uuid", "mountpoint": "/mnt/My Data"}
+               ]
+            }
+         ]
+      }
+   ]
+}
+### df
+Filesystem           1024-blocks     Used Available Capacity Mounted on
+/dev/mapper/cl-root     50000000 10000000  40000000      20% /
+/dev/sda1                1048576   200000    848576      20% /boot
+/dev/mapper/cl-data      4800000  1000000   3800000      21% /mnt/My Data
+### tools
+smartctl
+"#;
+        let ProbeOutcome::Ready { view, .. } = parse_probe(probe) else {
+            panic!("expected Ready for util-linux 2.32.1 output");
+        };
+        assert_eq!(view.disks.len(), 1);
+        let sda = &view.disks[0];
+        assert_eq!(sda.name, "sda");
+        assert_eq!(sda.path, "/dev/sda");
+        assert_eq!(sda.children.len(), 2);
+
+        let root = find(&view.disks, "/dev/mapper/cl-root").expect("cl-root present");
+        assert_eq!(root.name, "cl-root");
+        assert_eq!(root.fs_size, Some(50_000_000 * 1024));
+        assert_eq!(root.used, Some(10_000_000 * 1024));
+        assert_eq!(root.available, Some(40_000_000 * 1024));
+        assert!(root.expandable, "100 GB LV holding 50 GB FS is expandable");
+
+        let data = find(&view.disks, "/dev/mapper/cl-data").expect("cl-data present");
+        assert_eq!(data.mountpoints, vec!["/mnt/My Data"]);
+        assert_eq!(data.fs_size, Some(4_800_000 * 1024));
+        assert_eq!(data.available, Some(3_800_000 * 1024));
+    }
+
+    #[test]
+    fn legacy_util_linux_223_pairs_reconstructs_tree_and_unescapes() {
+        // CentOS 7 (util-linux 2.23.2): no `-J` and no `PARTTYPE`, falls back
+        // to the 5th tier `-P -b -p` without `PARTTYPE`. Also exercises
+        // multi-byte UTF-8 `\xHH` escapes, `\\`/`\"` escapes, nested DM via
+        // `PKNAME="/dev/dm-0"` matching `KNAME="/dev/dm-0"`, and ignoring
+        // zero-block / `tmpfs` df rows.
+        let probe = r#"### os
+Linux
+### user
+root
+### lsblk
+NAME="/dev/sda" KNAME="/dev/sda" PKNAME="" TYPE="disk" SIZE="53687091200" MODEL="QEMU\x20HARDDISK" SERIAL="s1" ROTA="1" TRAN="sata" RM="0" RO="0" FSTYPE="" LABEL="" UUID="" MOUNTPOINT=""
+NAME="/dev/sda1" KNAME="/dev/sda1" PKNAME="/dev/sda" TYPE="part" SIZE="1073741824" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="xfs" LABEL="" UUID="u1" MOUNTPOINT="/boot"
+NAME="/dev/sda2" KNAME="/dev/sda2" PKNAME="sda" TYPE="part" SIZE="52613349376" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="crypto_LUKS" LABEL="" UUID="u2" MOUNTPOINT=""
+NAME="/dev/mapper/luks-root" KNAME="/dev/dm-0" PKNAME="/dev/sda2" TYPE="crypt" SIZE="52611252224" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="LVM2_member" LABEL="" UUID="u2b" MOUNTPOINT=""
+NAME="/dev/mapper/centos-root" KNAME="/dev/dm-1" PKNAME="/dev/dm-0" TYPE="lvm" SIZE="48000000000" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="xfs" LABEL="data\x20\x22one\x22\\" UUID="u3" MOUNTPOINT="/"
+NAME="/dev/mapper/centos-cn" KNAME="/dev/dm-2" PKNAME="/dev/dm-0" TYPE="lvm" SIZE="2000000000" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="ext4" LABEL="" UUID="u4" MOUNTPOINT="/mnt/\xe6\x95\xb0\xe6\x8d\xae"
+NAME="/dev/sdb" KNAME="/dev/sdb" PKNAME="" TYPE="disk" SIZE="10000000000" MODEL="Spare" SERIAL="" ROTA="0" TRAN="nvme" RM="0" RO="0" FSTYPE="" LABEL="" UUID="" MOUNTPOINT=""
+### df
+Filesystem                1024-blocks    Used Available Capacity Mounted on
+/dev/mapper/centos-root      40000000 5000000  35000000      13% /
+tmpfs                          100000    1000     99000       1% /
+/dev/mapper/centos-cn               0       0         0        - /mnt/数据
+### tools
+smartctl
+"#;
+        let ProbeOutcome::Ready { view, .. } = parse_probe(probe) else {
+            panic!("expected Ready for util-linux 2.23.2 pairs output");
+        };
+        assert_eq!(view.disks.len(), 2);
+        assert_eq!(view.disks[0].name, "sda");
+        assert_eq!(view.disks[0].path, "/dev/sda");
+        assert_eq!(view.disks[0].model.as_deref(), Some("QEMU HARDDISK"));
+        assert_eq!(view.disks[0].children.len(), 2);
+        let luks = &view.disks[0].children[1].children[0];
+        assert_eq!(luks.path, "/dev/mapper/luks-root");
+        assert_eq!(luks.children.len(), 2);
+
+        let root = &luks.children[0];
+        assert_eq!(root.name, "centos-root");
+        assert_eq!(root.path, "/dev/mapper/centos-root");
+        assert_eq!(root.label.as_deref(), Some("data \"one\"\\"));
+        assert_eq!(root.fs_size, Some(40_000_000 * 1024));
+        assert_eq!(root.available, Some(35_000_000 * 1024));
+
+        let cn = &luks.children[1];
+        assert_eq!(cn.mountpoints, vec!["/mnt/数据"]);
+        assert_eq!(cn.fs_size, None, "0-block df rows must be ignored");
+        assert!(!cn.expandable, "0-block df row must never mark volume expandable");
+
+        assert_eq!(view.disks[1].path, "/dev/sdb");
+        assert!(!view.disks[1].rotational);
+        assert_eq!(view.disks[1].transport.as_deref(), Some("nvme"));
+
+        // Without PARTTYPE (util-linux 2.23.2), an unmounted partition and its
+        // containing disk must stay protected from destructive actions while an
+        // unpartitioned spare disk remains usable.
+        let esp_probe = r#"### os
+Linux
+### user
+root
+### lsblk
+NAME="/dev/sda" KNAME="/dev/sda" PKNAME="" TYPE="disk" SIZE="53687091200" MODEL="Disk" SERIAL="" ROTA="1" TRAN="sata" RM="0" RO="0" FSTYPE="" LABEL="" UUID="" MOUNTPOINT=""
+NAME="/dev/sda1" KNAME="/dev/sda1" PKNAME="/dev/sda" TYPE="part" SIZE="536870912" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="vfat" LABEL="ESP" UUID="1234" MOUNTPOINT=""
+NAME="/dev/sdb" KNAME="/dev/sdb" PKNAME="" TYPE="disk" SIZE="10000000000" MODEL="Spare" SERIAL="" ROTA="0" TRAN="nvme" RM="0" RO="0" FSTYPE="" LABEL="" UUID="" MOUNTPOINT=""
+### tools
+mkfs.ext4
+"#;
+        let ProbeOutcome::Ready { view: esp_view, .. } = parse_probe(esp_probe) else {
+            panic!("expected Ready");
+        };
+        assert_eq!(
+            esp_view.busy.get("/dev/sda1").map(String::as_str),
+            Some("unknownPartType")
+        );
+        assert_eq!(
+            esp_view.busy.get("/dev/sda").map(String::as_str),
+            Some("unknownPartType")
+        );
+        assert!(!esp_view.free.contains(&"/dev/sda1".to_string()));
+        assert!(!esp_view.free.contains(&"/dev/sda".to_string()));
+        assert!(esp_view.free.contains(&"/dev/sdb".to_string()));
+
+        // Invalid non-JSON / non-pairs output still yields MissingLsblk.
+        assert!(matches!(
+            parse_probe("### os\nLinux\n### lsblk\nlsblk: unknown column: PATH\n"),
+            ProbeOutcome::MissingLsblk
+        ));
     }
 }

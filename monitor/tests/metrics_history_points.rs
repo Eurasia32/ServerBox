@@ -80,7 +80,7 @@ async fn state_with(at: &[DateTime<Utc>]) -> Arc<AppState> {
     AppState::new(Arc::new(config), db)
 }
 
-/// One row, timestamped the way `store_metrics` timestamps one.
+/// One row, timestamped the way `SampleLog` timestamps one.
 ///
 /// The column is written by binding a `DateTime<Utc>`, which sqlx encodes as
 /// RFC 3339 (`2026-09-08T08:28:18.493098803+00:00`). A fixture that reached
@@ -297,6 +297,25 @@ async fn a_long_window_does_not_cost_memory() {
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
         let line = status.lines().find_map(|l| l.strip_prefix("RssAnon:")).unwrap();
         line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() / 1024
+    }
+
+    // What is measured is the whole process, and `cargo test` runs the others
+    // of this file in it at the same time (under `cargo nextest`, each test
+    // already runs in its own process).
+    const ALONE: &str = "SBM_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() && std::env::var_os("NEXTEST").is_none() {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_long_window_does_not_cost_memory"])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr),
+        );
+        return;
     }
 
     let state = state_with_samples_every(7 * 24 * 3600, 600).await;

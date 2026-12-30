@@ -1,12 +1,13 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/status/net_speed.dart';
+import 'package:server_box/data/model/server/status/swap_area.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 /// What one metric's devices are, and what is known about each of them.
 ///
@@ -130,7 +131,7 @@ class MetricDevices {
             ? rates
             : {
                 for (final MapEntry(:key, :value) in rates.entries)
-                  key: cumulativeBytes(w.times, value),
+                  key: w.moved(value),
               };
         return _net(
           ns,
@@ -184,7 +185,11 @@ class MetricDevices {
       case ServerMetricKind.swap:
         // By priority, the order the kernel fills them in: fixed, so an area
         // keeps its place and colour as the usage moves.
-        final areas = [...ss.swapAreas]..sort((a, b) => b.priority.compareTo(a.priority));
+        final areas = [...ss.swapAreas]
+          ..sort((a, b) {
+            final cmp = b.priority.compareTo(a.priority);
+            return cmp != 0 ? cmp : a.path.compareTo(b.path);
+          });
         if (areas.length < 2) return null;
         final total = libL10n.total;
         final byPath = {for (final a in areas) a.path: a};
@@ -199,12 +204,7 @@ class MetricDevices {
               return '${ReadingFmt.pct(ss.swap.usedPercent * 100)} · '
                   '${ReadingFmt.size(ss.swap.total * 1024.0)}';
             }
-            return '${ReadingFmt.pct(switch (a.usedPercent) {
-              final p? => p * 100,
-              null => null,
-            })} · '
-                '${ReadingFmt.size(a.used.toDouble())} / ${ReadingFmt.size(a.size.toDouble())} · '
-                '${l10n.priority} ${a.priority}';
+            return swapAreaSubtitle(a);
           },
         );
       case ServerMetricKind.cpu:
@@ -214,6 +214,18 @@ class MetricDevices {
     }
   }
 }
+
+/// Summary line for one [SwapArea]: usage percentage, used/total bytes,
+/// optional type (`partition`/`file`), and kernel priority.
+String swapAreaSubtitle(SwapArea area) => [
+  ReadingFmt.pct(switch (area.usedPercent) {
+    final p? => p * 100,
+    null => null,
+  }),
+  '${ReadingFmt.size(area.used.toDouble())} / ${ReadingFmt.size(area.size.toDouble())}',
+  if (area.kind.isNotEmpty) area.kind,
+  '${l10n.priority} ${area.priority}',
+].join(' · ');
 
 /// The interfaces behind the network's speed or traffic, by [busy].
 ///
@@ -231,8 +243,10 @@ MetricDevices? _net(
     ...ns.ifaces,
     ...tx.keys,
     ...rx.keys,
-  }.where((d) => !NetSpeed.isLoopback(d)).toList()
-    ..sort((a, b) => busy(b).compareTo(busy(a)));
+  }.where((d) => !NetSpeed.isLoopback(d)).toList();
+  // Read once each: over a stored window it looks through every sample.
+  final load = {for (final d in names) d: busy(d)};
+  names.sort((a, b) => load[b]!.compareTo(load[a]!));
   if (names.length < 2) return null;
   // Only interfaces the window has samples for: one present now but idle
   // throughout a stored window draws nothing.

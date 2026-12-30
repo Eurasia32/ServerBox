@@ -13,9 +13,6 @@ final class WakeOnLanCfg {
 
   const WakeOnLanCfg({required this.mac, required this.ip, this.pwd});
 
-  /// Returns a copy without the SecureON password (for unencrypted exports).
-  WakeOnLanCfg withoutPwd() => WakeOnLanCfg(mac: mac, ip: ip);
-
   (Object?, bool) validate() {
     final macValidation = MACAddress.validate(mac);
     final ipValidation = IPAddress.validate(
@@ -35,7 +32,7 @@ final class WakeOnLanCfg {
     return (err, valid);
   }
 
-  Future<void> wake() {
+  Future<void> wake() async {
     final (err, valid) = validate();
     // The editor validates before saving; a stored config that no longer
     // passes says why, in the words the editor would have used.

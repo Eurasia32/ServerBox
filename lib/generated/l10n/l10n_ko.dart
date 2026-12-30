@@ -370,10 +370,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get startMinimized => '트레이로 최소화하여 시작';
 
   @override
-  String get bgRunNeedsNotification =>
-      '백그라운드 실행에는 상주 알림이 필요하지만, 이 앱에는 알림 권한이 없습니다. 눌러서 알림을 허용하세요.';
-
-  @override
   String get clearAllStatsContent => '모든 서버 연결 통계를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.';
 
   @override
@@ -1928,6 +1924,29 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pushJsonInvalid => '유효한 JSON이 아닙니다';
 
   @override
+  String get pushAddThisDevice => '이 기기 추가';
+
+  @override
+  String get pushFillThisDeviceToken => '이 기기의 토큰 사용';
+
+  @override
+  String get pushTokenUnavailable => '이 기기의 APNs 토큰을 읽을 수 없습니다';
+
+  @override
+  String get pushPermissionDenied =>
+      'ServerBox 알림이 꺼져 있습니다. 시스템 설정에서 알림을 허용한 후 이 기기의 APNs Token을 가져오세요.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return '다음 iOS 채널에 Token이 설정되어 있지만 서버가 값을 숨겨 이 기기의 Token인지 확인할 수 없습니다:\n$names\n\n그래도 새 채널을 추가할까요?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return '이 기기는 이미 추가되었습니다 ($name)';
+  }
+
+  @override
   String get dataRetention => '데이터 보관';
 
   @override
@@ -2109,17 +2128,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get remoteDesktopPassword => '비밀번호(선택)';
 
   @override
-  String get remoteDesktopSavePassword => '비밀번호 저장';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      '암호화된 데이터베이스에 저장됩니다. 백업에는 저장된 비밀번호가 포함되며 항상 암호화됩니다.';
-
-  @override
   String get remoteDesktopShareSession => '세션 공유';
 
   @override
   String get remoteDesktopProtocol => '프로토콜';
+
+  @override
+  String get remoteDesktopRoute => '경로';
 
   @override
   String get remoteDesktopUniqueName => '이 서버에서는 프로필 이름이 중복될 수 없습니다.';
@@ -4417,11 +4432,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get inRange => '기간 내';
 
   @override
-  String threadsFmt(int count) {
-    return '스레드 $count개';
-  }
-
-  @override
   String get workspace => '작업 공간';
 
   @override
@@ -6148,11 +6158,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return '모바일 표시 ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => '일괄 가져오기';
 
   @override
@@ -7434,4 +7439,203 @@ class AppLocalizationsKo extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return '이 백업에는 $count개의 ProxyCommand가 포함되어 있습니다. 자동으로 실행되지 않으며 첫 연결 전에 승인이 필요합니다.';
   }
+
+  @override
+  String get terminalImageUploading => '이미지 업로드 중...';
+
+  @override
+  String get terminalImageUploadTimeout => '이미지 업로드 시간이 초과되었습니다';
+
+  @override
+  String get terminalImageUploadFailed => '이미지 업로드에 실패했습니다';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '이미지가 $maxMb MiB 제한을 초과합니다';
+  }
+
+  @override
+  String get routeVia => '연결 경로';
+
+  @override
+  String get routeViaPrivateTip => '사설 IP — LAN 외부에서는 중계 또는 예비 경로가 필요합니다';
+
+  @override
+  String get routeMultiShort => '다중 경로';
+
+  @override
+  String get routeMultiTitle => '다중 경로 (내부망 + 외부망)';
+
+  @override
+  String get routeMultiDesc => '직접 연결을 유지하고 Tailscale, 점프 서버 또는 프록시 예비 경로 추가';
+
+  @override
+  String get routeGuideTitle => '라우팅 가이드';
+
+  @override
+  String get routeGuideJumpShort => '점프 서버';
+
+  @override
+  String get routeGuideJumpWhen =>
+      '대상이 사설 네트워크에 있고 공개 배스천 서버를 통해 접근할 수 있을 때 사용합니다.';
+
+  @override
+  String get routeGuideJumpChain =>
+      '토폴로지 연결선 또는 경로 행의 +를 눌러 다중 홉을 연결할 수 있습니다(예: 프록시 → 점프 서버 → 대상).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      '\'다른 서버에 적용\'으로 동일한 중계 구성을 여러 서버에 일괄 적용할 수 있습니다.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      '로컬 또는 사내 SOCKS5 / HTTP 프록시를 통해 SSH 또는 Monitor에 연결할 때 사용합니다.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      '프록시는 공유 노드로 저장되어 다른 서버에서 한 번의 탭으로 재사용할 수 있습니다.';
+
+  @override
+  String get routeGuideTsWhen =>
+      '시스템 Tailscale VPN이 켜져 있으면 \'직접 연결\'을 유지하세요. 시스템 VPN이 없거나 Headscale을 쓸 때 내장 Tailscale을 선택합니다.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      '서브넷 라우터 뒤의 대상(피어 목록에 없음)은 게이트웨이 서버를 통한 \'서버 경유\'를 사용하세요.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      '카드를 복제하지 않고 한 서버에 여러 경로(집에서는 LAN 직접 연결 + 외부에서는 Tailscale/점프)를 설정할 수 있습니다.';
+
+  @override
+  String get routeGuideMultiDial =>
+      '\'순차\'는 순서대로 장애 조치하며, \'경합\'은 활성화된 경로를 병렬 시도해 가장 빠른 연결을 사용합니다.';
+
+  @override
+  String get routeGuideConfigureJump => '점프 서버 구성';
+
+  @override
+  String get routeGuideConfigureProxy => '프록시 구성';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale 구성';
+
+  @override
+  String get routeGuideEnableMulti => '예비 경로 추가 (고급 모드)';
+
+  @override
+  String get routeQuickAddHop => '프록시 / 점프 / Tailscale 추가';
+
+  @override
+  String get routeSwitchAdvancedTitle => '고급 모드로 전환됨';
+
+  @override
+  String get routeFailedSetupHop => '프록시 / 점프 구성';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale 구성';
+
+  @override
+  String get routeFailedAddFallback => '예비 경로 추가';
+
+  @override
+  String get smoothChart => '부드러운 차트';
+
+  @override
+  String get smoothChartTip => '메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 인증에 실패했거나 $user 계정에 sudo 권한이 없습니다.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '이 호스트에서는 sudo를 사용할 수 없습니다.';
+
+  @override
+  String get pluginDeps => '의존성';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '필수 도구가 없습니다: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '선택 도구 $count개 미설치';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '도구 버전이 오래되었습니다: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '설치됨';
+
+  @override
+  String get pluginDepsOutdated => '구버전';
+
+  @override
+  String get pluginDepsManual => '수동';
+
+  @override
+  String get pluginDepsRequired => '필수';
+
+  @override
+  String get pluginDepsOptional => '선택';
+
+  @override
+  String get pluginDepsRecommended => '권장';
+
+  @override
+  String get pluginDepsCommand => '실행할 명령';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '설치 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count개 패키지';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '수동 전용';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      '저장소에 연결할 수 없거나 EOL일 수 있습니다. 명령을 복사해 터미널에서 확인하세요.';
+
+  @override
+  String get pluginDepsOpenTerminal => '터미널';
+
+  @override
+  String get pluginDepsAllInstalled => '모든 의존성이 설치되었습니다';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      '대상 서버 구성이 변경되었습니다. 설치하기 전에 종속성을 다시 확인하세요.';
+
+  @override
+  String get drive => '드라이브';
+
+  @override
+  String get interface => '인터페이스';
+
+  @override
+  String get link => '링크';
+
+  @override
+  String get metric => '지표';
+
+  @override
+  String get detail => '세부 정보';
+
+  @override
+  String get guest => '게스트';
 }

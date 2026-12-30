@@ -201,6 +201,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -280,6 +281,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -380,6 +382,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -484,6 +487,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -588,6 +592,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );

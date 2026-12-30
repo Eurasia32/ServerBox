@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
-import 'package:server_box/data/model/admin/sudo_error.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 
@@ -116,67 +115,6 @@ void main() {
     expect(SudoPassword.typed('s'), isNull);
   });
 
-  group('retryOnRejected', () {
-    /// sudo as a host whose password is [right], refusing by throwing.
-    Future<String> Function(String? password) throwing(
-      String right,
-      List<String?> tried,
-    ) =>
-        (password) async {
-          tried.add(password);
-          if (password != right) throw const SudoRejected();
-          return 'ok';
-        };
-
-    testWidgets('a refusal moves on to the asked one', (tester) async {
-      await pump(tester);
-      final tried = <String?>[];
-      final result = SudoPassword.retryOnRejected(
-        ctx,
-        's',
-        attempt: throwing('pw', tried),
-      );
-      await type(tester, 'pw');
-      expect(await result, 'ok');
-      expect(tried, [null, 'pw']);
-      expect(SudoPassword.typed('s'), 'pw');
-    });
-
-    testWidgets('refused after asking: rethrown, and forgotten', (
-      tester,
-    ) async {
-      await pump(tester);
-      final tried = <String?>[];
-      final result = SudoPassword.retryOnRejected(
-        ctx,
-        's',
-        attempt: throwing('right', tried),
-      );
-      final refused = expectLater(result, throwsA(isA<SudoRejected>()));
-      await type(tester, 'wrong');
-      await refused;
-      expect(tried, [null, 'wrong']);
-      expect(SudoPassword.typed('s'), isNull);
-    });
-
-    testWidgets('any other failure propagates without asking', (tester) async {
-      await pump(tester);
-      var tried = 0;
-      final result = SudoPassword.retryOnRejected<String>(
-        ctx,
-        's',
-        attempt: (_) async {
-          tried++;
-          throw StateError('disk gone');
-        },
-      );
-      await expectLater(result, throwsA(isA<StateError>()));
-      await tester.pump();
-      expect(tried, 1);
-      expect(find.byType(TextField), findsNothing);
-    });
-  });
-
   test('the one saved with the server is tried when none was typed', () async {
     SudoPassword.save('s', 'saved');
     expect(SudoPassword.known('s'), 'saved');
@@ -219,5 +157,64 @@ void main() {
     expect((await second)?.single, 'ok');
     expect(tried, [null, 'pw']);
     expect(SudoPassword.typed('s'), isNull);
+  });
+
+  testWidgets('resolveLabel runs lazily only when prompting and falls back on error', (
+    tester,
+  ) async {
+    await pump(tester);
+    var calls = 0;
+
+    // Passwordless success never invokes resolveLabel.
+    final ok = await SudoPassword.retry<String>(
+      ctx,
+      's',
+      label: 'fallback',
+      resolveLabel: () async {
+        calls++;
+        return 'sbm';
+      },
+      attempt: (_) async => 'ok',
+      rejected: (_) => false,
+    );
+    expect(ok, 'ok');
+    expect(calls, 0);
+
+    // Interactive prompt uses resolved label.
+    final tried = <String?>[];
+    final prompted = SudoPassword.retry(
+      ctx,
+      's',
+      label: 'fallback',
+      resolveLabel: () async {
+        calls++;
+        return 'sbm';
+      },
+      attempt: sudo('pw', tried),
+      rejected: (r) => r.single == 'refused',
+    );
+    await tester.pump();
+    expect(find.text('sbm'), findsOneWidget);
+    await type(tester, 'pw');
+    expect((await prompted)?.single, 'ok');
+    expect(calls, 1);
+
+    // Errors in resolveLabel gracefully fall back to static label.
+    await tester.pumpAndSettle();
+    SudoPassword.forget('s');
+    tried.clear();
+    final fallbackPrompt = SudoPassword.retry(
+      ctx,
+      's',
+      label: 'fallback-host',
+      resolveLabel: () async => throw StateError('probe boom'),
+      attempt: sudo('pw', tried),
+      rejected: (r) => r.single == 'refused',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('fallback-host'), findsOneWidget);
+    await type(tester, 'pw');
+    expect((await fallbackPrompt)?.single, 'ok');
   });
 }

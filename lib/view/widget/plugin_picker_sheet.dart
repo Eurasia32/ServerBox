@@ -9,8 +9,8 @@ import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
-import 'package:server_box/view/widget/plugin_command.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
+import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/sort_menu_button.dart';
 
@@ -359,7 +359,11 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
           contentPadding: const EdgeInsets.symmetric(horizontal: 17),
           leading: SizedBox.square(
             dimension: 30,
-            child: Icon(pluginCommandIcon(offered), size: 21, color: color),
+            child: Icon(
+              resolvePluginUiIcon(offered.command.icon ?? offered.plugin.glyph),
+              size: 21,
+              color: color,
+            ),
           ),
           title: Text(
             offered.command.title,

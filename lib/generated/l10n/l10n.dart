@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' as intl;
 
 import 'l10n_az.dart';
@@ -92,7 +92,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -100,7 +101,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -789,12 +792,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start minimized to tray'**
   String get startMinimized;
-
-  /// User-facing label or message for bg run needs notification.
-  ///
-  /// In en, this message translates to:
-  /// **'Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.'**
-  String get bgRunNeedsNotification;
 
   /// Action label for clear all stats content.
   ///
@@ -3555,6 +3552,42 @@ abstract class AppLocalizations {
   /// **'is not valid JSON'**
   String get pushJsonInvalid;
 
+  /// Action label to add this iOS device as a push channel.
+  ///
+  /// In en, this message translates to:
+  /// **'Add this device'**
+  String get pushAddThisDevice;
+
+  /// Action label to fill the iOS push token from this device.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this device\'s token'**
+  String get pushFillThisDeviceToken;
+
+  /// Error shown when this device APNs token cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read this device\'s APNs token'**
+  String get pushTokenUnavailable;
+
+  /// Error shown when notification permission is denied, telling the user to enable it in system settings.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are off for ServerBox. Enable them in System Settings to read this device\'s APNs token.'**
+  String get pushPermissionDenied;
+
+  /// Confirmation shown before adding a local iOS channel when the agent hides existing iOS token values.
+  ///
+  /// In en, this message translates to:
+  /// **'These iOS channels already have a token set, but the server hides its value, so this app cannot tell whether they use this device\'s token:\n{names}\n\nAdd another channel anyway?'**
+  String pushHiddenTokenConfirm(String names);
+
+  /// Toast shown when this device APNs token is already configured on an existing iOS push channel.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is already added ({name})'**
+  String pushDeviceAlreadyAdded(String name);
+
   /// User-facing label or message for data retention.
   ///
   /// In en, this message translates to:
@@ -3897,18 +3930,6 @@ abstract class AppLocalizations {
   /// **'Password (optional)'**
   String get remoteDesktopPassword;
 
-  /// No description provided for @remoteDesktopSavePassword.
-  ///
-  /// In en, this message translates to:
-  /// **'Save password'**
-  String get remoteDesktopSavePassword;
-
-  /// No description provided for @remoteDesktopSavePasswordTip.
-  ///
-  /// In en, this message translates to:
-  /// **'Stored in the encrypted database. Backups include saved passwords and are always encrypted.'**
-  String get remoteDesktopSavePasswordTip;
-
   /// No description provided for @remoteDesktopShareSession.
   ///
   /// In en, this message translates to:
@@ -3920,6 +3941,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Protocol'**
   String get remoteDesktopProtocol;
+
+  /// No description provided for @remoteDesktopRoute.
+  ///
+  /// In en, this message translates to:
+  /// **'Route'**
+  String get remoteDesktopRoute;
 
   /// No description provided for @remoteDesktopUniqueName.
   ///
@@ -7958,12 +7985,6 @@ abstract class AppLocalizations {
   /// **'in range'**
   String get inRange;
 
-  /// Button under the CPU chart that shows or hides one usage bar per logical processor.
-  ///
-  /// In en, this message translates to:
-  /// **'{count} threads'**
-  String threadsFmt(int count);
-
   /// Name of the workspace tab: panes of several servers' views side by side.
   ///
   /// In en, this message translates to:
@@ -10970,12 +10991,6 @@ abstract class AppLocalizations {
   /// **'View all ({count})'**
   String tailscaleViewAllPeers(int count);
 
-  /// No description provided for @tailscaleShowMobileDevices.
-  ///
-  /// In en, this message translates to:
-  /// **'Show mobile ({count})'**
-  String tailscaleShowMobileDevices(int count);
-
   /// No description provided for @tailscaleBatchImport.
   ///
   /// In en, this message translates to:
@@ -13123,6 +13138,354 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This backup contains {count} ProxyCommand(s). They will not run automatically and require approval before first connection.'**
   String proxyCommandRestoreNotice(int count);
+
+  /// Toast shown while uploading a clipboard image to a remote terminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading image...'**
+  String get terminalImageUploading;
+
+  /// Toast error shown when uploading a clipboard image to a remote terminal times out.
+  ///
+  /// In en, this message translates to:
+  /// **'Image upload timed out'**
+  String get terminalImageUploadTimeout;
+
+  /// Toast error shown when uploading a clipboard image to a remote terminal fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Image upload failed'**
+  String get terminalImageUploadFailed;
+
+  /// Toast error shown when a clipboard image exceeds the remote terminal paste size limit.
+  ///
+  /// In en, this message translates to:
+  /// **'Image exceeds {maxMb} MiB limit'**
+  String terminalImageTooLarge(int maxMb);
+
+  /// Label for the connection path / hop row in Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Route via'**
+  String get routeVia;
+
+  /// Subtitle on the Route via row when the typed host is a private LAN IP.
+  ///
+  /// In en, this message translates to:
+  /// **'Private IP — add a hop or fallback route outside LAN'**
+  String get routeViaPrivateTip;
+
+  /// Short chip label for configuring multiple routes in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-route'**
+  String get routeMultiShort;
+
+  /// Choice title for switching to Advanced mode to add a fallback route.
+  ///
+  /// In en, this message translates to:
+  /// **'Multiple routes (LAN + WAN)'**
+  String get routeMultiTitle;
+
+  /// Subtitle explaining multiple routes in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep direct LAN and add a Tailscale, jump, or proxy fallback'**
+  String get routeMultiDesc;
+
+  /// Title for the on-demand routing topology guide sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Routing guide'**
+  String get routeGuideTitle;
+
+  /// Short label for jump server hop.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump'**
+  String get routeGuideJumpShort;
+
+  /// Guide bullet explaining when to use a jump server.
+  ///
+  /// In en, this message translates to:
+  /// **'Target is on a private subnet reachable from a public bastion server.'**
+  String get routeGuideJumpWhen;
+
+  /// Guide bullet explaining multi-hop chaining.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap + on a topology link or route to chain hops (e.g. Proxy → Bastion → Target).'**
+  String get routeGuideJumpChain;
+
+  /// Guide bullet explaining batch applying routes.
+  ///
+  /// In en, this message translates to:
+  /// **'Use \"Apply to others\" to push the same hop chain to multiple servers.'**
+  String get routeGuideJumpBatch;
+
+  /// Guide bullet explaining when to use a network proxy.
+  ///
+  /// In en, this message translates to:
+  /// **'Dial SSH or Monitor through a local or corporate SOCKS5 / HTTP proxy.'**
+  String get routeGuideProxyWhen;
+
+  /// Guide bullet explaining shared proxy reuse.
+  ///
+  /// In en, this message translates to:
+  /// **'Proxies are saved as shared nodes so other servers can reuse them in one tap.'**
+  String get routeGuideProxyReuse;
+
+  /// Guide bullet clarifying built-in Tailscale vs system VPN.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Direct if system Tailscale VPN is on; pick Built-in Tailscale when no system VPN is running or with Headscale.'**
+  String get routeGuideTsWhen;
+
+  /// Guide bullet explaining subnet router targets.
+  ///
+  /// In en, this message translates to:
+  /// **'For targets behind a subnet router (not in peers), relay through the gateway server instead.'**
+  String get routeGuideTsSubnet;
+
+  /// Guide bullet explaining multi-route setups in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure multiple routes on one server (e.g. LAN direct at home + Tailscale or jump away) instead of duplicating cards.'**
+  String get routeGuideMultiWhen;
+
+  /// Guide bullet explaining Sequential vs Race dial modes.
+  ///
+  /// In en, this message translates to:
+  /// **'Sequential fails over in order; Race dials all enabled routes in parallel and uses the fastest.'**
+  String get routeGuideMultiDial;
+
+  /// Primary button in routing guide to set up a jump server.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure jump server'**
+  String get routeGuideConfigureJump;
+
+  /// Primary button in routing guide to set up a proxy.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure proxy'**
+  String get routeGuideConfigureProxy;
+
+  /// Primary button in routing guide to set up Tailscale.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure Tailscale'**
+  String get routeGuideConfigureTs;
+
+  /// Primary button in routing guide to switch to Advanced mode and add a fallback route.
+  ///
+  /// In en, this message translates to:
+  /// **'Add fallback route (Advanced)'**
+  String get routeGuideEnableMulti;
+
+  /// Inline chip label on a direct route row in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Add proxy / jump / Tailscale'**
+  String get routeQuickAddHop;
+
+  /// Banner title after auto-switching from Simple to Advanced mode via quick route setup.
+  ///
+  /// In en, this message translates to:
+  /// **'Switched to Advanced mode'**
+  String get routeSwitchAdvancedTitle;
+
+  /// Action button on a failed connection notice to configure a proxy or jump server.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure proxy / jump'**
+  String get routeFailedSetupHop;
+
+  /// Action button on a failed Tailscale connection notice.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure Tailscale'**
+  String get routeFailedSetupTailscale;
+
+  /// Action button on a failed private-LAN connection notice to add a WAN fallback route.
+  ///
+  /// In en, this message translates to:
+  /// **'Add fallback route'**
+  String get routeFailedAddFallback;
+
+  /// Setting title for drawing metric history charts with smooth curves.
+  ///
+  /// In en, this message translates to:
+  /// **'Smooth charts'**
+  String get smoothChart;
+
+  /// Help text for the smooth charts setting.
+  ///
+  /// In en, this message translates to:
+  /// **'Draw metric history lines with smooth curves instead of straight segments'**
+  String get smoothChartTip;
+
+  /// Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo authentication failed or this account is not allowed to run sudo.'**
+  String get pluginSudoAuthFailed;
+
+  /// Error when sudo authentication fails or the named OS account lacks sudo privileges for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo authentication failed, or account {user} is not allowed to run sudo.'**
+  String pluginSudoAuthFailedFor(String user);
+
+  /// Error when sudo cannot be executed on the target host for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo is unavailable on this host.'**
+  String get pluginSudoUnavailable;
+
+  /// No description provided for @pluginDeps.
+  ///
+  /// In en, this message translates to:
+  /// **'Dependencies'**
+  String get pluginDeps;
+
+  /// No description provided for @pluginDepsMissingRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing required tools: {tools}'**
+  String pluginDepsMissingRequired(String tools);
+
+  /// No description provided for @pluginDepsMissingOptionalCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 optional tool missing} other{{count} optional tools missing}}'**
+  String pluginDepsMissingOptionalCount(int count);
+
+  /// No description provided for @pluginDepsOutdatedRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdated tool: {tool}'**
+  String pluginDepsOutdatedRequired(String tool);
+
+  /// No description provided for @pluginDepsInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed'**
+  String get pluginDepsInstalled;
+
+  /// No description provided for @pluginDepsOutdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdated'**
+  String get pluginDepsOutdated;
+
+  /// No description provided for @pluginDepsManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual'**
+  String get pluginDepsManual;
+
+  /// No description provided for @pluginDepsRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get pluginDepsRequired;
+
+  /// No description provided for @pluginDepsOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional'**
+  String get pluginDepsOptional;
+
+  /// No description provided for @pluginDepsRecommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended'**
+  String get pluginDepsRecommended;
+
+  /// No description provided for @pluginDepsCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact command'**
+  String get pluginDepsCommand;
+
+  /// No description provided for @pluginDepsInstallCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Install ({count})'**
+  String pluginDepsInstallCount(int count);
+
+  /// No description provided for @pluginDepsDeduplicated.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} pkg'**
+  String pluginDepsDeduplicated(int count);
+
+  /// No description provided for @pluginDepsManualOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual only'**
+  String get pluginDepsManualOnly;
+
+  /// No description provided for @pluginDepsInstallFailedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.'**
+  String get pluginDepsInstallFailedHint;
+
+  /// No description provided for @pluginDepsOpenTerminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Terminal'**
+  String get pluginDepsOpenTerminal;
+
+  /// No description provided for @pluginDepsAllInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'All dependencies installed'**
+  String get pluginDepsAllInstalled;
+
+  /// No description provided for @pluginDepsTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Target server configuration changed; re-probe dependencies before installing.'**
+  String get pluginDepsTargetChanged;
+
+  /// Column header for a block device in the disk device table.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive'**
+  String get drive;
+
+  /// Column header for the network interface name.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface'**
+  String get interface;
+
+  /// Column header for the network interface link speed or medium badge.
+  ///
+  /// In en, this message translates to:
+  /// **'Link'**
+  String get link;
+
+  /// Column header for the metric name in the resource breakdown table.
+  ///
+  /// In en, this message translates to:
+  /// **'Metric'**
+  String get metric;
+
+  /// Column header for the metric detail in the resource breakdown table.
+  ///
+  /// In en, this message translates to:
+  /// **'Detail'**
+  String get detail;
+
+  /// Column header for a virtual machine or container in the guest list.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest'**
+  String get guest;
 }
 
 class _AppLocalizationsDelegate

@@ -14,6 +14,7 @@ import 'package:server_box/core/motion.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
 import 'package:server_box/core/ssh_discovery/sources.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
+import 'package:server_box/core/utils/hardware_modifiers.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/chart_palette.dart';
@@ -21,12 +22,16 @@ import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/file/local.dart';
 import 'package:server_box/view/page/file/server_file.dart';
 import 'package:server_box/view/page/home.dart';
+import 'package:server_box/view/page/plugin/run.dart';
+import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/full_screen.dart';
 import 'package:server_box/view/page/setting/group.dart';
 import 'package:server_box/view/page/setting/platform/platform_pub.dart';
@@ -35,7 +40,9 @@ import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/widget/session_keep_alive_notice.dart';
 import 'package:server_box/view/widget/column_inset.dart';
 import 'package:server_box/view/widget/diagnostics_level_picker.dart';
+import 'package:server_box/view/widget/grant_permission_sheet.dart';
 import 'package:server_box/view/widget/linux_renderer_warmup.dart';
+import 'package:server_box/view/widget/shared_credential_tile.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
@@ -50,6 +57,24 @@ void installAppRoutes() {
     openLocalFiles: (context, args) =>
         LocalFilePage.route.go(context, args: args),
     openServerFiles: (context, args) => ServerFilePage.route.go(context, args),
+    openServerEdit: (context, args) =>
+        ServerEditPage.route.go(context, args: args),
+    openPluginRun: (context, args) =>
+        PluginRunPage.route.go(context, args: args),
+  );
+  SharedCredentialTile.openCreate = (context, kind, {target}) =>
+      SharedCredentialEditPage.route.go(
+        context,
+        args: SharedCredentialEditArgs(initialKind: kind, lockKind: true),
+        target: target,
+      );
+  grantPermissionOpenTerminal = (context, spi, initCmd) => AppRoutes.openSsh(
+    context,
+    SshPageArgs(
+      source: ServerSource(spi),
+      initCmd: initCmd,
+      notFromTab: true,
+    ),
   );
 }
 
@@ -78,11 +103,7 @@ ThemeData _theme({Color? seed, Brightness? brightness}) {
     brightness,
   );
   if (_themeCache[key] case final cached?) return cached;
-  final built = buildAppTheme(
-    source,
-    seed: seed,
-    brightness: brightness,
-  );
+  final built = buildAppTheme(source, seed: seed, brightness: brightness);
   if (_themeCache.length >= _kThemeCacheLimit) {
     _themeCache.remove(_themeCache.keys.first);
   }
@@ -96,12 +117,32 @@ class MyApp extends ConsumerStatefulWidget {
   ConsumerState<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends ConsumerState<MyApp> {
+class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   late final bool _needsIntro = _IntroPage.needsIntroSync;
-  late final Future<List<IntroPageBuilder>>? _introFuture =
-      _needsIntro ? _IntroPage.builders : null;
+  late final Future<List<IntroPageBuilder>>? _introFuture = _needsIntro
+      ? _IntroPage.builders
+      : null;
   bool _transparentNavBarConfigured = false;
   String? _lastPluginLocale;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // TODO(#2423): remove once flutter/flutter#99330 is fixed upstream.
+    releaseStaleModifiersForLifecycle(state);
+  }
 
   void _syncLocale(AppLocalizations? appL10n) {
     if (appL10n == null) return;

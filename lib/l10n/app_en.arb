@@ -459,10 +459,6 @@
   "@startMinimized": {
     "description": "Setting switch to start the desktop app hidden in the system tray."
   },
-  "bgRunNeedsNotification": "Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.",
-  "@bgRunNeedsNotification": {
-    "description": "User-facing label or message for bg run needs notification."
-  },
   "clearAllStatsContent": "Are you sure you want to clear all server connection statistics? This action cannot be undone.",
   "@clearAllStatsContent": {
     "description": "Action label for clear all stats content."
@@ -2614,6 +2610,40 @@
   "@pushJsonInvalid": {
     "description": "User-facing label or message for push json invalid."
   },
+  "pushAddThisDevice": "Add this device",
+  "pushFillThisDeviceToken": "Use this device's token",
+  "pushTokenUnavailable": "Could not read this device's APNs token",
+  "pushPermissionDenied": "Notifications are off for ServerBox. Enable them in System Settings to read this device's APNs token.",
+  "pushHiddenTokenConfirm": "These iOS channels already have a token set, but the server hides its value, so this app cannot tell whether they use this device's token:\n{names}\n\nAdd another channel anyway?",
+  "pushDeviceAlreadyAdded": "This device is already added ({name})",
+  "@pushAddThisDevice": {
+    "description": "Action label to add this iOS device as a push channel."
+  },
+  "@pushFillThisDeviceToken": {
+    "description": "Action label to fill the iOS push token from this device."
+  },
+  "@pushTokenUnavailable": {
+    "description": "Error shown when this device APNs token cannot be read."
+  },
+  "@pushPermissionDenied": {
+    "description": "Error shown when notification permission is denied, telling the user to enable it in system settings."
+  },
+  "@pushHiddenTokenConfirm": {
+    "description": "Confirmation shown before adding a local iOS channel when the agent hides existing iOS token values.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@pushDeviceAlreadyAdded": {
+    "description": "Toast shown when this device APNs token is already configured on an existing iOS push channel.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "dataRetention": "Data retention",
   "@dataRetention": {
     "description": "User-facing label or message for data retention."
@@ -2821,10 +2851,9 @@
   "remoteDesktopEdit": "Edit remote desktop",
   "remoteDesktopDomain": "Domain (optional)",
   "remoteDesktopPassword": "Password (optional)",
-  "remoteDesktopSavePassword": "Save password",
-  "remoteDesktopSavePasswordTip": "Stored in the encrypted database. Backups include saved passwords and are always encrypted.",
   "remoteDesktopShareSession": "Share session",
   "remoteDesktopProtocol": "Protocol",
+  "remoteDesktopRoute": "Route",
   "remoteDesktopUniqueName": "Profile names must be unique for this server.",
   "remoteDesktopNameRequired": "Enter a profile name.",
   "remoteDesktopHostRequired": "Enter a target host.",
@@ -5953,15 +5982,6 @@
   "@inRange": {
     "description": "Prefix for the traffic moved within the chart's selected time range, followed by an arrow for the direction."
   },
-  "threadsFmt": "{count} threads",
-  "@threadsFmt": {
-    "description": "Button under the CPU chart that shows or hides one usage bar per logical processor.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "workspace": "Workspace",
   "@workspace": {
     "description": "Name of the workspace tab: panes of several servers' views side by side."
@@ -7889,14 +7909,6 @@
       }
     }
   },
-  "tailscaleShowMobileDevices": "Show mobile ({count})",
-  "@tailscaleShowMobileDevices": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "tailscaleBatchImport": "Batch import",
   "termLiveSessions": "{count} live",
   "@termLiveSessions": {
@@ -9249,5 +9261,228 @@
         "type": "int"
       }
     }
+  },
+  "terminalImageUploading": "Uploading image...",
+  "@terminalImageUploading": {
+    "description": "Toast shown while uploading a clipboard image to a remote terminal."
+  },
+  "terminalImageUploadTimeout": "Image upload timed out",
+  "@terminalImageUploadTimeout": {
+    "description": "Toast error shown when uploading a clipboard image to a remote terminal times out."
+  },
+  "terminalImageUploadFailed": "Image upload failed",
+  "@terminalImageUploadFailed": {
+    "description": "Toast error shown when uploading a clipboard image to a remote terminal fails."
+  },
+  "terminalImageTooLarge": "Image exceeds {maxMb} MiB limit",
+  "@terminalImageTooLarge": {
+    "description": "Toast error shown when a clipboard image exceeds the remote terminal paste size limit.",
+    "placeholders": {
+      "maxMb": {
+        "type": "int"
+      }
+    }
+  },
+  "routeVia": "Route via",
+  "@routeVia": {
+    "description": "Label for the connection path / hop row in Simple mode."
+  },
+  "routeViaPrivateTip": "Private IP — add a hop or fallback route outside LAN",
+  "@routeViaPrivateTip": {
+    "description": "Subtitle on the Route via row when the typed host is a private LAN IP."
+  },
+  "routeMultiShort": "Multi-route",
+  "@routeMultiShort": {
+    "description": "Short chip label for configuring multiple routes in Advanced mode."
+  },
+  "routeMultiTitle": "Multiple routes (LAN + WAN)",
+  "@routeMultiTitle": {
+    "description": "Choice title for switching to Advanced mode to add a fallback route."
+  },
+  "routeMultiDesc": "Keep direct LAN and add a Tailscale, jump, or proxy fallback",
+  "@routeMultiDesc": {
+    "description": "Subtitle explaining multiple routes in Advanced mode."
+  },
+  "routeGuideTitle": "Routing guide",
+  "@routeGuideTitle": {
+    "description": "Title for the on-demand routing topology guide sheet."
+  },
+  "routeGuideJumpShort": "Jump",
+  "@routeGuideJumpShort": {
+    "description": "Short label for jump server hop."
+  },
+  "routeGuideJumpWhen": "Target is on a private subnet reachable from a public bastion server.",
+  "@routeGuideJumpWhen": {
+    "description": "Guide bullet explaining when to use a jump server."
+  },
+  "routeGuideJumpChain": "Tap + on a topology link or route to chain hops (e.g. Proxy → Bastion → Target).",
+  "@routeGuideJumpChain": {
+    "description": "Guide bullet explaining multi-hop chaining."
+  },
+  "routeGuideJumpBatch": "Use \"Apply to others\" to push the same hop chain to multiple servers.",
+  "@routeGuideJumpBatch": {
+    "description": "Guide bullet explaining batch applying routes."
+  },
+  "routeGuideProxyWhen": "Dial SSH or Monitor through a local or corporate SOCKS5 / HTTP proxy.",
+  "@routeGuideProxyWhen": {
+    "description": "Guide bullet explaining when to use a network proxy."
+  },
+  "routeGuideProxyReuse": "Proxies are saved as shared nodes so other servers can reuse them in one tap.",
+  "@routeGuideProxyReuse": {
+    "description": "Guide bullet explaining shared proxy reuse."
+  },
+  "routeGuideTsWhen": "Keep Direct if system Tailscale VPN is on; pick Built-in Tailscale when no system VPN is running or with Headscale.",
+  "@routeGuideTsWhen": {
+    "description": "Guide bullet clarifying built-in Tailscale vs system VPN."
+  },
+  "routeGuideTsSubnet": "For targets behind a subnet router (not in peers), relay through the gateway server instead.",
+  "@routeGuideTsSubnet": {
+    "description": "Guide bullet explaining subnet router targets."
+  },
+  "routeGuideMultiWhen": "Configure multiple routes on one server (e.g. LAN direct at home + Tailscale or jump away) instead of duplicating cards.",
+  "@routeGuideMultiWhen": {
+    "description": "Guide bullet explaining multi-route setups in Advanced mode."
+  },
+  "routeGuideMultiDial": "Sequential fails over in order; Race dials all enabled routes in parallel and uses the fastest.",
+  "@routeGuideMultiDial": {
+    "description": "Guide bullet explaining Sequential vs Race dial modes."
+  },
+  "routeGuideConfigureJump": "Configure jump server",
+  "@routeGuideConfigureJump": {
+    "description": "Primary button in routing guide to set up a jump server."
+  },
+  "routeGuideConfigureProxy": "Configure proxy",
+  "@routeGuideConfigureProxy": {
+    "description": "Primary button in routing guide to set up a proxy."
+  },
+  "routeGuideConfigureTs": "Configure Tailscale",
+  "@routeGuideConfigureTs": {
+    "description": "Primary button in routing guide to set up Tailscale."
+  },
+  "routeGuideEnableMulti": "Add fallback route (Advanced)",
+  "@routeGuideEnableMulti": {
+    "description": "Primary button in routing guide to switch to Advanced mode and add a fallback route."
+  },
+  "routeQuickAddHop": "Add proxy / jump / Tailscale",
+  "@routeQuickAddHop": {
+    "description": "Inline chip label on a direct route row in Advanced mode."
+  },
+  "routeSwitchAdvancedTitle": "Switched to Advanced mode",
+  "@routeSwitchAdvancedTitle": {
+    "description": "Banner title after auto-switching from Simple to Advanced mode via quick route setup."
+  },
+  "routeFailedSetupHop": "Configure proxy / jump",
+  "@routeFailedSetupHop": {
+    "description": "Action button on a failed connection notice to configure a proxy or jump server."
+  },
+  "routeFailedSetupTailscale": "Configure Tailscale",
+  "@routeFailedSetupTailscale": {
+    "description": "Action button on a failed Tailscale connection notice."
+  },
+  "routeFailedAddFallback": "Add fallback route",
+  "@routeFailedAddFallback": {
+    "description": "Action button on a failed private-LAN connection notice to add a WAN fallback route."
+  },
+  "smoothChart": "Smooth charts",
+  "@smoothChart": {
+    "description": "Setting title for drawing metric history charts with smooth curves."
+  },
+  "smoothChartTip": "Draw metric history lines with smooth curves instead of straight segments",
+  "@smoothChartTip": {
+    "description": "Help text for the smooth charts setting."
+  },
+  "pluginSudoAuthFailed": "Sudo authentication failed or this account is not allowed to run sudo.",
+  "@pluginSudoAuthFailed": {
+    "description": "Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command."
+  },
+  "pluginSudoAuthFailedFor": "Sudo authentication failed, or account {user} is not allowed to run sudo.",
+  "@pluginSudoAuthFailedFor": {
+    "description": "Error when sudo authentication fails or the named OS account lacks sudo privileges for a plugin root command.",
+    "placeholders": {
+      "user": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSudoUnavailable": "Sudo is unavailable on this host.",
+  "@pluginSudoUnavailable": {
+    "description": "Error when sudo cannot be executed on the target host for a plugin root command."
+  },
+  "pluginDeps": "Dependencies",
+  "pluginDepsMissingRequired": "Missing required tools: {tools}",
+  "@pluginDepsMissingRequired": {
+    "placeholders": {
+      "tools": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optional tool missing} other{{count} optional tools missing}}",
+  "@pluginDepsMissingOptionalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsOutdatedRequired": "Outdated tool: {tool}",
+  "@pluginDepsOutdatedRequired": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginDepsInstalled": "Installed",
+  "pluginDepsOutdated": "Outdated",
+  "pluginDepsManual": "Manual",
+  "pluginDepsRequired": "Required",
+  "pluginDepsOptional": "Optional",
+  "pluginDepsRecommended": "Recommended",
+  "pluginDepsCommand": "Exact command",
+  "pluginDepsInstallCount": "Install ({count})",
+  "@pluginDepsInstallCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsDeduplicated": "{count} pkg",
+  "@pluginDepsDeduplicated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsManualOnly": "Manual only",
+  "pluginDepsInstallFailedHint": "Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "All dependencies installed",
+  "pluginDepsTargetChanged": "Target server configuration changed; re-probe dependencies before installing.",
+  "drive": "Drive",
+  "@drive": {
+    "description": "Column header for a block device in the disk device table."
+  },
+  "interface": "Interface",
+  "@interface": {
+    "description": "Column header for the network interface name."
+  },
+  "link": "Link",
+  "@link": {
+    "description": "Column header for the network interface link speed or medium badge."
+  },
+  "metric": "Metric",
+  "@metric": {
+    "description": "Column header for the metric name in the resource breakdown table."
+  },
+  "detail": "Detail",
+  "@detail": {
+    "description": "Column header for the metric detail in the resource breakdown table."
+  },
+  "guest": "Guest",
+  "@guest": {
+    "description": "Column header for a virtual machine or container in the guest list."
   }
 }

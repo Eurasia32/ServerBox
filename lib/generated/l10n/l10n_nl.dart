@@ -383,10 +383,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get startMinimized => 'Geminimaliseerd in het systeemvak starten';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Op de achtergrond draaien vereist een permanente melding, en deze app heeft geen meldingsrechten. Tik om ze toe te staan.';
-
-  @override
   String get clearAllStatsContent =>
       'Weet u zeker dat u alle serververbindingsstatistieken wilt wissen? Deze actie kan niet ongedaan worden gemaakt.';
 
@@ -2031,6 +2027,30 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pushJsonInvalid => 'is geen geldige JSON';
 
   @override
+  String get pushAddThisDevice => 'Dit apparaat toevoegen';
+
+  @override
+  String get pushFillThisDeviceToken => 'Token van dit apparaat gebruiken';
+
+  @override
+  String get pushTokenUnavailable =>
+      'Kan het APNs-token van dit apparaat niet lezen';
+
+  @override
+  String get pushPermissionDenied =>
+      'Meldingen van ServerBox staan uit. Schakel ze in bij Systeeminstellingen om het APNs-token van dit apparaat te lezen.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return 'Voor deze iOS-kanalen is al een token ingesteld, maar de server verbergt de waarde, dus deze app kan niet zien of ze het token van dit apparaat gebruiken:\n$names\n\nToch nog een kanaal toevoegen?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Dit apparaat is al toegevoegd ($name)';
+  }
+
+  @override
   String get dataRetention => 'Gegevensbewaring';
 
   @override
@@ -2214,17 +2234,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get remoteDesktopPassword => 'Wachtwoord (optioneel)';
 
   @override
-  String get remoteDesktopSavePassword => 'Wachtwoord opslaan';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Opgeslagen in de versleutelde database. Back-ups bevatten opgeslagen wachtwoorden en zijn altijd versleuteld.';
-
-  @override
   String get remoteDesktopShareSession => 'Sessie delen';
 
   @override
   String get remoteDesktopProtocol => 'Protocol';
+
+  @override
+  String get remoteDesktopRoute => 'Route';
 
   @override
   String get remoteDesktopUniqueName =>
@@ -4654,11 +4670,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get inRange => 'in periode';
 
   @override
-  String threadsFmt(int count) {
-    return '$count threads';
-  }
-
-  @override
   String get workspace => 'Werkruimte';
 
   @override
@@ -6429,11 +6440,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mobiel tonen ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => 'Batchimport';
 
   @override
@@ -7814,4 +7820,216 @@ class AppLocalizationsNl extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Deze back-up bevat $count ProxyCommand(s). Ze worden niet automatisch uitgevoerd en vereisen goedkeuring vóór de eerste verbinding.';
   }
+
+  @override
+  String get terminalImageUploading => 'Afbeelding uploaden...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Time-out bij uploaden van afbeelding';
+
+  @override
+  String get terminalImageUploadFailed => 'Uploaden van afbeelding mislukt';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Afbeelding overschrijdt de limiet van $maxMb MiB';
+  }
+
+  @override
+  String get routeVia => 'Verbindingspad';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Privé-IP — buiten het LAN is een hop of alternatieve route nodig';
+
+  @override
+  String get routeMultiShort => 'Multi-route';
+
+  @override
+  String get routeMultiTitle => 'Meerdere routes (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Behoud directe LAN en voeg een Tailscale-, jump- of proxy-fallback toe';
+
+  @override
+  String get routeGuideTitle => 'Routeringsgids';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Doel staat op een privésubnet bereikbaar via een publieke bastionserver.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Tik op + op een verbinding of route om hops te schakelen (bijv. Proxy → Bastion → Doel).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Gebruik \'Toepassen op andere\' om dezelfde hop-keten op meerdere servers toe te passen.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Verbind SSH of Monitor via een lokale of bedrijfs-SOCKS5-/HTTP-proxy.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxy\'s worden als gedeelde nodes opgeslagen voor hergebruik met één tik.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Laat Direct staan als systeem-Tailscale VPN actief is; kies ingebouwde Tailscale zonder systeem-VPN of met Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Voor doelen achter een subnetrouter (niet in peers), gebruik \'Via een server\' via de gateway.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Stel meerdere routes op één server in (bijv. LAN thuis + Tailscale/jump onderweg) zonder kaarten te dupliceren.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequentieel schakelt op volgorde door; Race belt alle actieve routes parallel en kiest de snelste.';
+
+  @override
+  String get routeGuideConfigureJump => 'Jump-server instellen';
+
+  @override
+  String get routeGuideConfigureProxy => 'Proxy instellen';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale instellen';
+
+  @override
+  String get routeGuideEnableMulti =>
+      'Alternatieve route toevoegen (Geavanceerd)';
+
+  @override
+  String get routeQuickAddHop => 'Proxy / jump / Tailscale toevoegen';
+
+  @override
+  String get routeSwitchAdvancedTitle =>
+      'Overgeschakeld naar geavanceerde modus';
+
+  @override
+  String get routeFailedSetupHop => 'Proxy / jump instellen';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale instellen';
+
+  @override
+  String get routeFailedAddFallback => 'Alternatieve route toevoegen';
+
+  @override
+  String get smoothChart => 'Vloeiende grafieken';
+
+  @override
+  String get smoothChartTip =>
+      'Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Sudo-authenticatie is mislukt of dit account mag sudo niet uitvoeren.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Sudo-authenticatie is mislukt of account $user mag sudo niet uitvoeren.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo is niet beschikbaar op deze host.';
+
+  @override
+  String get pluginDeps => 'Afhankelijkheden';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Vereiste tools ontbreken: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optionele tools ontbreken',
+      one: '1 optionele tool ontbreekt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Verouderde tool: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Geïnstalleerd';
+
+  @override
+  String get pluginDepsOutdated => 'Verouderd';
+
+  @override
+  String get pluginDepsManual => 'Handmatig';
+
+  @override
+  String get pluginDepsRequired => 'Vereist';
+
+  @override
+  String get pluginDepsOptional => 'Optioneel';
+
+  @override
+  String get pluginDepsRecommended => 'Aanbevolen';
+
+  @override
+  String get pluginDepsCommand => 'Exact commando';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Installeren ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count pakketten';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Alleen handmatig';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Alle afhankelijkheden geïnstalleerd';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'De configuratie van de doelserver is gewijzigd; controleer afhankelijkheden opnieuw voordat je installeert.';
+
+  @override
+  String get drive => 'Schijf';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Verbinding';
+
+  @override
+  String get metric => 'Metriek';
+
+  @override
+  String get detail => 'Details';
+
+  @override
+  String get guest => 'Gast';
 }

@@ -65,7 +65,12 @@ impl CommandSpec {
 /// Linux(App `StatusCmdType`)
 pub const LINUX: &[CommandSpec] = &[
     CommandSpec { key: ECHO, cmd: "echo __linux" },
-    CommandSpec { key: TIME, cmd: "date +%s" },
+    CommandSpec {
+        key: TIME,
+        // The second line is what rates are taken over: hundredths, where the
+        // first has whole seconds, and no jump when the clock is set.
+        cmd: r#"date +%s; { read -r up _ < /proc/uptime; } 2>/dev/null && echo "$up" || true"#,
+    },
     CommandSpec {
         key: NET,
         // `read` rather than `$(cat …)`, here and for the sensors: a process
@@ -119,7 +124,7 @@ pub const LINUX: &[CommandSpec] = &[
         // header rather than its exit status: GNU df exits 1 when any one mount
         // is unreadable and prints the rest anyway, while busybox may not have
         // `-T` at all.
-        cmd: r#"lsblk --bytes --json --output FSTYPE,PATH,NAME,KNAME,MOUNTPOINT,FSSIZE,FSUSED,FSAVAIL,FSUSE%,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null; echo __SBM_DF__; d=$(df -kT 2>/dev/null); case "$d" in *Type*) printf '%s\n' "$d" ;; *) df -k ;; esac"#,
+        cmd: r#"lsblk --bytes --json --output FSTYPE,PATH,NAME,KNAME,MOUNTPOINT,FSSIZE,FSUSED,FSAVAIL,FSUSE%,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null || lsblk --bytes --json --paths --output FSTYPE,NAME,KNAME,MOUNTPOINT,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null; echo __SBM_DF__; d=$(df -kT 2>/dev/null); case "$d" in *Type*) printf '%s\n' "$d" ;; *) df -k ;; esac"#,
     },
     // `/proc/swaps` after the totals: each swap area on its own (#1829).
     CommandSpec { key: MEM, cmd: "grep -E 'Mem|Swap' /proc/meminfo; echo __SBM_SWAPS__; cat /proc/swaps 2>/dev/null" },
@@ -233,7 +238,7 @@ pub const BSD: &[CommandSpec] = &[
 /// Windows PowerShell(App `WindowsStatusCmdType`)
 pub const WINDOWS: &[CommandSpec] = &[
     CommandSpec { key: ECHO, cmd: "echo __windows" },
-    CommandSpec { key: TIME, cmd: "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()" },
+    CommandSpec { key: TIME, cmd: "[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()" },
     CommandSpec {
         key: NET,
         cmd: r#"$s1 = @(Get-WmiObject Win32_PerfRawData_Tcpip_NetworkInterface | Select-Object Name, BytesReceivedPersec, BytesSentPersec, Timestamp_Sys100NS); Start-Sleep -Seconds 1; $s2 = @(Get-WmiObject Win32_PerfRawData_Tcpip_NetworkInterface | Select-Object Name, BytesReceivedPersec, BytesSentPersec, Timestamp_Sys100NS); @($s1, $s2) | ConvertTo-Json -Depth 5"#,
