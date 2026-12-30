@@ -13,11 +13,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/res/url.dart';
@@ -26,13 +28,14 @@ import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/list.dart';
+import 'package:server_box/view/page/plugin/plugin_permission_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_reactive_view.dart';
 import 'package:server_box/view/page/plugin/run.dart';
-import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/chart.dart' show MetricChart;
+import 'package:server_box/view/page/server/detail/plugin_server_card.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart' show MetricChart;
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
-import 'package:server_box/view/widget/plugin_permission_sheet.dart';
-import 'package:server_box/view/widget/plugin_reactive_view.dart';
-import 'package:server_box/view/widget/plugin_server_card.dart';
+import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/plugin_update_badge.dart';
 import 'package:server_box/view/widget/progress_line.dart';
@@ -283,7 +286,23 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   }
 
   @override
-  String validateUiJson(String jsonStr) => jsonStr;
+  Future<String?> depsProbeScript(String pluginId) async => null;
+
+  @override
+  Future<String> depsParseProbe(
+    String pluginId,
+    String stdout,
+    String locale,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<String> depsPlanInstall(
+    String pluginId,
+    String reportJson,
+    List<String> selectedTools, {
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  }) => throw UnimplementedError();
 }
 
 final class _EmptyServersNotifier extends ServersNotifier {
@@ -350,6 +369,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
                 hasWebUi: p.hasWebUi,
                 hasSettings: false,
                 commands: const [],
+                hasDependencies: p.hasDependencies,
                 methods: p.methods,
                 sourcePath: p.sourcePath,
               )
@@ -427,6 +447,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '',
     );
@@ -475,6 +496,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       hasWebUi: prev.hasWebUi,
       hasSettings: false,
       commands: const [],
+      hasDependencies: prev.hasDependencies,
       methods: prev.methods,
       sourcePath: prev.sourcePath,
     );
@@ -525,6 +547,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       hasWebUi: prev.hasWebUi,
       hasSettings: false,
       commands: const [],
+      hasDependencies: prev.hasDependencies,
       methods: prev.methods,
       sourcePath: prev.sourcePath,
     );
@@ -539,6 +562,15 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
 }
 
 void main() {
+  late Directory docDir;
+  setUpAll(() {
+    docDir = Directory.systemTemp.createTempSync('sbm-plugin-ui-');
+    Paths.doc = docDir.path;
+  });
+  tearDownAll(() {
+    if (docDir.existsSync()) docDir.deleteSync(recursive: true);
+  });
+
   testWidgets(
     'PluginUiView renders native primitives, syncs unfocused values, and drops removed inputs',
     (tester) async {
@@ -641,6 +673,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [],
       sourcePath: '/tmp/uptime',
     );
@@ -721,6 +754,7 @@ void main() {
         hasWebUi: false,
         hasSettings: false,
         commands: const [],
+        hasDependencies: false,
         methods: const [],
         sourcePath: '',
       );
@@ -772,11 +806,14 @@ void main() {
             home: const Scaffold(
               body: Column(
                 children: [
-                  Row(
-                    children: [
-                      PluginUpdateBadge(),
-                      PluginUpdateBadge(dotOnly: true),
-                    ],
+                  SizedBox(
+                    height: 36,
+                    child: Row(
+                      children: [
+                        PluginUpdateBadge(),
+                        PluginUpdateBadge(dotOnly: true),
+                      ],
+                    ),
                   ),
                   Expanded(child: PluginsPage()),
                 ],
@@ -814,6 +851,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(PluginUpdateBadge), findsNWidgets(2));
+      // Must stay a compact pill inside fixed-height rows (e.g. 36px sidebar)
+      // instead of stretching vertically to fill the row height.
+      final pillSize = tester.getSize(find.byType(PluginUpdateBadge).first);
+      expect(pillSize.height, lessThan(24));
+      expect(pillSize.width, greaterThanOrEqualTo(pillSize.height));
 
       // Switch to Catalog segment and verify the failed source host displays.
       await tester.tap(find.text('${en.pluginCatalog} (1)'));
@@ -878,6 +920,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -956,6 +999,7 @@ void main() {
             hasWebUi: false,
             hasSettings: false,
             commands: const [],
+            hasDependencies: false,
             methods: const [],
             sourcePath: '/tmp/native_demo.fsba',
           ),
@@ -1026,6 +1070,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1127,6 +1172,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1242,6 +1288,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1313,6 +1360,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1349,6 +1397,121 @@ void main() {
     expect(find.byType(TwoLineText), findsOneWidget);
     expect(find.text('Alpha'), findsOneWidget);
   });
+
+  testWidgets(
+    'PluginRunPage filters configured local server from choices and picker when local exec is disabled',
+    (tester) async {
+      addTearDown(closeTestDb);
+      await openTestDb();
+      Stores.setting.serverStatusUpdateInterval.put(0);
+      Stores.setting.agentLocalExec.put(false);
+      expect(LocalDevice.isOffered, isFalse);
+
+      final spiLocal = seedLocalServer(id: 'srv-local', name: 'Local Box');
+      final spiA = seedSshServer(id: 'srv-a', name: 'Alpha', host: '10.0.0.1');
+      final spiB = seedSshServer(id: 'srv-b', name: 'Beta', host: '10.0.0.2');
+
+      final adapter = _CardFfiAdapter();
+      final svc = PluginService(ffiAdapter: adapter);
+      final plugin = ffi.PluginInfo(
+        id: 'example.native_demo',
+        version: '1.0.0',
+        title: 'Native Demo',
+        description: null,
+        glyph: 'dashboard',
+        tone: 'teal',
+        permissions: const ['status'],
+        execAllow: const [],
+        httpAllow: const [],
+        os: const [],
+        approvedPermissions: const ['status'],
+        pendingPermissions: const [],
+        signer: null,
+        wasmDigest: 'digest',
+        generation: BigInt.one,
+        enabled: true,
+        isDev: false,
+        hasNativeUi: true,
+        hasServerCard: false,
+        hasProbes: false,
+        hasHooks: false,
+        subscribedHooks: const [],
+        hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
+        hasDependencies: false,
+        methods: const [
+          ffi.PluginMethodInfo(
+            kind: ffi.PluginExportKind.ui,
+            name: 'spec',
+            params: [],
+          ),
+        ],
+        sourcePath: '/tmp/native_demo.fsba',
+      );
+      final notifier = _StaticPluginsNotifier(PluginsState(plugins: [plugin]));
+      final servers = ServersState(
+        servers: {'srv-local': spiLocal, 'srv-a': spiA, 'srv-b': spiB},
+        serverOrder: const ['srv-local', 'srv-a', 'srv-b'],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pluginServiceProvider.overrideWithValue(svc),
+            pluginsProvider.overrideWith(() => notifier),
+            serversProvider.overrideWith(() => _EmptyServersNotifier(servers)),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PluginRunPage(
+              args: PluginRunArgs(
+                'example.native_demo',
+                initialServerId: 'srv-local',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Local target is filtered out up front; Alpha is selected instead.
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.text('Local Box'), findsNothing);
+      expect(find.text('SERVER SRV-A'), findsOneWidget);
+      expect(
+        adapter.invocations.any((call) => call.$2 == 'srv-local'),
+        isFalse,
+      );
+
+      // Opening the server picker must not show the configured local server or #local.
+      await tester.tap(find.text('Alpha'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Beta'), findsOneWidget);
+      expect(find.text('Local Box'), findsNothing);
+      expect(find.text(libL10n.local), findsNothing);
+
+      // Dismiss picker by selecting Beta.
+      await tester.tap(find.text('Beta'));
+      await tester.pumpAndSettle();
+      expect(find.text('SERVER SRV-B'), findsOneWidget);
+
+      // When local exec is enabled on a supported host, local targets reappear.
+      Stores.setting.agentLocalExec.put(true);
+      if (LocalDevice.isOffered) {
+        await tester.tap(find.text('Beta'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Local Box'), findsOneWidget);
+        expect(find.text(libL10n.local), findsOneWidget);
+        await tester.tap(find.text('Local Box'));
+        await tester.pumpAndSettle();
+        expect(find.text('SERVER SRV-LOCAL'), findsOneWidget);
+      }
+    },
+  );
 
   testWidgets('PluginUiView renders table, tabs, select, and divider primitives', (
     tester,
@@ -1456,7 +1619,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('NODES'), findsOneWidget);
+    expect(find.text('Nodes'), findsOneWidget);
     await tester.tap(find.text('Edge'));
     await tester.pumpAndSettle();
     expect(firedId, 'filters');
@@ -1540,6 +1703,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1595,7 +1759,7 @@ void main() {
     expect(adapter.cardCalls, 4);
   });
 
-  testWidgets('PluginUiView compact mode avoids nested CardX and SelectableText', (
+  testWidgets('PluginUiView compact renderer avoids nested CardX and SelectableText', (
     tester,
   ) async {
     const root = PluginUiColumn(
@@ -1609,7 +1773,7 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
-          body: PluginUiView(root: root, compact: true),
+          body: PluginUiView(root: root),
         ),
       ),
     );
@@ -2381,6 +2545,7 @@ void main() {
       hasWebUi: false,
       hasSettings: false,
       commands: const [],
+      hasDependencies: false,
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -2415,6 +2580,93 @@ void main() {
     expect(find.byType(CardX), findsNothing);
     expect(tester.getSize(find.byType(PluginServerCard)), Size.zero);
   });
+
+  testWidgets(
+    'PluginServerCard suppresses core.* ticks for all shellExec permissions (process, exec-argv, root)',
+    (tester) async {
+      for (final perm in PluginPermissions.shellExec) {
+        final adapter = _CardFfiAdapter(
+          cardResponse: '{"type":"badge","text":"ok","tone":"success"}',
+        );
+        final svc = PluginService(ffiAdapter: adapter, bundledDefs: const []);
+        addTearDown(svc.dispose);
+        final plugin = ffi.PluginInfo(
+          id: 'acme.shell_$perm',
+          version: '0.1.0',
+          title: 'Shell $perm',
+          description: null,
+          glyph: 'terminal',
+          tone: 'teal',
+          permissions: [PluginPermissions.status, perm],
+          execAllow: const ['ls'],
+          httpAllow: const [],
+          os: const [],
+          approvedPermissions: [PluginPermissions.status, perm],
+          pendingPermissions: const [],
+          signer: null,
+          wasmDigest: 'digest-$perm',
+          generation: BigInt.one,
+          enabled: true,
+          isDev: false,
+          hasNativeUi: true,
+          hasServerCard: true,
+          hasProbes: false,
+          hasHooks: false,
+          subscribedHooks: const [],
+          hasWebUi: false,
+          hasSettings: false,
+          commands: const [],
+          hasDependencies: false,
+          methods: const [
+            ffi.PluginMethodInfo(
+              kind: ffi.PluginExportKind.ui,
+              name: 'card',
+              params: [],
+            ),
+          ],
+          sourcePath: '/tmp/shell.fsba',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            pluginServiceProvider.overrideWithValue(svc),
+            serversProvider.overrideWith(() => _EmptyServersNotifier()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: PluginServerCard(
+                  plugin: plugin,
+                  serverId: 'srv-shell',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final callsAfterLoad = adapter.cardCalls;
+        expect(callsAfterLoad, 1);
+
+        // Recording a core.* tick must NOT re-invoke the shellExec card.
+        container
+            .read(pluginMetricsRevisionsProvider.notifier)
+            .recordCoreRevision('srv-shell', 1);
+        await tester.pumpAndSettle();
+        expect(
+          adapter.cardCalls,
+          callsAfterLoad,
+          reason: 'core.* tick must be suppressed for $perm',
+        );
+      }
+    },
+  );
 
   testWidgets(
     'PluginServerCard inline mode renders compact summary, alert banners, and rich progress without outer CardX',
@@ -2473,6 +2725,7 @@ void main() {
         hasWebUi: false,
         hasSettings: false,
         commands: const [],
+        hasDependencies: false,
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.ui,
@@ -3586,6 +3839,7 @@ void main() {
         hasWebUi: false,
         hasSettings: false,
         commands: const [],
+        hasDependencies: false,
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.ui,
@@ -3696,6 +3950,7 @@ void main() {
         hasWebUi: false,
         hasSettings: false,
         commands: const [],
+        hasDependencies: false,
         methods: const [],
         sourcePath: bundledFile.path,
       );
@@ -4088,6 +4343,7 @@ void main() {
             hasWebUi: false,
             hasSettings: false,
             commands: const [],
+            hasDependencies: false,
             methods: const [],
             sourcePath: '',
           );
@@ -4236,6 +4492,7 @@ void main() {
             hasWebUi: false,
             hasSettings: false,
             commands: const [],
+            hasDependencies: false,
             methods: const [],
             sourcePath: '',
           );
@@ -4450,6 +4707,7 @@ void main() {
         hasWebUi: false,
         hasSettings: false,
         commands: const [],
+        hasDependencies: false,
         methods: const [],
         sourcePath: '',
       );
@@ -4498,6 +4756,239 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('PluginUiView and PluginReactiveView shared primitive parity', () {
+    testWidgets(
+      'reconciles column spacing, row justify/expand, list-tile chevron & trailing typography, buttons, and table headers',
+      (tester) async {
+        const root = PluginUiColumn(
+          children: [
+            PluginUiRow(
+              justify: 'between',
+              children: [
+                PluginUiText(text: 'Left'),
+                PluginUiText(text: 'Right'),
+              ],
+            ),
+            PluginUiRow(
+              spacing: 8,
+              children: [
+                PluginUiInput(id: 'q', label: 'Filter', value: ''),
+                PluginUiButton(id: 'go', label: 'Apply', primary: true),
+                PluginUiButton(
+                  id: 'drop',
+                  label: 'Drop',
+                  destructive: true,
+                ),
+                PluginUiButton(id: 'aux', label: 'Aux'),
+              ],
+            ),
+            PluginUiSettingsGroup(
+              title: 'Actions',
+              children: [
+                PluginUiListTile(
+                  title: 'Open details',
+                  actionId: 'open_details',
+                ),
+                PluginUiListTile(
+                  title: 'Version',
+                  trailingText: '1.2.3',
+                ),
+              ],
+            ),
+            PluginUiTable(
+              columns: ['Name', 'State'],
+              rows: [
+                ['nginx', 'active'],
+              ],
+            ),
+          ],
+        );
+
+        Future<void> verifyTree({required bool reactive}) async {
+          await tester.pumpWidget(
+            ProviderScope(
+              child: MaterialApp(
+                localizationsDelegates: appLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: SizedBox(
+                    width: 480,
+                    child: SingleChildScrollView(
+                      child: reactive
+                          ? PluginReactiveView(
+                              sessionId: 'parity-layout',
+                              spec: PluginUiSpec(root: root),
+                              onRemoteAction: (_, _, {required isPoll}) async =>
+                                  const PluginUiActionResult(),
+                            )
+                          : const PluginUiView(root: root),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Column default spacing matches kPluginUiColumnSpacing in both.
+          final rootCol = tester.widget<Column>(
+            find
+                .descendant(
+                  of: find.byType(PluginUiColumnLayout),
+                  matching: find.byType(Column),
+                )
+                .first,
+          );
+          expect(rootCol.spacing, kPluginUiColumnSpacing);
+
+          // Row justify='between' aligns children across the width in both.
+          final justifyRow = tester.widget<Row>(
+            find
+                .ancestor(
+                  of: find.text('Left'),
+                  matching: find.byType(Row),
+                )
+                .first,
+          );
+          expect(justifyRow.mainAxisAlignment, MainAxisAlignment.spaceBetween);
+
+          // Row expands PluginUiInput beside PluginUiButton in both.
+          final inputExpanded = find.ancestor(
+            of: find.byType(Input),
+            matching: find.byType(Expanded),
+          );
+          expect(inputExpanded, findsOneWidget);
+
+          // ListTile shows chevron when actionable without trailingText and
+          // renders trailingText with UIs.text12Grey in both.
+          expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+          final trailingText = tester.widget<Text>(find.text('1.2.3'));
+          expect(trailingText.style?.fontSize, UIs.text12Grey.fontSize);
+
+          // Unified Material 3 button variants in both.
+          expect(find.byType(FilledButton), findsNWidgets(2));
+          expect(find.byType(OutlinedButton), findsOneWidget);
+
+          // Table uppercases column headers in both.
+          expect(find.text('NAME'), findsOneWidget);
+          expect(find.text('STATE'), findsOneWidget);
+          expect(find.text('nginx'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+
+        await verifyTree(reactive: false);
+        await verifyTree(reactive: true);
+      },
+    );
+
+    testWidgets(
+      'uses explicit Row and Expanded grid cells identically across fractional and narrow widths',
+      (tester) async {
+        const grid3 = PluginUiGrid(
+          columns: 3,
+          spacing: 8,
+          children: [
+            PluginUiText(text: 'C1'),
+            PluginUiText(text: 'C2'),
+            PluginUiText(text: 'C3'),
+            PluginUiText(text: 'C4'),
+          ],
+        );
+        const formGrid = PluginUiGrid(
+          columns: 2,
+          spacing: 8,
+          children: [
+            PluginUiInput(id: 'host', label: 'Host', value: ''),
+            PluginUiInput(id: 'port', label: 'Port', value: ''),
+          ],
+        );
+
+        Future<void> verifyGrid({
+          required bool reactive,
+          required PluginUiNode node,
+          required double width,
+          required int expectedRows,
+          required int expectedExpandedPerRow,
+        }) async {
+          await tester.pumpWidget(
+            ProviderScope(
+              child: MaterialApp(
+                localizationsDelegates: appLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: SizedBox(
+                    width: width,
+                    child: reactive
+                        ? PluginReactiveView(
+                            sessionId: 'parity-grid-$width-$expectedRows',
+                            spec: PluginUiSpec(root: node),
+                            onRemoteAction: (_, _, {required isPoll}) async =>
+                                const PluginUiActionResult(),
+                          )
+                        : PluginUiView(root: node),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final gridFinder = find.byType(PluginUiGridLayout);
+          expect(gridFinder, findsOneWidget);
+          // Grid must never rely on Wrap width subtraction.
+          expect(
+            find.descendant(of: gridFinder, matching: find.byType(Wrap)),
+            findsNothing,
+          );
+          final rows = tester
+              .widgetList<Row>(
+                find.descendant(of: gridFinder, matching: find.byType(Row)),
+              )
+              .toList();
+          if (expectedRows == 0) {
+            expect(rows, isEmpty);
+          } else {
+            expect(rows.length, expectedRows);
+            for (final row in rows) {
+              expect(
+                row.children.whereType<Expanded>().length,
+                expectedExpandedPerRow,
+              );
+            }
+          }
+          expect(tester.takeException(), isNull);
+        }
+
+        // Fractional 3-column width (376.1): 2 explicit rows x 3 Expanded cells.
+        for (final reactive in [false, true]) {
+          await verifyGrid(
+            reactive: reactive,
+            node: grid3,
+            width: 376.1,
+            expectedRows: 2,
+            expectedExpandedPerRow: 3,
+          );
+          // Narrow phone (< 360px): collapses 3-column grid to 2 columns.
+          await verifyGrid(
+            reactive: reactive,
+            node: grid3,
+            width: 340,
+            expectedRows: 2,
+            expectedExpandedPerRow: 2,
+          );
+          // Form-control grid (< 420px): collapses to 1 column (no grid Row).
+          await verifyGrid(
+            reactive: reactive,
+            node: formGrid,
+            width: 390,
+            expectedRows: 0,
+            expectedExpandedPerRow: 0,
+          );
+        }
+      },
+    );
+  });
 }
 
 final class _GatedSpecFfiAdapter extends _CardFfiAdapter {
@@ -4536,9 +5027,6 @@ final class _FakePluginMetricsBackend implements PluginMetricsBackend {
     List<(String, String)> labels = const [],
     int windowSecs = 0,
   }) => List.of(series[(targetId, key)] ?? const []);
-
-  @override
-  int revision(String targetId) => revs[targetId] ?? 0;
 
   @override
   ({int revision, Map<String, int> byPlugin}) revisionsSnapshot(

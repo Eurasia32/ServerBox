@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 /// The axis of a chart of what this app watched itself.
 ///
@@ -83,5 +83,23 @@ void main() {
       series([null, null, 5]),
     ]);
     expect(window, isNull);
+  });
+
+  test('a line stops where nothing was sampled, and goes on over a reading '
+      'that is missing', () {
+    final runs = series([1, null, 3, 4]).runsAgainst(times, breaks: {3});
+    expect(runs, hasLength(2));
+    expect(runs[0].map((p) => p.dx), [1000, 7000]);
+    expect(runs[1].map((p) => p.dx), [10000]);
+
+    // The sample after the break is without a reading: before the next one.
+    final split = series([1, 2, null, 4]).runsAgainst(times, breaks: {2});
+    expect(split, hasLength(2));
+    expect(split[0].map((p) => p.dx), [1000, 4000]);
+    expect(split[1].map((p) => p.dx), [10000]);
+    // Nothing to stop.
+    final single = series([null, null, 3, 4]).runsAgainst(times, breaks: {1});
+    expect(single, hasLength(1));
+    expect(single.single, hasLength(2));
   });
 }

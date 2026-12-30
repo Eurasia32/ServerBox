@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
-import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
 
 /// Special route/hop kind inferred from a Simple-mode host or URL input.
@@ -402,26 +401,6 @@ bool isPublicCloudflareProbeHost(String raw) {
   final norm = normalizeCloudflareProbeHost(raw);
   if (norm == null) return false;
   return _isPublicDomainHost(norm);
-}
-
-/// Whether Simple-mode SSH host input [raw] is a custom public domain eligible
-/// for the opt-in Cloudflare Access `Probe` button.
-bool isCloudflareProbeCandidate(
-  String raw, {
-  ({String host, String authDomain})? verifiedCloudflare,
-  bool tailcatAvailable = true,
-  bool Function(String address)? verifyTailcatAddress,
-}) {
-  if (detectSshHostHint(
-        raw,
-        verifiedCloudflare: verifiedCloudflare,
-        tailcatAvailable: tailcatAvailable,
-        verifyTailcatAddress: verifyTailcatAddress,
-      ) !=
-      null) {
-    return false;
-  }
-  return isPublicCloudflareProbeHost(raw);
 }
 
 bool _isValidTailnetTarget(String norm) {

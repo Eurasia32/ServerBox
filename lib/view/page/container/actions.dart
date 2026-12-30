@@ -19,26 +19,42 @@ extension on _ContainerPageState {
       err?.type == ContainerErrType.sudoPasswordRequired ||
       err?.type == ContainerErrType.sudoPasswordIncorrect;
 
-  Future<String?> _promptSudoPassword() async {
-    if (!mounted) return null;
-    final pwd = await SudoPassword.ask(
-      context,
-      widget.args.spi.id,
-      label: SpiRouteQuery.primarySshUserOf(widget.args.spi),
-    );
-    return mounted ? pwd : null;
+  Future<String?> _promptSudoPassword({String? label}) async {
+    if (!mounted || _promptingSudo) return null;
+    _promptingSudo = true;
+    try {
+      final spi = widget.args.spi;
+      final resolved = label ?? await _containerNotifier.resolveSudoLabel();
+      if (!mounted) return null;
+      final pwd = await SudoPassword.ask(
+        context,
+        spi.id,
+        label: resolved,
+      );
+      return mounted ? pwd : null;
+    } finally {
+      _promptingSudo = false;
+    }
   }
 
   /// Execute a container action with loading dialog and error handling.
   Future<void> _execContainerAction(
     Future<ContainerErr?> Function({String? password}) action,
   ) async {
+    String? sudoLabel;
     var (result, err) = await context.showLoadingSheet<ContainerErr?>(
-      fn: () => action(),
+      fn: () async {
+        final res = await action();
+        if (!mounted) return res;
+        if (_needsSudoPrompt(res)) {
+          sudoLabel = await _containerNotifier.resolveSudoLabel();
+        }
+        return res;
+      },
     );
     if (!mounted) return;
     if (err == null && _needsSudoPrompt(result)) {
-      final pwd = await _promptSudoPassword();
+      final pwd = await _promptSudoPassword(label: sudoLabel);
       if (pwd != null && mounted) {
         (result, err) = await context.showLoadingSheet<ContainerErr?>(
           fn: () => action(password: pwd),
@@ -133,44 +149,34 @@ extension on _ContainerPageState {
     final unusedTaggedCount = containerImages == null
         ? null
         : countUnusedTaggedImages(images, containerImages);
-    final stateKey = Object();
-    final sub = ref.listenManual(_containerBoolFlagProvider(stateKey), (_, _) {});
-    try {
-      final confirmed = await context.showSheet<bool>(
-        title: l10n.pruneImages,
-        child: Consumer(
-          builder: (_, sheetRef, _) {
-            final allUnused = sheetRef.watch(
-              _containerBoolFlagProvider(stateKey),
-            );
-            return SingleChildScrollView(
-              child: ContainerImagePruneOptionsView(
-                danglingCount: danglingCount,
-                unusedTaggedCount: unusedTaggedCount,
+    var allUnused = false;
+    final confirmed = await context.showSheet<bool>(
+      title: l10n.pruneImages,
+      child: StatefulBuilder(
+        builder: (_, setSheetState) {
+          return SingleChildScrollView(
+            child: ContainerImagePruneOptionsView(
+              danglingCount: danglingCount,
+              unusedTaggedCount: unusedTaggedCount,
+              allUnused: allUnused,
+              onAllUnusedChanged: (value) =>
+                  setSheetState(() => allUnused = value),
+              commandPreview: _containerNotifier.imagePruneCommand(
                 allUnused: allUnused,
-                onAllUnusedChanged: (value) => sheetRef
-                    .read(_containerBoolFlagProvider(stateKey).notifier)
-                    .set(value),
-                commandPreview: _containerNotifier.imagePruneCommand(
-                  allUnused: allUnused,
-                ),
               ),
-            );
-          },
+            ),
+          );
+        },
+      ),
+      actions: Btnx.cancelRedOk,
+    );
+    if (confirmed == true && mounted) {
+      await _execContainerAction(
+        ({password}) => _containerNotifier.pruneImages(
+          allUnused: allUnused,
+          password: password,
         ),
-        actions: Btnx.cancelRedOk,
       );
-      if (confirmed == true && mounted) {
-        final allUnused = sub.read();
-        await _execContainerAction(
-          ({password}) => _containerNotifier.pruneImages(
-            allUnused: allUnused,
-            password: password,
-          ),
-        );
-      }
-    } finally {
-      sub.close();
     }
   }
 
@@ -342,63 +348,48 @@ extension on _ContainerPageState {
     }
     switch (item) {
       case ContainerMenu.rm:
-        final stateKey = Object();
-        final sub = ref.listenManual(
-          _containerBoolFlagProvider(stateKey),
-          (_, _) {},
+        var force = false;
+        await context.showSheet(
+          title: libL10n.attention,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                libL10n.askContinue(
+                  '${libL10n.delete} Container(${dItem.name})',
+                ),
+              ),
+              UIs.height13,
+              Row(
+                children: [
+                  StatefulBuilder(
+                    builder: (_, setSheetState) {
+                      return Checkbox(
+                        value: force,
+                        onChanged: (val) =>
+                            setSheetState(() => force = val ?? false),
+                      );
+                    },
+                  ),
+                  Text(libL10n.force),
+                ],
+              ),
+            ],
+          ),
+          actions: Btn.ok(
+            onTap: () async {
+              context.popSheet();
+              await _execContainerAction(
+                ({password}) => _containerNotifier.delete(
+                  id,
+                  force,
+                  password: password,
+                ),
+              );
+            },
+            red: true,
+          ).toList,
         );
-        try {
-          await context.showSheet(
-            title: libL10n.attention,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  libL10n.askContinue(
-                    '${libL10n.delete} Container(${dItem.name})',
-                  ),
-                ),
-                UIs.height13,
-                Row(
-                  children: [
-                    Consumer(
-                      builder: (_, sheetRef, _) {
-                        final force = sheetRef.watch(
-                          _containerBoolFlagProvider(stateKey),
-                        );
-                        return Checkbox(
-                          value: force,
-                          onChanged: (val) => sheetRef
-                              .read(
-                                _containerBoolFlagProvider(stateKey).notifier,
-                              )
-                              .set(val ?? false),
-                        );
-                      },
-                    ),
-                    Text(libL10n.force),
-                  ],
-                ),
-              ],
-            ),
-            actions: Btn.ok(
-              onTap: () async {
-                final force = sub.read();
-                context.popSheet();
-                await _execContainerAction(
-                  ({password}) => _containerNotifier.delete(
-                    id,
-                    force,
-                    password: password,
-                  ),
-                );
-              },
-              red: true,
-            ).toList,
-          );
-        } finally {
-          sub.close();
-        }
         break;
       case ContainerMenu.start:
         await _execContainerAction(
@@ -482,39 +473,38 @@ extension on _ContainerPageState {
           _ContainerTabs.settings => null,
         };
     if (action == null) return;
-    Future<ContainerErr?> runRefresh({String? password}) async {
+    String? sudoLabel;
+    Future<ContainerErr?> runRefresh({
+      String? password,
+      bool resolveSudo = false,
+    }) async {
+      Future<ContainerErr?> work() async {
+        final res = await action(password: password);
+        if (!mounted) return res;
+        if (resolveSudo && _needsSudoPrompt(res)) {
+          sudoLabel = await _containerNotifier.resolveSudoLabel();
+        }
+        return res;
+      }
+
       if (showLoading) {
         final (res, _) = await context.showLoadingSheet<ContainerErr?>(
-          fn: () => action(password: password),
+          fn: work,
         );
         return res;
       }
-      return action(password: password);
+      return work();
     }
 
-    final err = await runRefresh();
+    final err = await runRefresh(resolveSudo: !isAuto);
     if (isAuto || !mounted) return;
     if (_needsSudoPrompt(err)) {
-      final pwd = await _promptSudoPassword();
+      final pwd = await _promptSudoPassword(label: sudoLabel);
       if (pwd != null && mounted) {
         await runRefresh(password: pwd);
       }
     }
   }
-}
-
-final _containerBoolFlagProvider = NotifierProvider.autoDispose
-    .family<_ContainerBoolFlagNotifier, bool, Object>(
-      _ContainerBoolFlagNotifier.new,
-    );
-
-final class _ContainerBoolFlagNotifier extends Notifier<bool> {
-  _ContainerBoolFlagNotifier(Object _);
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
 }
 
 final class _SystemPruneOptionsState {

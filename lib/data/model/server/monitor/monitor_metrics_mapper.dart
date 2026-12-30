@@ -47,10 +47,11 @@ void _apply(ServerStatus ss, String section, void Function() fn) {
   }
 }
 
-int _parseEpochSeconds(String iso) {
-  final parsed = DateTime.tryParse(iso);
-  if (parsed == null) return DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  return parsed.millisecondsSinceEpoch ~/ 1000;
+/// With its fraction: cut to whole seconds, two samples 7.05 s apart would now
+/// and then count as 8, and a steady rate would show a dip.
+double _parseEpochSeconds(String iso) {
+  final at = DateTime.tryParse(iso) ?? DateTime.now();
+  return at.millisecondsSinceEpoch / 1000;
 }
 
 /// Sub-percent resolution for the synthetic CPU counter below; any value works
@@ -231,7 +232,7 @@ void _applyDisks(ServerStatus ss, MonitorMetrics m) {
   }
 }
 
-void _applyNet(ServerStatus ss, MonitorMetrics m, int time) {
+void _applyNet(ServerStatus ss, MonitorMetrics m, num time) {
   final parts = m.ifaces.isEmpty
       ? [
           NetSpeedPart(
@@ -274,17 +275,7 @@ void _applyConn(ServerStatus ss, MonitorMetrics m) {
     ss.tcp = Conn(maxConn: conn.maxConn, fail: conn.fail);
   }
   if (m.tcpStates case final states?) {
-    final parsed = <({String state, int count})>[];
-    for (final pair in states) {
-      if (pair.length < 2) continue;
-      final state = pair[0]?.toString();
-      final raw = pair[1];
-      final count = raw is num ? raw.toInt() : int.tryParse('$raw');
-      if (state != null && state.isNotEmpty && count != null && count > 0) {
-        parsed.add((state: state, count: count));
-      }
-    }
-    ss.tcpStates = parsed;
+    ss.tcpStates = states;
   }
 }
 
@@ -319,17 +310,7 @@ void _applyMore(ServerStatus ss, MonitorMetrics m) {
           pair[0]: pair[1],
     };
   }
-  if (m.ifaceSpeeds case final rawSpeeds?) {
-    final speeds = <String, int>{};
-    for (final pair in rawSpeeds) {
-      if (pair.length < 2) continue;
-      final iface = pair[0]?.toString();
-      final raw = pair[1];
-      final mbps = raw is num ? raw.toInt() : int.tryParse('$raw');
-      if (iface != null && iface.isNotEmpty && mbps != null && mbps > 0) {
-        speeds[iface] = mbps;
-      }
-    }
+  if (m.ifaceSpeeds case final speeds?) {
     ss.ifaceSpeeds = speeds;
   }
   if (m.loadAvg case final load? when load.length == 3) {
@@ -354,7 +335,7 @@ void _applyMore(ServerStatus ss, MonitorMetrics m) {
 /// `sbm_parser::types::DiskIoPiece`) into the app's existing `DiskIO` delta
 /// machinery. Reusing the same delta path the SSH path already uses keeps
 /// rate computation single-sourced.
-void _applyDiskIO(ServerStatus ss, MonitorMetrics m, int time) {
+void _applyDiskIO(ServerStatus ss, MonitorMetrics m, num time) {
   if (m.diskio.isEmpty) return;
   final pieces = m.diskio
       .map(

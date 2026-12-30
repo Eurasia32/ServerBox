@@ -16,10 +16,10 @@ import 'package:server_box/src/rust/api/files.dart' as files;
 import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
+import 'package:server_box/view/page/plugin/plugin_command.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/ssh/page/args.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
-import 'package:server_box/view/widget/plugin_command.dart';
 
 /// What a server's files offer beyond the browser's own actions, whichever
 /// transport lists them: the SSH page and the Monitor page both mix this in,

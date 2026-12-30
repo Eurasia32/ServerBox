@@ -382,10 +382,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startMinimized => 'Start minimized to tray';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.';
-
-  @override
   String get clearAllStatsContent =>
       'Are you sure you want to clear all server connection statistics? This action cannot be undone.';
 
@@ -2021,6 +2017,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pushJsonInvalid => 'is not valid JSON';
 
   @override
+  String get pushAddThisDevice => 'Add this device';
+
+  @override
+  String get pushFillThisDeviceToken => 'Use this device\'s token';
+
+  @override
+  String get pushTokenUnavailable => 'Could not read this device\'s APNs token';
+
+  @override
+  String get pushPermissionDenied =>
+      'Notifications are off for ServerBox. Enable them in System Settings to read this device\'s APNs token.';
+
+  @override
+  String pushHiddenTokenConfirm(String names) {
+    return 'These iOS channels already have a token set, but the server hides its value, so this app cannot tell whether they use this device\'s token:\n$names\n\nAdd another channel anyway?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'This device is already added ($name)';
+  }
+
+  @override
   String get dataRetention => 'Data retention';
 
   @override
@@ -2203,17 +2222,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get remoteDesktopPassword => 'Password (optional)';
 
   @override
-  String get remoteDesktopSavePassword => 'Save password';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Stored in the encrypted database. Backups include saved passwords and are always encrypted.';
-
-  @override
   String get remoteDesktopShareSession => 'Share session';
 
   @override
   String get remoteDesktopProtocol => 'Protocol';
+
+  @override
+  String get remoteDesktopRoute => 'Route';
 
   @override
   String get remoteDesktopUniqueName =>
@@ -4619,11 +4634,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inRange => 'in range';
 
   @override
-  String threadsFmt(int count) {
-    return '$count threads';
-  }
-
-  @override
   String get workspace => 'Workspace';
 
   @override
@@ -6386,11 +6396,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Show mobile ($count)';
-  }
-
-  @override
   String get tailscaleBatchImport => 'Batch import';
 
   @override
@@ -7754,4 +7759,213 @@ class AppLocalizationsEn extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'This backup contains $count ProxyCommand(s). They will not run automatically and require approval before first connection.';
   }
+
+  @override
+  String get terminalImageUploading => 'Uploading image...';
+
+  @override
+  String get terminalImageUploadTimeout => 'Image upload timed out';
+
+  @override
+  String get terminalImageUploadFailed => 'Image upload failed';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Image exceeds $maxMb MiB limit';
+  }
+
+  @override
+  String get routeVia => 'Route via';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Private IP — add a hop or fallback route outside LAN';
+
+  @override
+  String get routeMultiShort => 'Multi-route';
+
+  @override
+  String get routeMultiTitle => 'Multiple routes (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Keep direct LAN and add a Tailscale, jump, or proxy fallback';
+
+  @override
+  String get routeGuideTitle => 'Routing guide';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Target is on a private subnet reachable from a public bastion server.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Tap + on a topology link or route to chain hops (e.g. Proxy → Bastion → Target).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Use \"Apply to others\" to push the same hop chain to multiple servers.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Dial SSH or Monitor through a local or corporate SOCKS5 / HTTP proxy.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxies are saved as shared nodes so other servers can reuse them in one tap.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Keep Direct if system Tailscale VPN is on; pick Built-in Tailscale when no system VPN is running or with Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'For targets behind a subnet router (not in peers), relay through the gateway server instead.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Configure multiple routes on one server (e.g. LAN direct at home + Tailscale or jump away) instead of duplicating cards.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequential fails over in order; Race dials all enabled routes in parallel and uses the fastest.';
+
+  @override
+  String get routeGuideConfigureJump => 'Configure jump server';
+
+  @override
+  String get routeGuideConfigureProxy => 'Configure proxy';
+
+  @override
+  String get routeGuideConfigureTs => 'Configure Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Add fallback route (Advanced)';
+
+  @override
+  String get routeQuickAddHop => 'Add proxy / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Switched to Advanced mode';
+
+  @override
+  String get routeFailedSetupHop => 'Configure proxy / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Configure Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Add fallback route';
+
+  @override
+  String get smoothChart => 'Smooth charts';
+
+  @override
+  String get smoothChartTip =>
+      'Draw metric history lines with smooth curves instead of straight segments';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Sudo authentication failed or this account is not allowed to run sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Sudo authentication failed, or account $user is not allowed to run sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'Sudo is unavailable on this host.';
+
+  @override
+  String get pluginDeps => 'Dependencies';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Missing required tools: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optional tools missing',
+      one: '1 optional tool missing',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Outdated tool: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Installed';
+
+  @override
+  String get pluginDepsOutdated => 'Outdated';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Required';
+
+  @override
+  String get pluginDepsOptional => 'Optional';
+
+  @override
+  String get pluginDepsRecommended => 'Recommended';
+
+  @override
+  String get pluginDepsCommand => 'Exact command';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Install ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count pkg';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Manual only';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'All dependencies installed';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Target server configuration changed; re-probe dependencies before installing.';
+
+  @override
+  String get drive => 'Drive';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Link';
+
+  @override
+  String get metric => 'Metric';
+
+  @override
+  String get detail => 'Detail';
+
+  @override
+  String get guest => 'Guest';
 }

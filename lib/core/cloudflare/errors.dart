@@ -68,10 +68,12 @@ final class CloudflareAccessErr implements Exception {
   /// The token store's revision when a sign-in was found missing.
   final int? tokenRevision;
 
-  /// The `loginRequired` error behind [error], through `SSHErr` causes.
+  /// The `loginRequired` error behind [error], through `SSHErr` and
+  /// `MonitorHttpErr` causes.
   static CloudflareAccessErr? loginRequiredIn(Object? error) => switch (error) {
     CloudflareAccessErr(type: CloudflareAccessErrType.loginRequired) => error,
     SSHErr(:final cause) => loginRequiredIn(cause),
+    MonitorHttpErr(:final cause) => loginRequiredIn(cause),
     _ => null,
   };
 
@@ -96,14 +98,6 @@ final class CloudflareAccessErr implements Exception {
       detail.isEmpty ? message : '$message ($detail)';
 
   bool get isAuthDenial => type == CloudflareAccessErrType.denied;
-
-  bool get isConfiguration => switch (type) {
-    CloudflareAccessErrType.invalidHost ||
-    CloudflareAccessErrType.invalidCredential ||
-    CloudflareAccessErrType.metadataInvalid ||
-    CloudflareAccessErrType.noAccessApp => true,
-    _ => false,
-  };
 
   bool get isUserDecision => type == CloudflareAccessErrType.loginCancelled;
 

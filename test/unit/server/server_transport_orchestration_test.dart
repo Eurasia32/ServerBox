@@ -11,17 +11,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/credential.dart';
+import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
@@ -36,6 +39,7 @@ import 'package:server_box/view/page/server/detail/info_card.dart';
 import '../../helpers/fake_agent_health.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -56,15 +60,13 @@ void main() {
     addTearDown(() => HttpOverrides.global = prevHttp);
     MonitorLoginDevices.store = MemoryDeviceTokenStore();
     MonitorLoginDevices.resetForTest();
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     TryLimiter.clear();
   });
 
   tearDown(() async {
     await RouteDialService.resetPoolsForTesting();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   group('ServerNotifier _ensureExec failover', () {
@@ -475,6 +477,167 @@ void main() {
       await expectLater(pending, throwsA(isA<ServerChangedConcurrently>()));
       expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
     });
+
+    test('a superseded dial failing with remote SSHDisconnectError throws ServerChangedConcurrently', () async {
+      final spi = seedSshServer(
+        name: 'edit-disconnect',
+        id: 'edit-disconnect',
+        host: '10.0.0.5',
+      );
+
+      final gate = Completer<void>();
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                await gate.future;
+                throw SSHAuthAbortError(
+                  'Connection closed before authentication',
+                  SSHDisconnectError(
+                    reasonCode: SSHDisconnectReason.connectionLost.code,
+                    description: 'Connection lost',
+                    message: 'Disconnected by peer (Connection lost, code 10)',
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider);
+
+      Stores.setting.maxRetryCount.put(1);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      final pending = notifier.ensureShellClient();
+      notifier.closeConnection();
+      gate.complete();
+
+      await expectLater(pending, throwsA(isA<ServerChangedConcurrently>()));
+      expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
+    });
+
+    test('a superseded dial cancelled with DialCancelledException throws ServerChangedConcurrently', () async {
+      final spi = seedSshServer(
+        name: 'edit-cancelled',
+        id: 'edit-cancelled',
+        host: '10.0.0.8',
+      );
+
+      final gate = Completer<void>();
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                await gate.future;
+                throw const DialCancelledException();
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider);
+
+      Stores.setting.maxRetryCount.put(1);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      final pending = notifier.ensureShellClient();
+      notifier.closeConnection();
+      gate.complete();
+
+      await expectLater(pending, throwsA(isA<ServerChangedConcurrently>()));
+      expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
+    });
+
+    test('classifies transient vs auth SSHDisconnectError inside SSHAuthAbortError accurately', () async {
+      final transientSpi = seedSshServer(
+        name: 'disconnect-transient',
+        id: 'disconnect-transient',
+        host: '10.0.0.6',
+      );
+      final transientContainer = ProviderContainer(
+        overrides: [
+          serverProvider(transientSpi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                throw SSHAuthAbortError(
+                  'Connection closed before authentication',
+                  SSHDisconnectError(
+                    reasonCode: SSHDisconnectReason.connectionLost.code,
+                    description: 'Connection lost',
+                    message: 'Disconnected by peer (Connection lost, code 10)',
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(transientContainer.dispose);
+      transientContainer.read(serversProvider);
+      await transientContainer
+          .read(serverProvider(transientSpi.id).notifier)
+          .refresh();
+      expect(
+        transientContainer.read(serverProvider(transientSpi.id)).status.err,
+        isA<SSHErr>().having((e) => e.type, 'type', SSHErrType.connect),
+      );
+
+      final authSpi = seedSshServer(
+        name: 'disconnect-auth',
+        id: 'disconnect-auth',
+        host: '10.0.0.7',
+      );
+      final authContainer = ProviderContainer(
+        overrides: [
+          serverProvider(authSpi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                throw SSHAuthAbortError(
+                  'Connection closed before authentication',
+                  SSHDisconnectError(
+                    reasonCode:
+                        SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+                    description: 'No more auth methods',
+                    message:
+                        'Disconnected by peer (No more auth methods available, code 14)',
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(authContainer.dispose);
+      authContainer.read(serversProvider);
+      await authContainer.read(serverProvider(authSpi.id).notifier).refresh();
+      expect(
+        authContainer.read(serverProvider(authSpi.id)).status.err,
+        isA<SSHErr>().having((e) => e.type, 'type', SSHErrType.auth),
+      );
+    });
   });
 
   group('ServerNotifier _refreshStatusSsh', () {
@@ -617,7 +780,7 @@ void main() {
               }) async {
                 await onKeyboardInteractive?.call(
                   spi,
-                  SSHUserInfoRequest('2FA', '', const []),
+                  SSHUserInfoRequest('2FA', '', [SSHUserInfoPrompt('Verification code:', false)]),
                   DialCancel(),
                 );
                 throw authErr;
@@ -1255,7 +1418,7 @@ void main() {
                 }) async {
                   await onKeyboardInteractive?.call(
                     spi,
-                    SSHUserInfoRequest('2FA', '', const []),
+                    SSHUserInfoRequest('2FA', '', [SSHUserInfoPrompt('Verification code:', false)]),
                     DialCancel(),
                   );
                   throw SSHAuthFailError('2FA required');
@@ -1277,6 +1440,65 @@ void main() {
         expect(TryLimiter.canTry(spi.id), isTrue);
       },
     );
+  });
+
+  group('a keyboard-interactive question with nobody there', () {
+    Future<(ServerNotifier, List<List<String>?>)> poll(
+      List<String> prompts, {
+      String? pwd = 'secret',
+    }) async {
+      final spi = seedSshServer(name: 'pam', id: 'pam', host: '10.0.0.9', pwd: pwd);
+      final answers = <List<String>?>[];
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                answers.add(
+                  await onKeyboardInteractive!(
+                    spi,
+                    SSHUserInfoRequest('', '', [
+                      for (final p in prompts) SSHUserInfoPrompt(p, false),
+                    ]),
+                    DialCancel(),
+                  ),
+                );
+                throw SSHAuthFailError('no');
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      await notifier.refresh(interactive: false);
+      return (notifier, answers);
+    }
+
+    test('is answered by the stored password', () async {
+      final (server, answers) = await poll(['Password: ']);
+      expect(answers, [
+        ['secret'],
+      ]);
+      // The server's refusal, and not a person missing.
+      expect((server.state.status.err as SSHErr).type, isNot(SSHErrType.interactiveAuth));
+    });
+
+    test('waits for a person when it asks for more', () async {
+      for (final (prompts, pwd) in [
+        (['Password: ', 'Verification code: '], 'secret'),
+        (['Password: '], null),
+      ]) {
+        final (server, answers) = await poll(prompts, pwd: pwd);
+        expect(answers, [null]);
+        expect((server.state.status.err as SSHErr).type, SSHErrType.interactiveAuth);
+      }
+    });
   });
 
   group('ServerConnections', () {
@@ -1401,6 +1623,51 @@ void main() {
       container.read(tailscaleAccountProvider.notifier).refreshAffectedServers(account.id);
       await pumpEventQueue();
       expect(calls.map((e) => e.$1), unorderedEquals(['ts-auto', 'ts-noauto-open']));
+    });
+
+    test('an edited shared node or credential connects no server that is to stay off', () async {
+      final jump = SshNode(
+        id: 'jump',
+        name: 'jump',
+        host: '10.0.0.1',
+        port: 22,
+        credentialId: 'cred',
+      );
+      Stores.credential.put(const SshCredential(id: 'cred', name: 'cred', user: 'root', pwd: 'old'));
+      Stores.node.put(jump);
+      void server(String id, {bool autoConnect = true}) =>
+          seedSshServer(name: id, id: id, host: '10.0.0.9', via: jump.id, autoConnect: autoConnect);
+      server('auto');
+      server('manual');
+      server('noauto', autoConnect: false);
+      server('noauto-open', autoConnect: false);
+
+      final calls = <(String, bool)>[];
+      final notifiers = <String, _RecordingServerNotifier>{};
+      final container = ProviderContainer(
+        overrides: [
+          for (final id in ['auto', 'manual', 'noauto', 'noauto-open'])
+            serverProvider(id).overrideWith(
+              () => notifiers[id] = _RecordingServerNotifier(id, calls),
+            ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider.notifier).markManualDisconnected('manual');
+      container.read(serverProvider('noauto-open'));
+      notifiers['noauto-open']!.seed(conn: ServerConn.finished);
+
+      container
+          .read(routeCredentialsProvider.notifier)
+          .save(const SshCredential(id: 'cred', name: 'cred', user: 'root', pwd: 'new'));
+      await pumpEventQueue();
+      expect(calls.map((e) => e.$1), unorderedEquals(['auto', 'noauto-open']));
+
+      calls.clear();
+      notifiers['noauto-open']!.seed(conn: ServerConn.finished);
+      container.read(routeNodesProvider.notifier).save(jump.copyWith(host: '10.0.0.2'));
+      await pumpEventQueue();
+      expect(calls.map((e) => e.$1), unorderedEquals(['auto', 'noauto-open']));
     });
 
     test('startAutoRefresh and stopAutoRefresh honour timer generation guards', () {

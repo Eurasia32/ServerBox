@@ -38,10 +38,11 @@ abstract final class MethodChans {
     required bool supported,
     required String label,
     Object? args,
+    MethodChannel channel = _channel,
   }) async {
     if (!supported) return null;
     try {
-      return await _channel.invokeMethod<T>(method, args);
+      return await channel.invokeMethod<T>(method, args);
     } catch (e, s) {
       Loggers.app.warning(label, e, s);
       return null;
@@ -76,12 +77,21 @@ abstract final class MethodChans {
   }
 
   /// Tells the system file picker the installed Linux systems changed, so the
-  /// roots it lists for them follow (`LinuxDocumentsProvider`, and the Files
-  /// app's `ios/LinuxFiles`).
+  /// roots it lists for them follow (`LinuxDocumentsProvider`, and the `Linux/`
+  /// container of `ios/LinuxFiles`).
   static Future<void> linuxSystemsChanged() => _invokeVoid(
     'linuxSystemsChanged',
     supported: isAndroid || isIOS,
     label: 'linuxSystemsChanged',
+  );
+
+  /// Signals the iOS File Provider to re-enumerate `.rootContainer` and
+  /// `Files/` (or a specific directory under `Files/` when [path] is given).
+  static Future<void> fileProviderChanged({String? path}) => _invokeVoid(
+    'fileProviderChanged',
+    supported: isIOS,
+    args: path,
+    label: 'fileProviderChanged',
   );
 
   /// Stops Android's terminal foreground service after its queued starts have
@@ -121,11 +131,22 @@ abstract final class MethodChans {
   /// shared preferences), and every `token` is moved into the platform credential
   /// store instead — see `WidgetSync` for why. It is a full replacement, so a
   /// server absent from [payload] has its stored token dropped as well.
+  ///
+  /// Returns `true` when persistence succeeded, `false` on unsupported
+  /// platforms or when native reports partial persistence, and throws
+  /// [PlatformException] (or other channel exceptions) on hard platform errors
+  /// so callers such as `WidgetSync` can run readback reconciliation and
+  /// bounded publish retries.
   static Future<bool> publishWidgetServers(String payload) async {
     if (!isIOS && !isMacOS && !isAndroid) return false;
     return publishWidgetServersOn(_channel, payload);
   }
 
+  /// Invokes `publishWidgetServers` on [channel] with a deliberate throwing
+  /// contract: `WIDGET_REFRESH` with boolean `details` translates to `true`
+  /// (saved, refresh failed) or `false` (partly saved, refresh failed), while
+  /// `WIDGET_PUBLISH`, non-boolean `WIDGET_REFRESH`, and other platform errors
+  /// are rethrown to the caller.
   @visibleForTesting
   static Future<bool> publishWidgetServersOn(
     MethodChannel channel,
@@ -172,10 +193,24 @@ abstract final class MethodChans {
   /// while a restored backup refills this app's own database, and a renewal
   /// decision made from the latter would skip every server whose credential no
   /// longer exists.
-  static Future<String?> widgetTokenState() async {
-    if (!isIOS && !isMacOS && !isAndroid) return null;
-    return await _channel.invokeMethod<String>('widgetTokenState');
-  }
+  ///
+  /// Returns `null` on unsupported platforms or when reading native state
+  /// fails (logged via [_invoke]).
+  static Future<String?> widgetTokenState() => widgetTokenStateOn(
+    _channel,
+    supported: isIOS || isMacOS || isAndroid,
+  );
+
+  @visibleForTesting
+  static Future<String?> widgetTokenStateOn(
+    MethodChannel channel, {
+    bool supported = true,
+  }) => _invoke<String>(
+    'widgetTokenState',
+    supported: supported,
+    label: 'Failed to read widget token state',
+    channel: channel,
+  );
 
   /// Last pair pushed by [setIslandBrandColors], so that rebuilding the theme —
   /// which happens on every `MaterialApp` build — does not cross the channel
@@ -233,6 +268,26 @@ abstract final class MethodChans {
     supported: isIOS,
     args: inFlight,
     label: 'Failed to set in-flight work',
+  );
+
+  /// Syncs active port-forwarding state to iOS 26's
+  /// `BGContinuedProcessingTask` (no-op on older iOS versions and non-iOS
+  /// platforms).
+  static Future<void> syncPortForwardBgTask({
+    required bool active,
+    required String title,
+    required String subtitle,
+    required int transferredBytes,
+  }) => _invokeVoid(
+    'syncPortForwardBgTask',
+    supported: isIOS,
+    args: {
+      'active': active,
+      'title': title,
+      'subtitle': subtitle,
+      'transferredBytes': transferredBytes,
+    },
+    label: 'Failed to sync iOS port-forward background task',
   );
 
   /// Hold the cover in place after the app comes forward, until Flutter has
@@ -315,7 +370,6 @@ abstract final class MethodChans {
     label: 'Failed to open the notification settings',
   );
 
-  /// Query whether the Android foreground service is currently running.
   /// How the process ended last time, as Android recorded it.
   ///
   /// The only way this app can see a native crash: one takes the process with
@@ -371,6 +425,7 @@ abstract final class MethodChans {
     }
   }
 
+  /// Query whether the Android foreground service is currently running.
   static Future<bool> isServiceRunning() async =>
       await _invoke<Object?>(
         'isServiceRunning',
@@ -702,15 +757,20 @@ abstract final class MethodChans {
   /// - `stopAllConnections` with no arguments
   /// - `notificationPermissionGranted` with no arguments
   /// - `activityPaused` / `activityResumed` with no arguments
+  /// - `portForwardBgCancelled` with no arguments (iOS 26 system cancel)
   static void registerHandler({
     VoidCallback? onStopAll,
     VoidCallback? onNotificationPermissionGranted,
     void Function(bool backgrounded)? onBackgrounded,
+    VoidCallback? onPortForwardBgCancelled,
   }) {
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'stopAllConnections':
           onStopAll?.call();
+          return null;
+        case 'portForwardBgCancelled':
+          onPortForwardBgCancelled?.call();
           return null;
         // Asked before a drop from another app is copied in: see [DropZones].
         case 'acceptsDrop':

@@ -350,6 +350,10 @@ pub struct Manifest {
     /// What the host offers to run where it applies (`sbm:app/commands`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandDef>,
+    /// Optional server-side CLI dependencies probed and installed by the host
+    /// without granting `root` permission to the plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<crate::deps::ManifestDependency>,
 }
 
 impl Manifest {
@@ -457,6 +461,8 @@ impl Manifest {
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
         validate_settings(&self.settings).map_err(PackageError::InvalidManifest)?;
         validate_commands(&self.commands).map_err(PackageError::InvalidManifest)?;
+        crate::deps::validate_dependencies(&self.dependencies)
+            .map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }

@@ -28,6 +28,31 @@ class PlanTestsNativeNarrowingTest(unittest.TestCase):
     def test_sbm_native_selects_no_dart_tests(self) -> None:
         self.assertEqual(self._select(["crates/sbm_native/src/cpu.rs"]), [])
 
+    def test_a_file_a_test_reads_selects_that_test_and_not_most_of_them(self) -> None:
+        for path, test in {
+            "monitor/src/api/ws/upgrade.rs": "test/unit/monitor/monitor_ws_frames_test.dart",
+            "linux/packaging/flatpak/tech.lolli.toolbox.yml": "test/core/service/desktop_startup_test.dart",
+            "scripts/release/prune_android_dev_plugins.dart": "test/unit/app/prune_android_dev_plugins_test.dart",
+            "scripts/release/verify_android_version_codes.dart": "test/unit/app/verify_android_version_codes_test.dart",
+            ".claude/skills/serverbox-help/SKILL.md": "test/unit/ai/builtin_skill_test.dart",
+            "crates/sbm_app_runtime/tests/fixtures/ui_node_golden.json": "test/unit/plugin/ui_node_contract_test.dart",
+        }.items():
+            selected = self._select([path])
+            self.assertIn(test, selected, path)
+            self.assertLess(len(selected), 300, path)
+
+        # Declared Flutter assets outside `assets/` must stay narrow and also
+        # trigger `bundled_assets_test.dart`.
+        skill_sel = self._select([".claude/skills/serverbox-help/SKILL.md"])
+        self.assertIn("test/unit/app/bundled_assets_test.dart", skill_sel)
+        self.assertLess(len(skill_sel), 20)
+
+        # Dart scripts imported by tests should not pull in unrelated tests that
+        # merely mention `'scripts'`.
+        prune_sel = self._select(["scripts/release/prune_android_dev_plugins.dart"])
+        self.assertNotIn("test/platform/macos_entitlements_test.dart", prune_sel)
+        self.assertLess(len(prune_sel), 10)
+
     def test_sbm_mcp_narrows_to_app_mcp_tests(self) -> None:
         selected = self._select(
             [
@@ -195,6 +220,49 @@ class PlanTestsNativeNarrowingTest(unittest.TestCase):
                 (api / "outer.rs").read_text(encoding="utf-8")
             )
             self.assertEqual(refs, {"sub", "base", "other", "nested_ref"})
+
+    def test_lib_dart_change_and_deletion_select_arch_guardrails(self) -> None:
+        for changed in (
+            ["lib/main.dart"],
+            ["lib/data/model/server/dist.dart"],
+            ["gone:lib/data/model/server/dist.dart"],
+        ):
+            selected = self._select(changed)
+            self.assertIn("test/unit/arch/paths_init_test.dart", selected, changed)
+            self.assertIn(
+                "test/unit/arch/route_registration_guard_test.dart",
+                selected,
+                changed,
+            )
+            self.assertIn("test/unit/arch/layer_dag_guard_test.dart", selected, changed)
+            self.assertIn(
+                "test/unit/arch/transport_failover_guard_test.dart",
+                selected,
+                changed,
+            )
+
+        # Updating the shared route registry triggers both the static arch guard
+        # and the widget way-back suite without firing the widget suite on
+        # unrelated lib/ edits.
+        route_reg = self._select(["test/helpers/pushed_page_routes.dart"])
+        self.assertIn("test/unit/arch/route_registration_guard_test.dart", route_reg)
+        self.assertIn("test/widget/pushed_page_way_back_test.dart", route_reg)
+        self.assertNotIn(
+            "test/widget/pushed_page_way_back_test.dart",
+            self._select(["lib/data/model/server/dist_license.dart"]),
+        )
+
+    def test_lib_dart_exact_path_literal_triggers_reading_test(self) -> None:
+        edited = self._select(["lib/data/model/server/dist_license.dart"])
+        self.assertIn("test/unit/server/dist_icon_test.dart", edited)
+        self.assertNotIn("test/unit/mcp/app_mcp_test.dart", edited)
+        self.assertLess(len(edited), 40)
+
+        deleted = self._select(["gone:lib/data/model/server/dist_license.dart"])
+        self.assertIn("test/unit/server/dist_icon_test.dart", deleted)
+        self.assertIn("test/unit/arch/paths_init_test.dart", deleted)
+        self.assertNotIn("test/unit/mcp/app_mcp_test.dart", deleted)
+        self.assertLess(len(deleted), 20)
 
     def test_transitive_test_helper_reachability(self) -> None:
         tests = ["test/a_test.dart", "test/b_test.dart"]

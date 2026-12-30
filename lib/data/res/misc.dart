@@ -1,10 +1,12 @@
 abstract final class Miscs {
-  static final blankReg = RegExp(r'\s+');
-
   /// Private Key max allowed size is 20kb
   static const privateKeyMaxSize = 20 * 1024;
 
   static const pkgName = 'tech.lolli.toolbox';
+
+  /// Shared Apple App Group used by widgets, Linux rootfs, and the unified
+  /// Files app File Provider (`ServerBox/{Files, Linux}`).
+  static const iosAppGroup = 'group.com.lollipopkit.toolbox';
 
   /// Name of the synced backup, local and remote: sealed to the remote's
   /// sync key (`SyncKeyring`), which the backup password opens.

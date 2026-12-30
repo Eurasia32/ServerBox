@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/generated/l10n/lib_l10n.dart';
@@ -11,7 +12,7 @@ import 'package:server_box/core/plugin/plugin_settings.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
-import 'package:server_box/view/widget/plugin_settings_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_settings_sheet.dart';
 
 import '../helpers/plugin_hooks.dart';
 import '../helpers/test_db.dart';
@@ -73,7 +74,15 @@ class _Settings extends RecordingHooks {
 }
 
 void main() {
+  late Directory tempDir;
   late _Settings plugin;
+
+  setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('sbm-plugin-settings-');
+    Paths.doc = tempDir.path;
+  });
+
+  tearDownAll(() async => tempDir.delete(recursive: true));
 
   setUp(() async {
     await openTestDb();

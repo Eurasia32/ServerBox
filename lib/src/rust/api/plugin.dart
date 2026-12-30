@@ -379,6 +379,46 @@ Future<PluginAsset> pluginReadAsset({
 String pluginValidateUiJson({required String jsonStr}) =>
     RustLib.instance.api.crateApiPluginPluginValidateUiJson(jsonStr: jsonStr);
 
+/// Returns the non-root single-RTT dependency probe script for [plugin_id],
+/// or `None` when the plugin declares no `manifest.dependencies`.
+Future<String?> pluginDepsProbeScript({required String pluginId}) => RustLib
+    .instance
+    .api
+    .crateApiPluginPluginDepsProbeScript(pluginId: pluginId);
+
+/// Parses stdout from [`plugin_deps_probe_script`] into a canonical
+/// `sbm_app_runtime::deps::DepCheckReport` JSON payload.
+Future<String> pluginDepsParseProbe({
+  required String pluginId,
+  required String stdout,
+  required String locale,
+}) => RustLib.instance.api.crateApiPluginPluginDepsParseProbe(
+  pluginId: pluginId,
+  stdout: stdout,
+  locale: locale,
+);
+
+/// Plans a dependency installation command and (when automated install is
+/// allowed) a verified non-interactive root script for [selected_tools].
+///
+/// Automated scripts are always re-verified strictly against the loaded
+/// manifest's validated dependencies AND against `report` status (`Missing`),
+/// and when `expected_generation` is provided, refused if the plugin reloaded
+/// or updated after the user reviewed the dependency dialog.
+Future<String> pluginDepsPlanInstall({
+  required String pluginId,
+  required String reportJson,
+  required List<String> selectedTools,
+  required bool requireAuto,
+  BigInt? expectedGeneration,
+}) => RustLib.instance.api.crateApiPluginPluginDepsPlanInstall(
+  pluginId: pluginId,
+  reportJson: reportJson,
+  selectedTools: selectedTools,
+  requireAuto: requireAuto,
+  expectedGeneration: expectedGeneration,
+);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<PluginCancelToken>>
 abstract class PluginCancelToken implements RustOpaqueInterface {
   /// Signals any in-flight or future invocation bound to this token to cancel
@@ -902,6 +942,7 @@ class PluginInfo {
 
   /// What it offers to run ([`plugin_run_command`]).
   final List<PluginCommand> commands;
+  final bool hasDependencies;
   final List<PluginMethodInfo> methods;
   final String sourcePath;
 
@@ -938,6 +979,7 @@ class PluginInfo {
     required this.hasWebUi,
     required this.hasSettings,
     required this.commands,
+    required this.hasDependencies,
     required this.methods,
     required this.sourcePath,
   });
@@ -976,6 +1018,7 @@ class PluginInfo {
       hasWebUi.hashCode ^
       hasSettings.hashCode ^
       commands.hashCode ^
+      hasDependencies.hashCode ^
       methods.hashCode ^
       sourcePath.hashCode;
 
@@ -1016,6 +1059,7 @@ class PluginInfo {
           hasWebUi == other.hasWebUi &&
           hasSettings == other.hasSettings &&
           commands == other.commands &&
+          hasDependencies == other.hasDependencies &&
           methods == other.methods &&
           sourcePath == other.sourcePath;
 }

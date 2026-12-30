@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
@@ -135,8 +136,7 @@ void main() {
     final sync = WidgetSync.forTest(
       issueToken: (spi, _) {
         issued.add(spi.id);
-        if (spi.id != first.id) return Future.value(tok('unexpected'));
-        mintStarted.complete();
+        if (issued.length == 2) mintStarted.complete();
         return mint.future;
       },
       revokeToken: (spi, ep) async => revoked.add((spi.id, ep.url)),
@@ -155,17 +155,17 @@ void main() {
     mint.complete(tok('issued-before-delete'));
     await push.timeout(const Duration(seconds: 2));
 
-    expect(issued, ['a']);
-    // Only the unpublished in-flight mint for `a` was rolled back; `b` was
-    // never touched before commit.
-    expect(revoked, [('a', addr)]);
+    expect(issued, ['a', 'b']);
+    // The unpublished mints were rolled back, and nothing else before commit.
+    expect(revoked, [('a', addr), ('b', addr)]);
+    revoked.clear();
     expect(entries(published.single), isEmpty);
 
     Stores.server.deleteById(first.id);
     Stores.server.deleteById(second.id);
     sync.revokeServer(first);
     sync.revokeServer(second);
-    expect(revoked, [('a', addr), ('a', addr), ('b', addr)]);
+    expect(revoked, [('a', addr), ('b', addr)]);
     finishFirst();
     finishSecond();
   });
@@ -359,10 +359,10 @@ void main() {
     );
     expect(queued, ['watch s1', 'widget s1']);
 
-    final reusable = reusableScopedTokens(
+    final reusable = reusableEndpointTokens(
       serverIds: const ['s1'],
       lookup: (_) => disabled,
-      existing: {'s1': tok('live-token')},
+      existing: {('s1', oldEndpoints.single.nodeId): tok('live-token')},
       now: DateTime.utc(2026, 1, 1),
     );
     expect(reusable, isEmpty);
@@ -604,10 +604,10 @@ void main() {
       isEmpty,
     );
     expect(
-      reusableScopedTokens(
+      reusableEndpointTokens(
         serverIds: const ['s1'],
         lookup: (_) => tailnet,
-        existing: {'s1': tok('live-token')},
+        existing: {('s1', directEndpoints.single.nodeId): tok('live-token')},
         now: DateTime.utc(2026, 1, 1),
       ),
       isEmpty,
@@ -766,7 +766,7 @@ void main() {
       await sync.push();
 
       expect(issuedIds, [
-        WidgetSync.widgetClientId('srv-w', 'mn-w1', sync.installationId),
+        WidgetSync.widgetClientId('srv-w', 'mn-w1', sync.ensureInstallationId()),
       ]);
       final row = entries(published!).single;
       expect(row['addr'], 'https://10.0.0.1:3770');
@@ -1044,7 +1044,7 @@ void main() {
               WidgetSync.widgetClientId(
                 'srv-pa',
                 RouteIds.monitorNode('srv-pa'),
-                sync.installationId,
+                sync.ensureInstallationId(),
               ),
         ),
         hasLength(1),
@@ -1056,7 +1056,7 @@ void main() {
               WidgetSync.widgetClientId(
                 'srv-pb',
                 RouteIds.monitorNode('srv-pb'),
-                sync.installationId,
+                sync.ensureInstallationId(),
               ),
         ),
         hasLength(2),
@@ -1184,8 +1184,8 @@ void main() {
       addTearDown(first.dispose);
       addTearDown(second.dispose);
 
-      expect(first.installationId, isNotEmpty);
-      expect(second.installationId, first.installationId);
+      expect(first.ensureInstallationId(), isNotEmpty);
+      expect(second.ensureInstallationId(), first.ensureInstallationId());
 
       // Two separate installations (e.g. Mac + iPhone) never revoke each other's
       // tokens or touch `widget2:` when starting from empty native state.
@@ -1239,6 +1239,103 @@ void main() {
       expect(macIssued.single, isNot(phoneIssued.single));
       expect(macRevoked, isEmpty);
       expect(phoneRevoked, isEmpty);
+    });
+
+    group('a credential', () {
+      /// What the native side holds, as it stores what it is sent.
+      late List<Map<String, Object?>> native;
+      late List<String> issued;
+      late WidgetSync sync;
+      Future<void> Function(Spi spi)? beforeIssue;
+
+      setUp(() async {
+        await openTestDb();
+        native = [];
+        issued = [];
+        beforeIssue = null;
+        sync = WidgetSync.forTest(
+          installationId: 'install-iphone',
+          readTokenState: () async => jsonEncode(native),
+          issueEndpointToken: (spi, ep, clientId) async {
+            await beforeIssue?.call(spi);
+            issued.add('${spi.id} ${ep.pwd}');
+            return ScopedToken(token: 'tok${issued.length}', endpoint: ep.endpoint, expiresAt: 4000000000, clientId: clientId);
+          },
+          revokeEndpointToken: (_, _, _) async {},
+          writePayloadAck: (raw) async {
+            final servers = ((jsonDecode(raw) as Map<String, dynamic>)['servers'] as List).cast<Map<String, dynamic>>();
+            final held = {for (final e in native) e['id']: e};
+            native = [
+              for (final s in servers)
+                for (final ep in (s['endpoints'] as List).cast<Map<String, dynamic>>())
+                  if (ep['token'] == null)
+                    ?held[s['id']]
+                  else
+                    {
+                      'id': s['id'],
+                      'nodeId': ep['nodeId'],
+                      'endpoint': ep['addr'],
+                      'expiresAt': ep['expiresAt'],
+                      'clientId': ep['clientId'],
+                    },
+            ];
+            return true;
+          },
+        );
+      });
+
+      tearDown(() async {
+        sync.dispose();
+        await getIt.reset();
+        await closeTestDb();
+      });
+
+      test('issued to another password is asked for again, once', () async {
+        final bundle = monitorBundle(id: 'srv', name: 'S')..save();
+        await sync.push();
+        await sync.push();
+        expect(issued, ['srv secret']);
+
+        Stores.credential.put(route.MonitorCredential(id: 'srv:mon-cred', ownerServerId: 'srv', pwd: 'changed'));
+        await sync.push();
+        await sync.push();
+        expect(issued, ['srv secret', 'srv changed']);
+        expect(bundle.spi.id, 'srv');
+      });
+
+      test('the widget has dropped is asked for when the app is opened', () async {
+        monitorSpi(id: 'srv', name: 'S');
+        await sync.push();
+        await sync.pushIfMissing();
+        expect(issued, hasLength(1));
+        // Refused by its agent: the widget let go of it.
+        native = [];
+        final reopened = WidgetSync.forTest(
+          installationId: 'install-iphone',
+          readTokenState: () async => jsonEncode(native),
+          issueEndpointToken: (spi, ep, clientId) async {
+            issued.add(spi.id);
+            return ScopedToken(token: 'again', endpoint: ep.endpoint, expiresAt: 4000000000, clientId: clientId);
+          },
+          writePayloadAck: (_) async => true,
+        );
+        addTearDown(reopened.dispose);
+        await reopened.pushIfMissing();
+        expect(issued, hasLength(2));
+      });
+
+      test('is not held up by another server\'s', () async {
+        monitorSpi(id: 'off', name: 'Off');
+        monitorSpi(id: 'on', name: 'On', addr: 'https://10.0.0.2:3770');
+        final reached = Completer<void>();
+        beforeIssue = (spi) async {
+          if (spi.id == 'on') return reached.complete();
+          // As one that is out of reach: answers only after the other has.
+          await reached.future.timeout(const Duration(seconds: 5));
+        };
+        await sync.push();
+        expect(issued.toSet(), {'off secret', 'on secret'});
+      });
     });
 
     test('upgrades existing widget2 slot to per-installation widget3 without revoking shared widget2', () async {
@@ -2071,6 +2168,370 @@ void main() {
       finish();
       await recovered.future.timeout(const Duration(seconds: 2));
       expect(publishedIds.last, ['srv-guard-push']);
+    });
+
+    group('classifyNativeTokenEntry', () {
+      const install = 'install-mac';
+      const oldInstall = 'install-old';
+      const srv = 'srv-cls';
+      const node = 'mn-1';
+      final currentV3 = WidgetSync.widgetClientId(srv, node, install);
+      final oldV3 = WidgetSync.widgetClientId(srv, node, oldInstall);
+      final sharedV2 = WidgetSync.legacyScopedWidgetClientId(srv, node);
+      final legacyV1 = WidgetSync.legacyWidgetClientId(srv);
+
+      test('classifies native clientId with nodeId as current or legacy', () {
+        final cur = WidgetSync.classifyNativeTokenEntryForTest(
+          {
+            'id': srv,
+            'nodeId': node,
+            'clientId': currentV3,
+            'endpoint': '$addr/',
+            'expiresAt': 1900000000,
+          },
+          currentInstallId: install,
+        )!;
+        expect(cur.isCurrent, isTrue);
+        expect(cur.clientId, currentV3);
+        expect(cur.resolvedNodeId, node);
+        expect(cur.endpoint, addr);
+        expect(cur.hasNativeClientId, isTrue);
+
+        final foreign = WidgetSync.classifyNativeTokenEntryForTest(
+          {
+            'id': srv,
+            'nodeId': node,
+            'clientId': oldV3,
+            'endpoint': addr,
+            'expiresAt': 1900000000,
+          },
+          currentInstallId: install,
+        )!;
+        expect(foreign.isCurrent, isFalse);
+        expect(foreign.clientId, oldV3);
+        expect(foreign.resolvedNodeId, node);
+      });
+
+      test('classifies native clientId without nodeId via upgraded metadata or server lookup', () {
+        final matchedViaMeta = WidgetSync.classifyNativeTokenEntryForTest(
+          {
+            'id': srv,
+            'clientId': currentV3,
+            'endpoint': addr,
+            'expiresAt': 1900000000,
+          },
+          currentInstallId: install,
+          upgraded: (nodeId: node, endpoint: addr, installationId: install),
+        )!;
+        expect(matchedViaMeta.isCurrent, isTrue);
+        expect(matchedViaMeta.resolvedNodeId, node);
+
+        final matchedViaEndpoints = WidgetSync.classifyNativeTokenEntryForTest(
+          {
+            'id': srv,
+            'clientId': currentV3,
+            'endpoint': addr,
+            'expiresAt': 1900000000,
+          },
+          currentInstallId: install,
+          endpointsOfServer: (_) => [
+            DirectMonitorEndpoint(nodeId: node, url: addr),
+          ],
+        )!;
+        expect(matchedViaEndpoints.isCurrent, isTrue);
+        expect(matchedViaEndpoints.resolvedNodeId, node);
+
+        final unmatched = WidgetSync.classifyNativeTokenEntryForTest(
+          {
+            'id': srv,
+            'clientId': oldV3,
+            'endpoint': addr,
+            'expiresAt': 1900000000,
+          },
+          currentInstallId: install,
+          upgraded: (nodeId: node, endpoint: addr, installationId: oldInstall),
+        )!;
+        expect(unmatched.isCurrent, isFalse);
+        expect(unmatched.clientId, oldV3);
+        expect(unmatched.resolvedNodeId, node);
+      });
+
+      test('classifies nodeId-only entries as current widget3, superseded widget3, or shared widget2', () {
+        final cur = WidgetSync.classifyNativeTokenEntryForTest(
+          {'id': srv, 'nodeId': node, 'endpoint': addr, 'expiresAt': 10},
+          currentInstallId: install,
+          upgraded: (nodeId: node, endpoint: addr, installationId: install),
+        )!;
+        expect(cur.isCurrent, isTrue);
+        expect(cur.clientId, currentV3);
+
+        final superseded = WidgetSync.classifyNativeTokenEntryForTest(
+          {'id': srv, 'nodeId': node, 'endpoint': addr, 'expiresAt': 10},
+          currentInstallId: install,
+          upgraded: (nodeId: node, endpoint: addr, installationId: oldInstall),
+        )!;
+        expect(superseded.isCurrent, isFalse);
+        expect(superseded.clientId, oldV3);
+
+        final shared = WidgetSync.classifyNativeTokenEntryForTest(
+          {'id': srv, 'nodeId': node, 'endpoint': addr, 'expiresAt': 10},
+          currentInstallId: install,
+          useUpgradedMetaFallback: false,
+          upgraded: (nodeId: node, endpoint: addr, installationId: install),
+        )!;
+        expect(shared.isCurrent, isFalse);
+        expect(shared.clientId, sharedV2);
+        expect(WidgetSync.isSharedLegacyWidgetClientId(shared.clientId), isTrue);
+      });
+
+      test('classifies single-endpoint entries without nodeId or clientId as current widget3, shared widget2, or legacy v1', () {
+        final cur = WidgetSync.classifyNativeTokenEntryForTest(
+          {'id': srv, 'endpoint': addr, 'expiresAt': 10},
+          currentInstallId: install,
+          upgraded: (nodeId: node, endpoint: addr, installationId: install),
+        )!;
+        expect(cur.isCurrent, isTrue);
+        expect(cur.clientId, currentV3);
+        expect(cur.resolvedNodeId, node);
+
+        final shared = WidgetSync.classifyNativeTokenEntryForTest(
+          {'id': srv, 'endpoint': addr, 'expiresAt': 10},
+          currentInstallId: install,
+          upgraded: (nodeId: node, endpoint: addr, installationId: null),
+        )!;
+        expect(shared.isCurrent, isFalse);
+        expect(shared.clientId, sharedV2);
+
+        final v1 = WidgetSync.classifyNativeTokenEntryForTest(
+          {'id': srv, 'endpoint': addr, 'expiresAt': 10},
+          currentInstallId: install,
+        )!;
+        expect(v1.isCurrent, isFalse);
+        expect(v1.clientId, legacyV1);
+        expect(v1.resolvedNodeId, isNull);
+
+        expect(
+          WidgetSync.classifyNativeTokenEntryForTest(
+            {'id': 123, 'endpoint': addr},
+            currentInstallId: install,
+          ),
+          isNull,
+        );
+      });
+    });
+
+    test('corrupt pending-legacy and upgraded JSON in sync_state fail closed without crashing', () async {
+      await openTestDb();
+      addTearDown(() async {
+        await getIt.reset();
+        await closeTestDb();
+      });
+      monitorSpi(id: 'srv-corrupt-w', name: 'CorruptW');
+      final futureExpiry =
+          DateTime.now().add(const Duration(days: 60)).millisecondsSinceEpoch ~/
+          1000;
+
+      Stores.server.db.execute(
+        'INSERT INTO sync_state (k, v) VALUES (?, ?) '
+        'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
+        ['local:widget_pending_legacy_revokes', '{corrupt'],
+      );
+      Stores.server.db.execute(
+        'INSERT INTO sync_state (k, v) VALUES (?, ?) '
+        'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
+        ['local:widget_upgraded_slots', '[not-a-map]'],
+      );
+
+      final published = <Map<String, dynamic>>[];
+      final revoked = <String>[];
+      final sync = WidgetSync.forTest(
+        installationId: 'install-mac',
+        readTokenState: () async => jsonEncode([
+          {'id': 'srv-corrupt-w', 'endpoint': addr, 'expiresAt': futureExpiry},
+        ]),
+        issueEndpointToken: (_, ep, _) async => ScopedToken(
+          token: 'new-tok',
+          endpoint: ep.endpoint,
+          expiresAt: futureExpiry,
+        ),
+        revokeEndpointToken: (_, _, clientId) async => revoked.add(clientId),
+        writePayloadAck: (raw) async {
+          published.add(jsonDecode(raw) as Map<String, dynamic>);
+          return true;
+        },
+      );
+      addTearDown(sync.dispose);
+
+      // Because pending-legacy journaling fails on corrupt JSON, the replacement
+      // token must be stripped so the legacy credential is not displaced or revoked.
+      await sync.push();
+      await pumpEventQueue();
+      expect(published, hasLength(1));
+      final row = entries(published.single).single;
+      expect(row.containsKey('token'), isFalse);
+      expect(revoked, isEmpty);
+    });
+
+    test('corrupt native token state JSON defers publish and schedules token-state retry', () async {
+      await openTestDb();
+      addTearDown(() async {
+        await getIt.reset();
+        await closeTestDb();
+      });
+      monitorSpi(id: 'srv-bad-native', name: 'BadNative');
+      final written = <String>[];
+      final sync = WidgetSync.forTest(
+        installationId: 'install-mac',
+        readTokenState: () async => '{bad-json',
+        issueEndpointToken: (_, ep, _) async => ScopedToken(
+          token: 'unexpected',
+          endpoint: ep.endpoint,
+          expiresAt: 1900000000,
+        ),
+        writePayloadAck: (raw) async {
+          written.add(raw);
+          return true;
+        },
+      );
+      addTearDown(sync.dispose);
+
+      await sync.push();
+      expect(written, isEmpty);
+      expect(sync.hasTokenStateRetryScheduledForTest, isTrue);
+    });
+
+    test('hard native publish PlatformException is caught locally, schedules retry, and reconciles readback', () async {
+      await openTestDb();
+      addTearDown(() async {
+        await getIt.reset();
+        await closeTestDb();
+      });
+      monitorSpi(id: 'srv-throw-a', name: 'ThrowA', addr: 'https://10.0.0.91:3770');
+      monitorSpi(id: 'srv-throw-b', name: 'ThrowB', addr: 'https://10.0.0.92:3770');
+      final nodeA = RouteIds.monitorNode('srv-throw-a');
+      final nodeB = RouteIds.monitorNode('srv-throw-b');
+      final futureExpiry =
+          DateTime.now().add(const Duration(days: 60)).millisecondsSinceEpoch ~/
+          1000;
+
+      // Case 1: complete failure on throw -> no legacy revoke, publish retry scheduled.
+      final revokedCompleteFail = <String>[];
+      final completeFailSync = WidgetSync.forTest(
+        installationId: 'install-mac',
+        readTokenState: () async => jsonEncode([
+          {'id': 'srv-throw-a', 'endpoint': 'https://10.0.0.91:3770', 'expiresAt': futureExpiry},
+        ]),
+        issueEndpointToken: (_, ep, _) async => ScopedToken(
+          token: 'tok-${ep.nodeId}',
+          endpoint: ep.endpoint,
+          expiresAt: futureExpiry,
+        ),
+        revokeEndpointToken: (_, _, clientId) async =>
+            revokedCompleteFail.add(clientId),
+        writePayloadAck: (_) async {
+          throw PlatformException(code: 'WIDGET_PUBLISH', message: 'disk full');
+        },
+      );
+      addTearDown(completeFailSync.dispose);
+
+      await completeFailSync.push();
+      await pumpEventQueue();
+      expect(revokedCompleteFail, isEmpty);
+      expect(completeFailSync.hasPublishRetryScheduledForTest, isTrue);
+
+      // Case 2: partial persistence before throw -> readback confirms slot A,
+      // revokes A's legacy token, does not re-mint A on next push, and schedules retry.
+      var nativeRows = <Map<String, Object?>>[
+        {'id': 'srv-throw-a', 'endpoint': 'https://10.0.0.91:3770', 'expiresAt': futureExpiry},
+        {'id': 'srv-throw-b', 'endpoint': 'https://10.0.0.92:3770', 'expiresAt': futureExpiry},
+      ];
+      final issued = <String>[];
+      final revoked = <String>[];
+      var throwOnPublish = true;
+      final partialThrowSync = WidgetSync.forTest(
+        installationId: 'install-mac',
+        readTokenState: () async => jsonEncode(nativeRows),
+        issueEndpointToken: (_, ep, clientId) async {
+          issued.add(clientId);
+          return ScopedToken(
+            token: 'tok-${ep.nodeId}',
+            endpoint: ep.endpoint,
+            expiresAt: futureExpiry + 100,
+          );
+        },
+        revokeEndpointToken: (_, _, clientId) async => revoked.add(clientId),
+        writePayloadAck: (_) async {
+          if (throwOnPublish) {
+            nativeRows = [
+              {
+                'id': 'srv-throw-a',
+                'nodeId': nodeA,
+                'clientId': WidgetSync.widgetClientId(
+                  'srv-throw-a',
+                  nodeA,
+                  'install-mac',
+                ),
+                'endpoint': 'https://10.0.0.91:3770',
+                'expiresAt': futureExpiry + 100,
+              },
+              {
+                'id': 'srv-throw-b',
+                'endpoint': 'https://10.0.0.92:3770',
+                'expiresAt': futureExpiry,
+              },
+            ];
+            throw PlatformException(
+              code: 'WIDGET_PUBLISH',
+              message: 'partial write error',
+            );
+          }
+          nativeRows = [
+            nativeRows.first,
+            {
+              'id': 'srv-throw-b',
+              'nodeId': nodeB,
+              'clientId': WidgetSync.widgetClientId(
+                'srv-throw-b',
+                nodeB,
+                'install-mac',
+              ),
+              'endpoint': 'https://10.0.0.92:3770',
+              'expiresAt': futureExpiry + 100,
+            },
+          ];
+          return true;
+        },
+      );
+      addTearDown(partialThrowSync.dispose);
+
+      await partialThrowSync.push();
+      await pumpEventQueue();
+      expect(partialThrowSync.hasPublishRetryScheduledForTest, isTrue);
+      expect(revoked, ['widget:srv-throw-a']);
+      expect(issued, hasLength(2));
+
+      // Next push succeeds: A is NOT re-minted, B mints and completes cleanly.
+      throwOnPublish = false;
+      await partialThrowSync.push();
+      await pumpEventQueue();
+      expect(partialThrowSync.hasPublishRetryScheduledForTest, isFalse);
+      expect(
+        issued.where(
+          (id) =>
+              id ==
+              WidgetSync.widgetClientId('srv-throw-a', nodeA, 'install-mac'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        issued.where(
+          (id) =>
+              id ==
+              WidgetSync.widgetClientId('srv-throw-b', nodeB, 'install-mac'),
+        ),
+        hasLength(2),
+      );
+      expect(revoked, contains('widget:srv-throw-b'));
     });
   });
 }

@@ -12,7 +12,6 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/virt/backup_jobs.dart';
 import 'package:server_box/view/page/virt/backups.dart';
 import 'package:server_box/view/page/virt/common.dart';
@@ -21,6 +20,7 @@ import 'package:server_box/view/page/virt/console_connect.dart';
 import 'package:server_box/view/page/virt/hardware.dart';
 import 'package:server_box/view/page/virt/settings.dart';
 import 'package:server_box/view/page/virt/snapshots.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/progress_line.dart';
 
 part 'overview.dart';
@@ -355,7 +355,7 @@ class _VirtGuestViewState extends ConsumerState<VirtGuestView> {
                         label: v.labelFor(guest),
                         icon: v.iconFor(guest),
                         sub: v == VirtGuestViewKind.console
-                            ? _consoleSub(snap.data?.consoles, state, ui.console)
+                            ? _consoleSub(snap.data?.consoles, guest, state, ui.console)
                             : null,
                       ),
                   ],
@@ -496,7 +496,7 @@ class _VirtGuestViewState extends ConsumerState<VirtGuestView> {
     VirtGuestState state,
     VirtGuestViewKind view,
   ) {
-    if (!(st.data?.capabilities.hardware ?? false) || !state.isActive) {
+    if (!(st.data?.capabilities.hardware ?? false) || !guest.runsAs(state)) {
       return null;
     }
     final provider = virtHardwareProvider(widget.serverId, guest.id);
@@ -604,10 +604,11 @@ class _VirtGuestViewState extends ConsumerState<VirtGuestView> {
   /// running: a stopped guest's console view offers to start it instead.
   SegmentedSub<VirtConsoleKind>? _consoleSub(
     Iterable<VirtConsoleKind>? consoles,
+    VirtGuest guest,
     VirtGuestState state,
     VirtConsoleKind? selected,
   ) {
-    if (!state.isActive || consoles == null || consoles.length < 2) {
+    if (!guest.runsAs(state) || consoles == null || consoles.length < 2) {
       return null;
     }
     return SegmentedSub(
