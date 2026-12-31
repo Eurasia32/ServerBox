@@ -289,6 +289,15 @@ final pluginServiceProvider = Provider<PluginService>((ref) {
   return svc;
 });
 
+/// Rebuilds watchers whenever any plugin's local server-scope allowlist changes.
+final pluginAllowedServersVersionProvider = Provider.autoDispose<int>((ref) {
+  final svc = ref.watch(pluginServiceProvider);
+  void onChanged() => ref.invalidateSelf();
+  svc.allowedServersVersion.addListener(onChanged);
+  ref.onDispose(() => svc.allowedServersVersion.removeListener(onChanged));
+  return svc.allowedServersVersion.value;
+});
+
 /// Container-scoped lifecycle hook dispatcher tied to the host container.
 final pluginHookDispatcherProvider = Provider<PluginHookDispatcher>((ref) {
   final dispatcher = PluginHookDispatcher(
@@ -757,6 +766,7 @@ typedef OfferedCommand = ({ffi.PluginInfo plugin, ffi.PluginCommand command});
 /// Immutable snapshot of installed/mounted plugins and the latest reload status.
 final class PluginsState {
   final List<ffi.PluginInfo> plugins;
+  final List<ffi.PluginUnresolvedGuard> unresolvedGuards;
   final String? lastReloadError;
   final String? lastReloadPluginId;
 
@@ -767,6 +777,7 @@ final class PluginsState {
 
   const PluginsState({
     this.plugins = const [],
+    this.unresolvedGuards = const [],
     this.lastReloadError,
     this.lastReloadPluginId,
     this.bundledSeededLocale,
@@ -814,12 +825,14 @@ final class PluginsState {
 
   PluginsState copyWith({
     List<ffi.PluginInfo>? plugins,
+    List<ffi.PluginUnresolvedGuard>? unresolvedGuards,
     String? lastReloadError,
     String? lastReloadPluginId,
     String? bundledSeededLocale,
     bool clearReloadError = false,
   }) => PluginsState(
     plugins: plugins ?? this.plugins,
+    unresolvedGuards: unresolvedGuards ?? this.unresolvedGuards,
     lastReloadError:
         clearReloadError ? null : (lastReloadError ?? this.lastReloadError),
     lastReloadPluginId: clearReloadError
@@ -889,8 +902,10 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     }
     _cursor = cursor;
     final List<ffi.PluginInfo> initial;
+    final List<ffi.PluginUnresolvedGuard> unresolvedGuards;
     try {
       initial = await svc.list(locale: _locale);
+      unresolvedGuards = await svc.unresolvedFailClosedGuards(locale: _locale);
     } catch (_) {
       if (identical(_cursor, cursor)) {
         _cursor = null;
@@ -908,6 +923,12 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       scheduleMicrotask(() {
         if (_disposed) return;
         unawaited(_listenEvents(svc, cursor));
+        unawaited(() async {
+          for (final p in initial) {
+            if (_disposed) return;
+            await svc.scrubMismatchedSettings(p, touchBackup: false);
+          }
+        }());
         unawaited(
           svc
               .ensureBundledPlugins(locale: locale)
@@ -930,6 +951,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     _pendingReloadPluginId = null;
     return PluginsState(
       plugins: initial,
+      unresolvedGuards: unresolvedGuards,
       lastReloadError: reloadError,
       lastReloadPluginId: reloadPluginId,
     );
@@ -985,6 +1007,11 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
                   .read(pluginMetricsRevisionsProvider.notifier)
                   .syncAllFromBackend();
               await _reloadList(svc, clearReloadError: true);
+              if (_disposed) break;
+              final reloaded = state.asData?.value.byId(id);
+              if (reloaded != null) {
+                await svc.scrubMismatchedSettings(reloaded);
+              }
             case ffi.PluginWatchEvent_PermissionsChanged(:final id) ||
                 ffi.PluginWatchEvent_Toggled(:final id):
               svc.invalidateUiSpecCache(pluginId: id);
@@ -1010,6 +1037,9 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   }) async {
     final seq = ++_refreshSeq;
     final list = await svc.list(locale: _locale);
+    final unresolvedGuards = await svc.unresolvedFailClosedGuards(
+      locale: _locale,
+    );
     if (_disposed || seq != _refreshSeq) return;
     final prevPlugins = state.asData?.value.plugins;
     svc.reconcileAgentCommandsSnapshot(prevPlugins, list);
@@ -1028,6 +1058,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     state = AsyncData(
       PluginsState(
         plugins: list,
+        unresolvedGuards: unresolvedGuards,
         lastReloadError: reloadError,
         lastReloadPluginId: reloadPluginId,
         bundledSeededLocale: cur.bundledSeededLocale,
@@ -1051,6 +1082,14 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     await _reloadList(svc);
   }
 
+  /// Queries the runtime directly for the live installed registration of [id],
+  /// bypassing any in-flight refresh or stale provider cache.
+  Future<ffi.PluginInfo?> livePluginById(String id) async {
+    final svc = ref.read(pluginServiceProvider);
+    await svc.init();
+    return (await svc.list(locale: _locale)).where((p) => p.id == id).firstOrNull;
+  }
+
   Future<ffi.PluginPreview> inspectFsba(List<int> bytes) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -1069,6 +1108,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
+    ffi.PluginExpectedInstall? expectedState,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -1079,6 +1120,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
       reviewedHttpAllow: reviewedHttpAllow,
+      reviewedGuards: reviewedGuards,
+      expectedState: expectedState,
     );
     PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
@@ -1171,11 +1214,18 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   /// wrong with them when they were not kept.
   Future<List<ffi.PluginSettingProblem>> saveSettings(
     String id,
-    Map<String, Object?> values,
-  ) async {
+    Map<String, Object?> values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) async {
     final saved = await ref
         .read(pluginServiceProvider)
-        .saveSettings(id, values);
+        .saveSettings(
+          id,
+          values,
+          expectedGeneration: expectedGeneration,
+          expectedSecretKeys: expectedSecretKeys,
+        );
     if (!_disposed && saved.changed.isNotEmpty) {
       unawaited(
         ref

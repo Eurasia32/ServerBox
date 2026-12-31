@@ -7,7 +7,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/local/device.dart';
@@ -61,6 +61,11 @@ final class PluginService implements PluginDownloadClient {
   final Directory? _defaultRootDir;
   final StreamController<PluginDevLogEntry> _devLogs =
       StreamController<PluginDevLogEntry>.broadcast();
+
+  /// Monotonic counter bumped whenever any plugin's local server allowlist
+  /// changes, so UI bars rebuild without waiting for plugin metadata changes.
+  final ValueNotifier<int> allowedServersVersion = ValueNotifier<int>(0);
+  var _disposed = false;
   final Map<
     (String, String, BigInt, String, String?, String),
     PluginUiSpec
@@ -145,18 +150,28 @@ final class PluginService implements PluginDownloadClient {
       required bool enabled,
       required bool touchBackup,
     }) => setEnabled(id, enabled: enabled, touchBackup: touchBackup),
+    scrubRestoredSettings: () => scrubAllInstalledSettings(touchBackup: false),
   );
 
   /// Releases the dev log broadcast stream, cached UI specs, and internally
   /// owned HTTP client.
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     invalidateUiSpecCache();
     _probesDeps.clearCache();
     PluginBackup.detachBinding(this);
     if (!_devLogs.isClosed) {
       unawaited(_devLogs.close());
     }
+    allowedServersVersion.dispose();
     _http.close();
+  }
+
+  void _notifyAllowedServersChanged() {
+    if (!_disposed) {
+      allowedServersVersion.value++;
+    }
   }
 
   /// Reads a cached reactive [PluginUiSpec] for the given plugin/target/locale
@@ -318,6 +333,13 @@ final class PluginService implements PluginDownloadClient {
     return _ffi.list(resolveHostLocale(locale));
   }
 
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards({
+    String? locale,
+  }) async {
+    if (!_initialized) await init();
+    return _ffi.unresolvedFailClosedGuards(resolveHostLocale(locale));
+  }
+
   Future<ffi.PluginPreview> inspectFsba(
     List<int> bytes, {
     String? locale,
@@ -346,6 +368,7 @@ final class PluginService implements PluginDownloadClient {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -360,6 +383,7 @@ final class PluginService implements PluginDownloadClient {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
       reviewedHttpAllow: reviewedHttpAllow,
+      reviewedGuards: reviewedGuards,
       preApprovedPermissions: preApprovedPermissions,
       initialEnabled: initialEnabled,
       expectedState: expectedState,
@@ -661,7 +685,8 @@ final class PluginService implements PluginDownloadClient {
             !_stringListsEqual(prev.approvedPermissions, next.approvedPermissions) ||
             !_stringListsEqual(prev.pendingPermissions, next.pendingPermissions) ||
             !_stringListsEqual(prev.execAllow, next.execAllow) ||
-            !_stringListsEqual(prev.httpAllow, next.httpAllow);
+            !_stringListsEqual(prev.httpAllow, next.httpAllow) ||
+            PluginCatalog.guardsWidened(prev.guards, next.guards);
         if (changed) {
           _reconcileAgentCommands(
             prev,
@@ -725,7 +750,8 @@ final class PluginService implements PluginDownloadClient {
         next.pendingPermissions.isNotEmpty ||
         next.permissions.any((p) => !prevApproved.contains(p)) ||
         _execAllowWidened(prev.execAllow, next.execAllow) ||
-        _httpAllowWidened(prev.httpAllow, next.httpAllow);
+        _httpAllowWidened(prev.httpAllow, next.httpAllow) ||
+        PluginCatalog.guardsWidened(prev.guards, next.guards);
     if (widened) {
       setAgentCommands(next.id, const {});
       return;
@@ -782,24 +808,46 @@ final class PluginService implements PluginDownloadClient {
     return true;
   }
 
-  Future<void> _scrubMismatchedSettings(ffi.PluginInfo info) async {
+  /// Scrubs stored settings/secrets for [info] against its live manifest schema.
+  Future<void> scrubMismatchedSettings(
+    ffi.PluginInfo info, {
+    bool touchBackup = true,
+  }) => _scrubMismatchedSettings(info, touchBackup: touchBackup);
+
+  /// Scrubs stored settings/secrets for every currently installed plugin
+  /// against its live manifest schema (e.g. after restoring a backup).
+  Future<void> scrubAllInstalledSettings({bool touchBackup = false}) async {
+    if (!_initialized) await init();
+    final plugins = await _ffi.list('en');
+    for (final info in plugins) {
+      await _scrubMismatchedSettings(info, touchBackup: touchBackup);
+    }
+  }
+
+  Future<void> _scrubMismatchedSettings(
+    ffi.PluginInfo info, {
+    bool touchBackup = true,
+  }) async {
     if (!info.hasSettings) return;
     try {
-      final fields = await _ffi.settings(info.id, '{}', 'en');
-      final secretKeys = <String>{};
-      final valueKeys = <String>{};
-      for (final field in fields) {
-        if (field.kind is ffi.PluginSettingKind_Secret) {
-          secretKeys.add(field.key);
-        } else {
-          valueKeys.add(field.key);
+      final changed = await PluginSettings.runSerialized(info.id, () async {
+        final fields = await _ffi.settings(info.id, '{}', 'en');
+        final secretKeys = <String>{};
+        final valueKeys = <String>{};
+        for (final field in fields) {
+          if (field.kind is ffi.PluginSettingKind_Secret) {
+            secretKeys.add(field.key);
+          } else {
+            valueKeys.add(field.key);
+          }
         }
-      }
-      if (await PluginSettings.scrubMismatched(
-        info.id,
-        secretKeys: secretKeys,
-        valueKeys: valueKeys,
-      )) {
+        return PluginSettings.scrubMismatchedUnlocked(
+          info.id,
+          secretKeys: secretKeys,
+          valueKeys: valueKeys,
+        );
+      });
+      if (changed && touchBackup) {
         PluginBackup.touchUpdatedAt();
       }
     } catch (_) {
@@ -940,32 +988,45 @@ final class PluginService implements PluginDownloadClient {
 
   /// Keeps [values] as [id]'s settings, a null taking one back to its default:
   /// all of them, or none when any has a problem. Settings not in it stay.
+  ///
+  /// Validation and secret-key classification happen atomically under one
+  /// manifest lock in Rust, rejecting superseded generations or secret-to-plain
+  /// downgrades before writing anything.
   Future<({List<ffi.PluginSettingProblem> problems, List<String> changed})>
-  saveSettings(String id, Map<String, Object?> values) async {
+  saveSettings(
+    String id,
+    Map<String, Object?> values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) async {
     if (!_initialized) await init();
-    final problems = await _ffi.checkSettings(id, jsonEncode(values));
-    if (problems.isNotEmpty) {
-      return (problems: problems, changed: const <String>[]);
-    }
-    final secret = {
-      for (final field in await _ffi.settings(id, '{}', 'en'))
-        if (field.kind is ffi.PluginSettingKind_Secret) field.key,
-    };
-    final changed = await PluginSettings.put(
-      id,
-      values: {
-        for (final MapEntry(:key, :value) in values.entries)
-          if (!secret.contains(key))
-            key: value is String && value.isEmpty ? null : value,
-      },
-      secrets: {
-        for (final MapEntry(:key, :value) in values.entries)
-          if (secret.contains(key))
-            key: value is String && value.isNotEmpty ? value : null,
-      },
-    );
-    if (changed.isNotEmpty) PluginBackup.touchUpdatedAt();
-    return (problems: problems, changed: changed);
+    return PluginSettings.runSerialized(id, () async {
+      final checked = await _ffi.checkSettings(
+        id,
+        jsonEncode(values),
+        expectedGeneration: expectedGeneration,
+        expectedSecretKeys: expectedSecretKeys,
+      );
+      if (checked.problems.isNotEmpty) {
+        return (problems: checked.problems, changed: const <String>[]);
+      }
+      final secret = checked.secretKeys.toSet();
+      final saved = await PluginSettings.putUnlocked(
+        id,
+        values: {
+          for (final MapEntry(:key, :value) in values.entries)
+            if (!secret.contains(key))
+              key: value is String && value.isEmpty ? null : value,
+        },
+        secrets: {
+          for (final MapEntry(:key, :value) in values.entries)
+            if (secret.contains(key))
+              key: value is String && value.isNotEmpty ? value : null,
+        },
+      );
+      if (saved.plainChanged) PluginBackup.touchUpdatedAt();
+      return (problems: checked.problems, changed: saved.changed);
+    });
   }
 
   /// Returns the allowed server IDs for [pluginId], or `null` when all servers
@@ -1005,6 +1066,7 @@ final class PluginService implements PluginDownloadClient {
     }
     prop.put(next);
     invalidateUiSpecCache(pluginId: pluginId);
+    _notifyAllowedServersChanged();
   }
 
   /// Rewrites [oldId] to [newId] across every plugin's local server allowlist.
@@ -1030,6 +1092,7 @@ final class PluginService implements PluginDownloadClient {
     }
     if (next != null) {
       prop.put(next);
+      _notifyAllowedServersChanged();
     }
     invalidateUiSpecCache(serverId: oldId);
     invalidateUiSpecCache(serverId: newId);
@@ -1054,6 +1117,7 @@ final class PluginService implements PluginDownloadClient {
     }
     if (next != null) {
       prop.put(next);
+      _notifyAllowedServersChanged();
     }
     invalidateUiSpecCache(serverId: serverId);
   }
@@ -1106,26 +1170,31 @@ final class PluginService implements PluginDownloadClient {
     String? locale,
     PluginSudoPrompt? sudoPrompt,
     bool unattended = false,
-  }) => _recorded(
-    container: container,
-    pluginId: pluginId,
-    serverId: serverId,
-    entryPoint: 'command.$command',
-    sudoPrompt: unattended ? null : sudoPrompt,
-    cancel: cancel,
-    unattended: unattended,
-    call: (hostCall) => _ffi.runCommand(
-      pluginId,
-      command,
-      target,
-      jsonEncode(args),
-      cancel,
-      hostCall,
-      scope: _residentScopeFor(container, serverId),
-      targetId: serverId,
-      locale: resolveHostLocale(locale),
-    ),
-  );
+  }) {
+    final effectiveServerId = target is ffi.PluginCommandTarget_Global
+        ? null
+        : serverId;
+    return _recorded(
+      container: container,
+      pluginId: pluginId,
+      serverId: effectiveServerId,
+      entryPoint: 'command.$command',
+      sudoPrompt: unattended ? null : sudoPrompt,
+      cancel: cancel,
+      unattended: unattended,
+      call: (hostCall) => _ffi.runCommand(
+        pluginId,
+        command,
+        target,
+        jsonEncode(args),
+        cancel,
+        hostCall,
+        scope: _residentScopeFor(container, effectiveServerId),
+        targetId: effectiveServerId,
+        locale: resolveHostLocale(locale),
+      ),
+    );
+  }
 
   /// What is wrong with [args] for [command] of [pluginId] on a server; nothing is
   /// run.
@@ -1172,6 +1241,7 @@ final class PluginService implements PluginDownloadClient {
         arguments,
         cancel,
         hostCall,
+        scope: _residentScopeFor(container, serverId),
         serverId: serverId,
         locale: resolveHostLocale(locale),
         expectedGeneration: expectedGeneration,
@@ -1415,6 +1485,7 @@ final class PluginService implements PluginDownloadClient {
       ffi.PluginHookEvent_ContainerChanged() => () =>
         targetId != null && _isConnected(container, targetId),
     };
+    final expectedTargetIdentity = targetIdentityFor(container, targetId);
     try {
       return await _ffi.dispatchHook(
         event,
@@ -1429,9 +1500,12 @@ final class PluginService implements PluginDownloadClient {
             pluginId: pluginId,
             serverId: targetId,
             call: call,
+            expectedTargetIdentity: expectedTargetIdentity,
+            unattended: true,
           );
         },
         only: only,
+        scope: expectedTargetIdentity,
         targetId: targetId,
         excludedPlugins: denied.isEmpty ? null : (denied.toList()..sort()),
         locale: resolveHostLocale(locale),
@@ -1502,6 +1576,7 @@ final class PluginService implements PluginDownloadClient {
           }
         },
         targetId: serverId,
+        scope: targetIdentity,
         excludedPlugins: denied.isEmpty ? null : denied,
         locale: resolveHostLocale(null),
       );
@@ -1524,10 +1599,16 @@ final class PluginService implements PluginDownloadClient {
   }) async {
     if (!_initialized) await init();
     final denied = _deniedPluginsFor(serverId);
+    final targetIdentity = targetIdentityFor(container, serverId);
     try {
       await _ffi.tellMetricChanges(
-        _whileConnected(container, serverId),
+        _whileConnected(
+          container,
+          serverId,
+          expectedTargetIdentity: targetIdentity,
+        ),
         targetId: serverId,
+        scope: targetIdentity,
         excludedPlugins: denied.isEmpty ? null : denied,
         locale: resolveHostLocale(null),
       );
@@ -1539,7 +1620,11 @@ final class PluginService implements PluginDownloadClient {
   /// Answers what a plugin asks of [serverId], commands only while it is
   /// connected: one would dial.
   Future<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
-  _whileConnected(ProviderContainer container, String serverId) =>
+  _whileConnected(
+    ProviderContainer container,
+    String serverId, {
+    String? expectedTargetIdentity,
+  }) =>
       (pluginId, call) async {
         if (_runsCommand(call) && !_isConnected(container, serverId)) {
           return const ffi.PluginHostReply.unavailable(
@@ -1551,6 +1636,7 @@ final class PluginService implements PluginDownloadClient {
           pluginId: pluginId,
           serverId: serverId,
           call: call,
+          expectedTargetIdentity: expectedTargetIdentity,
           unattended: true,
         );
       };

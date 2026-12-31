@@ -112,18 +112,23 @@ pub fn check(rule: &MonitoringRule, published: &MetricStore, now_ms: u64) -> (bo
         .into_iter()
         .filter(|s| series.is(s) && now_ms.saturating_sub(s.ts_ms) <= MAX_AGE.as_millis() as u64)
         .collect();
+    let mut comparable = Vec::new();
     let mut firing = Vec::new();
     for sample in &samples {
         match judge(&rule.threshold, &sample.value) {
-            Some(true) => firing.push(sample),
-            Some(false) => {}
+            Some(true) => {
+                comparable.push(sample);
+                firing.push(sample);
+            }
+            Some(false) => {
+                comparable.push(sample);
+            }
             None => {
                 warn!("Threshold {} does not fit {}", rule.threshold, sample.key);
-                return none;
             }
         }
     }
-    let shown: Vec<_> = if firing.is_empty() { samples.iter().collect() } else { firing.clone() };
+    let shown: Vec<_> = if firing.is_empty() { comparable } else { firing.clone() };
     let Some(first) = shown.first() else { return none };
     let text = shown.iter().take(3).map(|s| reading(s)).collect::<Vec<_>>().join(", ");
     (!firing.is_empty(), first.value.as_f64().unwrap_or_default(), text)
@@ -275,6 +280,9 @@ mod tests {
             ("volts", "<220", true, "218.46 V"),
             ("volts", ">=220", false, "218.46 V"),
             ("load", ">80%", true, "81%"),
+            ("load", "!=80%", true, "81%"),
+            ("load", "!=81%", false, "81%"),
+            ("volts", "!=0", true, "218.46 V"),
             ("sent", ">2m", true, "3145728"),
             ("state", "=on battery", true, "on battery"),
             ("state", "!=on battery", false, "on battery"),
@@ -283,6 +291,8 @@ mod tests {
             let (fired, _, text) = check(&rule(&format!("plugin.acme.ups.{key}"), threshold), &published, NOW);
             assert_eq!((fired, text.as_str()), (fires, shown), "{key} {threshold}");
         }
+        // Built-in host metric thresholds still reject `!=`.
+        assert!(Threshold::parse("!=80%").is_err());
         // What cannot be compared says nothing.
         for (key, threshold) in [("state", ">5"), ("charge", "=low"), ("charge", ""), ("volts", ">x")] {
             assert_eq!(check(&rule(&format!("plugin.acme.ups.{key}"), threshold), &published, NOW), (false, 0.0, "--".into()), "{key} {threshold}");

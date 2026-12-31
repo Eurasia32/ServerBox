@@ -11,7 +11,7 @@ part 'plugin.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_http_client`, `argument_problems`, `fan_out_and_parse`, `field_of`, `get_manager`, `heard`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `parse_guard_info`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `unattended_bridge`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -60,6 +60,7 @@ Future<PluginInfo> pluginInstallFsba({
   List<String>? reviewedPermissions,
   List<String>? reviewedExecAllow,
   List<String>? reviewedHttpAllow,
+  PluginGuardInfo? reviewedGuards,
   List<String>? preApprovedPermissions,
   bool? initialEnabled,
   PluginExpectedInstall? expectedState,
@@ -70,6 +71,7 @@ Future<PluginInfo> pluginInstallFsba({
   reviewedPermissions: reviewedPermissions,
   reviewedExecAllow: reviewedExecAllow,
   reviewedHttpAllow: reviewedHttpAllow,
+  reviewedGuards: reviewedGuards,
   preApprovedPermissions: preApprovedPermissions,
   initialEnabled: initialEnabled,
   expectedState: expectedState,
@@ -172,6 +174,14 @@ Future<bool> pluginHasKnownId({required String id}) =>
 Future<bool> pluginHasLiveOrUnresolvedDev({required String id}) =>
     RustLib.instance.api.crateApiPluginPluginHasLiveOrUnresolvedDev(id: id);
 
+/// Returns unresolved fail-closed guards so the Flutter host never
+/// short-circuits past them when no live guards match an action.
+Future<List<PluginUnresolvedGuard>> pluginUnresolvedFailClosedGuards({
+  String? locale,
+}) => RustLib.instance.api.crateApiPluginPluginUnresolvedFailClosedGuards(
+  locale: locale,
+);
+
 /// Invokes a plugin's exported `api`, `jobs`, or `ui` method and returns the
 /// JSON-encoded answer.
 Future<String> pluginInvoke({
@@ -213,6 +223,7 @@ Future<PluginCommandAnswer> pluginRunAgentCommand({
   required String id,
   required String command,
   required String arguments,
+  String? scope,
   String? serverId,
   String? locale,
   BigInt? expectedGeneration,
@@ -223,6 +234,7 @@ Future<PluginCommandAnswer> pluginRunAgentCommand({
   id: id,
   command: command,
   arguments: arguments,
+  scope: scope,
   serverId: serverId,
   locale: locale,
   expectedGeneration: expectedGeneration,
@@ -280,14 +292,19 @@ Future<List<PluginSetting>> pluginSettings({
   locale: locale,
 );
 
-/// Checks [values], a JSON object, against [id]'s settings: what is wrong with
-/// each, none when they can be kept.
-Future<List<PluginSettingProblem>> pluginCheckSettings({
+/// Checks [values], a JSON object, against [id]'s settings under a single lock,
+/// rejecting if [expected_generation] changed or any key in
+/// [expected_secret_keys] being saved is no longer declared `secret`.
+Future<PluginSettingsCheck> pluginCheckSettings({
   required String id,
   required String values,
+  BigInt? expectedGeneration,
+  List<String>? expectedSecretKeys,
 }) => RustLib.instance.api.crateApiPluginPluginCheckSettings(
   id: id,
   values: values,
+  expectedGeneration: expectedGeneration,
+  expectedSecretKeys: expectedSecretKeys,
 );
 
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
@@ -296,6 +313,7 @@ Future<List<PluginSettingProblem>> pluginCheckSettings({
 Future<List<String>> pluginDispatchHook({
   required PluginHookEvent event,
   String? only,
+  String? scope,
   String? targetId,
   List<String>? excludedPlugins,
   String? locale,
@@ -303,6 +321,7 @@ Future<List<String>> pluginDispatchHook({
 }) => RustLib.instance.api.crateApiPluginPluginDispatchHook(
   event: event,
   only: only,
+  scope: scope,
   targetId: targetId,
   excludedPlugins: excludedPlugins,
   locale: locale,
@@ -314,11 +333,13 @@ Future<List<String>> pluginDispatchHook({
 /// [`plugin_dispatch_hook`].
 Future<List<String>> pluginTellMetricChanges({
   required String targetId,
+  String? scope,
   List<String>? excludedPlugins,
   String? locale,
   required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
 }) => RustLib.instance.api.crateApiPluginPluginTellMetricChanges(
   targetId: targetId,
+  scope: scope,
   excludedPlugins: excludedPlugins,
   locale: locale,
   hostCall: hostCall,
@@ -329,12 +350,14 @@ Future<List<String>> pluginTellMetricChanges({
 Future<List<PluginObjection>> pluginGuard({
   required PluginGuardedAction action,
   required String targetId,
+  String? scope,
   List<String>? excludedPlugins,
   required String locale,
   required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
 }) => RustLib.instance.api.crateApiPluginPluginGuard(
   action: action,
   targetId: targetId,
+  scope: scope,
   excludedPlugins: excludedPlugins,
   locale: locale,
   hostCall: hostCall,
@@ -1794,6 +1817,33 @@ sealed class PluginSettingValue with _$PluginSettingValue {
       PluginSettingValue_Flag;
 }
 
+/// Result of [`plugin_check_settings`], bundling validation problems with the
+/// live `secret_keys` and `generation` observed under the same manifest lock.
+class PluginSettingsCheck {
+  final List<PluginSettingProblem> problems;
+  final List<String> secretKeys;
+  final BigInt generation;
+
+  const PluginSettingsCheck({
+    required this.problems,
+    required this.secretKeys,
+    required this.generation,
+  });
+
+  @override
+  int get hashCode =>
+      problems.hashCode ^ secretKeys.hashCode ^ generation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSettingsCheck &&
+          runtimeType == other.runtimeType &&
+          problems == other.problems &&
+          secretKeys == other.secretKeys &&
+          generation == other.generation;
+}
+
 /// Single key-value entry returned by `sbm:app/store.list-entries`.
 class PluginStoreEntry {
   final String key;
@@ -1885,6 +1935,32 @@ class PluginTripped {
           runtimeType == other.runtimeType &&
           entry == other.entry &&
           fault == other.fault;
+}
+
+/// An unresolved (failed-to-restore) fail-closed guard whose actions still
+/// require calling [`plugin_guard`] instead of short-circuiting.
+class PluginUnresolvedGuard {
+  final String id;
+  final String title;
+  final List<String> actions;
+
+  const PluginUnresolvedGuard({
+    required this.id,
+    required this.title,
+    required this.actions,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ title.hashCode ^ actions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginUnresolvedGuard &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          actions == other.actions;
 }
 
 class PluginUsage {

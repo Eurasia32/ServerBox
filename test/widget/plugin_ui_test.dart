@@ -76,6 +76,11 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   Future<void> init(String rootDir) async {}
 
   @override
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
+    String locale,
+  ) async => const [];
+
+  @override
   Future<ffi.PluginEventCursor> subscribeEvents() => throw UnimplementedError();
 
   @override
@@ -94,6 +99,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -196,6 +202,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -209,6 +216,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) async => const [];
@@ -219,6 +227,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) async => const [];
@@ -258,6 +267,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     String arguments,
     PluginCancelHandle cancel,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -272,10 +282,16 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   ) async => const [];
 
   @override
-  Future<List<ffi.PluginSettingProblem>> checkSettings(
+  Future<ffi.PluginSettingsCheck> checkSettings(
     String id,
-    String values,
-  ) async => const [];
+    String values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) async => ffi.PluginSettingsCheck(
+    problems: const [],
+    secretKeys: const [],
+    generation: expectedGeneration ?? BigInt.one,
+  );
 
   @override
   Future<int> trimIdleInstances(Duration maxAge) async => 0;
@@ -457,12 +473,18 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
   }
 
   @override
+  Future<ffi.PluginInfo?> livePluginById(String id) async =>
+      state.value?.byId(id);
+
+  @override
   Future<ffi.PluginInfo> installFsba(
     List<int> bytes, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
+    ffi.PluginExpectedInstall? expectedState,
   }) async {
     final preview = await inspectFsba(bytes);
     installedIds.add(preview.id);
