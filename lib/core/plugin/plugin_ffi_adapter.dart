@@ -195,6 +195,7 @@ abstract interface class PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
   Future<ffi.PluginInfo> rollback(
@@ -209,6 +210,9 @@ abstract interface class PluginFfiAdapter {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   });
   Future<void> setEnabled(String id, bool enabled, String locale);
   Future<void> remove(String id);
@@ -391,6 +395,7 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   }) => ffi.pluginMountDevDir(
     dir: dir,
     locale: locale,
@@ -398,6 +403,7 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
     reviewedHttpAllow: reviewedHttpAllow,
+    reviewedGuards: reviewedGuards,
   );
 
   @override
@@ -426,12 +432,18 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) => ffi.pluginApprovePermissions(
     id: id,
     locale: locale,
     expectedPermissions: expectedPermissions,
     expectedExecAllow: expectedExecAllow,
     expectedHttpAllow: expectedHttpAllow,
+    expectedGeneration: expectedGeneration,
+    expectedWasmDigest: expectedWasmDigest,
+    expectedGuards: expectedGuards,
   );
 
   @override

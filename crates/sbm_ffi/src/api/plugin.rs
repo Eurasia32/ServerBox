@@ -11,12 +11,12 @@ use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
 use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, tool_name};
-use sbm_app_runtime::guards::{GuardDef, GuardedAction, Objection, OnFailure, PowerAction, TargetAction};
+use sbm_app_runtime::guards::{GuardDef, GuardKind, GuardedAction, Objection, OnFailure, PowerAction, TargetAction};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
 };
 use sbm_app_runtime::manager::{
-    CommandFailure, ExpectedInstallState, InvocationPolicy, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
+    CommandFailure, ExpectedApproval, ExpectedInstallState, InvocationPolicy, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
 };
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
@@ -1410,8 +1410,28 @@ pub async fn plugin_install_fsba(
     Ok(snap.into())
 }
 
+fn parse_guard_info(info: Option<PluginGuardInfo>) -> Result<Option<GuardDef>, PluginBridgeError> {
+    match info {
+        Some(g) => {
+            let actions = g
+                .actions
+                .iter()
+                .map(|a| GuardKind::from_name(a))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(PluginBridgeError::PermissionsChanged)?;
+            Ok(Some(GuardDef {
+                actions,
+                timeout_ms: g.timeout_ms,
+                on_failure: if g.fail_closed { OnFailure::Deny } else { OnFailure::Allow },
+            }))
+        }
+        None => Ok(None),
+    }
+}
+
 /// Mounts a local development directory (`manifest.json` + `backend.wasm`)
 /// with automatic hot reload on file changes.
+#[allow(clippy::too_many_arguments)]
 pub async fn plugin_mount_dev_dir(
     dir: String,
     locale: String,
@@ -1419,18 +1439,26 @@ pub async fn plugin_mount_dev_dir(
     reviewed_permissions: Option<Vec<String>>,
     reviewed_exec_allow: Option<Vec<String>>,
     reviewed_http_allow: Option<Vec<String>>,
+    reviewed_guards: Option<PluginGuardInfo>,
 ) -> Result<PluginInfo, PluginBridgeError> {
+    let parsed_guards = parse_guard_info(reviewed_guards)?;
+    let check_guards = reviewed_permissions.is_some() || parsed_guards.is_some();
     let mgr = get_manager().await?;
     let mgr_mount = mgr.clone();
     let loc = locale.clone();
     let snap = tokio::task::spawn_blocking(move || {
+        let reviewed = ExpectedApproval {
+            permissions: reviewed_permissions.as_deref(),
+            exec_allow: reviewed_exec_allow.as_deref(),
+            http_allow: reviewed_http_allow.as_deref(),
+            guards: check_guards.then_some(parsed_guards.as_ref()),
+            ..Default::default()
+        };
         mgr_mount.mount_dev_dir_checked(
             PathBuf::from(dir),
             &loc,
             approve_permissions,
-            reviewed_permissions.as_deref(),
-            reviewed_exec_allow.as_deref(),
-            reviewed_http_allow.as_deref(),
+            &reviewed,
         )
     })
     .await
@@ -1503,24 +1531,32 @@ async fn replace_with(
     Ok(snap.into())
 }
 
-/// Explicitly approves permissions for [id], rejecting if the manifest changed
-/// since [expected_permissions] was reviewed by the user.
+/// Explicitly approves permissions for [id], rejecting if the manifest or
+/// installed instance changed since the user reviewed it.
+#[allow(clippy::too_many_arguments)]
 pub async fn plugin_approve_permissions(
     id: String,
     locale: String,
     expected_permissions: Option<Vec<String>>,
     expected_exec_allow: Option<Vec<String>>,
     expected_http_allow: Option<Vec<String>>,
+    expected_generation: Option<u64>,
+    expected_wasm_digest: Option<String>,
+    expected_guards: Option<PluginGuardInfo>,
 ) -> Result<PluginInfo, PluginBridgeError> {
+    let parsed_guards = parse_guard_info(expected_guards)?;
+    let check_guards = expected_permissions.is_some() || parsed_guards.is_some();
     let mgr = get_manager().await?;
     let snap = tokio::task::spawn_blocking(move || {
-        mgr.approve_permissions_checked(
-            &id,
-            expected_permissions.as_deref(),
-            expected_exec_allow.as_deref(),
-            expected_http_allow.as_deref(),
-            &locale,
-        )
+        let expected = ExpectedApproval {
+            permissions: expected_permissions.as_deref(),
+            exec_allow: expected_exec_allow.as_deref(),
+            http_allow: expected_http_allow.as_deref(),
+            generation: expected_generation,
+            wasm_digest: expected_wasm_digest.as_deref(),
+            guards: check_guards.then_some(parsed_guards.as_ref()),
+        };
+        mgr.approve_permissions_checked(&id, &expected, &locale)
     })
     .await
     .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;

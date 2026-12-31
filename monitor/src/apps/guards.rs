@@ -73,32 +73,36 @@ async fn guards(state: &AppState, kind: GuardKind) -> Result<Vec<Guard>, sqlx::E
     Ok(guards.collect())
 }
 
-async fn ask(
-    state: Arc<AppState>,
-    app_id: String,
+/// Reconciles a guard outcome against live app state before applying
+/// `def_slot.objection`: if the app was halted, removed, unapproved, lost
+/// `"guard"`, or stopped guarding [kind] while in flight, returns `allow`;
+/// when replaced by a version that still guards [kind], refreshes [def_slot]
+/// and preserves [outcome] (so an explicit `Deny` or fail-closed refusal is
+/// never dropped).
+async fn reconcile_outcome(
+    state: &AppState,
+    app_id: &str,
     kind: GuardKind,
-    def_slot: Arc<Mutex<GuardDef>>,
-    params: Arc<Value>,
+    def_slot: &Mutex<GuardDef>,
+    deadline: Instant,
+    outcome: Result<Value, InvokeError>,
 ) -> Result<Value, InvokeError> {
-    let failed = |e: String| InvokeError::Trap(e);
-    let initial_def = def_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let deadline = Instant::now() + initial_def.timeout();
-    // Before the package is read: a replacement or halt meanwhile ends the call.
-    let epoch = state.apps.probe_app_epoch(&app_id);
-    if state.apps.halted(&app_id) {
-        // Halted (withdrawn/tripped) apps are skipped by `guards()` and must
-        // not fail-closed block actions if they transition right after listing.
+    if matches!(&outcome, Ok(v) if v["tag"] == "allow") {
+        return outcome;
+    }
+    if state.apps.halted(app_id) {
         return Ok(json!({ "tag": "allow" }));
     }
-    let Some(cancel) = state.apps.background_cancel_rx_if_epoch(&app_id, epoch) else {
-        return Err(InvokeError::Cancelled);
+    let lookup = match timeout_at(deadline, approved(state, app_id)).await {
+        Ok(Ok(app)) => app,
+        Ok(Err(e)) => {
+            return if outcome.is_ok() { outcome } else { Err(InvokeError::Trap(e.to_string())) };
+        }
+        Err(_) => {
+            return if outcome.is_ok() { outcome } else { Err(InvokeError::DeadlineExceeded) };
+        }
     };
-    let Some(app) = timeout_at(deadline, approved(&state, &app_id))
-        .await
-        .map_err(|_| InvokeError::DeadlineExceeded)?
-        .map_err(|e| failed(e.to_string()))?
-    else {
-        // Uninstalled or unapproved concurrently: consistent with `guards()`.
+    let Some(app) = lookup else {
         return Ok(json!({ "tag": "allow" }));
     };
     if !app.permissions.iter().any(|p| p == GUARD_PERMISSION) {
@@ -107,40 +111,94 @@ async fn ask(
     let Some(current_def) = app.guards.filter(|g| g.actions.contains(&kind)) else {
         return Ok(json!({ "tag": "allow" }));
     };
+    *def_slot.lock().unwrap_or_else(|e| e.into_inner()) = current_def;
+    outcome
+}
+
+async fn ask(
+    state: Arc<AppState>,
+    app_id: String,
+    kind: GuardKind,
+    def_slot: Arc<Mutex<GuardDef>>,
+    params: Arc<Value>,
+) -> Result<Value, InvokeError> {
+    let initial_def = def_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let deadline = Instant::now() + initial_def.timeout();
+    let (outcome, effective_deadline) =
+        ask_once(&state, &app_id, kind, &def_slot, &params, deadline).await;
+    reconcile_outcome(&state, &app_id, kind, &def_slot, effective_deadline, outcome).await
+}
+
+async fn ask_once(
+    state: &Arc<AppState>,
+    app_id: &str,
+    kind: GuardKind,
+    def_slot: &Mutex<GuardDef>,
+    params: &Value,
+    deadline: Instant,
+) -> (Result<Value, InvokeError>, Instant) {
+    let failed = |e: String| InvokeError::Trap(e);
+    // Before the package is read: a replacement or halt meanwhile ends the call.
+    let epoch = state.apps.probe_app_epoch(app_id);
+    if state.apps.halted(app_id) {
+        // Halted (withdrawn/tripped) apps are skipped by `guards()` and must
+        // not fail-closed block actions if they transition right after listing.
+        return (Ok(json!({ "tag": "allow" })), deadline);
+    }
+    let Some(cancel) = state.apps.background_cancel_rx_if_epoch(app_id, epoch) else {
+        return (Err(InvokeError::Cancelled), deadline);
+    };
+    let app = match timeout_at(deadline, approved(state, app_id)).await {
+        Ok(Ok(Some(app))) => app,
+        Ok(Ok(None)) => return (Ok(json!({ "tag": "allow" })), deadline),
+        Ok(Err(e)) => return (Err(failed(e.to_string())), deadline),
+        Err(_) => return (Err(InvokeError::DeadlineExceeded), deadline),
+    };
+    if !app.permissions.iter().any(|p| p == GUARD_PERMISSION) {
+        return (Ok(json!({ "tag": "allow" })), deadline);
+    }
+    let Some(current_def) = app.guards.filter(|g| g.actions.contains(&kind)) else {
+        return (Ok(json!({ "tag": "allow" })), deadline);
+    };
     *def_slot.lock().unwrap_or_else(|e| e.into_inner()) = current_def.clone();
     let effective_deadline = deadline.min(Instant::now() + current_def.timeout());
-    let Some(app_sem) = state.apps.guard_app_semaphore_if_epoch(&app_id, epoch) else {
-        return Err(InvokeError::Cancelled);
+    let Some(app_sem) = state.apps.guard_app_semaphore_if_epoch(app_id, epoch) else {
+        return (Err(InvokeError::Cancelled), effective_deadline);
     };
-    let _app_slot = timeout_at(effective_deadline, app_sem.acquire_owned())
-        .await
-        .map_err(|_| InvokeError::DeadlineExceeded)?
-        .map_err(|e| failed(e.to_string()))?;
-    let _slot = timeout_at(effective_deadline, state.apps.guard_slots.clone().acquire_owned())
-        .await
-        .map_err(|_| InvokeError::DeadlineExceeded)?
-        .map_err(|e| failed(e.to_string()))?;
+    let _app_slot = match timeout_at(effective_deadline, app_sem.acquire_owned()).await {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(e)) => return (Err(failed(e.to_string())), effective_deadline),
+        Err(_) => return (Err(InvokeError::DeadlineExceeded), effective_deadline),
+    };
+    let _slot = match timeout_at(effective_deadline, state.apps.guard_slots.clone().acquire_owned()).await {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(e)) => return (Err(failed(e.to_string())), effective_deadline),
+        Err(_) => return (Err(InvokeError::DeadlineExceeded), effective_deadline),
+    };
     let (blobs, sha) = (state.blobs.clone(), app.sha256.clone());
-    let backend = timeout_at(
+    let backend = match timeout_at(
         effective_deadline,
         state.apps.backend(&app.sha256, move || blobs.read_blocking(&sha).ok().flatten()),
     )
     .await
-    .map_err(|_| InvokeError::DeadlineExceeded)?
-    .map_err(|e| failed(e.to_string()))?;
-    if state.apps.halted(&app_id) {
-        return Ok(json!({ "tag": "allow" }));
+    {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => return (Err(failed(e.to_string())), effective_deadline),
+        Err(_) => return (Err(InvokeError::DeadlineExceeded), effective_deadline),
+    };
+    if state.apps.halted(app_id) {
+        return (Ok(json!({ "tag": "allow" })), effective_deadline);
     }
-    if state.apps.probe_app_epoch(&app_id) != epoch {
-        return Err(InvokeError::Cancelled);
+    if state.apps.probe_app_epoch(app_id) != epoch {
+        return (Err(InvokeError::Cancelled), effective_deadline);
     }
     let remaining = effective_deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
-        return Err(InvokeError::DeadlineExceeded);
+        return (Err(InvokeError::DeadlineExceeded), effective_deadline);
     }
     let grant = Grant {
         state: state.clone(),
-        app: app_id,
+        app: app_id.to_string(),
         user: 0,
         permissions: app.permissions,
         exec_allow: app.exec_allow,
@@ -150,7 +208,8 @@ async fn ask(
         // The agent itself, over no link.
         reach: Ok(()),
     };
-    backend.guard(&params, &current_def, remaining, Ctx::for_hook(grant, epoch), cancel).await
+    let outcome = backend.guard(params, &current_def, remaining, Ctx::for_hook(grant, epoch), cancel).await;
+    (outcome, effective_deadline)
 }
 
 /// What is about to be done to the web app [id].

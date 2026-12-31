@@ -32,6 +32,7 @@ sbm_plugin_sdk::define_store!(mod kv, super::sbm::app::store, super::sbm::app::t
 sbm_plugin_sdk::define_settings!(mod config, super::sbm::app::settings, super::sbm::app::types::Error);
 
 const KEY_NOTE: &str = "note";
+const KEY_NOTE_CONTAINER_ID: &str = "note_container_id";
 const KEY_COUNT: &str = "refresh_count";
 const KEY_LAST_SERVER: &str = "last_server";
 const KEY_LAST_EVENT: &str = "last_event";
@@ -257,6 +258,7 @@ fn handle_reactive_action(action_id: &str, payload: &str) -> Result<String, Erro
         "save" => {
             let text = parsed.get("note").and_then(Value::as_str).unwrap_or("");
             kv::set_json(KEY_NOTE, &text)?;
+            kv::delete(KEY_NOTE_CONTAINER_ID)?;
             res = res.set("note", text).toast(UiTone::Success, "Note saved");
         }
         "bump" => {
@@ -335,21 +337,26 @@ fn told(server_id: Option<&str>, what: String) -> Result<(), Error> {
 
 impl CommandsGuest for NativeDemo {
     fn run(command: String, _server_id: Option<String>, target: CommandTarget, args: String) -> Result<Option<String>, Error> {
-        let note = match (command.as_str(), target) {
+        let (note, container_id) = match (command.as_str(), target) {
             ("note", _) => {
                 let args: Value = serde_json::from_str(&args).map_err(|e| Error::InvalidArgument(e.to_string()))?;
-                args["text"].as_str().unwrap_or_default().to_string()
+                (args["text"].as_str().unwrap_or_default().to_string(), None)
             }
-            ("note_this", CommandTarget::File(file)) => file.path,
-            ("note_this", CommandTarget::Container(container)) => container.name,
-            ("note_this", CommandTarget::Process(process)) => format!("{} ({})", process.name, process.pid),
+            ("note_this", CommandTarget::File(file)) => (file.path, None),
+            ("note_this", CommandTarget::Container(container)) => (container.name, Some(container.id)),
+            ("note_this", CommandTarget::Process(process)) => (format!("{} ({})", process.name, process.pid), None),
             ("clear", _) => {
                 kv::delete(KEY_NOTE)?;
+                kv::delete(KEY_NOTE_CONTAINER_ID)?;
                 return Ok(None);
             }
             _ => return Err(Error::NotFound(command)),
         };
         kv::set_json(KEY_NOTE, &note)?;
+        match container_id {
+            Some(id) if !id.is_empty() => kv::set_json(KEY_NOTE_CONTAINER_ID, &id)?,
+            _ => kv::delete(KEY_NOTE_CONTAINER_ID)?,
+        }
         Ok(Some(format!("Noted: {note}")))
     }
 }
@@ -358,10 +365,15 @@ impl GuardsGuest for NativeDemo {
     /// What the note names stays: a container by its ID or name, a file by its path.
     fn check(_server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
         let note = read_string(KEY_NOTE, "");
-        let noted = !note.is_empty()
+        let note_cid = read_string(KEY_NOTE_CONTAINER_ID, "");
+        let noted = (!note.is_empty() || !note_cid.is_empty())
             && match action {
-                GuardedAction::Container(c) => c.action == "remove" && c.target == note,
-                GuardedAction::FileDelete(paths) => paths.contains(&note),
+                GuardedAction::Container(c) => {
+                    c.action == "remove"
+                        && ((!note.is_empty() && c.target == note)
+                            || (!note_cid.is_empty() && c.target == note_cid))
+                }
+                GuardedAction::FileDelete(paths) => !note.is_empty() && paths.contains(&note),
                 GuardedAction::Power(_) | GuardedAction::Stack(_) => false,
             };
         Ok(if noted { Verdict::Deny("it is in the note".into()) } else { Verdict::Allow })

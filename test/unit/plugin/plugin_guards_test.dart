@@ -102,4 +102,95 @@ void main() {
     await container.read(pluginsProvider.future);
     expect(await guardRefusal(container, 's', _reboot), isNull);
   });
+
+  test('load failure and disposed container fail closed without throwing', () async {
+    final failing = ProviderContainer(
+      overrides: [
+        pluginsProvider.overrideWith(() => _FailingPluginsNotifier()),
+      ],
+    );
+    addTearDown(failing.dispose);
+    final objections = await pluginObjections(failing, 's', _reboot, warm: true);
+    expect(objections, hasLength(1));
+    expect(objections.single.id, 'serverbox.app');
+    expect(objections.single.reason, isNull);
+
+    final disposed = ProviderContainer();
+    disposed.dispose();
+    final disposedObjections = await pluginObjections(
+      disposed,
+      's',
+      _reboot,
+      warm: true,
+    );
+    expect(disposedObjections, hasLength(1));
+    expect(disposedObjections.single.id, 'serverbox.app');
+  });
+
+  test('refresh failure preserves prior loaded guards instead of failing generically', () async {
+    Future<List<PluginObjection>> runWithPrior({required bool failClosed}) async {
+      final hooks = RecordingHooks(
+        const [],
+        onGuard: (_) => null,
+        guardFailClosed: failClosed,
+      );
+      final notifier = _FailAfterFirstLoadNotifier(
+        hookedPlugin(
+          const [],
+          guards: true,
+          guardFailClosed: failClosed,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          pluginServiceProvider.overrideWithValue(hooks.service),
+          pluginsProvider.overrideWith(() => notifier),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Keep provider alive so Riverpod retains prior value across invalidation.
+      final sub = container.listen(pluginsProvider, (_, _) {});
+      addTearDown(sub.close);
+      await container.read(pluginsProvider.future);
+
+      container.invalidate(pluginsProvider);
+      await expectLater(
+        container.read(pluginsProvider.future),
+        throwsStateError,
+      );
+      expect(container.read(pluginsProvider).hasError, isTrue);
+      expect(container.read(pluginsProvider).value, isNotNull);
+
+      return pluginObjections(container, 's', _reboot, warm: true);
+    }
+
+    final closedObjections = await runWithPrior(failClosed: true);
+    expect(closedObjections, const [
+      PluginObjection(id: 'example.hooked', title: 'Hooked', reason: null),
+    ]);
+
+    final openObjections = await runWithPrior(failClosed: false);
+    expect(openObjections, isEmpty);
+  });
+}
+
+class _FailingPluginsNotifier extends PluginsNotifier {
+  @override
+  Future<PluginsState> build() async => throw StateError('registry unavailable');
+}
+
+class _FailAfterFirstLoadNotifier extends PluginsNotifier {
+  _FailAfterFirstLoadNotifier(this.plugin);
+
+  final PluginInfo plugin;
+  var _calls = 0;
+
+  @override
+  Future<PluginsState> build() async {
+    _calls++;
+    if (_calls > 1) throw StateError('refresh failed');
+    await ref.read(pluginServiceProvider).init();
+    return PluginsState(plugins: [plugin]);
+  }
 }

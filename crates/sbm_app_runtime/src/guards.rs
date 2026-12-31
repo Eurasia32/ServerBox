@@ -39,6 +39,16 @@ impl GuardKind {
             Self::Stack => "stack",
         }
     }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "container" => Some(Self::Container),
+            "power" => Some(Self::Power),
+            "file-delete" => Some(Self::FileDelete),
+            "stack" => Some(Self::Stack),
+            _ => None,
+        }
+    }
 }
 
 /// What a guard that does not answer means for the action.
@@ -91,8 +101,8 @@ impl GuardDef {
     pub fn objection(&self, id: &str, title: &str, outcome: Result<Value, InvokeError>) -> Option<Objection> {
         let reason = match outcome {
             Ok(verdict) if verdict["tag"] == "allow" => return None,
-            Ok(verdict) if verdict["tag"] == "deny" => {
-                Some(verdict["val"].as_str().map(printable).unwrap_or_default())
+            Ok(verdict) if verdict["tag"] == "deny" && verdict["val"].is_string() => {
+                Some(printable(verdict["val"].as_str().unwrap_or_default()))
             }
             Ok(_) | Err(_) => match self.on_failure {
                 OnFailure::Allow => return None,
@@ -254,9 +264,13 @@ mod tests {
         assert_eq!(said(&open, deny("safe\u{202E}evil\u{2028}line")).as_deref(), Some("refused by B: safeevil line"));
         assert_eq!(said(&open, deny("")).as_deref(), Some("refused by B"));
         assert_eq!(open.objection("a.b", "B", deny(&"é".repeat(400))).unwrap().reason.unwrap().chars().count(), 300);
-        // Unexpected Ok payload shapes follow `on_failure` instead of pretending to be an explicit deny.
+        // Unexpected Ok payload shapes (including malformed deny payloads) follow `on_failure`.
         assert_eq!(said(&open, Ok(json!({ "tag": "bogus" }))), None);
         assert_eq!(said(&closed, Ok(json!({ "tag": "bogus" }))).as_deref(), Some("refused: B did not answer"));
+        assert_eq!(said(&open, Ok(json!({ "tag": "deny", "val": 42 }))), None);
+        assert_eq!(said(&open, Ok(json!({ "tag": "deny" }))), None);
+        assert_eq!(said(&closed, Ok(json!({ "tag": "deny", "val": 42 }))).as_deref(), Some("refused: B did not answer"));
+        assert_eq!(said(&closed, Ok(json!({ "tag": "deny" }))).as_deref(), Some("refused: B did not answer"));
 
         for failure in [
             || InvokeError::DeadlineExceeded,

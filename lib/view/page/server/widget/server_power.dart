@@ -10,6 +10,7 @@ import 'package:server_box/data/model/app/scripts/shell_func.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/plugin/plugin_guards.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
@@ -52,13 +53,21 @@ abstract final class ServerPower {
     WidgetRef ref,
     Spi spi,
   ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final targetIdentity = PluginService.targetIdentityFor(container, spi.id);
     final func = await context.showPickSingleSheet<ShellFunc>(
       title: l10n.power,
       items: funcs,
       display: label,
     );
     if (func == null || !context.mounted) return;
-    await confirmAndRun(context, ref, spi, func);
+    await _confirmAndRun(
+      context,
+      ref,
+      spi,
+      func,
+      targetIdentity: targetIdentity,
+    );
   }
 
   /// Confirms, then runs it.
@@ -68,6 +77,24 @@ abstract final class ServerPower {
     Spi spi,
     ShellFunc func,
   ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final targetIdentity = PluginService.targetIdentityFor(container, spi.id);
+    await _confirmAndRun(
+      context,
+      ref,
+      spi,
+      func,
+      targetIdentity: targetIdentity,
+    );
+  }
+
+  static Future<void> _confirmAndRun(
+    BuildContext context,
+    WidgetRef ref,
+    Spi spi,
+    ShellFunc func, {
+    required String? targetIdentity,
+  }) async {
     // Said once, and before the confirmation rather than after it: it is a
     // reason someone might answer no.
     if (func == ShellFunc.suspend && Stores.setting.showSuspendTip.fetch()) {
@@ -87,15 +114,22 @@ abstract final class ServerPower {
       actions: Btnx.cancelOk,
     );
     if (sure != true || !context.mounted) return;
-    await _run(context, ref, spi, func);
+    await _run(
+      context,
+      ref,
+      spi,
+      func,
+      targetIdentity: targetIdentity,
+    );
   }
 
   static Future<void> _run(
     BuildContext context,
     WidgetRef ref,
     Spi spi,
-    ShellFunc func,
-  ) async {
+    ShellFunc func, {
+    required String? targetIdentity,
+  }) async {
     final action = switch (func) {
       ShellFunc.suspend => ffi_plugin.PluginPowerAction.suspend,
       ShellFunc.reboot => ffi_plugin.PluginPowerAction.reboot,
@@ -105,12 +139,16 @@ abstract final class ServerPower {
     // Confirmed: done also when the page it was asked on is gone by now, which
     // takes [ref] with it.
     final container = ProviderScope.containerOf(context, listen: false);
+    bool targetUnchanged() =>
+        targetIdentity != null &&
+        PluginService.targetIdentityFor(container, spi.id) == targetIdentity;
     try {
-      final notifier = container.read(serverProvider(spi.id).notifier);
-      // It is the *script* these run, so the script has to be there: a monitor
-      // server's status never writes one, and a shell that cannot find it
-      // exits 127 quietly, which reads as a machine that ignored the request.
-      final exec = await notifier.ensureScriptExec();
+      if (!targetUnchanged()) {
+        _failed(func, spi, libL10n.fail);
+        return;
+      }
+      // Ask guards before dialing or staging remote scripts so a refused action
+      // never touches the server.
       final refusal = await guardRefusal(
         container,
         spi.id,
@@ -121,23 +159,43 @@ abstract final class ServerPower {
         await context.showSheet(title: libL10n.error, child: Text(refusal));
         return;
       }
+      // Recheck after awaiting guards so a server edited or removed while
+      // guards ran cannot dial or execute a power action on a stale target.
+      if (!targetUnchanged()) {
+        _failed(func, spi, libL10n.fail);
+        return;
+      }
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      // It is the *script* these run, so the script has to be there: a monitor
+      // server's status never writes one, and a shell that cannot find it
+      // exits 127 quietly, which reads as a machine that ignored the request.
+      final exec = await notifier.ensureScriptExec();
+      if (!targetUnchanged()) {
+        _failed(func, spi, libL10n.fail);
+        return;
+      }
+      final currentState = container.read(serverProvider(spi.id));
+      final currentSpi = currentState.spi;
       final cmd = func.exec(
-        spi.id,
-        systemType: container.read(serverProvider(spi.id)).status.system,
-        customDir: spi.custom?.scriptDir,
+        currentSpi.id,
+        systemType: currentState.status.system,
+        customDir: currentSpi.custom?.scriptDir,
       );
 
       // Tried without one first, then any known (session or saved) password,
       // then prompting through the shared [SudoPassword] flow.
       final fallbackLabel = exec is SshExec
-          ? (SpiRouteQuery.primarySshUserOf(spi) ?? spi.name)
-          : spi.name;
+          ? (SpiRouteQuery.primarySshUserOf(currentSpi) ?? currentSpi.name)
+          : currentSpi.name;
       final result = await SudoPassword.retry(
         context,
-        spi.id,
+        currentSpi.id,
         label: fallbackLabel,
         resolveLabel: () async {
-          final identity = await PrivilegedExec.resolveIdentity(exec, spi: spi);
+          final identity = await PrivilegedExec.resolveIdentity(
+            exec,
+            spi: currentSpi,
+          );
           return identity.user ?? fallbackLabel;
         },
         attempt: (pwd) => exec.runWithSudo(cmd, password: pwd),

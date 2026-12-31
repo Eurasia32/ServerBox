@@ -259,6 +259,10 @@ struct RegistryRecord {
     rolled_back_from: Option<String>,
     #[serde(default)]
     approved_permissions: Vec<String>,
+    /// Guard declaration in effect when `"guard"` was approved, so dev-plugin
+    /// restores detect widened guard scopes even without `cached_meta`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved_guards: Option<GuardDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     signer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -649,6 +653,12 @@ impl LivePlugin {
             previous: self.previous.clone(),
             rolled_back_from: self.rolled_back_from.clone(),
             approved_permissions: self.approved_permissions.clone(),
+            approved_guards: self
+                .approved_permissions
+                .iter()
+                .any(|p| p == GUARD_PERMISSION)
+                .then(|| self.manifest.guards.clone())
+                .flatten(),
             signer: self.signer.clone(),
             publisher_key: self.publisher_key.clone(),
             cached_meta: self.cached_meta(),
@@ -809,6 +819,32 @@ pub struct PluginManager {
     /// Per-plugin guard concurrency caps preventing one slow/stuck fail-closed
     /// guard from monopolizing `guard_slots` and starving unrelated guards.
     guard_per_plugin: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+/// Manifest/instance snapshot reviewed by the user before approving permissions.
+#[derive(Debug, Clone, Default)]
+pub struct ExpectedApproval<'a> {
+    pub permissions: Option<&'a [String]>,
+    pub exec_allow: Option<&'a [String]>,
+    pub http_allow: Option<&'a [String]>,
+    pub generation: Option<u64>,
+    pub wasm_digest: Option<&'a str>,
+    /// `Some(None)` expects no guards; `Some(Some(def))` expects matching guard
+    /// actions, failure policy, and timeout; `None` skips the guard check.
+    pub guards: Option<Option<&'a GuardDef>>,
+}
+
+fn guard_defs_equal(a: Option<&GuardDef>, b: Option<&GuardDef>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.on_failure == y.on_failure
+                && x.timeout_ms == y.timeout_ms
+                && x.actions.iter().copied().collect::<BTreeSet<_>>()
+                    == y.actions.iter().copied().collect::<BTreeSet<_>>()
+        }
+        _ => false,
+    }
 }
 
 /// Precondition checked atomically under `commit_lock` before replacing an
@@ -1312,6 +1348,31 @@ impl PluginManager {
                         if matches!(rec.source, PluginSource::Installed { .. }) {
                             persist_upgraded_registry = true;
                         }
+                        let approved_permissions = if matches!(rec.source, PluginSource::DevDir { .. }) {
+                            let next = if guards_widened(
+                                rec.approved_guards.as_ref(),
+                                pkg.manifest.guards.as_ref(),
+                            ) {
+                                rec.approved_permissions
+                                    .iter()
+                                    .filter(|p| p.as_str() != GUARD_PERMISSION)
+                                    .cloned()
+                                    .collect()
+                            } else {
+                                rec.approved_permissions.clone()
+                            };
+                            let next_guards = next
+                                .iter()
+                                .any(|p| p == GUARD_PERMISSION)
+                                .then(|| pkg.manifest.guards.clone())
+                                .flatten();
+                            if next != rec.approved_permissions || next_guards != rec.approved_guards {
+                                persist_upgraded_registry = true;
+                            }
+                            next
+                        } else {
+                            rec.approved_permissions
+                        };
                         let has_native_ui = backend.has_native_ui();
                         let has_server_card = backend.has_server_card();
                         let has_probes = backend.has_probes();
@@ -1356,7 +1417,7 @@ impl PluginManager {
                                 withdrawn: rec.withdrawn,
                                 previous: rec.previous,
                                 rolled_back_from: rec.rolled_back_from,
-                                approved_permissions: rec.approved_permissions,
+                                approved_permissions,
                                 generation: 1,
                                 backend: lazy,
                                 probe_defs: None,
@@ -1783,7 +1844,7 @@ impl PluginManager {
         locale: &str,
         approve_permissions: bool,
     ) -> Result<PluginSnapshot, ManagerError> {
-        self.mount_dev_dir_checked(dir, locale, approve_permissions, None, None, None)
+        self.mount_dev_dir_checked(dir, locale, approve_permissions, &ExpectedApproval::default())
     }
 
     pub fn mount_dev_dir_checked(
@@ -1791,25 +1852,28 @@ impl PluginManager {
         dir: PathBuf,
         locale: &str,
         approve_permissions: bool,
-        reviewed_permissions: Option<&[String]>,
-        reviewed_exec_allow: Option<&[String]>,
-        reviewed_http_allow: Option<&[String]>,
+        reviewed: &ExpectedApproval<'_>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_dev_dir(&dir)?;
         Self::check_host(self.host, &pkg)?;
         if approve_permissions {
-            if let Some(reviewed) = reviewed_permissions
-                && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
+            if let Some(expected_perms) = reviewed.permissions
+                && !permission_sets_equal(&pkg.manifest.permissions, expected_perms)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
-            if let Some(reviewed_allow) = reviewed_exec_allow
-                && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            if let Some(expected_allow) = reviewed.exec_allow
+                && !permission_sets_equal(&pkg.manifest.exec_allow, expected_allow)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
-            if let Some(reviewed_http) = reviewed_http_allow
-                && !permission_sets_equal(&pkg.manifest.http_allow, reviewed_http)
+            if let Some(expected_http) = reviewed.http_allow
+                && !permission_sets_equal(&pkg.manifest.http_allow, expected_http)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_guards) = reviewed.guards
+                && !guard_defs_equal(pkg.manifest.guards.as_ref(), expected_guards)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1930,15 +1994,13 @@ impl PluginManager {
     /// the user reviewed it. Persistence failures roll back the approval and
     /// return an error.
     pub fn approve_permissions(&self, id: &str, locale: &str) -> Result<PluginSnapshot, ManagerError> {
-        self.approve_permissions_checked(id, None, None, None, locale)
+        self.approve_permissions_checked(id, &ExpectedApproval::default(), locale)
     }
 
     pub fn approve_permissions_checked(
         &self,
         id: &str,
-        expected_permissions: Option<&[String]>,
-        expected_exec_allow: Option<&[String]>,
-        expected_http_allow: Option<&[String]>,
+        expected: &ExpectedApproval<'_>,
         locale: &str,
     ) -> Result<PluginSnapshot, ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1951,18 +2013,31 @@ impl PluginManager {
             if let Some(reason) = self.revoked(entry, locale) {
                 return Err(ManagerError::Revoked { reason });
             }
-            if let Some(expected) = expected_permissions
-                && !permission_sets_equal(&entry.manifest.permissions, expected)
+            if expected.generation.is_some_and(|g| entry.generation != g) {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(digest) = expected.wasm_digest
+                && !entry.wasm_digest.eq_ignore_ascii_case(digest)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
-            if let Some(expected_allow) = expected_exec_allow
+            if let Some(expected_perms) = expected.permissions
+                && !permission_sets_equal(&entry.manifest.permissions, expected_perms)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_allow) = expected.exec_allow
                 && !permission_sets_equal(&entry.manifest.exec_allow, expected_allow)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
-            if let Some(expected_http) = expected_http_allow
+            if let Some(expected_http) = expected.http_allow
                 && !permission_sets_equal(&entry.manifest.http_allow, expected_http)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_guards) = expected.guards
+                && !guard_defs_equal(entry.manifest.guards.as_ref(), expected_guards)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1970,6 +2045,11 @@ impl PluginManager {
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
                 rec.approved_permissions = next_approved.clone();
+                rec.approved_guards = next_approved
+                    .iter()
+                    .any(|p| p == GUARD_PERMISSION)
+                    .then(|| entry.manifest.guards.clone())
+                    .flatten();
             }
             (records, next_approved)
         };
@@ -2219,6 +2299,11 @@ impl PluginManager {
                     previous: previous.clone(),
                     rolled_back_from: rolled_back_from.clone(),
                     approved_permissions: approved_permissions.clone(),
+                    approved_guards: approved_permissions
+                        .iter()
+                        .any(|p| p == GUARD_PERMISSION)
+                        .then(|| pkg.manifest.guards.clone())
+                        .flatten(),
                     signer: pkg.signer.clone(),
                     publisher_key: pkg.publisher_key.clone(),
                     cached_meta,
@@ -2434,6 +2519,11 @@ impl PluginManager {
                 // New code: what the old one did is not its fault.
                 rec.enabled |= rec.tripped.take().is_some() || std::mem::take(&mut rec.withdrawn);
                 rec.approved_permissions = approved_permissions.clone();
+                rec.approved_guards = approved_permissions
+                    .iter()
+                    .any(|p| p == GUARD_PERMISSION)
+                    .then(|| pkg.manifest.guards.clone())
+                    .flatten();
                 rec.signer = pkg.signer.clone();
                 rec.publisher_key = pkg.publisher_key.clone();
                 rec.previous = next_previous.clone();
@@ -3595,13 +3685,44 @@ impl PluginManager {
         ask_all(calls)
             .await
             .into_iter()
-            .filter_map(|((id, title, def, identity), answer)| {
+            .filter_map(|((id, _title, _def, identity), answer)| {
+                // Check live plugin state before applying any outcome or objection:
+                // a plugin that was turned off, removed, withdrawn, tripped, or
+                // no longer guards this action kind guards nothing even if its
+                // previous manifest declared `onFailure: "deny"`. When replaced
+                // by an active version that still guards this kind, preserve the
+                // verdict / fail-closed policy without blaming the new instance.
+                let live = {
+                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.plugins.get(&id).and_then(|p| {
+                        if !p.enabled
+                            || p.withdrawn
+                            || p.tripped.is_some()
+                            || !p.pending_permissions().is_empty()
+                            || !p.policy().has_permission(GUARD_PERMISSION)
+                        {
+                            return None;
+                        }
+                        let current_def = p
+                            .manifest
+                            .guards
+                            .as_ref()
+                            .filter(|g| g.actions.contains(&action.kind()))?
+                            .clone();
+                        Some((
+                            p.call_identity() == identity,
+                            p.manifest.title_for(locale),
+                            current_def,
+                        ))
+                    })
+                };
+                let (same_identity, current_title, current_def) = live?;
                 // One that refuses when it fails is not turned off for failing:
                 // that would let through what it is there to stop.
-                if def.on_failure == OnFailure::Allow {
+                if same_identity && current_def.on_failure == OnFailure::Allow {
                     self.note_outcome(&id, identity, ExportKind::Guard, answer.as_ref().map(|_| ()));
                 }
-                def.objection(&id, &title, answer)
+                current_def.objection(&id, &current_title, answer)
             })
             .collect()
     }
@@ -4527,6 +4648,7 @@ mod archive_safety_tests {
             previous: None,
             rolled_back_from: None,
             approved_permissions: vec!["status".into()],
+            approved_guards: None,
             signer: Some("unknown-legacy-key".into()),
             publisher_key: None,
             cached_meta: Some(CachedPluginMeta {
@@ -4586,6 +4708,7 @@ mod archive_safety_tests {
             previous: None,
             rolled_back_from: None,
             approved_permissions: vec!["status".into()],
+            approved_guards: None,
             signer: Some("serverbox-2026".into()),
             publisher_key: None,
             cached_meta: Some(CachedPluginMeta {

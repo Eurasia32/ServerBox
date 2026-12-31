@@ -1089,6 +1089,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -1099,6 +1100,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
       reviewedHttpAllow: reviewedHttpAllow,
+      reviewedGuards: reviewedGuards,
     );
     PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
@@ -1132,6 +1134,9 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     final info = await svc.approvePermissions(
@@ -1140,6 +1145,9 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       expectedPermissions: expectedPermissions,
       expectedExecAllow: expectedExecAllow,
       expectedHttpAllow: expectedHttpAllow,
+      expectedGeneration: expectedGeneration,
+      expectedWasmDigest: expectedWasmDigest,
+      expectedGuards: expectedGuards,
     );
     if (!_disposed) await _reloadList(svc);
     return info;

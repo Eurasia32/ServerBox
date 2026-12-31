@@ -37,6 +37,9 @@ extension _PluginRunActions on _PluginRunPageState {
               expectedPermissions: plugin.permissions,
               expectedExecAllow: plugin.execAllow,
               expectedHttpAllow: plugin.httpAllow,
+              expectedGeneration: plugin.generation,
+              expectedWasmDigest: plugin.wasmDigest,
+              expectedGuards: plugin.guards,
             );
         // Updated approvedPermissions changes `_renderKeyFor`, so build() triggers
         // a single fresh `_renderUi` without duplicate concurrent invocations.
