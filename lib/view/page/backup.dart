@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dio/dio.dart' show DioException;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,7 +29,6 @@ import 'package:server_box/view/page/backup/source.dart';
 import 'package:server_box/view/page/backup/webdav_sheet.dart';
 import 'package:server_box/view/page/server/widget/server_share.dart';
 import 'package:server_box/view/page/setting/group.dart';
-import 'package:webdav_client_plus/webdav_client_plus.dart' show WebdavException;
 
 part 'backup/sync.dart';
 
@@ -63,10 +61,7 @@ class BackupPage extends ConsumerStatefulWidget {
 Future<bool> _loadIcloudConflict() async {
   if (!isICloudSupported) return false;
   try {
-    final files = await icloud.list();
-    return files.any(
-      (file) => file.relativePath == Paths.bakName && file.hasUnresolvedConflicts,
-    );
+    return await icloud.hasUnresolvedConflicts(Paths.bakName);
   } catch (e, s) {
     Loggers.app.warning('Check iCloud conflict failed', e, s);
     return false;
@@ -155,8 +150,23 @@ final class _BackupPageState extends ConsumerState<BackupPage>
   /// A channel being switched to.
   bool _selectingDest = false;
 
+  void _onBakSyncRunningChanged() {
+    if (!bakSync.running.value &&
+        mounted &&
+        SyncDestination.current == SyncDestination.icloud) {
+      _refreshIcloudStatus();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    bakSync.running.addListener(_onBakSyncRunningChanged);
+  }
+
   @override
   void dispose() {
+    bakSync.running.removeListener(_onBakSyncRunningChanged);
     _syncStatus.dispose();
     remoteLoading.dispose();
     lkcOps.dispose();
