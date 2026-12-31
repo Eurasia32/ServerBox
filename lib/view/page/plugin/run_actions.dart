@@ -19,6 +19,7 @@ extension _PluginRunActions on _PluginRunPageState {
         permissions: plugin.permissions,
         execAllow: plugin.execAllow,
         httpAllow: plugin.httpAllow,
+        guards: plugin.guards,
         glyph: plugin.glyph,
         tone: plugin.tone,
         pluginGeneration: plugin.generation,

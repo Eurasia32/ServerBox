@@ -4135,6 +4135,30 @@ void main() {
       await tester.tap(find.text(libL10n.ok));
       await tester.pumpAndSettle();
 
+      // Guard permission displays declared actions, failure policy, and timeout.
+      unawaited(
+        showPluginPermissionSheet(
+          ctx,
+          title: 'Guardian',
+          id: 'thirdparty.guardian',
+          version: '1.0.0',
+          permissions: const ['guard'],
+          guards: const ffi.PluginGuardInfo(
+            actions: ['container', 'power'],
+            failClosed: true,
+            timeoutMs: 3000,
+          ),
+          readOnly: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('container, power · onFailure: deny · 3000ms'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
       // PluginsPage pending-permissions sheet also displays Built-in for verified bundled plugin.
       final listNotifier = _StaticPluginsNotifier(
         PluginsState(plugins: [plugin]),
