@@ -60,8 +60,22 @@ describe('CommandDialog', () => {
     const run = vi.spyOn(deskApi, 'runAppCommand').mockResolvedValue({ text: 'All of it' })
     show(SHOW)
     await screen.findByText('All of it')
-    expect(run).toHaveBeenCalledWith(desk.entry, 'acme.notes', 'show', { tag: 'server' }, {}, undefined)
+    expect(run).toHaveBeenCalledWith(desk.entry, 'acme.notes', 'show', { tag: 'server' }, {}, undefined, expect.any(AbortSignal))
     await fireEvent.click(screen.getByRole('button', { name: get(LL).close() }))
+    expect(desk.command).toBeNull()
+  })
+
+  it('aborts the in-flight request when cancelled', async () => {
+    let seenSignal: AbortSignal | undefined
+    vi.spyOn(deskApi, 'runAppCommand').mockImplementation((_e, _id, _cmd, _t, _a, _s, signal) => {
+      seenSignal = signal
+      return new Promise(() => {})
+    })
+    show(SHOW)
+    await waitFor(() => expect(seenSignal).toBeDefined())
+    expect(seenSignal?.aborted).toBe(false)
+    await fireEvent.click(screen.getByRole('button', { name: get(LL).cancel() }))
+    expect(seenSignal?.aborted).toBe(true)
     expect(desk.command).toBeNull()
   })
 
@@ -106,14 +120,14 @@ describe('AppAgentDialog', () => {
     const allow = vi.spyOn(api, 'allowAppAgent').mockResolvedValue({} as InstalledApp)
     const [onsaved, onclose] = [vi.fn(async () => {}), vi.fn()]
     const fit = (id: string): AppCommand => ({ id, title: id, contexts: ['server'], agent: true })
-    render(AppAgentDialog, { app: app({ agent_commands: ['one'] }, [fit('one'), fit('two'), CLEAN]), onsaved, onclose })
+    render(AppAgentDialog, { app: app({ sha256: 'abc123', agent_commands: ['one'] }, [fit('one'), fit('two'), CLEAN]), onsaved, onclose })
     expect(screen.queryByRole('switch', { name: 'Clean' })).toBeNull()
     await fireEvent.click(screen.getByRole('switch', { name: 'one' }))
     await fireEvent.click(screen.getByRole('switch', { name: 'two' }))
     await fireEvent.input(screen.getByLabelText(get(LL).currentPassword()), { target: { value: 'pw' } })
     await fireEvent.click(screen.getByRole('button', { name: get(LL).save() }))
     await waitFor(() => expect(onclose).toHaveBeenCalled())
-    expect(allow).toHaveBeenCalledWith('acme.notes', ['two'], 'pw')
+    expect(allow).toHaveBeenCalledWith('acme.notes', ['two'], 'pw', 'abc123')
     expect(onsaved).toHaveBeenCalled()
   })
 })

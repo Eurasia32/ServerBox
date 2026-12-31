@@ -1015,14 +1015,50 @@ async fn an_agent_runs_the_commands_the_owner_allows() {
     assert_eq!(run(json!({ "args": { "days": 0 } })).await.unwrap_err(), "args.days: the value is out of range");
     assert_eq!(run(json!({ "target": { "kind": "container", "id": "c" } })).await.unwrap_err(), "the command does not apply here");
 
-    // An update keeps what was allowed, waits for its approval, and asks again
-    // for what it adds.
+    // An update keeps what was allowed when its contract and permissions stay
+    // unchanged, waits for its approval, and asks again for what it adds.
     let more = json!({ "id": "more", "title": "More", "contexts": ["server"], "agent": true });
     install(&srv, version("2.0.0", json!([clean, more]))).await;
     assert_eq!(offered().await, Vec::<String>::new());
+    // Unapproved package cannot be granted agent commands.
+    assert_eq!(allow(&["clean"], common::PASSWORD).await.status, 409);
     approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
     assert_eq!(offered().await, ["app_acme__notes__clean"]);
 
+    // Mismatched sha256 is rejected with 409 permissionsChanged.
+    let bad_sha = json!({ "commands": ["clean"], "current_password": common::PASSWORD, "sha256": "0".repeat(64) })
+        .to_string()
+        .into_bytes();
+    assert_eq!(
+        call(&srv, true, Method::PUT, "/api/v1/apps/acme.notes/agent", Some((bad_sha, "application/json"))).await.status,
+        409
+    );
+
+    // Changing a command's contract (e.g. making it destructive) revokes prior consent.
+    let mut destructive_clean = clean.clone();
+    destructive_clean["destructive"] = json!(true);
+    install(&srv, version("3.0.0", json!([destructive_clean, more]))).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    assert_eq!(offered().await, Vec::<String>::new());
+
+    // Dropping an explicit httpAllow allowlist back to empty (unrestricted public egress)
+    // is a widening and must also revoke prior agent command consent.
+    let with_http_allow = |v: &str, http_allow: serde_json::Value| {
+        let mut m = manifest(PROBE_REQUIRED_PERMS);
+        (m["kind"], m["api"], m["version"], m["commands"], m["httpAllow"]) =
+            (json!("wasm"), json!(2), json!(v), json!([clean]), http_allow);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    assert_eq!(install(&srv, with_http_allow("4.0.0", json!(["api.example.com"]))).await.status, 200);
+    assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
+    assert_eq!(allow(&["clean"], common::PASSWORD).await.status, 200);
+    assert_eq!(offered().await, ["app_acme__notes__clean"]);
+    assert_eq!(install(&srv, with_http_allow("5.0.0", json!([]))).await.status, 200);
+    assert_eq!(approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await.status, 200);
+    assert_eq!(offered().await, Vec::<String>::new());
+
+    allow(&["clean"], common::PASSWORD).await;
+    assert_eq!(offered().await, ["app_acme__notes__clean"]);
     allow(&[], common::PASSWORD).await;
     assert_eq!(offered().await, Vec::<String>::new());
     assert!(run(json!({})).await.is_err());

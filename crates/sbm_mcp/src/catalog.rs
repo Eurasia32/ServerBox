@@ -38,6 +38,19 @@ pub fn with_host(mut tool: Tool) -> Tool {
     tool
 }
 
+/// [tool] with an optional `host` (for commands supporting both `global` and
+/// server/entity contexts).
+pub fn with_optional_host(mut tool: Tool) -> Tool {
+    let mut schema = (*tool.input_schema).clone();
+    schema
+        .entry("properties")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .map(|p| p.insert("host".into(), json!({ "type": "string", "description": "Optional host id from `list`." })));
+    tool.input_schema = Arc::new(schema);
+    tool
+}
+
 /// The tools any machine reached through a shell serves under [scope].
 pub fn shell(scope: Scope) -> Vec<Tool> {
     match scope {

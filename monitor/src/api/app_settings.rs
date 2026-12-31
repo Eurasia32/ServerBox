@@ -30,7 +30,7 @@ fn not_found() -> HttpResponse {
 /// `GET /apps/{id}/settings`: each setting as declared, with its `value` (null
 /// for a secret) and whether it is `set`.
 pub async fn get(req: HttpRequest, id: web::types::Path<String>, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
-    require!(authz::jwt_caller(&req, &state).await);
+    require!(authz::acting_caller(&req, &state).await);
     form(&state, &id).await
 }
 
@@ -67,16 +67,12 @@ pub async fn put(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    // Before the form is read: a version put in its place meanwhile has settings
-    // of its own to declare, and is not told of these.
+    // Before the write transaction: a version put in its place meanwhile has
+    // settings of its own to declare, and is not told of these.
     let epoch = state.apps.probe_app_epoch(&id);
-    let defs = match settings::declared_by(&state.db, &id).await {
-        Ok(Some(defs)) => defs,
-        Ok(None) => return Ok(not_found()),
-        Err(e) => return Ok(super::respond::internal(&e)),
-    };
-    let changed = match settings::save(&state.db, &state.sealer, &id, &defs, body.into_inner().values).await {
+    let changed = match settings::save_installed(&state.db, &state.sealer, &id, body.into_inner().values).await {
         Ok(changed) => changed,
+        Err(SaveError::NotFound) => return Ok(not_found()),
         Err(SaveError::Refused(problems)) => {
             return Ok(HttpResponse::UnprocessableEntity()
                 .json(&json!({ "error": "invalidSettings", "problems": self::problems(problems) })));

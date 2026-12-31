@@ -25,12 +25,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use sbm_app_runtime::guards::{GuardedAction, TargetAction};
 use sbm_parser::container::ContainerType;
 use sbm_parser::container_backup::{self as cb, Inspected, Mount};
 use serde::{Deserialize, Serialize};
 
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
+use crate::apps::guards;
 use crate::stacks::{Refusal, refusal};
 use crate::stacks::job::{Job, JobKind, JobState, StepError};
 
@@ -1234,6 +1236,19 @@ impl BackupError {
 /// project), stopping them meanwhile when [stop].
 /// [keep]: backups of this label kept (the oldest past it removed once this
 /// one is made); `None` for the settings'.
+/// Asks installed container guards before stopping any running container in
+/// [containers] for a backup or restore job.
+async fn guard_stop(state: &Arc<AppState>, containers: &[Inspected]) -> Result<(), Refusal> {
+    for c in containers.iter().filter(|c| c.running) {
+        let action = GuardedAction::Container(TargetAction { target: c.name.clone(), action: "stop".into() });
+        if let Err(objections) = guards::check(state, &action).await {
+            audit(state, Outcome::Denied, format!("container stop {}: {}", c.name, guards::ids(&objections))).await;
+            return Err(Refusal { objections, ..refusal(409, "guarded") });
+        }
+    }
+    Ok(())
+}
+
 pub async fn back_up(
     state: &Arc<AppState>,
     ids: &[String],
@@ -1337,6 +1352,10 @@ async fn back_up_inner(
                 if has_running_auto_remove(&fresh) {
                     job.finish(JobState::Failed, Some("removedWhenStopped".into()));
                     return Err(refusal(409, "removedWhenStopped").into());
+                }
+                if let Err(r) = guard_stop(state, &fresh).await {
+                    job.finish(JobState::Failed, Some(r.error.into()));
+                    return Err(r.into());
                 }
                 fresh.into_iter().filter(|c| c.running).map(|c| c.id).collect()
             }
@@ -1541,6 +1560,12 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     if !restore_archives.is_empty() && has_running_auto_remove(&present) {
         job.finish(JobState::Failed, Some("removedWhenStopped".into()));
         return Err(refusal(409, "removedWhenStopped"));
+    }
+    if !restore_archives.is_empty()
+        && let Err(r) = guard_stop(state, &present).await
+    {
+        job.finish(JobState::Failed, Some(r.error.into()));
+        return Err(r);
     }
     let targets: Vec<String> = present.iter().map(|c| c.id.clone()).collect();
     let running: Vec<String> = present.into_iter().filter(|c| c.running).map(|c| c.id).collect();

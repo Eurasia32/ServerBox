@@ -42,42 +42,64 @@ void main() {
 
     final guard = RecordingHooks(const [], onGuard: (_) => '');
     container = containerOf(guard);
-    // Nothing loads the plugins to ask them.
+    // UI callers do not eagerly initialize plugins before the home page loads.
     expect(await guardRefusal(container, 's', _reboot), isNull);
     expect(guard.guarded, isEmpty);
-    container.read(pluginsProvider);
+    // Background callers (App MCP) pass warm: true so guards are never bypassed.
     expect(
-      await guardRefusal(container, 's', _reboot),
-      objectionText('Hooked', ''),
+      await pluginObjections(container, 's', _reboot, warm: true),
+      [const PluginObjection(id: 'example.hooked', title: 'Hooked', reason: '')],
     );
     expect(guard.guarded, [('s', _reboot)]);
   });
 
-  test('one kept from a server is not asked about it', () async {
+  test('one kept from a server or guarding another action is not asked', () async {
     Stores.setting.pluginAllowedServers.put({
       'example.hooked': ['other'],
     });
-    final guard = RecordingHooks(const [], onGuard: (_) => null);
-    final container = containerOf(guard);
-    await container.read(pluginsProvider.future);
-    await guardRefusal(container, 's', _reboot);
-    await guardRefusal(container, 'other', _reboot);
-    expect(guard.excluded, [
-      ['example.hooked'],
-      isEmpty,
-    ]);
-  });
-
-  test('guards that cannot be asked are not taken to agree', () async {
     final guard = RecordingHooks(
       const [],
-      onGuard: (_) => throw const PluginBridgeError.notInitialized(),
+      onGuard: (_) => null,
+      guardActions: const ['power'],
     );
     final container = containerOf(guard);
+    await container.read(pluginsProvider.future);
+    // Disallowed server: skipped completely.
+    expect(await guardRefusal(container, 's', _reboot), isNull);
+    // Unrelated action kind: skipped completely.
+    expect(
+      await guardRefusal(
+        container,
+        'other',
+        const PluginGuardedAction.fileDelete(paths: ['/tmp/a']),
+      ),
+      isNull,
+    );
+    // Allowed server + matching action: asked.
+    expect(await guardRefusal(container, 'other', _reboot), isNull);
+    expect(guard.guarded, [('other', _reboot)]);
+  });
+
+  test('catch fallback respects failClosed and never blocks fail-open guards', () async {
+    final closed = RecordingHooks(
+      const [],
+      onGuard: (_) => throw const PluginBridgeError.notInitialized(),
+      guardFailClosed: true,
+    );
+    var container = containerOf(closed);
     await container.read(pluginsProvider.future);
     expect(
       await guardRefusal(container, 's', _reboot),
       objectionText('Hooked', null),
     );
+
+    final open = RecordingHooks(
+      const [],
+      onGuard: (_) => throw const PluginBridgeError.notInitialized(),
+      guardFailClosed: false,
+    );
+    container = containerOf(open);
+    await container.read(pluginsProvider.future);
+    expect(await guardRefusal(container, 's', _reboot), isNull);
   });
 }

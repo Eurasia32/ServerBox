@@ -165,7 +165,10 @@ export type ErrorBody = { error?: string; message?: string } & Record<string, un
 /// own (a proxy's page, an empty body) is said by its status.
 export function errorFromBody(status: number, body: ErrorBody | null): ApiError {
   if (status === CLIENT_TOO_OLD) return clientTooOld()
-  if (body?.error === 'guarded') return new ApiError(guardedText(body), status, body.error, body)
+  if (body?.error === 'guarded') {
+    const text = guardedText(body)
+    if (text) return new ApiError(text, status, body.error, body)
+  }
   if (body?.error === CHANGED_ELSEWHERE) return new ApiError(get(LL).changedElsewhere(), status, CHANGED_ELSEWHERE, body)
   if (body?.message) return new ApiError(body.message, status, body.error, body)
   if (body?.error) return new ApiError(body.error, status, undefined, body)
@@ -1309,10 +1312,17 @@ export const api = {
       },
     ),
   /// Lets agents run [commands] of the app, and no other.
-  allowAppAgent: (id: string, commands: string[], currentPassword: string) =>
+  allowAppAgent: (id: string, commands: string[], currentPassword: string, sha256?: string) =>
     request<InstalledApp>(
       `/apps/${encodeURIComponent(id)}/agent`,
-      { method: 'PUT', body: JSON.stringify({ commands, current_password: currentPassword }) },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          commands,
+          current_password: currentPassword,
+          ...(sha256 ? { sha256 } : {}),
+        }),
+      },
     ),
   /// The keys of the metrics installed apps publish now.
   pluginMetricKeys: async (): Promise<string[]> => {

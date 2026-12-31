@@ -750,6 +750,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginGuardInfo dco_decode_box_autoadd_plugin_guard_info(dynamic raw);
+
+  @protected
   PluginGuardedAction dco_decode_box_autoadd_plugin_guarded_action(dynamic raw);
 
   @protected
@@ -1662,6 +1665,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginGuardInfo? dco_decode_opt_box_autoadd_plugin_guard_info(dynamic raw);
+
+  @protected
   PluginScheduleCadence? dco_decode_opt_box_autoadd_plugin_schedule_cadence(
     dynamic raw,
   );
@@ -1858,6 +1864,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginFaultKind dco_decode_plugin_fault_kind(dynamic raw);
+
+  @protected
+  PluginGuardInfo dco_decode_plugin_guard_info(dynamic raw);
 
   @protected
   PluginGuardedAction dco_decode_plugin_guarded_action(dynamic raw);
@@ -2990,6 +2999,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginExpectedInstall sse_decode_box_autoadd_plugin_expected_install(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginGuardInfo sse_decode_box_autoadd_plugin_guard_info(
     SseDeserializer deserializer,
   );
 
@@ -4134,6 +4148,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginGuardInfo? sse_decode_opt_box_autoadd_plugin_guard_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginScheduleCadence? sse_decode_opt_box_autoadd_plugin_schedule_cadence(
     SseDeserializer deserializer,
   );
@@ -4404,6 +4423,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginFaultKind sse_decode_plugin_fault_kind(SseDeserializer deserializer);
+
+  @protected
+  PluginGuardInfo sse_decode_plugin_guard_info(SseDeserializer deserializer);
 
   @protected
   PluginGuardedAction sse_decode_plugin_guarded_action(
@@ -5791,6 +5813,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_plugin_expected_install(
     PluginExpectedInstall self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_plugin_guard_info(
+    PluginGuardInfo self,
     SseSerializer serializer,
   );
 
@@ -7246,6 +7274,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_plugin_guard_info(
+    PluginGuardInfo? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_plugin_schedule_cadence(
     PluginScheduleCadence? self,
     SseSerializer serializer,
@@ -7575,6 +7609,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_fault_kind(
     PluginFaultKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_guard_info(
+    PluginGuardInfo self,
     SseSerializer serializer,
   );
 

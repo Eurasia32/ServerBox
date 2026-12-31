@@ -99,7 +99,7 @@
           {/each}
         </div>
         <Input label={$LL.powerPassword()} id="power-password" type="password" autocomplete="off" bind:value={password} hint={$LL.powerPasswordHint()} />
-        {#if error}<p class="text-[13px] text-(--color-danger)" role="alert">{error}</p>{/if}
+        {#if error}<p class="whitespace-pre-line text-[13px] text-(--color-danger)" role="alert">{error}</p>{/if}
     </div>
   {/if}
   {#snippet actions()}

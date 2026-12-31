@@ -744,14 +744,19 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
     );
   }
 
-  /// Whether [paths] may not be deleted, saying why; also once the page is gone.
+  /// Asks plugin guards before deleting [paths], showing any refusal. Returns
+  /// `true` when deletion must not proceed (including if the page unmounted).
   Future<bool> _deletionRefused(List<String> paths) async {
     final ask = widget.args.deletionRefusal;
     if (ask == null) return false;
     _busy.value = true;
-    final refusal = await ask(paths);
+    final String? refusal;
+    try {
+      refusal = await ask(paths);
+    } finally {
+      if (mounted) _busy.value = false;
+    }
     if (!mounted) return true;
-    _busy.value = false;
     if (refusal == null) return false;
     await context.showSheet(title: libL10n.error, child: Text(refusal));
     return true;

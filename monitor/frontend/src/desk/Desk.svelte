@@ -209,11 +209,11 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (locked || e.defaultPrevented) return
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       desk.panel = null
       desk.spotlight = !desk.spotlight
-    } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+    } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ',') {
       e.preventDefault()
       desk.open('serverbox.settings')
     } else if (e.altKey && e.code === 'Backquote') {
@@ -230,7 +230,7 @@
       const item = menuItemFor(e, [
         { label: '', items: session() },
         ...(desk.activeChrome?.menus ?? []),
-        { label: '', items: commandItems() },
+        ...(desk.command ? [] : [{ label: '', items: commandItems() }]),
       ])
       if (item) {
         e.preventDefault()

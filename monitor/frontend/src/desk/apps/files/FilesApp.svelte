@@ -827,7 +827,7 @@
         <div class="px-(--content-pad) pb-[9px]">
           <Card class="flex items-start gap-[9px] text-[13px] text-(--color-danger)">
             <Icon name="error" size={17} />
-            <p class="break-all">{error}</p>
+            <p class="whitespace-pre-line break-all">{error}</p>
           </Card>
         </div>
       {/if}

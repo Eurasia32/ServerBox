@@ -220,12 +220,15 @@ extension _PluginRunActions on _PluginRunPageState {
           ),
           onTap: () => sheetCtx.popSheet('perms'),
         ),
-        if (plugin.commands.any((c) => c.tool != null))
+        if (plugin.pendingPermissions.isEmpty &&
+            plugin.revoked == null &&
+            plugin.tripped == null &&
+            plugin.commands.any((c) => c.tool != null))
           ListTile(
             leading: const Icon(Icons.smart_toy_outlined),
             title: Text(l10n.pluginAgentCommands),
             trailing: Text(
-              '${ref.read(pluginServiceProvider).agentCommandsFor(plugin.id).length}',
+              '${ref.read(pluginServiceProvider).agentCommandsFor(plugin.id).where((id) => plugin.commands.any((c) => c.tool != null && c.id == id)).length}',
               style: UIs.text12Grey,
             ),
             onTap: () => sheetCtx.popSheet('agent'),

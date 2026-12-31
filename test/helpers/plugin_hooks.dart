@@ -12,6 +12,14 @@ ffi.PluginInfo hookedPlugin(
   String version = '1.0.0',
   bool enabled = true,
   bool guards = false,
+  List<String> guardActions = const [
+    'container',
+    'power',
+    'file-delete',
+    'stack',
+  ],
+  bool guardFailClosed = true,
+  int guardTimeoutMs = 3000,
   List<ffi.PluginCommand> commands = const [],
   List<String> pendingPermissions = const [],
 }) => ffi.PluginInfo(
@@ -40,16 +48,48 @@ ffi.PluginInfo hookedPlugin(
   hasWebUi: false,
   hasSettings: false,
   commands: commands,
+  guards: guards
+      ? ffi.PluginGuardInfo(
+          actions: guardActions,
+          failClosed: guardFailClosed,
+          timeoutMs: guardTimeoutMs,
+        )
+      : null,
   hasDependencies: false,
   methods: const [],
   sourcePath: '/tmp/h',
 );
 
+class _TestCancel implements PluginCancelHandle {
+  final _cancelled = Completer<void>();
+
+  @override
+  bool get isCancelled => _cancelled.isCompleted;
+
+  @override
+  Future<void> get onCancel => _cancelled.future;
+
+  @override
+  void cancel() {
+    if (!isCancelled) _cancelled.complete();
+  }
+
+  @override
+  void dispose() {}
+}
+
 /// The one [hookedPlugin] loaded, and what the app told it.
 class RecordingHooks implements PluginFfiAdapter {
-  RecordingHooks(this.kinds, {this.onGuard});
+  RecordingHooks(
+    this.kinds, {
+    this.onGuard,
+    this.guardActions = const ['container', 'power', 'file-delete', 'stack'],
+    this.guardFailClosed = true,
+  });
 
   final List<ffi.PluginHookKind> kinds;
+  final List<String> guardActions;
+  final bool guardFailClosed;
 
   /// Why the plugin objects to an action, null when it does not. One without
   /// guards nothing.
@@ -83,7 +123,13 @@ class RecordingHooks implements PluginFfiAdapter {
     pluginServiceProvider.overrideWithValue(service),
     pluginsProvider.overrideWith(
       () => _Loaded(
-        hookedPlugin(kinds, commands: commands, guards: onGuard != null),
+        hookedPlugin(
+          kinds,
+          commands: commands,
+          guards: onGuard != null,
+          guardActions: guardActions,
+          guardFailClosed: guardFailClosed,
+        ),
       ),
     ),
   ];
@@ -100,6 +146,9 @@ class RecordingHooks implements PluginFfiAdapter {
 
   @override
   Future<void> init(String rootDir) async {}
+
+  @override
+  PluginCancelHandle createCancelHandle() => _TestCancel();
 
   @override
   Future<List<String>> dispatchHook(

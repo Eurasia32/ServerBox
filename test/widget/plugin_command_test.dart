@@ -331,6 +331,32 @@ void main() {
     expect(schema['required'], ['server_id', 'args']);
     expect(tool.effect(const {}), LlmEffect.change);
     expect(tool.allowAlways, isFalse);
+
+    // Mixed global + server commands leave server_id optional.
+    const hybrid = PluginCommand(
+      id: 'hybrid',
+      title: 'Hybrid\u202E\nName',
+      contexts: [PluginCommandContext.global, PluginCommandContext.server],
+      destructive: false,
+      args: [],
+      tool: PluginCommandTool(
+        name: 'app_example__hooked__hybrid',
+        description: 'Hooked: Hybrid',
+        schema: '{"type":"object","properties":{},"required":["args"]}',
+      ),
+    );
+    final hybridPlugins = PluginsState(
+      plugins: [hookedPlugin(const [], commands: const [hybrid])],
+    );
+    plugin.service.setAgentCommands('example.hooked', {'hybrid'});
+    final hybridTool = PluginCommandAgentTool(
+      hybridPlugins.agentCommands(plugin.service).single,
+    );
+    final hybridSchema = hybridTool.parametersSchema;
+    expect((hybridSchema['properties'] as Map).containsKey('server_id'), isTrue);
+    expect(hybridSchema['required'], ['args']);
+    expect(hybridTool.summary(const {}), isNot(contains('\u202E')));
+    expect(hybridTool.summary(const {}), isNot(contains('\n')));
   });
 
   test("a plugin's keys are the keyboard's own, and never the app's", () {

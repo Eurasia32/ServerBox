@@ -351,9 +351,11 @@ final class PluginService implements PluginDownloadClient {
     ffi.PluginExpectedInstall? expectedState,
   }) async {
     if (!_initialized) await init();
+    final resolvedLocale = resolveHostLocale(locale);
+    final previousById = await _snapshotPluginsById(resolvedLocale);
     final info = await _ffi.installFsba(
       bytes,
-      resolveHostLocale(locale),
+      resolvedLocale,
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
@@ -362,6 +364,7 @@ final class PluginService implements PluginDownloadClient {
       initialEnabled: initialEnabled,
       expectedState: expectedState,
     );
+    await _reconcileSettingsAfterReplace(previousById[info.id], info);
     await _bundledTracker?.clearDismissed(info.id);
     if (_bundledDefs.any((d) => d.id == info.id)) {
       // Mark manual/dev-server installs so bundled migration logic never
@@ -494,11 +497,12 @@ final class PluginService implements PluginDownloadClient {
               latestCur != null || await _ffi.hasKnownId(def.id);
           final shouldAutoApprove =
               !hasExistingRecord && !latestAutoGranted.contains(def.id);
-          await _ffi.installFsba(
+          final installed = await _ffi.installFsba(
             bytes,
             locale,
             approvePermissions: shouldAutoApprove,
           );
+          await _reconcileSettingsAfterReplace(latestCur, installed);
           invalidateDependenciesCache(pluginId: def.id);
           invalidateUiSpecCache(pluginId: def.id);
           if (shouldAutoApprove) {
@@ -565,14 +569,17 @@ final class PluginService implements PluginDownloadClient {
     List<String>? reviewedHttpAllow,
   }) async {
     if (!_initialized) await init();
+    final resolvedLocale = resolveHostLocale(locale);
+    final previousById = await _snapshotPluginsById(resolvedLocale);
     final info = await _ffi.mountDevDir(
       dir,
-      resolveHostLocale(locale),
+      resolvedLocale,
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
       reviewedHttpAllow: reviewedHttpAllow,
     );
+    await _reconcileSettingsAfterReplace(previousById[info.id], info);
     invalidateDependenciesCache(pluginId: info.id);
     invalidateUiSpecCache(pluginId: info.id);
     return info;
@@ -580,10 +587,222 @@ final class PluginService implements PluginDownloadClient {
 
   Future<ffi.PluginInfo> reload(String id, {String? locale}) async {
     if (!_initialized) await init();
-    final info = await _ffi.reload(id, resolveHostLocale(locale));
+    final resolvedLocale = resolveHostLocale(locale);
+    final previousById = await _snapshotPluginsById(resolvedLocale);
+    final info = await _ffi.reload(id, resolvedLocale);
+    _reconcileAgentCommands(previousById[info.id], info, sameOrigin: true);
+    await _scrubMismatchedSettings(info);
     invalidateDependenciesCache(pluginId: id);
     invalidateUiSpecCache(pluginId: id);
     return info;
+  }
+
+  Future<Map<String, ffi.PluginInfo>> _snapshotPluginsById(
+    String locale,
+  ) async {
+    try {
+      return {for (final p in await _ffi.list(locale)) p.id: p};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static bool _samePluginOrigin(ffi.PluginInfo prev, ffi.PluginInfo next) {
+    if (prev.isDev != next.isDev) return false;
+    if (prev.publisherKey != next.publisherKey) return false;
+    if (prev.signer == next.signer) return true;
+    final oldSigner = prev.signer;
+    final newSigner = next.signer;
+    if (oldSigner == null || newSigner == null) return false;
+    return PluginCatalog.isInstalledFirstPartyKey(oldSigner) &&
+        PluginCatalog.trustedFirstPartyKeys.contains(newSigner);
+  }
+
+  Future<void> _reconcileSettingsAfterReplace(
+    ffi.PluginInfo? prev,
+    ffi.PluginInfo next,
+  ) async {
+    final sameOrigin = prev == null || _samePluginOrigin(prev, next);
+    _reconcileAgentCommands(prev, next, sameOrigin: sameOrigin);
+    if (!sameOrigin) {
+      if (await PluginSettings.remove(next.id)) {
+        PluginBackup.touchUpdatedAt();
+      }
+      return;
+    }
+    await _scrubMismatchedSettings(next);
+  }
+
+  /// Reconciles stored agent command grants against a refreshed plugin list
+  /// (covering startup and dev-watcher hot reloads that bypass `PluginService`
+  /// mutation methods).
+  void reconcileAgentCommandsSnapshot(
+    List<ffi.PluginInfo>? prevPlugins,
+    List<ffi.PluginInfo> nextPlugins,
+  ) {
+    if (!getIt.isRegistered<SettingStore>()) return;
+    final prevById = prevPlugins == null
+        ? null
+        : {for (final p in prevPlugins) p.id: p};
+    for (final next in nextPlugins) {
+      final allowed = agentCommandsFor(next.id);
+      if (allowed.isEmpty) continue;
+      if (prevById != null) {
+        final prev = prevById[next.id];
+        final changed =
+            prev == null ||
+            prev.generation != next.generation ||
+            prev.wasmDigest != next.wasmDigest ||
+            prev.revoked != next.revoked ||
+            prev.tripped != next.tripped ||
+            !_stringListsEqual(prev.permissions, next.permissions) ||
+            !_stringListsEqual(prev.approvedPermissions, next.approvedPermissions) ||
+            !_stringListsEqual(prev.pendingPermissions, next.pendingPermissions) ||
+            !_stringListsEqual(prev.execAllow, next.execAllow) ||
+            !_stringListsEqual(prev.httpAllow, next.httpAllow);
+        if (changed) {
+          _reconcileAgentCommands(
+            prev,
+            next,
+            sameOrigin: prev != null && _samePluginOrigin(prev, next),
+          );
+          continue;
+        }
+      }
+      if (next.revoked != null) {
+        setAgentCommands(next.id, const {});
+        continue;
+      }
+      final valid = {
+        for (final c in next.commands)
+          if (c.tool != null) c.id,
+      };
+      final kept = allowed.where(valid.contains).toSet();
+      if (kept.length != allowed.length) {
+        setAgentCommands(next.id, kept);
+      }
+    }
+  }
+
+  static bool _stringListsEqual(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _execAllowWidened(List<String> prev, List<String> next) {
+    final prevSet = prev.toSet();
+    return next.any((entry) => !prevSet.contains(entry));
+  }
+
+  static bool _httpAllowWidened(List<String> prev, List<String> next) {
+    if (prev.isEmpty) return next.isNotEmpty;
+    if (next.isEmpty) return true;
+    final prevSet = {for (final s in prev) s.toLowerCase()};
+    return next.any((entry) => !prevSet.contains(entry.toLowerCase()));
+  }
+
+  /// Revokes per-command agent consent when a plugin changes origin, widens
+  /// permissions/allowlists, is revoked, or alters a command's agent-consent
+  /// contract.
+  void _reconcileAgentCommands(
+    ffi.PluginInfo? prev,
+    ffi.PluginInfo next, {
+    required bool sameOrigin,
+  }) {
+    final allowed = agentCommandsFor(next.id);
+    if (allowed.isEmpty) return;
+    if (!sameOrigin || prev == null || next.revoked != null) {
+      setAgentCommands(next.id, const {});
+      return;
+    }
+    final prevApproved = prev.approvedPermissions.toSet();
+    final widened =
+        next.pendingPermissions.isNotEmpty ||
+        next.permissions.any((p) => !prevApproved.contains(p)) ||
+        _execAllowWidened(prev.execAllow, next.execAllow) ||
+        _httpAllowWidened(prev.httpAllow, next.httpAllow);
+    if (widened) {
+      setAgentCommands(next.id, const {});
+      return;
+    }
+    final prevById = {for (final c in prev.commands) c.id: c};
+    final nextById = {for (final c in next.commands) c.id: c};
+    final kept = <String>{};
+    for (final cmdId in allowed) {
+      final oldCmd = prevById[cmdId];
+      final newCmd = nextById[cmdId];
+      if (oldCmd != null &&
+          newCmd != null &&
+          _sameAgentContract(oldCmd, newCmd)) {
+        kept.add(cmdId);
+      }
+    }
+    if (kept.length != allowed.length) {
+      setAgentCommands(next.id, kept);
+    }
+  }
+
+  static bool _sameAgentContract(ffi.PluginCommand a, ffi.PluginCommand b) {
+    if (a.tool == null || b.tool == null || a.tool != b.tool) return false;
+    if (a.id != b.id ||
+        a.title != b.title ||
+        a.description != b.description ||
+        a.destructive != b.destructive ||
+        a.contexts.length != b.contexts.length ||
+        a.args.length != b.args.length) {
+      return false;
+    }
+    for (var i = 0; i < a.contexts.length; i++) {
+      if (a.contexts[i] != b.contexts[i]) return false;
+    }
+    for (var i = 0; i < a.args.length; i++) {
+      final x = a.args[i];
+      final y = b.args[i];
+      if (x.key != y.key ||
+          x.title != y.title ||
+          x.description != y.description ||
+          x.required_ != y.required_ ||
+          x.value != y.value ||
+          x.kind != y.kind) {
+        return false;
+      }
+      if (x.kind case ffi.PluginSettingKind_Select(options: final ao)) {
+        final bo = (y.kind as ffi.PluginSettingKind_Select).options;
+        if (ao.length != bo.length) return false;
+        for (var j = 0; j < ao.length; j++) {
+          if (ao[j] != bo[j]) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  Future<void> _scrubMismatchedSettings(ffi.PluginInfo info) async {
+    if (!info.hasSettings) return;
+    try {
+      final fields = await _ffi.settings(info.id, '{}', 'en');
+      final secretKeys = <String>{};
+      final valueKeys = <String>{};
+      for (final field in fields) {
+        if (field.kind is ffi.PluginSettingKind_Secret) {
+          secretKeys.add(field.key);
+        } else {
+          valueKeys.add(field.key);
+        }
+      }
+      if (await PluginSettings.scrubMismatched(
+        info.id,
+        secretKeys: secretKeys,
+        valueKeys: valueKeys,
+      )) {
+        PluginBackup.touchUpdatedAt();
+      }
+    } catch (_) {
+      // Best-effort cleanup; ignore when runtime cannot query settings yet.
+    }
   }
 
   /// Takes in the official catalog's list of withdrawn plugins ([raw], its
@@ -610,11 +829,21 @@ final class PluginService implements PluginDownloadClient {
     String? expectedVersion,
   }) async {
     if (!_initialized) await init();
+    final resolvedLocale = resolveHostLocale(locale);
+    final previousById = await _snapshotPluginsById(resolvedLocale);
     final info = await _ffi.rollback(
       id,
-      resolveHostLocale(locale),
+      resolvedLocale,
       expectedVersion: expectedVersion,
     );
+    _reconcileAgentCommands(
+      previousById[info.id],
+      info,
+      sameOrigin:
+          previousById[info.id] != null &&
+          _samePluginOrigin(previousById[info.id]!, info),
+    );
+    await _scrubMismatchedSettings(info);
     invalidateDependenciesCache(pluginId: id);
     invalidateDependenciesCache(pluginId: info.id);
     invalidateUiSpecCache(pluginId: id);
@@ -718,7 +947,8 @@ final class PluginService implements PluginDownloadClient {
       id,
       values: {
         for (final MapEntry(:key, :value) in values.entries)
-          if (!secret.contains(key)) key: value,
+          if (!secret.contains(key))
+            key: value is String && value.isEmpty ? null : value,
       },
       secrets: {
         for (final MapEntry(:key, :value) in values.entries)
@@ -831,12 +1061,14 @@ final class PluginService implements PluginDownloadClient {
     String? serverId,
     String? locale,
     PluginSudoPrompt? sudoPrompt,
+    bool unattended = false,
   }) => _recorded(
     container: container,
     pluginId: pluginId,
     serverId: serverId,
     entryPoint: '${kind.name}.$method',
-    sudoPrompt: sudoPrompt,
+    sudoPrompt: unattended ? null : sudoPrompt,
+    unattended: unattended,
     call: (hostCall) => _ffi.invoke(
       ffi.PluginInvokeRequest(
         pluginId: pluginId,
@@ -865,13 +1097,15 @@ final class PluginService implements PluginDownloadClient {
     String? serverId,
     String? locale,
     PluginSudoPrompt? sudoPrompt,
+    bool unattended = false,
   }) => _recorded(
     container: container,
     pluginId: pluginId,
     serverId: serverId,
     entryPoint: 'command.$command',
-    sudoPrompt: sudoPrompt,
+    sudoPrompt: unattended ? null : sudoPrompt,
     cancel: cancel,
+    unattended: unattended,
     call: (hostCall) => _ffi.runCommand(
       pluginId,
       command,
@@ -897,7 +1131,9 @@ final class PluginService implements PluginDownloadClient {
   }
 
   /// Runs [command] of [pluginId] as an agent's [arguments], a JSON object, ask;
-  /// what it answers.
+  /// what it answers. Atomically validates `agent: true`, permissions, and
+  /// optional generation/digest in Rust under one registration snapshot, and
+  /// always runs unattended with no sudo password or schedule mutation rights.
   Future<String> runAgentCommand({
     required ProviderContainer container,
     required String pluginId,
@@ -905,26 +1141,34 @@ final class PluginService implements PluginDownloadClient {
     required String arguments,
     required PluginCancelHandle cancel,
     String? serverId,
+    String? locale,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
   }) async {
     // Asked again: what was allowed when the tools were listed may not be now.
     if (!agentCommandsFor(pluginId).contains(command)) {
       throw const ffi.PluginBridgeError.permissionDenied(permission: 'agent');
     }
     if (!_initialized) await init();
-    final call = await _ffi.toolCall(
-      pluginId,
-      command,
-      arguments,
-      serverId: serverId,
-    );
-    final answer = await runCommand(
+    final answer = await _recorded(
       container: container,
       pluginId: pluginId,
-      command: command,
-      target: call.target,
-      args: (jsonDecode(call.args) as Map).cast(),
       serverId: serverId,
+      entryPoint: 'command.$command',
+      sudoPrompt: null,
       cancel: cancel,
+      unattended: true,
+      call: (hostCall) => _ffi.runAgentCommand(
+        pluginId,
+        command,
+        arguments,
+        cancel,
+        hostCall,
+        serverId: serverId,
+        locale: resolveHostLocale(locale),
+        expectedGeneration: expectedGeneration,
+        expectedWasmDigest: expectedWasmDigest,
+      ),
     );
     return switch (answer) {
       ffi.PluginCommandAnswer_Done(:final text) => text ?? 'Done.',
@@ -940,6 +1184,7 @@ final class PluginService implements PluginDownloadClient {
   }
 
   void setAgentCommands(String pluginId, Set<String> commands) {
+    if (!getIt.isRegistered<SettingStore>()) return;
     final prop = Stores.setting.pluginAgentCommands;
     prop.put({
       for (final e in prop.fetch().entries)
@@ -961,6 +1206,7 @@ final class PluginService implements PluginDownloadClient {
     call,
     PluginSudoPrompt? sudoPrompt,
     PluginCancelHandle? cancel,
+    bool unattended = false,
   }) async {
     if (serverId != null &&
         serverId.isNotEmpty &&
@@ -989,10 +1235,11 @@ final class PluginService implements PluginDownloadClient {
           pluginId: pluginId,
           serverId: serverId,
           call: hostCall,
-          sudoPrompt: sudoPrompt,
+          sudoPrompt: unattended ? null : sudoPrompt,
           cancel: cancel,
           hostCallCounts: hostCalls,
           expectedTargetIdentity: startTargetIdentity,
+          unattended: unattended,
         ),
       );
     } catch (e) {
@@ -1193,23 +1440,68 @@ final class PluginService implements PluginDownloadClient {
   }
 
   /// Asks the plugins allowed on [serverId] that guard [action] whether it may be
-  /// done there; those that object.
+  /// done there; those that object. Runs unattended with per-plugin shared
+  /// cancellation deadlines bounded by each guard's declared `timeoutMs` so a
+  /// timed-out guard never leaves an orphaned SSH command running on the server.
   Future<List<ffi.PluginObjection>> guard({
     required ProviderContainer container,
     required String serverId,
     required ffi.PluginGuardedAction action,
+    Map<String, int> timeoutByPlugin = const {},
   }) async {
     if (!_initialized) await init();
     final denied = _deniedPluginsFor(serverId);
+    final startedAt = DateTime.now();
+    final guardCancel = LocalPluginCancelHandle();
+    final timers = <Timer>{};
     try {
       return await _ffi.guard(
         action,
-        _whileConnected(container, serverId),
+        (pluginId, call) async {
+          if (_runsCommand(call) && !_canRunGuardCommand(container, serverId)) {
+            return const ffi.PluginHostReply.unavailable(
+              detail: 'serverNotConnected',
+            );
+          }
+          final timeoutMs = (timeoutByPlugin[pluginId] ?? 10000).clamp(
+            100,
+            10000,
+          );
+          final deadline = startedAt.add(Duration(milliseconds: timeoutMs));
+          final remaining = deadline.difference(DateTime.now());
+          if (guardCancel.isCancelled || remaining <= Duration.zero) {
+            return const ffi.PluginHostReply.cancelled();
+          }
+          final callCancel = LocalPluginCancelHandle();
+          unawaited(guardCancel.onCancel.then((_) => callCancel.cancel()));
+          final timer = Timer(remaining, callCancel.cancel);
+          timers.add(timer);
+          try {
+            return await handleHostCall(
+              container: container,
+              pluginId: pluginId,
+              serverId: serverId,
+              call: call,
+              cancel: callCancel,
+              unattended: true,
+            );
+          } finally {
+            timer.cancel();
+            timers.remove(timer);
+            callCancel.dispose();
+          }
+        },
         targetId: serverId,
         excludedPlugins: denied.isEmpty ? null : denied,
         locale: resolveHostLocale(null),
       );
     } finally {
+      for (final t in timers) {
+        t.cancel();
+      }
+      timers.clear();
+      guardCancel.cancel();
+      guardCancel.dispose();
       _syncMetricRevision(container, serverId);
     }
   }
@@ -1249,9 +1541,27 @@ final class PluginService implements PluginDownloadClient {
           pluginId: pluginId,
           serverId: serverId,
           call: call,
+          unattended: true,
         );
       };
 
+  /// Guards run right before an active user or MCP action on [serverId], where
+  /// command execution may connect via `ensureExec`/Monitor without status
+  /// polling having advanced `ServerConn` yet.
+  static bool _canRunGuardCommand(
+    ProviderContainer container,
+    String serverId,
+  ) {
+    try {
+      if (serverId == LocalDevice.id) return LocalDevice.isOffered;
+      final spi = container.read(serversProvider).servers[serverId];
+      if (spi == null) return false;
+      if (SpiRouteQuery.isLocalServer(spi)) return LocalDevice.isOffered;
+      return true;
+    } on StateError {
+      return false;
+    }
+  }
   static bool _isConnected(ProviderContainer container, String serverId) {
     try {
       if (serverId == LocalDevice.id) return LocalDevice.isOffered;
@@ -1591,6 +1901,7 @@ final class PluginService implements PluginDownloadClient {
     PluginCancelHandle? cancel,
     Map<String, int>? hostCallCounts,
     String? expectedTargetIdentity,
+    bool unattended = false,
   }) => _capabilities.handleHostCall(
     container: container,
     pluginId: pluginId,
@@ -1601,6 +1912,7 @@ final class PluginService implements PluginDownloadClient {
     cancel: cancel,
     hostCallCounts: hostCallCounts,
     expectedTargetIdentity: expectedTargetIdentity,
+    unattended: unattended,
   );
 
   /// Maps Monitor's `/api/v1/apps/{id}/schedules*` HTTP response into the

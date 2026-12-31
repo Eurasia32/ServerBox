@@ -15,7 +15,7 @@ pub use sbm_app_runtime::{sign, value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use sbm_app_runtime::breaker::{Breaker, Tripped};
@@ -24,6 +24,7 @@ use sbm_app_runtime::revocation::Revocations;
 use sbm_app_runtime::runtime::{ExportKind, InvokeError};
 use serde::Serialize;
 use serde_json::Value;
+use tokio::sync::{Semaphore, watch};
 
 use crate::stacks::job::{Job, JobSlot, JobView};
 use crate::utils::lock::LockExt;
@@ -40,6 +41,11 @@ const MAX_BACKGROUND_RUNS: usize = 4;
 /// Apps told of a lifecycle event at once: each holds an instance, so apart
 /// from the calls'. One more waits its turn.
 const MAX_HOOK_RUNS: usize = 4;
+/// Total concurrent guard invocations across all apps.
+const MAX_GUARD_RUNS: usize = 16;
+/// Per-app concurrency cap for guards so one stuck fail-closed guard cannot
+/// monopolize `guard_slots` and starve unrelated apps/actions.
+const MAX_GUARDS_PER_APP: usize = 2;
 
 /// This agent, for `minHostVersion` and `maxHostVersion`.
 pub fn host() -> sbm_app_runtime::package::Host {
@@ -189,18 +195,34 @@ impl Drop for Scratch {
     }
 }
 
+type BackendLoadOutcome = Result<Arc<Backend>, LoadError>;
+
+/// Shared compilation cell for one component digest: a caller timing out while
+/// waiting does not cancel or discard the single background Wasmtime compile.
+#[derive(Default)]
+struct BackendCell {
+    loaded: OnceLock<Arc<Backend>>,
+    inflight: Mutex<Option<watch::Receiver<Option<BackendLoadOutcome>>>>,
+}
+
+impl BackendCell {
+    fn get(&self) -> Option<&Arc<Backend>> {
+        self.loaded.get()
+    }
+}
+
 pub struct Apps {
     /// `<database dir>/apps/cache`: compiled components (a protected tree).
     cache: PathBuf,
     /// `<database dir>/apps/data/<app id>`: each app's own folder.
     data: PathBuf,
     /// One cell per component, so concurrent first calls compile it once.
-    backends: Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Arc<Backend>>>>>,
+    backends: Mutex<HashMap<String, Arc<BackendCell>>>,
     jobs: Mutex<HashMap<String, Slot>>,
-    pub calls: Arc<tokio::sync::Semaphore>,
-    pub job_slots: Arc<tokio::sync::Semaphore>,
+    pub calls: Arc<Semaphore>,
+    pub job_slots: Arc<Semaphore>,
     /// Concurrency cap for background watches and scheduled maintenance tasks.
-    pub background_slots: Arc<tokio::sync::Semaphore>,
+    pub background_slots: Arc<Semaphore>,
     /// Shared per-host metric data plane (`sbm:app/metrics`).
     pub metrics: Arc<sbm_app_runtime::metrics::MetricStore>,
     /// Isolated per-plugin SQLite stores (`apps/stores/<app_id>/store.db`).
@@ -218,9 +240,12 @@ pub struct Apps {
     /// What each app was told through `sbm:app/hooks`.
     pub hooks: Mutex<hooks::Hooks>,
     /// Concurrency cap for lifecycle hooks.
-    pub hook_slots: Arc<tokio::sync::Semaphore>,
+    pub hook_slots: Arc<Semaphore>,
     /// Concurrency cap for guards, apart from the hooks': an action waits for them.
-    pub guard_slots: tokio::sync::Semaphore,
+    pub guard_slots: Arc<Semaphore>,
+    /// Per-app guard concurrency semaphores preventing a single slow/hung guard
+    /// app from starving `guard_slots` globally.
+    guard_per_app: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// Each app's faults in a row, and why it is stopped once it is. In memory:
     /// a restarted agent gives it another try.
     breakers: Mutex<HashMap<String, (Breaker, Option<Tripped>)>>,
@@ -253,9 +278,44 @@ pub struct Apps {
     /// removals cannot double-fire `PluginDisabling` or delete the app while an
     /// earlier request is still running its last-call hook.
     removing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Per-app cancellation tokens for in-flight agent commands so revoking
+    /// agent consent (`PUT /apps/{id}/agent`) or replacing/halting an app
+    /// stops running agent calls immediately without disrupting probes/jobs.
+    agent_cancels: Mutex<HashMap<String, Vec<(u64, fl_pi_llm::host::Cancel)>>>,
+    next_agent_cancel: AtomicU64,
     /// Dropped last so SQLite stores and wasm caches release all file handles
     /// before removing the temporary test directory (critical on Windows).
     _scratch: Option<Scratch>,
+}
+
+/// RAII registration of an in-flight agent command's cancellation token.
+pub struct AgentCancelGuard {
+    apps: Arc<Apps>,
+    app_id: String,
+    id: u64,
+    cancel: fl_pi_llm::host::Cancel,
+    forwarder: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl AgentCancelGuard {
+    pub fn cancel(&self) -> fl_pi_llm::host::Cancel {
+        self.cancel.clone()
+    }
+}
+
+impl Drop for AgentCancelGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.forwarder.take() {
+            handle.abort();
+        }
+        let mut map = self.apps.agent_cancels.locked();
+        if let Some(list) = map.get_mut(&self.app_id) {
+            list.retain(|(entry_id, _)| *entry_id != self.id);
+            if list.is_empty() {
+                map.remove(&self.app_id);
+            }
+        }
+    }
 }
 
 /// RAII guard holding a per-app removal lock and pruning the map entry once idle.
@@ -295,9 +355,9 @@ impl Apps {
             data: dir.join("data"),
             backends: Mutex::default(),
             jobs: Mutex::default(),
-            calls: Arc::new(tokio::sync::Semaphore::new(MAX_CALLS)),
-            job_slots: Arc::new(tokio::sync::Semaphore::new(MAX_JOBS)),
-            background_slots: Arc::new(tokio::sync::Semaphore::new(MAX_BACKGROUND_RUNS)),
+            calls: Arc::new(Semaphore::new(MAX_CALLS)),
+            job_slots: Arc::new(Semaphore::new(MAX_JOBS)),
+            background_slots: Arc::new(Semaphore::new(MAX_BACKGROUND_RUNS)),
             metrics: Arc::new(sbm_app_runtime::metrics::MetricStore::new()),
             stores: Arc::new(store::PluginStoreManager::new(dir.join("stores"))),
             probe_scheduler: Mutex::new(sbm_app_runtime::probes::ProbeScheduler::new()),
@@ -326,8 +386,9 @@ impl Apps {
             )),
             revoked: Mutex::default(),
             revoking: tokio::sync::Mutex::new(()),
-            hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
-            guard_slots: tokio::sync::Semaphore::new(MAX_HOOK_RUNS),
+            hook_slots: Arc::new(Semaphore::new(MAX_HOOK_RUNS)),
+            guard_slots: Arc::new(Semaphore::new(MAX_GUARD_RUNS)),
+            guard_per_app: Mutex::default(),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
             background_cancels: Mutex::default(),
@@ -335,32 +396,125 @@ impl Apps {
             data_io_lock: Mutex::default(),
             first_party: tokio::sync::Mutex::const_new(()),
             removing: Mutex::default(),
+            agent_cancels: Mutex::default(),
+            next_agent_cancel: AtomicU64::new(1),
+        }
+    }
+
+    /// Registers an in-flight agent command cancellation token for [app_id],
+    /// forwarding any caller-provided [outer] cancel into it.
+    pub fn register_agent_cancel(
+        self: &Arc<Self>,
+        app_id: &str,
+        outer: Option<fl_pi_llm::host::Cancel>,
+    ) -> AgentCancelGuard {
+        let cancel = fl_pi_llm::host::Cancel::new();
+        let id = self.next_agent_cancel.fetch_add(1, Ordering::Relaxed);
+        self.agent_cancels.locked().entry(app_id.to_string()).or_default().push((id, cancel.clone()));
+        let forwarder = outer.and_then(|outer| {
+            if outer.is_cancelled() {
+                cancel.cancel();
+                None
+            } else {
+                let inner = cancel.clone();
+                Some(tokio::spawn(async move {
+                    outer.cancelled().await;
+                    inner.cancel();
+                }))
+            }
+        });
+        AgentCancelGuard { apps: self.clone(), app_id: app_id.to_string(), id, cancel, forwarder }
+    }
+
+    /// Returns the per-app guard concurrency semaphore for [app_id] only if
+    /// its lifecycle epoch still equals [expected_epoch], avoiding orphan map
+    /// entries when an app was removed or replaced concurrently.
+    pub fn guard_app_semaphore_if_epoch(&self, app_id: &str, expected_epoch: u64) -> Option<Arc<Semaphore>> {
+        let mut map = self.guard_per_app.locked();
+        if self.probe_app_epoch(app_id) != expected_epoch {
+            return None;
+        }
+        Some(
+            map.entry(app_id.to_string())
+                .or_insert_with(|| Arc::new(Semaphore::new(MAX_GUARDS_PER_APP)))
+                .clone(),
+        )
+    }
+
+    /// Cancels all in-flight agent commands for [app_id].
+    pub fn cancel_agent_commands(&self, app_id: &str) {
+        let tokens: Vec<fl_pi_llm::host::Cancel> = {
+            let map = self.agent_cancels.locked();
+            map.get(app_id).map(|v| v.iter().map(|(_, c)| c.clone()).collect()).unwrap_or_default()
+        };
+        for token in tokens {
+            token.cancel();
+        }
+    }
+
+    /// Cancels all in-flight agent commands across every app.
+    pub fn cancel_all_agent_commands(&self) {
+        let tokens: Vec<fl_pi_llm::host::Cancel> = {
+            let map = self.agent_cancels.locked();
+            map.values().flat_map(|v| v.iter().map(|(_, c)| c.clone())).collect()
+        };
+        for token in tokens {
+            token.cancel();
         }
     }
 
     /// The backend whose component's digest is [sha256], compiled from
     /// [bytes] (read only when it is not loaded yet) off the executor.
+    /// Compilation runs in a detached task so one caller's timeout never
+    /// discards a shared in-flight compile or triggers duplicate compile storms.
     pub async fn backend(&self, sha256: &str, bytes: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Result<Arc<Backend>, LoadError> {
         let cell = self.backends.locked().entry(sha256.to_string()).or_default().clone();
-        let (sha, cache) = (sha256.to_string(), self.cache.clone());
-        let result = cell
-            .get_or_try_init(|| async move {
-                let backend = tokio::task::spawn_blocking(move || {
-                    let bytes = bytes().ok_or_else(|| LoadError::Invalid("missing".into()))?;
-                    Backend::load(&bytes, &sha, &cache)
-                })
-                .await
-                .map_err(|e| LoadError::Invalid(e.to_string()))??;
-                Ok(Arc::new(backend))
-            })
-            .await
-            .cloned();
+        if let Some(loaded) = cell.get() {
+            return Ok(loaded.clone());
+        }
+        let mut rx = {
+            let mut inflight = cell.inflight.locked();
+            if let Some(loaded) = cell.get() {
+                return Ok(loaded.clone());
+            }
+            if let Some(existing) = inflight.as_ref() {
+                existing.clone()
+            } else {
+                let (tx, rx) = watch::channel(None);
+                *inflight = Some(rx.clone());
+                let (sha, cache, cell_bg) = (sha256.to_string(), self.cache.clone(), cell.clone());
+                tokio::spawn(async move {
+                    let loaded = tokio::task::spawn_blocking(move || {
+                        let bytes = bytes().ok_or_else(|| LoadError::Invalid("missing".into()))?;
+                        Backend::load(&bytes, &sha, &cache)
+                    })
+                    .await
+                    .map_err(|e| LoadError::Invalid(e.to_string()))
+                    .and_then(|res| res)
+                    .map(Arc::new);
+                    if let Ok(ref backend) = loaded {
+                        let _ = cell_bg.loaded.set(backend.clone());
+                    }
+                    *cell_bg.inflight.locked() = None;
+                    let _ = tx.send(Some(loaded));
+                });
+                rx
+            }
+        };
+        let result = match rx.wait_for(|v| v.is_some()).await {
+            Ok(guard) => guard.clone().expect("wait_for matched Some"),
+            Err(_) => cell
+                .get()
+                .cloned()
+                .ok_or_else(|| LoadError::Invalid("backend loader dropped".into())),
+        };
         if result.is_err() {
-            // Avoid leaking an empty OnceCell entry after a failed load when no
-            // other caller holds the same cell.
             let mut backends = self.backends.locked();
             if backends.get(sha256).is_some_and(|cur| {
-                Arc::ptr_eq(cur, &cell) && !cell.initialized() && Arc::strong_count(&cell) == 2
+                Arc::ptr_eq(cur, &cell)
+                    && cur.get().is_none()
+                    && cur.inflight.locked().is_none()
+                    && Arc::strong_count(cur) == 2
             }) {
                 backends.remove(sha256);
             }
@@ -417,10 +571,12 @@ impl Apps {
         self.watch_last_run.locked().retain(|(id, _), _| id != app_id);
         self.notice_limiter.locked().remove_plugin(app_id);
         let (new_epoch, old_cancel) = {
+            let mut guard_sems = self.guard_per_app.locked();
             let mut cancels = self.background_cancels.locked();
             let mut epochs = self.probe_app_epochs.locked();
             epochs.bump_app(app_id);
             let epoch = epochs.current(app_id);
+            guard_sems.remove(app_id);
             (epoch, cancels.remove(app_id).map(|(_, tx)| tx))
         };
         if let Some(tx) = old_cancel {
@@ -429,6 +585,7 @@ impl Apps {
         // After the epoch: a hook visit writes only while it still holds.
         self.hooks.locked().forget(app_id);
         self.breakers.locked().remove(app_id);
+        self.cancel_agent_commands(app_id);
         new_epoch
     }
 
@@ -527,6 +684,7 @@ impl Apps {
             }
             // After bumping epoch: drop cached subscriptions and rate state.
             self.hooks.locked().forget(id);
+            self.cancel_agent_commands(id);
         }
         now
     }
@@ -710,9 +868,11 @@ impl Apps {
     /// sender before the drain completes.
     pub fn end_all_jobs(&self) {
         let (jobs, cancels): (Vec<Arc<AppJob>>, Vec<tokio::sync::watch::Sender<bool>>) = {
+            let mut guard_sems = self.guard_per_app.locked();
             let mut cancels = self.background_cancels.locked();
             let mut epochs = self.probe_app_epochs.locked();
             epochs.bump_all();
+            guard_sems.clear();
             let jobs = self
                 .jobs
                 .locked()
@@ -733,6 +893,7 @@ impl Apps {
         // After the epoch, as in [`Self::remove_plugin_probes`].
         self.hooks.locked().forget_all();
         self.breakers.locked().clear();
+        self.cancel_all_agent_commands();
     }
 
     /// [app] went: its folder too.

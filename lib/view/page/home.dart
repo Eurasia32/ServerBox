@@ -26,6 +26,7 @@ import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/url.dart';
+import 'package:server_box/data/store/local_vault_service.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
@@ -470,11 +471,15 @@ class _HomePageState extends ConsumerState<HomePage>
       }
     }
     return {
-      ?keys.activatorOf(KbCommand.appCommands): () =>
-          unawaited(showPluginPalette(context)),
+      ?keys.activatorOf(KbCommand.appCommands): () {
+        if (LocalVault.isLocked) return;
+        unawaited(showPluginPalette(context));
+      },
       for (final MapEntry(key: chord, value: offered) in byChord.entries)
-        ?KbChord.activator(chord): () =>
-            unawaited(runPluginCommandAnywhere(context, offered)),
+        ?KbChord.activator(chord): () {
+          if (LocalVault.isLocked) return;
+          unawaited(runPluginCommandAnywhere(context, offered));
+        },
     };
   }
 
@@ -697,7 +702,9 @@ class _HomePageState extends ConsumerState<HomePage>
               case KbCommand.appSettings:
                 _openSettings();
               case KbCommand.appCommands:
-                unawaited(showPluginPalette(context));
+                if (!LocalVault.isLocked) {
+                  unawaited(showPluginPalette(context));
+                }
               default:
             }
             return null;

@@ -11,7 +11,7 @@ use tar::Archive;
 use thiserror::Error;
 
 use crate::commands::{CommandDef, validate_commands};
-use crate::guards::GuardDef;
+use crate::guards::{GuardDef, OnFailure};
 use crate::image::{
     MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
     validate_packaged_image,
@@ -141,6 +141,41 @@ pub fn validate_exec_invocation(argv: &[String], allow: &[String]) -> Result<(),
         return Err(format!("executable `{program}` is not in manifest execAllow"));
     }
     Ok(())
+}
+
+/// Returns true if [next] adds any executable not present in [prev].
+pub fn exec_allow_widened(prev: &[String], next: &[String]) -> bool {
+    let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
+    next.iter().any(|entry| !prev_set.contains(entry.as_str()))
+}
+
+/// Returns true if [next] widens outbound HTTP egress relative to [prev],
+/// including adding explicit entries over an empty public-only policy or
+/// dropping an explicit allowlist back to empty (unrestricted public egress).
+pub fn http_allow_widened(prev: &[String], next: &[String]) -> bool {
+    if prev.is_empty() {
+        !next.is_empty()
+    } else if next.is_empty() {
+        true
+    } else {
+        let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
+        next.iter().any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
+    }
+}
+
+/// Returns true if [next] widens pre-action guard scope relative to [prev]
+/// (newly declares guards, adds guarded actions, tightens failure policy from
+/// fail-open to fail-closed, or increases the guard timeout budget).
+pub fn guards_widened(prev: Option<&GuardDef>, next: Option<&GuardDef>) -> bool {
+    let Some(next) = next else {
+        return false;
+    };
+    let Some(prev) = prev else {
+        return true;
+    };
+    next.actions.iter().any(|a| !prev.actions.contains(a))
+        || (prev.on_failure == OnFailure::Allow && next.on_failure == OnFailure::Deny)
+        || next.timeout_ms > prev.timeout_ms
 }
 
 /// Allowlisted host card slots a plugin's `ui.card` can blend into.

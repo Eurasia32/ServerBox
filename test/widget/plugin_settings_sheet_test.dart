@@ -154,20 +154,25 @@ void main() {
     ];
     await tester.enterText(field('Every'), '90');
     await save(tester);
-    expect(plugin.checked.single, {
-      'endpoint': '',
-      'every': 90,
-      'verbose': false,
-      'token': '',
-    });
+    expect(plugin.checked.single, {'endpoint': null, 'every': 90});
     expect(find.text(l10n.pluginSettingRequired), findsOneWidget);
     expect(find.text(l10n.pluginSettingRange('1', '60')), findsOneWidget);
     expect(PluginSettings.of(_id), isEmpty);
 
+    // Non-finite numbers (NaN / Infinity) are sent as typed strings instead of
+    // crashing JSON encoding with JsonUnsupportedObjectError.
+    plugin.problems = const [
+      PluginSettingProblem(key: 'every', error: PluginSettingError.wrongType),
+    ];
+    await tester.enterText(field('Every'), 'NaN');
+    await save(tester);
+    expect(plugin.checked.last['every'], 'NaN');
+    expect(find.text(l10n.pluginSettingNumber), findsOneWidget);
+
     // Typed again: no longer what was refused.
     await tester.enterText(field('Every'), '9');
     await tester.pump();
-    expect(find.text(l10n.pluginSettingRange('1', '60')), findsNothing);
+    expect(find.text(l10n.pluginSettingNumber), findsNothing);
   });
 
   testWidgets('what is saved is kept, told, and no secret is shown again', (
@@ -179,15 +184,10 @@ void main() {
     await tester.tap(find.text('Verbose'));
     await save(tester);
     expect(find.text(libL10n.save), findsNothing);
-    expect(PluginSettings.of(_id), {
-      'endpoint': 'http://a',
-      'every': 10,
-      'verbose': true,
-    });
+    // Untouched default `every: 10` is not persisted or reported as changed.
+    expect(PluginSettings.of(_id), {'endpoint': 'http://a', 'verbose': true});
     expect(plugin.events, const [
-      PluginHookEvent.settingsChanged(
-        keys: ['token', 'endpoint', 'every', 'verbose'],
-      ),
+      PluginHookEvent.settingsChanged(keys: ['token', 'endpoint', 'verbose']),
     ]);
     expect(plugin.only, [_id]);
 

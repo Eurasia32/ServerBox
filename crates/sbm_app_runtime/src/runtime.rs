@@ -1060,6 +1060,7 @@ impl wit::sbm::app::store::Host for StoreState {
 
 impl wit::sbm::app::settings::Host for StoreState {
     async fn get(&mut self, key: String) -> Result<Option<wit::sbm::app::settings::Value>, AppError> {
+        self.host.check_permission("settings")?;
         let def = self.host.settings().iter().find(|d| d.key == key).cloned();
         let Some(def) = def else { return Err(AppError::NotFound(key)) };
         let limit = self.host.store_read_timeout();
@@ -1650,7 +1651,9 @@ impl ComponentBackend {
 
     /// Whether the component answers for actions (`sbm:app/guards`).
     pub fn has_guards(&self) -> bool {
-        self.methods.contains_key(&(ExportKind::Guard, "check".into()))
+        self.methods
+            .get(&(ExportKind::Guard, "check".into()))
+            .is_some_and(|m| m.params.len() == 2)
     }
 
     /// Whether the component exports a compact server-detail card (`sbm:app/ui.card`).

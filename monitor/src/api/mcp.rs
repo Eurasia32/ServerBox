@@ -226,17 +226,33 @@ impl TokenHost {
         let Some(command) = self.apps.iter().find(|c| c.tool == name) else {
             return tool_error(format!("unknown tool: {name}"));
         };
-        // Recorded before it runs: it may end what records it.
+        let detail = format!("app {} command {}", command.app_id, command.def.id);
+        let prepared = match agent::prepare(&self.state, command, arguments).await {
+            Ok(p) => p,
+            Err(why) => {
+                let written = Event::new(Kind::Mcp, Action::Open, Outcome::Error)
+                    .subject(format!("api token '{}'", self.token_name))
+                    .remote_ip(self.remote_ip.clone())
+                    .detail(detail)
+                    .record(&self.state.db)
+                    .await;
+                if written {
+                    self.audited_before_run.store(true, Ordering::Relaxed);
+                }
+                return tool_error(why);
+            }
+        };
+        // Recorded after validation and before execution: it may end what records it.
         let written = Event::new(Kind::Mcp, Action::Open, Outcome::Ok)
             .subject(format!("api token '{}'", self.token_name))
             .remote_ip(self.remote_ip.clone())
-            .detail(format!("app {} command {}", command.app_id, command.def.id))
+            .detail(detail)
             .record(&self.state.db)
             .await;
         if written {
             self.audited_before_run.store(true, Ordering::Relaxed);
         }
-        match agent::run(&self.state, command, arguments).await {
+        match agent::execute(&self.state, prepared, None).await {
             Ok(text) => sbm_mcp::text(text.unwrap_or_else(|| "Done.".into())),
             Err(why) => tool_error(why),
         }

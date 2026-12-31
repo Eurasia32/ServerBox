@@ -10,12 +10,22 @@ type Objection = {
 }
 
 /// Who refused and why, a line for each, from the body of a `guarded` answer.
+/// Returns an empty string when `objections` is absent, malformed, or empty.
 export function guardedText(body: Record<string, unknown>): string {
   const ll = get(LL)
-  const objections = (body.objections ?? []) as Objection[]
-  return objections
-    .map(({ title: app, reason }) =>
-      reason === null ? ll.appGuardSilent({ app }) : reason ? ll.appGuardRefusedWhy({ app, reason }) : ll.appGuardRefused({ app }),
-    )
-    .join('\n')
+  if (!Array.isArray(body.objections)) return ''
+  const lines: string[] = []
+  for (const item of body.objections) {
+    if (!item || typeof item !== 'object') continue
+    const { title: app, reason } = item as Partial<Objection>
+    if (typeof app !== 'string' || !app) continue
+    if (reason === null) {
+      lines.push(ll.appGuardSilent({ app }))
+    } else if (typeof reason === 'string' && reason.length > 0) {
+      lines.push(ll.appGuardRefusedWhy({ app, reason }))
+    } else {
+      lines.push(ll.appGuardRefused({ app }))
+    }
+  }
+  return lines.join('\n')
 }

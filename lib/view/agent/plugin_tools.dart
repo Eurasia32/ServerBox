@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,12 +31,15 @@ abstract final class PluginAgentTools {
     final plugins = container.read(pluginsProvider).asData?.value.plugins;
     if (plugins == null || plugins.isEmpty) return const [];
     final state = container.read(pluginsProvider).requireValue;
+    final apiTools = buildForPlugins(plugins);
+    final seenNames = {for (final t in apiTools) t.name};
     return [
-      ...buildForPlugins(plugins),
+      ...apiTools,
       for (final offered in state.agentCommands(
         container.read(pluginServiceProvider),
       ))
-        PluginCommandAgentTool(offered),
+        if (seenNames.add(offered.command.tool!.name))
+          PluginCommandAgentTool(offered),
     ];
   }
 
@@ -106,6 +110,9 @@ final class PluginCommandAgentTool extends ToolFunc {
     final schema = (jsonDecode(command.tool!.schema) as Map)
         .cast<String, Object?>();
     if (!_onServer(command)) return schema;
+    final requiresServer = !command.contexts.contains(
+      ffi.PluginCommandContext.global,
+    );
     return {
       ...schema,
       'properties': {
@@ -115,7 +122,10 @@ final class PluginCommandAgentTool extends ToolFunc {
         },
         ...?(schema['properties'] as Map?)?.cast<String, Object?>(),
       },
-      'required': ['server_id', ...?(schema['required'] as List?)],
+      'required': [
+        if (requiresServer) 'server_id',
+        ...?(schema['required'] as List?),
+      ],
     };
   }
 
@@ -143,28 +153,90 @@ final class PluginCommandAgentTool extends ToolFunc {
   @override
   bool get allowAlways => false;
 
+  ffi.PluginInfo _livePlugin() {
+    try {
+      final container = AppContainer.container;
+      if (container.read(pluginsProvider.exists)) {
+        final live = container
+            .read(pluginsProvider)
+            .asData
+            ?.value
+            .byId(offered.plugin.id);
+        if (live != null) return live;
+      }
+    } catch (_) {}
+    return offered.plugin;
+  }
+
+  static String _clipSanitized(String raw, {int maxChars = 45}) {
+    final clean = sanitizeDisplayLabel(raw);
+    final runes = clean.runes;
+    if (runes.length <= maxChars) return clean;
+    return '${String.fromCharCodes(runes.take(maxChars))}...';
+  }
+
   @override
-  LlmEffect effect(Map<String, Object?> args) =>
-      offered.command.destructive || _runsAnything(offered.plugin)
-      ? LlmEffect.danger
-      : LlmEffect.change;
+  LlmEffect effect(Map<String, Object?> args) {
+    final live = _livePlugin();
+    return offered.command.destructive ||
+            live.pendingPermissions.isNotEmpty ||
+            _runsAnything(live)
+        ? LlmEffect.danger
+        : LlmEffect.change;
+  }
 
   @override
   String summary(Map<String, Object?> args) {
-    final server = args['server_id'];
+    final rawServer = _onServer(offered.command) ? args['server_id'] : null;
+    final server = rawServer is String && rawServer.trim().isNotEmpty
+        ? serverDisplayName(rawServer.trim())
+        : null;
     final rest = {...args}..remove('server_id');
     return [
-      l10nName,
-      if (server is String && server.isNotEmpty) '@ $server',
-      if (rest.isNotEmpty) PluginAgentTool._clipValue(rest),
+      sanitizeDisplayLabel(l10nName),
+      if (server != null && server.isNotEmpty) '@ $server',
+      if (rest.isNotEmpty) _clipSanitized(jsonEncode(rest)),
     ].join(' ');
   }
 
   @override
-  Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) {
+  Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    if (LocalVault.isLocked) {
+      throw const LlmException('ServerBox is locked.');
+    }
     final container = AppContainer.container;
     final service = container.read(pluginServiceProvider);
-    final server = args['server_id'];
+    final live = _livePlugin();
+    if (!live.enabled ||
+        live.pendingPermissions.isNotEmpty ||
+        live.revoked != null ||
+        live.tripped != null ||
+        live.generation != offered.plugin.generation ||
+        live.wasmDigest != offered.plugin.wasmDigest) {
+      throw const LlmException('The plugin changed; retry with updated tools.');
+    }
+    final rawServer = _onServer(offered.command) ? args['server_id'] : null;
+    final serverId = rawServer is String && rawServer.trim().isNotEmpty
+        ? rawServer.trim()
+        : null;
+    if (serverId != null &&
+        !offered.command.contexts.contains(ffi.PluginCommandContext.server) &&
+        args['target'] == null) {
+      throw const LlmException('target is required when server_id is specified.');
+    }
+    if (serverId != null && !LocalDevice.isOffered) {
+      final isLocal =
+          serverId == LocalDevice.id ||
+          switch (container.read(serversProvider).servers[serverId]) {
+            final spi? => SpiRouteQuery.isLocalServer(spi),
+            null => false,
+          };
+      if (isLocal) {
+        throw const LlmException(
+          'Local device execution is unavailable or disabled in ServerBox settings.',
+        );
+      }
+    }
     final cancel = service.createCancelHandle();
     unawaited(ctx.cancel.whenCancelled.then((_) => cancel.cancel()));
     return cancellable(ctx.cancel, () async {
@@ -174,9 +246,9 @@ final class PluginCommandAgentTool extends ToolFunc {
           pluginId: offered.plugin.id,
           command: offered.command.id,
           arguments: jsonEncode({...args}..remove('server_id')),
-          serverId: server is String && server.trim().isNotEmpty
-              ? server.trim()
-              : null,
+          serverId: serverId,
+          expectedGeneration: offered.plugin.generation,
+          expectedWasmDigest: offered.plugin.wasmDigest,
           cancel: cancel,
         );
         return LlmToolResult.text(said, details: {'plugin': offered.plugin.id});
@@ -299,6 +371,9 @@ final class PluginAgentTool extends ToolFunc {
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    if (LocalVault.isLocked) {
+      throw const LlmException('ServerBox is locked.');
+    }
     final container = AppContainer.container;
     final rawServer = args['server_id'];
     final serverId = rawServer is String && rawServer.trim().isNotEmpty
@@ -332,6 +407,7 @@ final class PluginAgentTool extends ToolFunc {
           method: method.name,
           args: callArgs,
           serverId: serverId,
+          unattended: true,
         );
         return LlmToolResult.text(raw, details: {'plugin': plugin.id});
       } on ffi.PluginBridgeError catch (e) {

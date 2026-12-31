@@ -986,6 +986,24 @@ final class PluginCatalog {
     if (!existingHttpAllow.containsAll(nextHttpAllow)) {
       return false;
     }
+    if (guardsWidened(installed.guards, preview.guards)) {
+      return false;
+    }
     return true;
+  }
+
+  /// Mirrors Rust `package::guards_widened`: returns true when [next] declares
+  /// guards where [prev] had none, adds guarded actions, tightens fail-open to
+  /// fail-closed, or increases the guard timeout budget.
+  static bool guardsWidened(
+    ffi.PluginGuardInfo? prev,
+    ffi.PluginGuardInfo? next,
+  ) {
+    if (next == null) return false;
+    if (prev == null) return true;
+    final prevActions = prev.actions.toSet();
+    return next.actions.any((a) => !prevActions.contains(a)) ||
+        (!prev.failClosed && next.failClosed) ||
+        next.timeoutMs > prev.timeoutMs;
   }
 }

@@ -98,6 +98,8 @@ pub async fn form(db: &SqlitePool, app_id: &str, defs: Vec<SettingDef>) -> Resul
 /// Why nothing was kept.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
+    #[error("app not found")]
+    NotFound,
     /// By key; none for a key the app does not declare.
     #[error("{0:?}")]
     Refused(BTreeMap<String, Option<SettingError>>),
@@ -105,6 +107,47 @@ pub enum SaveError {
     Sealed(#[from] crate::db::sealed::Error),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+}
+
+/// Removes stored rows whose storage table no longer matches the manifest's
+/// `secret` classification (e.g. a setting changed from `string` to `secret` or
+/// back on upgrade), so stale plaintext values never linger in backups.
+pub async fn scrub_mismatched(
+    conn: &mut SqliteConnection,
+    app_id: &str,
+    defs: &[SettingDef],
+) -> Result<(), sqlx::Error> {
+    for def in defs {
+        let other = if def.is_secret() { "desk_app_setting" } else { "desk_app_secret" };
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {other} WHERE app_id = ? AND key = ?")))
+            .bind(app_id)
+            .bind(&def.key)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Keeps [values] as the installed [app_id]'s settings, reading its current
+/// manifest inside the same `BEGIN IMMEDIATE` transaction so concurrent
+/// uninstalls or upgrades cannot leave orphan rows or validate against a stale
+/// schema.
+pub async fn save_installed(
+    db: &SqlitePool,
+    sealer: &Sealer,
+    app_id: &str,
+    values: Map<String, Value>,
+) -> Result<Vec<String>, SaveError> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let manifest: Option<String> =
+        sqlx::query_scalar("SELECT manifest FROM desk_app_package WHERE app_id = ?").bind(app_id).fetch_optional(&mut *tx).await?;
+    let Some(manifest) = manifest else {
+        return Err(SaveError::NotFound);
+    };
+    let defs = declared(&manifest);
+    let changed = save_in_tx(&mut tx, sealer, app_id, &defs, values).await?;
+    tx.commit().await?;
+    Ok(changed)
 }
 
 /// Keeps [values] as [app_id]'s settings, all of them or none; the keys that are
@@ -118,7 +161,19 @@ pub async fn save(
     values: Map<String, Value>,
 ) -> Result<Vec<String>, SaveError> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let stored = stored(&mut tx, app_id).await?;
+    let changed = save_in_tx(&mut tx, sealer, app_id, defs, values).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+async fn save_in_tx(
+    tx: &mut SqliteConnection,
+    sealer: &Sealer,
+    app_id: &str,
+    defs: &[SettingDef],
+    values: Map<String, Value>,
+) -> Result<Vec<String>, SaveError> {
+    let stored = stored(tx, app_id).await?;
     let mut refused = BTreeMap::new();
     let mut checked = Vec::new();
     for (key, value) in values {
@@ -139,6 +194,7 @@ pub async fn save(
     if !refused.is_empty() {
         return Err(SaveError::Refused(refused));
     }
+    scrub_mismatched(tx, app_id, defs).await?;
     let mut changed = Vec::new();
     for (def, value) in checked {
         let (table, column) = if def.is_secret() { ("desk_app_secret", "secret") } else { ("desk_app_setting", "value") };
@@ -173,7 +229,6 @@ pub async fn save(
         .await?;
         changed.push(def.key.clone());
     }
-    tx.commit().await?;
     Ok(changed)
 }
 
@@ -254,5 +309,43 @@ mod tests {
         assert_eq!(declared("{}"), []);
         assert_eq!(declared("not json"), []);
         assert_eq!(defs().iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), ["every", "token"]);
+    }
+
+    #[tokio::test]
+    async fn save_installed_refuses_absent_app_without_orphan_rows() {
+        let (db, sealer) = (db().await, Sealer::temporary());
+        let res = save_installed(&db, &sealer, APP, values(json!({ "every": 45 }))).await;
+        assert!(matches!(res, Err(SaveError::NotFound)));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM desk_app_setting").fetch_one(&db).await.unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn switching_between_secret_and_plain_scrubs_opposite_table() {
+        let (db, sealer) = (db().await, Sealer::temporary());
+        let plain_defs = declared(
+            &json!({ "settings": [{ "key": "api_key", "title": "Key", "type": "string" }] }).to_string(),
+        );
+        save(&db, &sealer, APP, &plain_defs, values(json!({ "api_key": "plaintext" }))).await.unwrap();
+
+        let secret_defs = declared(
+            &json!({ "settings": [{ "key": "api_key", "title": "Key", "type": "secret" }] }).to_string(),
+        );
+        save(&db, &sealer, APP, &secret_defs, values(json!({ "api_key": "sealed-secret" }))).await.unwrap();
+        let plain_left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM desk_app_setting WHERE app_id = ?")
+            .bind(APP)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(plain_left, 0);
+
+        // Flipping back to plain scrubs the sealed secret row immediately.
+        scrub_mismatched(&mut db.acquire().await.unwrap(), APP, &plain_defs).await.unwrap();
+        let secret_left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM desk_app_secret WHERE app_id = ?")
+            .bind(APP)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(secret_left, 0);
     }
 }

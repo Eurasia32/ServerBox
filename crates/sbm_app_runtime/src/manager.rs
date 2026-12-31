@@ -2,7 +2,7 @@
 //! explicit permission approval (preventing silent privilege escalation on
 //! upgrade/reload), and non-blocking local development directory watching.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -11,18 +11,20 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Semaphore, broadcast, watch};
+use tokio::time::{Instant as TokioInstant, timeout_at};
 use wasmtime::Engine;
 
 use crate::breaker::{Breaker, Tripped};
 use crate::commands::{CommandCall, CommandDef, CommandError, params_of};
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
-use crate::guards::{GUARD_PERMISSION, GuardedAction, Objection, OnFailure, ask_all};
+use crate::guards::{GUARD_PERMISSION, GuardDef, GuardedAction, Objection, OnFailure, ask_all};
 use crate::hooks::{HookEvent, HookKind, HookRate, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
 use crate::package::{
-    Host, LoadedPackage, MAX_PACKAGE_BYTES, Manifest, PackageError, load_dev_dir, load_fsba, read_bounded,
+    Host, LoadedPackage, MAX_PACKAGE_BYTES, Manifest, PackageError, exec_allow_widened,
+    guards_widened, http_allow_widened, load_dev_dir, load_fsba, read_bounded,
     read_dev_dir_image_asset, read_file_bounded, read_fsba_image_asset,
 };
 use crate::probes::{
@@ -299,6 +301,8 @@ pub struct PackagePreview {
     pub signer: Option<String>,
     /// Fingerprint of the publisher's own key, when it signed the package.
     pub publisher_key: Option<String>,
+    /// Pre-action guard declaration (`manifest.guards`), if any.
+    pub guards: Option<GuardDef>,
     pub has_web_ui: bool,
 }
 
@@ -354,6 +358,8 @@ pub struct PluginSnapshot {
     pub has_settings: bool,
     /// What it offers to run ([`PluginManager::run_command`]), in one language.
     pub commands: Vec<CommandDef>,
+    /// Pre-action guard declaration (`manifest.guards`), if any.
+    pub guards: Option<GuardDef>,
     pub has_dependencies: bool,
     pub methods: Vec<ExportedMethod>,
     pub source_path: String,
@@ -717,6 +723,7 @@ impl LivePlugin {
             has_web_ui: self.has_web_ui,
             has_settings: !self.manifest.settings.is_empty(),
             commands: self.manifest.commands.iter().map(|c| c.clone().localized(locale)).collect(),
+            guards: self.manifest.guards.clone(),
             has_dependencies: !self.manifest.dependencies.is_empty(),
             methods: self.methods.clone(),
             source_path,
@@ -797,6 +804,12 @@ pub struct PluginManager {
     /// Active revocation list and whether it has been persisted to `revoked.json`.
     revocations: Mutex<(Revocations, bool)>,
     hook_rate: Arc<Mutex<HookRate>>,
+    /// Concurrency cap for pre-action guards so many guards cannot spike
+    /// simultaneous Wasmtime store memory.
+    guard_slots: Arc<Semaphore>,
+    /// Per-plugin guard concurrency caps preventing one slow/stuck fail-closed
+    /// guard from monopolizing `guard_slots` and starving unrelated guards.
+    guard_per_plugin: Mutex<HashMap<String, Arc<Semaphore>>>,
 }
 
 /// Precondition checked atomically under `commit_lock` before replacing an
@@ -870,6 +883,8 @@ impl PluginManager {
             dev_watch_notify: Arc::new(tokio::sync::Notify::new()),
             revocations: Mutex::new((Revocations::default(), true)),
             hook_rate: Arc::new(Mutex::new(HookRate::default())),
+            guard_slots: Arc::new(Semaphore::new(16)),
+            guard_per_plugin: Mutex::new(HashMap::new()),
         };
         match std::fs::read_to_string(mgr.revocations_path()) {
             Ok(raw) => match Revocations::read(&raw) {
@@ -2090,13 +2105,14 @@ impl PluginManager {
                 _ => None,
             });
             let rolled_back_from = rollback.and_then(|_| prev.map(|p| p.manifest.version.clone()));
-            let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow) = match prev {
+            let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow, prev_guards) = match prev {
                 Some(p) => (
                     p.generation + 1,
                     p.enabled || p.tripped.is_some() || p.withdrawn,
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
                     Some(p.manifest.http_allow.as_slice()),
+                    Some(p.manifest.guards.as_ref()),
                 ),
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
@@ -2121,6 +2137,12 @@ impl PluginManager {
                                 .map(|m| m.manifest.http_allow.as_slice())
                                 .unwrap_or(&[]),
                         ),
+                        Some(
+                            u.record
+                                .cached_meta
+                                .as_ref()
+                                .and_then(|m| m.manifest.guards.as_ref()),
+                        ),
                     ),
                     None => (
                         1,
@@ -2128,6 +2150,7 @@ impl PluginManager {
                         pre_approved_permissions
                             .map(|grants| grants.to_vec())
                             .unwrap_or_default(),
+                        None,
                         None,
                         None,
                     ),
@@ -2151,6 +2174,8 @@ impl PluginManager {
                     &pkg.manifest.exec_allow,
                     prev_http_allow,
                     &pkg.manifest.http_allow,
+                    prev_guards,
+                    pkg.manifest.guards.as_ref(),
                 )
             };
             let mut by_id: BTreeMap<String, RegistryRecord> = st
@@ -2394,7 +2419,7 @@ impl PluginManager {
                 (None, stale)
             };
 
-            // Never silently escalate permissions, `execAllow`, or `httpAllow` during a reload.
+            // Never silently escalate permissions, `execAllow`, `httpAllow`, or `guards` during a reload.
             let approved_permissions = filter_retained_permissions(
                 prev.approved_permissions.iter().cloned(),
                 &pkg.manifest.permissions,
@@ -2402,6 +2427,8 @@ impl PluginManager {
                 &pkg.manifest.exec_allow,
                 Some(prev.manifest.http_allow.as_slice()),
                 &pkg.manifest.http_allow,
+                Some(prev.manifest.guards.as_ref()),
+                pkg.manifest.guards.as_ref(),
             );
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
@@ -2696,7 +2723,10 @@ impl PluginManager {
                         let _ = std::fs::remove_file(previous.file);
                     }
                 }
-                let _ = self.events.send(PluginEvent::Removed { id: id.to_string() });
+                if let Ok(mut map) = self.guard_per_plugin.lock() {
+            map.remove(id);
+        }
+        let _ = self.events.send(PluginEvent::Removed { id: id.to_string() });
                 return Ok(());
             }
             let removed = st
@@ -2733,6 +2763,9 @@ impl PluginManager {
         }
         if let Some(previous) = removed.previous {
             let _ = std::fs::remove_file(previous.file);
+        }
+        if let Ok(mut map) = self.guard_per_plugin.lock() {
+            map.remove(id);
         }
         let _ = self.events.send(PluginEvent::Removed { id: id.to_string() });
         Ok(())
@@ -2807,8 +2840,152 @@ impl PluginManager {
         Ok(entry.manifest.commands.clone())
     }
 
+    /// Parses an agent tool call against [id]'s currently enabled, approved,
+    /// non-withdrawn manifest, enforcing that the command is declared with
+    /// `"agent": true`.
+    pub fn agent_tool_call(
+        &self,
+        id: &str,
+        command: &str,
+        server_id: Option<String>,
+        arguments: &Value,
+    ) -> Result<CommandCall, AgentToolCallError> {
+        let (def, withdrawn_check) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if entry.withdrawn {
+                (None, Some((entry.manifest.clone(), entry.publisher_key.clone())))
+            } else {
+                if !entry.enabled || entry.tripped.is_some() {
+                    return Err(ManagerError::Disabled(id.to_string()).into());
+                }
+                if !entry.pending_permissions().is_empty() {
+                    return Err(ManagerError::PermissionsChanged.into());
+                }
+                let def = entry
+                    .manifest
+                    .commands
+                    .iter()
+                    .find(|c| c.id == command)
+                    .cloned()
+                    .ok_or_else(|| AgentToolCallError::UnknownCommand(command.to_string()))?;
+                (Some(def), None)
+            }
+        };
+        if let Some((manifest, pub_key)) = withdrawn_check {
+            let reason = self
+                .revoked_reason(&manifest, pub_key.as_deref(), "en")
+                .unwrap_or_else(|| "plugin withdrawn".to_string());
+            return Err(ManagerError::Revoked { reason }.into());
+        }
+        let def = def.expect("present when not withdrawn");
+        if !def.agent {
+            return Err(AgentToolCallError::NotForAgent);
+        }
+        def.tool_call(server_id, arguments)
+            .map_err(AgentToolCallError::InvalidArguments)
+    }
+
+    /// Atomically authorizes, parses, validates, and runs an agent command
+    /// under a single registration snapshot so hot-reloads or upgrades cannot
+    /// change `agent: true`, permissions, or contract between parse and run.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_agent_command<F>(
+        &self,
+        id: &str,
+        command: &str,
+        server_id: Option<String>,
+        arguments: &Value,
+        expected_generation: Option<u64>,
+        expected_wasm_digest: Option<&str>,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<Option<String>, AgentCommandFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>, &crate::commands::CommandTarget) -> Arc<dyn AppHost>,
+    {
+        let (snapshot, withdrawn_check) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| AgentToolCallError::Manager(ManagerError::NotFound(id.to_string())))?;
+            if entry.withdrawn {
+                (None, Some((entry.manifest.clone(), entry.publisher_key.clone())))
+            } else {
+                if !entry.enabled || entry.tripped.is_some() {
+                    return Err(AgentToolCallError::Manager(ManagerError::Disabled(id.to_string())).into());
+                }
+                if !entry.pending_permissions().is_empty() {
+                    return Err(AgentToolCallError::Manager(ManagerError::PermissionsChanged).into());
+                }
+                if expected_generation.is_some_and(|g| entry.generation != g)
+                    || expected_wasm_digest.is_some_and(|d| entry.wasm_digest != d)
+                {
+                    return Err(AgentToolCallError::Manager(ManagerError::PermissionsChanged).into());
+                }
+                let def = entry
+                    .manifest
+                    .commands
+                    .iter()
+                    .find(|c| c.id == command)
+                    .ok_or_else(|| AgentToolCallError::UnknownCommand(command.to_string()))?;
+                if !def.agent {
+                    return Err(AgentToolCallError::NotForAgent.into());
+                }
+                let call = def
+                    .tool_call(server_id, arguments)
+                    .map_err(AgentToolCallError::InvalidArguments)?;
+                let params = params_of(&entry.manifest.commands, &call)
+                    .map_err(CommandFailure::Refused)?;
+                let snap = (
+                    entry.backend.clone(),
+                    InvocationPolicy {
+                        permissions: entry.effective_permissions(),
+                        exec_allow: entry.manifest.exec_allow.clone(),
+                        http_allow: entry.manifest.http_allow.clone(),
+                        settings: entry.manifest.settings.clone(),
+                    },
+                    entry.scope_cancel.subscribe(),
+                    entry.call_identity(),
+                    params,
+                    call.target,
+                );
+                (Some(snap), None)
+            }
+        };
+        if let Some((manifest, pub_key)) = withdrawn_check {
+            let reason = self
+                .revoked_reason(&manifest, pub_key.as_deref(), "en")
+                .unwrap_or_else(|| "plugin withdrawn".to_string());
+            return Err(AgentToolCallError::Manager(ManagerError::Revoked { reason }).into());
+        }
+        let (lazy_backend, policy, scope_rx, identity, params, target) =
+            snapshot.expect("present when not withdrawn");
+        let (said, _) = self
+            .invoke_snapshot(
+                id,
+                lazy_backend,
+                policy,
+                scope_rx,
+                identity,
+                ExportKind::Command,
+                "run",
+                &params,
+                move |policy, effective_cancel| make_host(policy, effective_cancel, &target),
+                caller_cancel,
+            )
+            .await
+            .map_err(CommandFailure::Invoke)?;
+        Ok(said.as_str().map(str::to_string))
+    }
+
     /// Runs [call]'s command of [id] on the host [make_host] makes; what it has
-    /// to say.
+    /// to say. Validates plugin state and command arguments against the same
+    /// registration snapshot that supplies the backend and policy.
     pub async fn run_command<F>(
         &self,
         id: &str,
@@ -2819,9 +2996,41 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let params = params_of(&self.commands(id)?, call)?;
+        let (lazy_backend, policy, scope_rx, identity, params) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if !entry.enabled {
+                return Err(CommandFailure::Invoke(InvokeFailure::Manager(
+                    ManagerError::Disabled(id.to_string()),
+                )));
+            }
+            let params = params_of(&entry.manifest.commands, call)?;
+            (
+                entry.backend.clone(),
+                InvocationPolicy {
+                    permissions: entry.effective_permissions(),
+                    exec_allow: entry.manifest.exec_allow.clone(),
+                    http_allow: entry.manifest.http_allow.clone(),
+                    settings: entry.manifest.settings.clone(),
+                },
+                entry.scope_cancel.subscribe(),
+                entry.call_identity(),
+                params,
+            )
+        };
         let (said, _) = self
-            .invoke_cancellable_with_host(id, ExportKind::Command, "run", &params, make_host, caller_cancel)
+            .invoke_snapshot(
+                id,
+                lazy_backend,
+                policy,
+                scope_rx,
+                identity,
+                ExportKind::Command,
+                "run",
+                &params,
+                make_host,
+                caller_cancel,
+            )
             .await?;
         Ok(said.as_str().map(str::to_string))
     }
@@ -2951,6 +3160,38 @@ impl PluginManager {
             )
         };
 
+        self.invoke_snapshot(
+            id,
+            lazy_backend,
+            policy,
+            scope_rx,
+            identity,
+            kind,
+            method,
+            args,
+            make_host,
+            caller_cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn invoke_snapshot<F>(
+        &self,
+        id: &str,
+        lazy_backend: Arc<LazyBackend>,
+        policy: InvocationPolicy,
+        scope_rx: watch::Receiver<bool>,
+        identity: CallIdentity,
+        kind: ExportKind,
+        method: &str,
+        args: &Value,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<(Value, InvocationPolicy), InvokeFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
         let (cancel_rx, _merge_guard) = merge_cancel_receivers(scope_rx.clone(), caller_cancel);
         let host = make_host(&policy, cancel_rx.clone());
         let backend =
@@ -3283,8 +3524,10 @@ impl PluginManager {
         told
     }
 
-    /// Asks every enabled plugin approved to guard [action] whether it may be done
-    /// to [server_id], all at once: those that object. Titles are in [locale].
+    /// Asks every enabled, healthy, approved plugin guarding [action] whether it
+    /// may be done to [server_id], bounding total time (slot wait, cold backend
+    /// compile, and Wasm execution) by each guard's `timeoutMs`. Titles are in
+    /// [locale].
     pub async fn guard<F>(
         &self,
         server_id: &str,
@@ -3300,7 +3543,13 @@ impl PluginManager {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.plugins
                 .iter()
-                .filter(|(id, p)| p.enabled && excluded_ids.is_none_or(|ex| !ex.contains(*id)))
+                .filter(|(id, p)| {
+                    p.enabled
+                        && !p.withdrawn
+                        && p.tripped.is_none()
+                        && p.pending_permissions().is_empty()
+                        && excluded_ids.is_none_or(|ex| !ex.contains(*id))
+                })
                 .filter_map(|(id, p)| {
                     let def = p.manifest.guards.as_ref().filter(|g| g.actions.contains(&action.kind()))?;
                     let policy = p.policy();
@@ -3312,16 +3561,82 @@ impl PluginManager {
                 .collect()
         };
         let params = action.params(server_id);
+        let guard_slots = self.guard_slots.clone();
         let calls = asked
             .into_iter()
-            .map(|(id, title, def, policy, backend, scope_rx, identity)| {
-                let host = host_for(&id, &policy, scope_rx.clone());
-                let (params, wall) = (params.clone(), def.timeout());
+            .map(|(id, title, def, policy, backend, mut scope_rx, identity)| {
+                let plugin_sem = {
+                    let mut map = self.guard_per_plugin.lock().unwrap_or_else(|e| e.into_inner());
+                    map.entry(id.clone())
+                        .or_insert_with(|| Arc::new(Semaphore::new(2)))
+                        .clone()
+                };
+                // Hold the merged watch::Sender directly so CancelOnDrop flips
+                // `effective_cancel` to `true` synchronously before aborting
+                // the scope forwarder task.
+                let initially_cancelled = *scope_rx.borrow();
+                let (effective_tx, effective_cancel) = watch::channel(initially_cancelled);
+                let effective_tx = Arc::new(effective_tx);
+                let scope_for_load = scope_rx.clone();
+                let scope_forwarder = if !initially_cancelled {
+                    let tx_bg = effective_tx.clone();
+                    AbortOnDrop(Some(tokio::spawn(async move {
+                        crate::runtime::wait_cancelled(&mut scope_rx).await;
+                        tx_bg.send_replace(true);
+                    })))
+                } else {
+                    AbortOnDrop(None)
+                };
+                let host = host_for(&id, &policy, effective_cancel.clone());
+                let (params, wall, slots) = (params.clone(), def.timeout(), guard_slots.clone());
                 let call = async move {
-                    let backend = Self::resolve_backend(backend, scope_rx.clone())
+                    let _scope_forwarder = scope_forwarder;
+                    struct CancelOnDrop(Arc<watch::Sender<bool>>);
+                    impl Drop for CancelOnDrop {
+                        fn drop(&mut self) {
+                            self.0.send_replace(true);
+                        }
+                    }
+                    let _cancel_on_drop = CancelOnDrop(effective_tx);
+                    let deadline = TokioInstant::now() + wall;
+                    let _plugin_slot = match timeout_at(deadline, plugin_sem.acquire_owned()).await {
+                        Ok(Ok(permit)) => permit,
+                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
+                        Err(_) => return Err(InvokeError::DeadlineExceeded),
+                    };
+                    let _slot = match timeout_at(deadline, slots.acquire_owned()).await {
+                        Ok(Ok(permit)) => permit,
+                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
+                        Err(_) => return Err(InvokeError::DeadlineExceeded),
+                    };
+                    // Pass `scope_for_load` (plugin lifecycle only) so a caller
+                    // timeout stops waiting without aborting/discarding the
+                    // shared cold compilation for future calls.
+                    let backend = match timeout_at(
+                        deadline,
+                        Self::resolve_backend(backend, scope_for_load),
+                    )
+                    .await
+                    {
+                        Ok(Ok(b)) => b,
+                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
+                        Err(_) => return Err(InvokeError::DeadlineExceeded),
+                    };
+                    let remaining = deadline.saturating_duration_since(TokioInstant::now());
+                    if remaining.is_zero() {
+                        return Err(InvokeError::DeadlineExceeded);
+                    }
+                    backend
+                        .invoke_with_wall(
+                            ExportKind::Guard,
+                            "check",
+                            &params,
+                            policy.permissions,
+                            host,
+                            Some(effective_cancel),
+                            remaining,
+                        )
                         .await
-                        .map_err(|e| InvokeError::Trap(e.to_string()))?;
-                    backend.invoke_with_wall(ExportKind::Guard, "check", &params, policy.permissions, host, Some(scope_rx), wall).await
                 };
                 ((id, title, def, identity), call)
             })
@@ -3630,6 +3945,7 @@ impl PluginManager {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn filter_retained_permissions(
     prev_approved: impl IntoIterator<Item = String>,
     declared: &[String],
@@ -3637,28 +3953,22 @@ fn filter_retained_permissions(
     next_exec_allow: &[String],
     prev_http_allow: Option<&[String]>,
     next_http_allow: &[String],
+    prev_guards: Option<Option<&GuardDef>>,
+    next_guards: Option<&GuardDef>,
 ) -> Vec<String> {
     let declared_set: BTreeSet<&str> = declared.iter().map(String::as_str).collect();
-    let exec_allow_widened = prev_exec_allow.is_some_and(|prev| {
-        let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
-        next_exec_allow.iter().any(|entry| !prev_set.contains(entry.as_str()))
-    });
+    let exec_allow_widened =
+        prev_exec_allow.is_some_and(|prev| exec_allow_widened(prev, next_exec_allow));
     // Widening `httpAllow` — including adding any explicit entry (e.g. `loopback` or
     // `private`) over a previously empty public-only policy, or dropping an explicit
     // restriction back to empty (unrestricted public egress) — revokes `network` so
     // the user reviews and re-approves the expanded outbound scope.
-    let http_allow_widened = prev_http_allow.is_some_and(|prev| {
-        if prev.is_empty() {
-            !next_http_allow.is_empty()
-        } else if next_http_allow.is_empty() {
-            true
-        } else {
-            let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
-            next_http_allow
-                .iter()
-                .any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
-        }
-    });
+    let http_allow_widened =
+        prev_http_allow.is_some_and(|prev| http_allow_widened(prev, next_http_allow));
+    // Widening `guards` (adding actions, switching fail-open to fail-closed, or
+    // increasing timeout) revokes `guard` so the user re-approves the new scope.
+    let guards_widened =
+        prev_guards.is_some_and(|prev| guards_widened(prev, next_guards));
     let mut seen = BTreeSet::new();
     prev_approved
         .into_iter()
@@ -3666,6 +3976,7 @@ fn filter_retained_permissions(
             declared_set.contains(p.as_str())
                 && !(exec_allow_widened && p == "exec-argv")
                 && !(http_allow_widened && p == "network")
+                && !(guards_widened && p == GUARD_PERMISSION)
                 && seen.insert(p.clone())
         })
         .collect()
@@ -3689,7 +4000,42 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         card_slot: pkg.manifest.card_slot.clone(),
         signer: pkg.signer.clone(),
         publisher_key: pkg.publisher_key.clone(),
+        guards: pkg.manifest.guards.clone(),
         has_web_ui: pkg.has_web_ui,
+    }
+}
+
+/// Structured error from parsing or authorizing an agent command call.
+#[derive(Debug)]
+pub enum AgentToolCallError {
+    Manager(ManagerError),
+    UnknownCommand(String),
+    NotForAgent,
+    InvalidArguments(String),
+}
+
+impl From<ManagerError> for AgentToolCallError {
+    fn from(e: ManagerError) -> Self {
+        Self::Manager(e)
+    }
+}
+
+/// Structured failure from running an agent command atomically.
+#[derive(Debug)]
+pub enum AgentCommandFailure {
+    Call(AgentToolCallError),
+    Command(CommandFailure),
+}
+
+impl From<AgentToolCallError> for AgentCommandFailure {
+    fn from(e: AgentToolCallError) -> Self {
+        Self::Call(e)
+    }
+}
+
+impl From<CommandFailure> for AgentCommandFailure {
+    fn from(e: CommandFailure) -> Self {
+        Self::Command(e)
     }
 }
 
@@ -4095,6 +4441,8 @@ mod archive_safety_tests {
             &["df".to_string()],
             Some(&[]),
             &[],
+            Some(None),
+            None,
         );
         assert_eq!(kept_same, vec!["exec-argv", "status"]);
 
@@ -4106,6 +4454,8 @@ mod archive_safety_tests {
             &["uname".to_string(), "lsblk".to_string()],
             None,
             &[],
+            None,
+            None,
         );
         assert_eq!(kept_fresh, vec!["exec-argv", "status"]);
 
@@ -4117,6 +4467,8 @@ mod archive_safety_tests {
             &["uname".to_string(), "lsblk".to_string()],
             Some(&[]),
             &[],
+            Some(None),
+            None,
         );
         assert_eq!(dropped, vec!["status"]);
 
@@ -4129,8 +4481,68 @@ mod archive_safety_tests {
             &[],
             Some(&[]),
             &["loopback".to_string()],
+            Some(None),
+            None,
         );
         assert_eq!(net_dropped, vec!["status"]);
+
+        // Widening `guards` (adding actions or fail-open -> fail-closed) revokes `guard`.
+        use crate::guards::GuardKind;
+        let guard_declared = vec!["guard".to_string(), "status".to_string()];
+        let old_guard = GuardDef {
+            actions: vec![GuardKind::Power],
+            timeout_ms: 3_000,
+            on_failure: OnFailure::Allow,
+        };
+        let wider_guard = GuardDef {
+            actions: vec![GuardKind::Power, GuardKind::FileDelete],
+            timeout_ms: 3_000,
+            on_failure: OnFailure::Allow,
+        };
+        let closed_guard = GuardDef {
+            actions: vec![GuardKind::Power],
+            timeout_ms: 3_000,
+            on_failure: OnFailure::Deny,
+        };
+        assert_eq!(
+            filter_retained_permissions(
+                guard_declared.clone(),
+                &guard_declared,
+                Some(&[]),
+                &[],
+                Some(&[]),
+                &[],
+                Some(Some(&old_guard)),
+                Some(&old_guard),
+            ),
+            vec!["guard", "status"]
+        );
+        assert_eq!(
+            filter_retained_permissions(
+                guard_declared.clone(),
+                &guard_declared,
+                Some(&[]),
+                &[],
+                Some(&[]),
+                &[],
+                Some(Some(&old_guard)),
+                Some(&wider_guard),
+            ),
+            vec!["status"]
+        );
+        assert_eq!(
+            filter_retained_permissions(
+                guard_declared.clone(),
+                &guard_declared,
+                Some(&[]),
+                &[],
+                Some(&[]),
+                &[],
+                Some(Some(&old_guard)),
+                Some(&closed_guard),
+            ),
+            vec!["status"]
+        );
         assert_eq!(CACHED_META_SCHEMA_VERSION, 8);
     }
 

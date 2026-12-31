@@ -93,6 +93,7 @@ final class PluginCapabilityBridge {
     PluginCancelHandle? cancel,
     Map<String, int>? hostCallCounts,
     String? expectedTargetIdentity,
+    bool unattended = false,
   }) async {
     if (hostCallCounts != null) {
       final cat = _hostCallCategory(call);
@@ -294,6 +295,9 @@ final class PluginCapabilityBridge {
         );
 
       case ffi.PluginHostCall_ExecRoot(:final script):
+        if (unattended) {
+          return const ffi.PluginHostReply.permissionDenied(detail: 'sudo');
+        }
         return handleExecRoot(
           container,
           serverId,
@@ -305,6 +309,9 @@ final class PluginCapabilityBridge {
         );
 
       case ffi.PluginHostCall_ExecRootStdin(:final script, :final stdin):
+        if (unattended) {
+          return const ffi.PluginHostReply.permissionDenied(detail: 'sudo');
+        }
         return handleExecRoot(
           container,
           serverId,
@@ -333,6 +340,9 @@ final class PluginCapabilityBridge {
         );
 
       case ffi.PluginHostCall_JobRunRoot(:final script):
+        if (unattended) {
+          return const ffi.PluginHostReply.permissionDenied(detail: 'sudo');
+        }
         return handleExecRoot(
           container,
           serverId,
@@ -366,6 +376,11 @@ final class PluginCapabilityBridge {
         );
 
       case ffi.PluginHostCall_ScheduleSet(:final taskId, :final cadence):
+        if (unattended) {
+          return const ffi.PluginHostReply.permissionDenied(
+            detail: 'unattended',
+          );
+        }
         final cadenceJson = switch (cadence) {
           null => null,
           ffi.PluginScheduleCadence_Weekly(
@@ -405,6 +420,11 @@ final class PluginCapabilityBridge {
         );
 
       case ffi.PluginHostCall_ScheduleRunNow(:final taskId):
+        if (unattended) {
+          return const ffi.PluginHostReply.permissionDenied(
+            detail: 'unattended',
+          );
+        }
         return _handleSchedule(
           container,
           serverId,

@@ -33,4 +33,11 @@ describe('a refusal by installed apps', () => {
     expect(errorText(e)).toBe(text)
     expect(refusalText(e)).toBe(text)
   })
+
+  it('falls back cleanly when objections are empty or malformed', () => {
+    const empty = errorFromBody(409, { error: 'guarded', objections: [] })
+    expect(empty.message).toBe('guarded')
+    const malformed = errorFromBody(409, { error: 'guarded', objections: 'nope' })
+    expect(malformed.message).toBe('guarded')
+  })
 })
