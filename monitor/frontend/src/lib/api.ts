@@ -1241,6 +1241,8 @@ export const api = {
     request<StackJob>(
       '/container-backups',
       { method: 'POST', body: JSON.stringify({ containers, project, stop }) },
+      undefined,
+      MACHINE_TIMEOUT_MS,
     ),
   containerBackupJob: (since: number) =>
     request<StackJob>(`/container-backups/job?since=${since}`, {}),
@@ -1264,6 +1266,8 @@ export const api = {
     request<StackJob>(
       `/container-backups/${encodeURIComponent(id)}/restore`,
       { method: 'POST', body: JSON.stringify({ current_password: currentPassword }) },
+      undefined,
+      MACHINE_TIMEOUT_MS,
     ),
   removeContainerBackup: (id: string, currentPassword: string) =>
     request<void>(

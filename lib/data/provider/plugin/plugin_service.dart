@@ -567,6 +567,7 @@ final class PluginService implements PluginDownloadClient {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   }) async {
     if (!_initialized) await init();
     final resolvedLocale = resolveHostLocale(locale);
@@ -578,6 +579,7 @@ final class PluginService implements PluginDownloadClient {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
       reviewedHttpAllow: reviewedHttpAllow,
+      reviewedGuards: reviewedGuards,
     );
     await _reconcileSettingsAfterReplace(previousById[info.id], info);
     invalidateDependenciesCache(pluginId: info.id);
@@ -858,6 +860,9 @@ final class PluginService implements PluginDownloadClient {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) async {
     if (!_initialized) await init();
     final info = await _ffi.approvePermissions(
@@ -866,6 +871,9 @@ final class PluginService implements PluginDownloadClient {
       expectedPermissions: expectedPermissions,
       expectedExecAllow: expectedExecAllow,
       expectedHttpAllow: expectedHttpAllow,
+      expectedGeneration: expectedGeneration,
+      expectedWasmDigest: expectedWasmDigest,
+      expectedGuards: expectedGuards,
     );
     invalidateUiSpecCache(pluginId: id);
     return info;
@@ -1451,6 +1459,7 @@ final class PluginService implements PluginDownloadClient {
   }) async {
     if (!_initialized) await init();
     final denied = _deniedPluginsFor(serverId);
+    final targetIdentity = targetIdentityFor(container, serverId);
     final startedAt = DateTime.now();
     final guardCancel = LocalPluginCancelHandle();
     final timers = <Timer>{};
@@ -1483,6 +1492,7 @@ final class PluginService implements PluginDownloadClient {
               serverId: serverId,
               call: call,
               cancel: callCancel,
+              expectedTargetIdentity: targetIdentity,
               unattended: true,
             );
           } finally {

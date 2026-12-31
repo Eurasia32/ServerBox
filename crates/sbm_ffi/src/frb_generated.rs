@@ -28,15 +28,15 @@
 // Section: imports
 
 use crate::api::ssh_crypto::*;
-use crate::api::virt::*;
 use crate::api::cloudflare::*;
-use crate::api::mosh::*;
-use crate::api::remote_desktop::*;
-use crate::api::plugin::*;
 use crate::api::pve::*;
-use crate::api::agent_pipe::*;
 use crate::api::bmc::*;
-use crate::api::control_master::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::control_master::*;
+use crate::api::mosh::*;
+use crate::api::plugin::*;
+use crate::api::remote_desktop::*;
+use crate::api::virt::*;
+use crate::api::agent_pipe::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};
 
@@ -3797,9 +3797,12 @@ let api_count_network = <bool>::sse_decode(&mut deserializer);deserializer.end()
 let api_locale = <String>::sse_decode(&mut deserializer);
 let api_expected_permissions = <Option<Vec<String>>>::sse_decode(&mut deserializer);
 let api_expected_exec_allow = <Option<Vec<String>>>::sse_decode(&mut deserializer);
-let api_expected_http_allow = <Option<Vec<String>>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+let api_expected_http_allow = <Option<Vec<String>>>::sse_decode(&mut deserializer);
+let api_expected_generation = <Option<u64>>::sse_decode(&mut deserializer);
+let api_expected_wasm_digest = <Option<String>>::sse_decode(&mut deserializer);
+let api_expected_guards = <Option<crate::api::plugin::PluginGuardInfo>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
                     transform_result_sse::<_, crate::api::plugin::PluginBridgeError>((move || async move {
-                         let output_ok = crate::api::plugin::plugin_approve_permissions(api_id, api_locale, api_expected_permissions, api_expected_exec_allow, api_expected_http_allow).await?;   std::result::Result::Ok(output_ok)
+                         let output_ok = crate::api::plugin::plugin_approve_permissions(api_id, api_locale, api_expected_permissions, api_expected_exec_allow, api_expected_http_allow, api_expected_generation, api_expected_wasm_digest, api_expected_guards).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__plugin__plugin_cancel_token_impl(ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
@@ -4088,9 +4091,10 @@ let api_locale = <String>::sse_decode(&mut deserializer);
 let api_approve_permissions = <bool>::sse_decode(&mut deserializer);
 let api_reviewed_permissions = <Option<Vec<String>>>::sse_decode(&mut deserializer);
 let api_reviewed_exec_allow = <Option<Vec<String>>>::sse_decode(&mut deserializer);
-let api_reviewed_http_allow = <Option<Vec<String>>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+let api_reviewed_http_allow = <Option<Vec<String>>>::sse_decode(&mut deserializer);
+let api_reviewed_guards = <Option<crate::api::plugin::PluginGuardInfo>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
                     transform_result_sse::<_, crate::api::plugin::PluginBridgeError>((move || async move {
-                         let output_ok = crate::api::plugin::plugin_mount_dev_dir(api_dir, api_locale, api_approve_permissions, api_reviewed_permissions, api_reviewed_exec_allow, api_reviewed_http_allow).await?;   std::result::Result::Ok(output_ok)
+                         let output_ok = crate::api::plugin::plugin_mount_dev_dir(api_dir, api_locale, api_approve_permissions, api_reviewed_permissions, api_reviewed_exec_allow, api_reviewed_http_allow, api_reviewed_guards).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__plugin__plugin_plan_ssh_probes_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
@@ -24454,15 +24458,15 @@ crate::api::virt_libvirt::VirtResourceOp::NetDelete{name} => { <i32>::sse_encode
 // Section: imports
 
 use crate::api::ssh_crypto::*;
-use crate::api::virt::*;
 use crate::api::cloudflare::*;
-use crate::api::mosh::*;
-use crate::api::remote_desktop::*;
-use crate::api::plugin::*;
 use crate::api::pve::*;
-use crate::api::agent_pipe::*;
 use crate::api::bmc::*;
-use crate::api::control_master::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::control_master::*;
+use crate::api::mosh::*;
+use crate::api::plugin::*;
+use crate::api::remote_desktop::*;
+use crate::api::virt::*;
+use crate::api::agent_pipe::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
 
@@ -24690,15 +24694,15 @@ flutter_rust_bridge::frb_generated_boilerplate_io!();
 // Section: imports
 
 use crate::api::ssh_crypto::*;
-use crate::api::virt::*;
 use crate::api::cloudflare::*;
-use crate::api::mosh::*;
-use crate::api::remote_desktop::*;
-use crate::api::plugin::*;
 use crate::api::pve::*;
-use crate::api::agent_pipe::*;
 use crate::api::bmc::*;
-use crate::api::control_master::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
+use crate::api::control_master::*;
+use crate::api::mosh::*;
+use crate::api::plugin::*;
+use crate::api::remote_desktop::*;
+use crate::api::virt::*;
+use crate::api::agent_pipe::*;use flutter_rust_bridge::{Handler, IntoIntoDart};
 use flutter_rust_bridge::for_generated::{Lockable, transform_result_dco, Lifetimeable};
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, WriteBytesExt, ReadBytesExt};use super::*;
                 use flutter_rust_bridge::for_generated::wasm_bindgen;

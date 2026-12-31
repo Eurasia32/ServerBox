@@ -511,6 +511,7 @@ extension _PluginsPageActions on _PluginsPageState {
         reviewedPermissions: preview.permissions,
         reviewedExecAllow: preview.execAllow,
         reviewedHttpAllow: preview.httpAllow,
+        reviewedGuards: preview.guards,
       );
       if (!context.mounted) return;
       Toast.success('${info.title} (dev)');
@@ -739,6 +740,9 @@ extension _PluginsPageActions on _PluginsPageState {
               expectedPermissions: plugin.permissions,
               expectedExecAllow: plugin.execAllow,
               expectedHttpAllow: plugin.httpAllow,
+              expectedGeneration: plugin.generation,
+              expectedWasmDigest: plugin.wasmDigest,
+              expectedGuards: plugin.guards,
             );
       } catch (e, s) {
         showPluginErrorToast(e, s, 'approvePermissions');

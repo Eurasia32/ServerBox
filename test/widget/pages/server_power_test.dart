@@ -13,6 +13,7 @@ import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -154,12 +155,13 @@ void main() {
     final exec = _FakeExec();
     String? refusal = 'backup is running';
     final plugins = RecordingHooks(const [], onGuard: (_) => refusal);
+    final notifier = _FakeServerNotifier(
+      ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
+      exec,
+    );
     final (ctx, ref) = await pumpHost(
       tester,
-      notifier: _FakeServerNotifier(
-        ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
-        exec,
-      ),
+      notifier: notifier,
       serverId: spi.id,
       plugins: plugins,
     );
@@ -179,14 +181,53 @@ void main() {
     }
 
     await reboot();
+    expect(notifier.ensureCalls, 0);
     expect(exec.commands, isEmpty);
     refusal = null;
     await reboot();
+    expect(notifier.ensureCalls, 1);
     expect(exec.commands, hasLength(1));
     const asked = ffi_plugin.PluginGuardedAction.power(
       action: ffi_plugin.PluginPowerAction.reboot,
     );
     expect(plugins.guarded, [(spi.id, asked), (spi.id, asked)]);
+  });
+
+  testWidgets('aborts without executing if server target changes while guard runs', (
+    tester,
+  ) async {
+    addTearDown(Toast.dismissAll);
+    final spi = seedSshServer(id: 'p-drift', name: 'Prod', host: '10.0.0.2');
+    final exec = _FakeExec();
+    final hold = Completer<void>();
+    final plugins = RecordingHooks(const [], onGuard: (_) => null)
+      ..hold = hold.future;
+    final notifier = _FakeServerNotifier(
+      ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
+      exec,
+    );
+    final (ctx, ref) = await pumpHost(
+      tester,
+      notifier: notifier,
+      serverId: spi.id,
+      plugins: plugins,
+    );
+    ref.read(pluginsProvider);
+
+    final done = ServerPower.confirmAndRun(ctx, ref, spi, ShellFunc.reboot);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(libL10n.ok));
+    await tester.pumpAndSettle();
+
+    // Mutate the saved server target while the guard check is in flight.
+    seedSshServer(id: 'p-drift', name: 'Prod', host: '10.0.0.99');
+    ref.invalidate(serversProvider);
+    hold.complete();
+    await done;
+    await tester.pump();
+
+    expect(notifier.ensureCalls, 0);
+    expect(exec.commands, isEmpty);
   });
 
   testWidgets('confirmAndRun executes command after confirmation and skips on cancel', (
@@ -243,14 +284,17 @@ void main() {
   });
 
   /// Confirms a reboot on a page of its own, and leaves it before the server
-  /// answers.
-  Future<void> rebootAndLeave(
+  /// or guard answers.
+  Future<_FakeServerNotifier> rebootAndLeave(
     WidgetTester tester, {
     required Spi spi,
     required CommandExec exec,
     RecordingHooks? plugins,
   }) async {
     final reached = Completer<void>();
+    if (plugins != null) {
+      plugins.hold = reached.future;
+    }
     final notifier = _FakeServerNotifier(
       ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
       exec,
@@ -304,6 +348,7 @@ void main() {
 
     reached.complete();
     await done;
+    return notifier;
   }
 
   testWidgets('a confirmed reboot goes on when its page is left', (tester) async {
@@ -323,7 +368,7 @@ void main() {
     addTearDown(Toast.dismissAll);
     final spi = seedSshServer(id: 'p-refused', name: 'Left', host: '10.0.0.8');
     final exec = _FakeExec();
-    await rebootAndLeave(
+    final notifier = await rebootAndLeave(
       tester,
       spi: spi,
       exec: exec,
@@ -332,6 +377,7 @@ void main() {
     // Built, then done coming in.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+    expect(notifier.ensureCalls, 0);
     expect(exec.commands, isEmpty);
     expect(find.text('${libL10n.reboot} Left: ${libL10n.fail}'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down));

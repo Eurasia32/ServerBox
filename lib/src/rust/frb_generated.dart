@@ -1366,6 +1366,9 @@ abstract class RustLibApi extends BaseApi {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    PluginGuardInfo? expectedGuards,
   });
 
   PluginCancelToken crateApiPluginPluginCancelToken();
@@ -1505,6 +1508,7 @@ abstract class RustLibApi extends BaseApi {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    PluginGuardInfo? reviewedGuards,
   });
 
   Future<PluginProbeBatch?> crateApiPluginPluginPlanSshProbes({
@@ -12280,6 +12284,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    PluginGuardInfo? expectedGuards,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -12290,6 +12297,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_list_String(expectedPermissions, serializer);
           sse_encode_opt_list_String(expectedExecAllow, serializer);
           sse_encode_opt_list_String(expectedHttpAllow, serializer);
+          sse_encode_opt_box_autoadd_u_64(expectedGeneration, serializer);
+          sse_encode_opt_String(expectedWasmDigest, serializer);
+          sse_encode_opt_box_autoadd_plugin_guard_info(
+            expectedGuards,
+            serializer,
+          );
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12308,6 +12321,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           expectedPermissions,
           expectedExecAllow,
           expectedHttpAllow,
+          expectedGeneration,
+          expectedWasmDigest,
+          expectedGuards,
         ],
         apiImpl: this,
       ),
@@ -12323,6 +12339,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "expectedPermissions",
           "expectedExecAllow",
           "expectedHttpAllow",
+          "expectedGeneration",
+          "expectedWasmDigest",
+          "expectedGuards",
         ],
       );
 
@@ -13278,6 +13297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    PluginGuardInfo? reviewedGuards,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -13289,6 +13309,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_list_String(reviewedPermissions, serializer);
           sse_encode_opt_list_String(reviewedExecAllow, serializer);
           sse_encode_opt_list_String(reviewedHttpAllow, serializer);
+          sse_encode_opt_box_autoadd_plugin_guard_info(
+            reviewedGuards,
+            serializer,
+          );
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -13308,6 +13332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           reviewedPermissions,
           reviewedExecAllow,
           reviewedHttpAllow,
+          reviewedGuards,
         ],
         apiImpl: this,
       ),
@@ -13324,6 +13349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "reviewedPermissions",
           "reviewedExecAllow",
           "reviewedHttpAllow",
+          "reviewedGuards",
         ],
       );
 

@@ -28,8 +28,9 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome};
 use crate::apps::guards;
+use crate::core::trusted_proxies::client_ip;
 use crate::utils::secrets::random_hex;
 use crate::core::fs_roots::{EntryStat, FsDenied, FsOpError, FsRoots, ResolvedParent};
 
@@ -147,6 +148,15 @@ async fn deletable(state: &Arc<AppState>, remote_ip: Option<String>, path: &Path
 /// Every handler starts here. Re-checked per request rather than trusted from
 /// the capabilities the client was told earlier, for the same reason `/exec`
 /// re-checks: that answer is a UI hint, and the UI is not a boundary.
+fn request_ip(req: &HttpRequest, state: &AppState) -> Option<String> {
+    client_ip(
+        req.peer_addr().map(|addr| addr.ip()),
+        req.headers(),
+        &state.trusted_proxies,
+    )
+    .map(|ip| ip.to_string())
+}
+
 async fn admit(
     req: &HttpRequest,
     state: &Arc<AppState>,
@@ -156,7 +166,7 @@ async fn admit(
     super::machine::gate_as(Kind::Fs, req, state, action).await?;
     // Logged by what was asked for, before it is attempted: an operation that
     // kills the agent still has to appear here.
-    record_fs(state, peer_ip(req), action, subject).await;
+    record_fs(state, request_ip(req, state), action, subject).await;
     Ok(())
 }
 
@@ -628,7 +638,7 @@ pub async fn remove(
         Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
 
-    if let Err(objections) = deletable(&state, peer_ip(&req), &target.canonical).await {
+    if let Err(objections) = deletable(&state, request_ip(&req, &state), &target.canonical).await {
         return Ok(guards::refused(&objections));
     }
 

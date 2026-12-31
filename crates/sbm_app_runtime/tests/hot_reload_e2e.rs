@@ -9,7 +9,9 @@ use tempfile::tempdir;
 
 use sbm_app_runtime::engine::build_engine;
 use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent};
-use sbm_app_runtime::manager::{InvokeFailure, ManagerError, PluginEvent, PluginManager};
+use sbm_app_runtime::manager::{
+    ExpectedApproval, InvokeFailure, ManagerError, PluginEvent, PluginManager,
+};
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue};
 use sbm_app_runtime::runtime::{AppError, AppHost, ExecOutput, ExportKind, InvokeError};
 use sbm_app_runtime::settings::SettingDef;
@@ -222,6 +224,11 @@ impl AppHost for KvMockHost {
         self.store.lock().unwrap().insert((bucket, key), value);
         Ok(())
     }
+
+    async fn store_delete(&self, bucket: String, key: String) -> Result<(), AppError> {
+        self.store.lock().unwrap().remove(&(bucket, key));
+        Ok(())
+    }
 }
 
 fn find_native_demo_wasm() -> Vec<u8> {
@@ -412,53 +419,116 @@ async fn checked_permissions_guard_and_unresolved_registry_preservation() {
     //    with a stale expected list returns PermissionsChanged.
     let snap = mgr.install_fsba_checked(&fsba, "en", false, None).unwrap();
     assert!(!snap.pending_permissions.is_empty());
-    let wrong_approve =
-        mgr.approve_permissions_checked("example.native_demo", Some(&[]), None, None, "en");
+    let wrong_approve = mgr.approve_permissions_checked(
+        "example.native_demo",
+        &ExpectedApproval {
+            permissions: Some(&[]),
+            ..Default::default()
+        },
+        "en",
+    );
     assert!(matches!(wrong_approve, Err(ManagerError::PermissionsChanged)));
 
-    // 3. Approving with stale exec_allow or http_allow fails; exact reviewed lists succeed.
+    // 3. Approving with stale exec_allow, http_allow, generation, wasm_digest,
+    //    or guards fails; exact reviewed snapshot succeeds.
+    let base_expected = ExpectedApproval {
+        permissions: Some(&snap.permissions),
+        exec_allow: Some(&snap.exec_allow),
+        http_allow: Some(&snap.http_allow),
+        generation: Some(snap.generation),
+        wasm_digest: Some(&snap.wasm_digest),
+        guards: Some(snap.guards.as_ref()),
+    };
     let wrong_allow = mgr.approve_permissions_checked(
         "example.native_demo",
-        Some(&snap.permissions),
-        Some(&["lsblk".to_string()]),
-        Some(&snap.http_allow),
+        &ExpectedApproval {
+            exec_allow: Some(&["lsblk".to_string()]),
+            ..base_expected.clone()
+        },
         "en",
     );
     assert!(matches!(wrong_allow, Err(ManagerError::PermissionsChanged)));
     let wrong_http_allow = mgr.approve_permissions_checked(
         "example.native_demo",
-        Some(&snap.permissions),
-        Some(&snap.exec_allow),
-        Some(&["public".to_string()]),
+        &ExpectedApproval {
+            http_allow: Some(&["public".to_string()]),
+            ..base_expected.clone()
+        },
         "en",
     );
     assert!(matches!(wrong_http_allow, Err(ManagerError::PermissionsChanged)));
+    let wrong_gen = mgr.approve_permissions_checked(
+        "example.native_demo",
+        &ExpectedApproval {
+            generation: Some(snap.generation + 1),
+            ..base_expected.clone()
+        },
+        "en",
+    );
+    assert!(matches!(wrong_gen, Err(ManagerError::PermissionsChanged)));
+    let wrong_digest = mgr.approve_permissions_checked(
+        "example.native_demo",
+        &ExpectedApproval {
+            wasm_digest: Some("0000"),
+            ..base_expected.clone()
+        },
+        "en",
+    );
+    assert!(matches!(wrong_digest, Err(ManagerError::PermissionsChanged)));
+    let wrong_guards = mgr.approve_permissions_checked(
+        "example.native_demo",
+        &ExpectedApproval {
+            guards: Some(None),
+            ..base_expected.clone()
+        },
+        "en",
+    );
+    assert!(matches!(wrong_guards, Err(ManagerError::PermissionsChanged)));
     let approved = mgr
-        .approve_permissions_checked(
-            "example.native_demo",
-            Some(&snap.permissions),
-            Some(&snap.exec_allow),
-            Some(&snap.http_allow),
-            "en",
-        )
+        .approve_permissions_checked("example.native_demo", &base_expected, "en")
         .unwrap();
     assert!(approved.pending_permissions.is_empty());
 
-    // 4. Mount a dev dir with mismatched reviewed permissions or http_allow -> rejected.
+    // 4. Mount a dev dir with mismatched reviewed permissions, http_allow, or guards -> rejected.
     let dev = tempdir().unwrap();
     std::fs::write(dev.path().join("manifest.json"), manifest).unwrap();
     std::fs::write(dev.path().join("backend.wasm"), &wasm).unwrap();
-    let bad_dev = mgr.mount_dev_dir_checked(dev.path().to_path_buf(), "en", true, Some(&[]), None, None);
+    let bad_dev = mgr.mount_dev_dir_checked(
+        dev.path().to_path_buf(),
+        "en",
+        true,
+        &ExpectedApproval {
+            permissions: Some(&[]),
+            ..Default::default()
+        },
+    );
     assert!(matches!(bad_dev, Err(ManagerError::PermissionsChanged)));
     let bad_dev_http = mgr.mount_dev_dir_checked(
         dev.path().to_path_buf(),
         "en",
         true,
-        Some(&snap.permissions),
-        Some(&snap.exec_allow),
-        Some(&["public".to_string()]),
+        &ExpectedApproval {
+            permissions: Some(&snap.permissions),
+            exec_allow: Some(&snap.exec_allow),
+            http_allow: Some(&["public".to_string()]),
+            guards: Some(snap.guards.as_ref()),
+            ..Default::default()
+        },
     );
     assert!(matches!(bad_dev_http, Err(ManagerError::PermissionsChanged)));
+    let bad_dev_guards = mgr.mount_dev_dir_checked(
+        dev.path().to_path_buf(),
+        "en",
+        true,
+        &ExpectedApproval {
+            permissions: Some(&snap.permissions),
+            exec_allow: Some(&snap.exec_allow),
+            http_allow: Some(&snap.http_allow),
+            guards: Some(None),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(bad_dev_guards, Err(ManagerError::PermissionsChanged)));
 
     // 5. Unresolved record preservation: inject a temporarily missing dev dir
     //    record into registry.json, reload manager, toggle existing plugin,

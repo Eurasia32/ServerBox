@@ -128,6 +128,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   }) => throw UnimplementedError();
 
   @override
@@ -151,6 +152,9 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) => throw UnimplementedError();
 
   @override
@@ -3844,6 +3848,7 @@ final class _RecordingContractFfiAdapter extends _FakeFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   }) async {
     locales.add(locale);
     return _dummy('acme.demo');
@@ -3872,6 +3877,9 @@ final class _RecordingContractFfiAdapter extends _FakeFfiAdapter {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) async {
     locales.add(locale);
     return _dummy(id);
@@ -4070,6 +4078,9 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) => onApprovePermissions(id);
 }
 

@@ -197,6 +197,7 @@ class RecordingHooks implements PluginFfiAdapter {
     guarded.add((targetId, action));
     excluded.add(excludedPlugins ?? const []);
     if (probe case final probe?) reply = await hostCall('example.hooked', probe);
+    await hold;
     final reason = onGuard!(action);
     return [
       if (reason != null)

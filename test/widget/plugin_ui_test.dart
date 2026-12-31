@@ -107,6 +107,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
   }) => throw UnimplementedError();
 
   @override
@@ -130,6 +131,9 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) => throw UnimplementedError();
 
   @override
@@ -517,6 +521,9 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
     List<String>? expectedHttpAllow,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+    ffi.PluginGuardInfo? expectedGuards,
   }) async {
     approveCalls++;
     final prev = state.asData!.value.byId(id)!;

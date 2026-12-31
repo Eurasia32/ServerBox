@@ -118,10 +118,14 @@ void main() {
   late ProviderContainer container;
   late _FakeAgent agent;
   late HttpOverrides? prevHttp;
+  var containerDisposed = false;
+  var agentClosed = false;
 
   setUpAll(initRustLibForTest);
 
   setUp(() async {
+    containerDisposed = false;
+    agentClosed = false;
     prevHttp = HttpOverrides.current;
     HttpOverrides.global = _RealHttp();
     await openTestDb();
@@ -149,9 +153,15 @@ void main() {
   });
 
   tearDown(() async {
-    container.dispose();
+    if (!containerDisposed) {
+      containerDisposed = true;
+      container.dispose();
+    }
     clearRemoteDrafts();
-    await agent.close();
+    if (!agentClosed) {
+      agentClosed = true;
+      await agent.close();
+    }
     await closeTestDb();
     HttpOverrides.global = prevHttp;
   });
@@ -219,7 +229,17 @@ void main() {
 
   Future<void> finishTest(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 15));
+    if (!containerDisposed) {
+      containerDisposed = true;
+      container.dispose();
+    }
+    if (!agentClosed) {
+      agentClosed = true;
+      await tester.runAsync(agent.close);
+    }
+    // Drain Dio's 30s connect/receive timeout timers created by in-flight SSE
+    // reconnects before Flutter's post-test invariant checks `!timersPending`.
+    await tester.pump(const Duration(seconds: 35));
   }
 
   TextEditingController box(WidgetTester tester) => tester.widget<TextField>(find.byType(TextField)).controller!;

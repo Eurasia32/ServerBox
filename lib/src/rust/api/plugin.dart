@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_http_client`, `argument_problems`, `fan_out_and_parse`, `field_of`, `get_manager`, `heard`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `unattended_bridge`, `wait_cancel_signal`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `argument_problems`, `fan_out_and_parse`, `field_of`, `get_manager`, `heard`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `parse_guard_info`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `unattended_bridge`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
@@ -84,6 +84,7 @@ Future<PluginInfo> pluginMountDevDir({
   List<String>? reviewedPermissions,
   List<String>? reviewedExecAllow,
   List<String>? reviewedHttpAllow,
+  PluginGuardInfo? reviewedGuards,
 }) => RustLib.instance.api.crateApiPluginPluginMountDevDir(
   dir: dir,
   locale: locale,
@@ -91,6 +92,7 @@ Future<PluginInfo> pluginMountDevDir({
   reviewedPermissions: reviewedPermissions,
   reviewedExecAllow: reviewedExecAllow,
   reviewedHttpAllow: reviewedHttpAllow,
+  reviewedGuards: reviewedGuards,
 );
 
 /// Atomically reloads [id] from disk; keeps the previous generation active if
@@ -117,20 +119,26 @@ Future<PluginInfo> pluginRollback({
   expectedVersion: expectedVersion,
 );
 
-/// Explicitly approves permissions for [id], rejecting if the manifest changed
-/// since [expected_permissions] was reviewed by the user.
+/// Explicitly approves permissions for [id], rejecting if the manifest or
+/// installed instance changed since the user reviewed it.
 Future<PluginInfo> pluginApprovePermissions({
   required String id,
   required String locale,
   List<String>? expectedPermissions,
   List<String>? expectedExecAllow,
   List<String>? expectedHttpAllow,
+  BigInt? expectedGeneration,
+  String? expectedWasmDigest,
+  PluginGuardInfo? expectedGuards,
 }) => RustLib.instance.api.crateApiPluginPluginApprovePermissions(
   id: id,
   locale: locale,
   expectedPermissions: expectedPermissions,
   expectedExecAllow: expectedExecAllow,
   expectedHttpAllow: expectedHttpAllow,
+  expectedGeneration: expectedGeneration,
+  expectedWasmDigest: expectedWasmDigest,
+  expectedGuards: expectedGuards,
 );
 
 Future<void> pluginSetEnabled({
