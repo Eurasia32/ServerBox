@@ -20376,6 +20376,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginGuardInfo dco_decode_box_autoadd_plugin_guard_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_plugin_guard_info(raw);
+  }
+
+  @protected
   PluginGuardedAction dco_decode_box_autoadd_plugin_guarded_action(
     dynamic raw,
   ) {
@@ -23151,6 +23157,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginGuardInfo? dco_decode_opt_box_autoadd_plugin_guard_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_plugin_guard_info(raw);
+  }
+
+  @protected
   PluginScheduleCadence? dco_decode_opt_box_autoadd_plugin_schedule_cadence(
     dynamic raw,
   ) {
@@ -23712,6 +23724,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginGuardInfo dco_decode_plugin_guard_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PluginGuardInfo(
+      actions: dco_decode_list_String(arr[0]),
+      failClosed: dco_decode_bool(arr[1]),
+      timeoutMs: dco_decode_u_32(arr[2]),
+    );
+  }
+
+  @protected
   PluginGuardedAction dco_decode_plugin_guarded_action(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -23984,8 +24009,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginInfo dco_decode_plugin_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 35)
-      throw Exception('unexpected arr length: expect 35 but see ${arr.length}');
+    if (arr.length != 36)
+      throw Exception('unexpected arr length: expect 36 but see ${arr.length}');
     return PluginInfo(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -24019,9 +24044,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasWebUi: dco_decode_bool(arr[29]),
       hasSettings: dco_decode_bool(arr[30]),
       commands: dco_decode_list_plugin_command(arr[31]),
-      hasDependencies: dco_decode_bool(arr[32]),
-      methods: dco_decode_list_plugin_method_info(arr[33]),
-      sourcePath: dco_decode_String(arr[34]),
+      guards: dco_decode_opt_box_autoadd_plugin_guard_info(arr[32]),
+      hasDependencies: dco_decode_bool(arr[33]),
+      methods: dco_decode_list_plugin_method_info(arr[34]),
+      sourcePath: dco_decode_String(arr[35]),
     );
   }
 
@@ -24118,8 +24144,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginPreview dco_decode_plugin_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return PluginPreview(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -24137,7 +24163,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cardSlot: dco_decode_opt_String(arr[13]),
       signer: dco_decode_opt_String(arr[14]),
       publisherKey: dco_decode_opt_String(arr[15]),
-      hasWebUi: dco_decode_bool(arr[16]),
+      guards: dco_decode_opt_box_autoadd_plugin_guard_info(arr[16]),
+      hasWebUi: dco_decode_bool(arr[17]),
     );
   }
 
@@ -28032,6 +28059,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_plugin_expected_install(deserializer));
+  }
+
+  @protected
+  PluginGuardInfo sse_decode_box_autoadd_plugin_guard_info(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_plugin_guard_info(deserializer));
   }
 
   @protected
@@ -31984,6 +32019,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginGuardInfo? sse_decode_opt_box_autoadd_plugin_guard_info(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_plugin_guard_info(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PluginScheduleCadence? sse_decode_opt_box_autoadd_plugin_schedule_cadence(
     SseDeserializer deserializer,
   ) {
@@ -32855,6 +32903,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginGuardInfo sse_decode_plugin_guard_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_actions = sse_decode_list_String(deserializer);
+    var var_failClosed = sse_decode_bool(deserializer);
+    var var_timeoutMs = sse_decode_u_32(deserializer);
+    return PluginGuardInfo(
+      actions: var_actions,
+      failClosed: var_failClosed,
+      timeoutMs: var_timeoutMs,
+    );
+  }
+
+  @protected
   PluginGuardedAction sse_decode_plugin_guarded_action(
     SseDeserializer deserializer,
   ) {
@@ -33205,6 +33266,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hasWebUi = sse_decode_bool(deserializer);
     var var_hasSettings = sse_decode_bool(deserializer);
     var var_commands = sse_decode_list_plugin_command(deserializer);
+    var var_guards = sse_decode_opt_box_autoadd_plugin_guard_info(deserializer);
     var var_hasDependencies = sse_decode_bool(deserializer);
     var var_methods = sse_decode_list_plugin_method_info(deserializer);
     var var_sourcePath = sse_decode_String(deserializer);
@@ -33241,6 +33303,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasWebUi: var_hasWebUi,
       hasSettings: var_hasSettings,
       commands: var_commands,
+      guards: var_guards,
       hasDependencies: var_hasDependencies,
       methods: var_methods,
       sourcePath: var_sourcePath,
@@ -33370,6 +33433,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_cardSlot = sse_decode_opt_String(deserializer);
     var var_signer = sse_decode_opt_String(deserializer);
     var var_publisherKey = sse_decode_opt_String(deserializer);
+    var var_guards = sse_decode_opt_box_autoadd_plugin_guard_info(deserializer);
     var var_hasWebUi = sse_decode_bool(deserializer);
     return PluginPreview(
       id: var_id,
@@ -33388,6 +33452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cardSlot: var_cardSlot,
       signer: var_signer,
       publisherKey: var_publisherKey,
+      guards: var_guards,
       hasWebUi: var_hasWebUi,
     );
   }
@@ -37844,6 +37909,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_plugin_guard_info(
+    PluginGuardInfo self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_plugin_guard_info(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_plugin_guarded_action(
     PluginGuardedAction self,
     SseSerializer serializer,
@@ -41250,6 +41324,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_plugin_guard_info(
+    PluginGuardInfo? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_plugin_guard_info(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_plugin_schedule_cadence(
     PluginScheduleCadence? self,
     SseSerializer serializer,
@@ -42084,6 +42171,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_plugin_guard_info(
+    PluginGuardInfo self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_String(self.actions, serializer);
+    sse_encode_bool(self.failClosed, serializer);
+    sse_encode_u_32(self.timeoutMs, serializer);
+  }
+
+  @protected
   void sse_encode_plugin_guarded_action(
     PluginGuardedAction self,
     SseSerializer serializer,
@@ -42428,6 +42526,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hasWebUi, serializer);
     sse_encode_bool(self.hasSettings, serializer);
     sse_encode_list_plugin_command(self.commands, serializer);
+    sse_encode_opt_box_autoadd_plugin_guard_info(self.guards, serializer);
     sse_encode_bool(self.hasDependencies, serializer);
     sse_encode_list_plugin_method_info(self.methods, serializer);
     sse_encode_String(self.sourcePath, serializer);
@@ -42545,6 +42644,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.cardSlot, serializer);
     sse_encode_opt_String(self.signer, serializer);
     sse_encode_opt_String(self.publisherKey, serializer);
+    sse_encode_opt_box_autoadd_plugin_guard_info(self.guards, serializer);
     sse_encode_bool(self.hasWebUi, serializer);
   }
 

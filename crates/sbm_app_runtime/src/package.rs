@@ -11,7 +11,7 @@ use tar::Archive;
 use thiserror::Error;
 
 use crate::commands::{CommandDef, validate_commands};
-use crate::guards::GuardDef;
+use crate::guards::{GuardDef, OnFailure};
 use crate::image::{
     MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
     validate_packaged_image,
@@ -160,6 +160,21 @@ pub fn http_allow_widened(prev: &[String], next: &[String]) -> bool {
         let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
         next.iter().any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
     }
+}
+
+/// Returns true if [next] widens pre-action guard scope relative to [prev]
+/// (newly declares guards, adds guarded actions, tightens failure policy from
+/// fail-open to fail-closed, or increases the guard timeout budget).
+pub fn guards_widened(prev: Option<&GuardDef>, next: Option<&GuardDef>) -> bool {
+    let Some(next) = next else {
+        return false;
+    };
+    let Some(prev) = prev else {
+        return true;
+    };
+    next.actions.iter().any(|a| !prev.actions.contains(a))
+        || (prev.on_failure == OnFailure::Allow && next.on_failure == OnFailure::Deny)
+        || next.timeout_ms > prev.timeout_ms
 }
 
 /// Allowlisted host card slots a plugin's `ui.card` can blend into.

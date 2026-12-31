@@ -1042,6 +1042,19 @@ class ContainerNotifier extends _$ContainerNotifier {
       final type = state.type;
       final containerHost = Stores.container.fetch(serverId, type);
 
+      final refusal = await guardRefusal(
+        ref.container,
+        serverId,
+        ffi_plugin.PluginGuardedAction.container(
+          target: action.target,
+          action: action.action,
+        ),
+      );
+      if (_isStaleRefresh(generation)) return null;
+      if (refusal != null) {
+        return ContainerErr(type: ContainerErrType.guarded, message: refusal);
+      }
+
       final target = refreshTarget ?? ContainerRefreshTarget.containers;
       final sudo = _sudoCompleters[target]!;
       if (!sudo.isCompleted) {
@@ -1064,19 +1077,6 @@ class ContainerNotifier extends _$ContainerNotifier {
           type: ContainerErrType.sudoPasswordRequired,
           message: l10n.containerSudoPasswordRequired,
         );
-      }
-
-      final refusal = await guardRefusal(
-        ref.container,
-        serverId,
-        ffi_plugin.PluginGuardedAction.container(
-          target: action.target,
-          action: action.action,
-        ),
-      );
-      if (_isStaleRefresh(generation)) return null;
-      if (refusal != null) {
-        return ContainerErr(type: ContainerErrType.guarded, message: refusal);
       }
 
       final ExecResult result;

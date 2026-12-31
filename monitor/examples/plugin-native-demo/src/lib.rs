@@ -355,7 +355,7 @@ impl CommandsGuest for NativeDemo {
 }
 
 impl GuardsGuest for NativeDemo {
-    /// What the note names stays: a container by its name, a file by its path.
+    /// What the note names stays: a container by its ID or name, a file by its path.
     fn check(_server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
         let note = read_string(KEY_NOTE, "");
         let noted = !note.is_empty()

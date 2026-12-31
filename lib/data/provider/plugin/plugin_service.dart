@@ -1423,36 +1423,87 @@ final class PluginService implements PluginDownloadClient {
   }
 
   /// Asks the plugins allowed on [serverId] that guard [action] whether it may be
-  /// done there; those that object.
+  /// done there; those that object. Runs unattended with per-plugin shared
+  /// cancellation deadlines bounded by each guard's declared `timeoutMs` so a
+  /// timed-out guard never leaves an orphaned SSH command running on the server.
   Future<List<ffi.PluginObjection>> guard({
     required ProviderContainer container,
     required String serverId,
     required ffi.PluginGuardedAction action,
+    Map<String, int> timeoutByPlugin = const {},
   }) async {
     if (!_initialized) await init();
     final denied = _deniedPluginsFor(serverId);
+    final startedAt = DateTime.now();
+    final guardCancel = LocalPluginCancelHandle();
+    final timers = <Timer>{};
     try {
       return await _ffi.guard(
         action,
         (pluginId, call) async {
-          if (_runsCommand(call) && !_isConnected(container, serverId)) {
+          if (_runsCommand(call) && !_canRunGuardCommand(container, serverId)) {
             return const ffi.PluginHostReply.unavailable(
               detail: 'serverNotConnected',
             );
           }
-          return handleHostCall(
-            container: container,
-            pluginId: pluginId,
-            serverId: serverId,
-            call: call,
+          final timeoutMs = (timeoutByPlugin[pluginId] ?? 10000).clamp(
+            100,
+            10000,
           );
+          final deadline = startedAt.add(Duration(milliseconds: timeoutMs));
+          final remaining = deadline.difference(DateTime.now());
+          if (guardCancel.isCancelled || remaining <= Duration.zero) {
+            return const ffi.PluginHostReply.cancelled();
+          }
+          final callCancel = LocalPluginCancelHandle();
+          unawaited(guardCancel.onCancel.then((_) => callCancel.cancel()));
+          final timer = Timer(remaining, callCancel.cancel);
+          timers.add(timer);
+          try {
+            return await handleHostCall(
+              container: container,
+              pluginId: pluginId,
+              serverId: serverId,
+              call: call,
+              cancel: callCancel,
+              unattended: true,
+            );
+          } finally {
+            timer.cancel();
+            timers.remove(timer);
+            callCancel.dispose();
+          }
         },
         targetId: serverId,
         excludedPlugins: denied.isEmpty ? null : denied,
         locale: resolveHostLocale(null),
       );
     } finally {
+      for (final t in timers) {
+        t.cancel();
+      }
+      timers.clear();
+      guardCancel.cancel();
+      guardCancel.dispose();
       _syncMetricRevision(container, serverId);
+    }
+  }
+
+  /// Guards run right before an active user or MCP action on [serverId], where
+  /// command execution may connect via `ensureExec`/Monitor without status
+  /// polling having advanced `ServerConn` yet.
+  static bool _canRunGuardCommand(
+    ProviderContainer container,
+    String serverId,
+  ) {
+    try {
+      if (serverId == LocalDevice.id) return LocalDevice.isOffered;
+      final spi = container.read(serversProvider).servers[serverId];
+      if (spi == null) return false;
+      if (SpiRouteQuery.isLocalServer(spi)) return LocalDevice.isOffered;
+      return true;
+    } on StateError {
+      return false;
     }
   }
 

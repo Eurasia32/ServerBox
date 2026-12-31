@@ -1634,7 +1634,9 @@ impl ComponentBackend {
 
     /// Whether the component answers for actions (`sbm:app/guards`).
     pub fn has_guards(&self) -> bool {
-        self.methods.contains_key(&(ExportKind::Guard, "check".into()))
+        self.methods
+            .get(&(ExportKind::Guard, "check".into()))
+            .is_some_and(|m| m.params.len() == 2)
     }
 
     /// Whether the component exports a compact server-detail card (`sbm:app/ui.card`).

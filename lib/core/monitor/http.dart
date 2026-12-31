@@ -995,14 +995,21 @@ class MonitorHttpClient extends MonitorHttpTransport
 
   /// Who does not let it be done, from a `guarded` answer: the agent's installed
   /// apps (`apps::guards`).
-  static String? _objections(Object? body) => switch (body) {
-    {'error': 'guarded', 'objections': final List<dynamic> objections} => [
-      for (final o in objections)
-        if (o case {'title': final String title, 'reason': final String? reason})
-          objectionText(title, reason),
-    ].join('\n'),
-    _ => null,
-  };
+  static String? _objections(Object? body) {
+    if (body case {
+      'error': 'guarded',
+      'objections': final List<dynamic> objections,
+    }) {
+      final lines = [
+        for (final o in objections)
+          if (o case {'title': final String title, 'reason': final String? reason}
+              when title.isNotEmpty)
+            objectionText(title, reason),
+      ];
+      return lines.isEmpty ? null : lines.join('\n');
+    }
+    return null;
+  }
 
   @visibleForTesting
   static MonitorPluginScheduleResponse parseScheduleResponse(

@@ -258,13 +258,20 @@ impl Backend {
     }
 
     /// Asks `guards.check` with [params] ([`GuardedAction::params`]) as [ctx]
-    /// allows, for as long as [def] says.
-    pub async fn guard(&self, params: &Value, def: &GuardDef, ctx: Ctx, cancel: watch::Receiver<bool>) -> Result<Value, InvokeError> {
+    /// allows, bounded by [wall] (the remaining budget of [def]'s timeout).
+    pub async fn guard(
+        &self,
+        params: &Value,
+        def: &GuardDef,
+        wall: Duration,
+        ctx: Ctx,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<Value, InvokeError> {
         let permissions = ctx.grant.permissions.clone();
         let (state, app, epoch) = (ctx.grant.state.clone(), ctx.grant.app.clone(), ctx.expected_epoch);
         let outcome = self
             .inner
-            .invoke_with_wall(ExportKind::Guard, "check", params, permissions, Arc::new(ctx), Some(cancel), def.timeout())
+            .invoke_with_wall(ExportKind::Guard, "check", params, permissions, Arc::new(ctx), Some(cancel), wall)
             .await;
         // One that refuses when it fails is not stopped for failing: that would
         // let through what it is there to stop.

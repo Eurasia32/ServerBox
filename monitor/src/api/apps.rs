@@ -679,7 +679,8 @@ fn retain_agent_commands(
     let old: Manifest = serde_json::from_str(old_manifest_json).ok()?;
     let widened = new_manifest.permissions.iter().any(|p| !old.permissions.contains(p))
         || sbm_app_runtime::package::exec_allow_widened(&old.exec_allow, &new_manifest.exec_allow)
-        || sbm_app_runtime::package::http_allow_widened(&old.http_allow, &new_manifest.http_allow);
+        || sbm_app_runtime::package::http_allow_widened(&old.http_allow, &new_manifest.http_allow)
+        || sbm_app_runtime::package::guards_widened(old.guards.as_ref(), new_manifest.guards.as_ref());
     if widened {
         return None;
     }

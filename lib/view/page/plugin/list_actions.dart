@@ -321,6 +321,7 @@ extension _PluginsPageActions on _PluginsPageState {
               !PluginPermissions.hasHighRisk(preview.permissions) &&
               preview.execAllow.isEmpty &&
               preview.httpAllow.isEmpty &&
+              preview.guards == null &&
               (liveExisting == null || liveExisting.httpAllow.isEmpty);
           if (!coveredByExisting && !coveredByBatchReview) {
             final ok = await showPluginPermissionSheet(

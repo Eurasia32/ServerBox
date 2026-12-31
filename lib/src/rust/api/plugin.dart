@@ -11,7 +11,7 @@ part 'plugin.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `field_of`, `get_manager`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `unattended_bridge`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -779,6 +779,37 @@ enum PluginFaultKind {
   timeout,
 }
 
+/// Pre-action guard metadata declared in `manifest.json`.
+class PluginGuardInfo {
+  /// Guarded action kinds (`container`, `power`, `file-delete`, `stack`).
+  final List<String> actions;
+
+  /// True when `onFailure == "deny"` (fail-closed on timeout/error).
+  final bool failClosed;
+
+  /// Per-call guard deadline in milliseconds.
+  final int timeoutMs;
+
+  const PluginGuardInfo({
+    required this.actions,
+    required this.failClosed,
+    required this.timeoutMs,
+  });
+
+  @override
+  int get hashCode =>
+      actions.hashCode ^ failClosed.hashCode ^ timeoutMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginGuardInfo &&
+          runtimeType == other.runtimeType &&
+          actions == other.actions &&
+          failClosed == other.failClosed &&
+          timeoutMs == other.timeoutMs;
+}
+
 @freezed
 sealed class PluginGuardedAction with _$PluginGuardedAction {
   const PluginGuardedAction._();
@@ -1048,6 +1079,9 @@ class PluginInfo {
 
   /// What it offers to run ([`plugin_run_command`]).
   final List<PluginCommand> commands;
+
+  /// Pre-action guard metadata when declared in `manifest.json`.
+  final PluginGuardInfo? guards;
   final bool hasDependencies;
   final List<PluginMethodInfo> methods;
   final String sourcePath;
@@ -1085,6 +1119,7 @@ class PluginInfo {
     required this.hasWebUi,
     required this.hasSettings,
     required this.commands,
+    this.guards,
     required this.hasDependencies,
     required this.methods,
     required this.sourcePath,
@@ -1124,6 +1159,7 @@ class PluginInfo {
       hasWebUi.hashCode ^
       hasSettings.hashCode ^
       commands.hashCode ^
+      guards.hashCode ^
       hasDependencies.hashCode ^
       methods.hashCode ^
       sourcePath.hashCode;
@@ -1165,6 +1201,7 @@ class PluginInfo {
           hasWebUi == other.hasWebUi &&
           hasSettings == other.hasSettings &&
           commands == other.commands &&
+          guards == other.guards &&
           hasDependencies == other.hasDependencies &&
           methods == other.methods &&
           sourcePath == other.sourcePath;
@@ -1343,6 +1380,9 @@ class PluginPreview {
 
   /// Fingerprint of the publisher's own key, when it signed the package.
   final String? publisherKey;
+
+  /// Pre-action guard metadata when declared in `manifest.json`.
+  final PluginGuardInfo? guards;
   final bool hasWebUi;
 
   const PluginPreview({
@@ -1362,6 +1402,7 @@ class PluginPreview {
     this.cardSlot,
     this.signer,
     this.publisherKey,
+    this.guards,
     required this.hasWebUi,
   });
 
@@ -1383,6 +1424,7 @@ class PluginPreview {
       cardSlot.hashCode ^
       signer.hashCode ^
       publisherKey.hashCode ^
+      guards.hashCode ^
       hasWebUi.hashCode;
 
   @override
@@ -1406,6 +1448,7 @@ class PluginPreview {
           cardSlot == other.cardSlot &&
           signer == other.signer &&
           publisherKey == other.publisherKey &&
+          guards == other.guards &&
           hasWebUi == other.hasWebUi;
 }
 

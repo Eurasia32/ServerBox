@@ -30,6 +30,17 @@ pub enum GuardKind {
     Stack,
 }
 
+impl GuardKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Container => "container",
+            Self::Power => "power",
+            Self::FileDelete => "file-delete",
+            Self::Stack => "stack",
+        }
+    }
+}
+
 /// What a guard that does not answer means for the action.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,8 +91,10 @@ impl GuardDef {
     pub fn objection(&self, id: &str, title: &str, outcome: Result<Value, InvokeError>) -> Option<Objection> {
         let reason = match outcome {
             Ok(verdict) if verdict["tag"] == "allow" => return None,
-            Ok(verdict) => Some(verdict["val"].as_str().map(printable).unwrap_or_default()),
-            Err(_) => match self.on_failure {
+            Ok(verdict) if verdict["tag"] == "deny" => {
+                Some(verdict["val"].as_str().map(printable).unwrap_or_default())
+            }
+            Ok(_) | Err(_) => match self.on_failure {
                 OnFailure::Allow => return None,
                 OnFailure::Deny => None,
             },
@@ -110,9 +123,27 @@ where
     answers
 }
 
-/// [text] as one short line.
+/// Returns true for Unicode bidirectional formatting / isolate overrides that
+/// could visually spoof guard refusal reasons.
+fn is_bidi_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// [text] as one short line, stripped of BiDi overrides and line breaks.
 fn printable(text: &str) -> String {
-    let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_REASON_CHARS).collect();
+    let line: String = text
+        .chars()
+        .filter(|&c| !is_bidi_format(c))
+        .map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c })
+        .take(MAX_REASON_CHARS)
+        .collect();
     line.trim().to_string()
 }
 
@@ -220,8 +251,12 @@ mod tests {
         assert_eq!(said(&closed, Ok(json!({ "tag": "allow" }))), None);
         let deny = |text: &str| Ok(json!({ "tag": "deny", "val": text }));
         assert_eq!(said(&open, deny("not\nnow ")).as_deref(), Some("refused by B: not now"));
+        assert_eq!(said(&open, deny("safe\u{202E}evil\u{2028}line")).as_deref(), Some("refused by B: safeevil line"));
         assert_eq!(said(&open, deny("")).as_deref(), Some("refused by B"));
         assert_eq!(open.objection("a.b", "B", deny(&"é".repeat(400))).unwrap().reason.unwrap().chars().count(), 300);
+        // Unexpected Ok payload shapes follow `on_failure` instead of pretending to be an explicit deny.
+        assert_eq!(said(&open, Ok(json!({ "tag": "bogus" }))), None);
+        assert_eq!(said(&closed, Ok(json!({ "tag": "bogus" }))).as_deref(), Some("refused: B did not answer"));
 
         for failure in [
             || InvokeError::DeadlineExceeded,

@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use ntex::web::{self, HttpRequest, HttpResponse};
 use sbm_app_runtime::commands::{CommandCall, CommandDef, CommandError, CommandTarget, params_of};
+use sbm_app_runtime::guards::GuardDef;
 use sbm_app_runtime::settings::SettingDef;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -131,17 +132,24 @@ pub(crate) struct Approved {
     pub http_allow: Vec<String>,
     pub settings: Vec<SettingDef>,
     pub commands: Vec<CommandDef>,
+    pub guards: Option<GuardDef>,
     /// Whether it carries a verified first-party signature.
     pub first_party: bool,
 }
 
-fn commands_from_manifest_json(manifest_json: &str) -> Vec<CommandDef> {
+fn commands_and_guards_from_manifest_json(
+    manifest_json: &str,
+) -> (Vec<CommandDef>, Option<GuardDef>) {
     #[derive(serde::Deserialize)]
-    struct Commands {
+    struct Declared {
         #[serde(default)]
         commands: Vec<CommandDef>,
+        #[serde(default)]
+        guards: Option<GuardDef>,
     }
-    serde_json::from_str::<Commands>(manifest_json).map(|m| m.commands).unwrap_or_default()
+    serde_json::from_str::<Declared>(manifest_json)
+        .map(|m| (m.commands, m.guards))
+        .unwrap_or_default()
 }
 
 type ApprovedRow = (Option<String>, String, String, String, Option<String>);
@@ -155,6 +163,7 @@ pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approv
     .fetch_optional(&state.db)
     .await?;
     Ok(row.and_then(|(approved, manifest_json, package_sha256, sha256, signed_by)| {
+        let (commands, guards) = commands_and_guards_from_manifest_json(&manifest_json);
         Some(Approved {
             package_sha256,
             sha256,
@@ -162,7 +171,8 @@ pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approv
             exec_allow: crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json),
             http_allow: crate::apps::runtime::http_allow_from_manifest_json(&manifest_json),
             settings: crate::apps::settings::declared(&manifest_json),
-            commands: commands_from_manifest_json(&manifest_json),
+            commands,
+            guards,
             first_party: signed_by
                 .as_deref()
                 .is_some_and(sbm_app_runtime::sign::is_installed_first_party_key),

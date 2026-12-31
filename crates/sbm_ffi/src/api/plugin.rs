@@ -11,7 +11,7 @@ use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
 use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, tool_name};
-use sbm_app_runtime::guards::{GuardedAction, Objection, PowerAction, TargetAction};
+use sbm_app_runtime::guards::{GuardDef, GuardedAction, Objection, OnFailure, PowerAction, TargetAction};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
 };
@@ -250,7 +250,19 @@ pub struct PluginPreview {
     pub signer: Option<String>,
     /// Fingerprint of the publisher's own key, when it signed the package.
     pub publisher_key: Option<String>,
+    /// Pre-action guard metadata when declared in `manifest.json`.
+    pub guards: Option<PluginGuardInfo>,
     pub has_web_ui: bool,
+}
+
+impl From<GuardDef> for PluginGuardInfo {
+    fn from(g: GuardDef) -> Self {
+        Self {
+            actions: g.actions.into_iter().map(|a| a.as_str().to_string()).collect(),
+            fail_closed: g.on_failure == OnFailure::Deny,
+            timeout_ms: g.timeout_ms,
+        }
+    }
 }
 
 impl From<PackagePreview> for PluginPreview {
@@ -272,6 +284,7 @@ impl From<PackagePreview> for PluginPreview {
             card_slot: p.card_slot,
             signer: p.signer,
             publisher_key: p.publisher_key,
+            guards: p.guards.map(Into::into),
             has_web_ui: p.has_web_ui,
         }
     }
@@ -486,6 +499,17 @@ impl From<Tripped> for PluginTripped {
     }
 }
 
+/// Pre-action guard metadata declared in `manifest.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGuardInfo {
+    /// Guarded action kinds (`container`, `power`, `file-delete`, `stack`).
+    pub actions: Vec<String>,
+    /// True when `onFailure == "deny"` (fail-closed on timeout/error).
+    pub fail_closed: bool,
+    /// Per-call guard deadline in milliseconds.
+    pub timeout_ms: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginInfo {
     pub id: String,
@@ -526,6 +550,8 @@ pub struct PluginInfo {
     pub has_settings: bool,
     /// What it offers to run ([`plugin_run_command`]).
     pub commands: Vec<PluginCommand>,
+    /// Pre-action guard metadata when declared in `manifest.json`.
+    pub guards: Option<PluginGuardInfo>,
     pub has_dependencies: bool,
     pub methods: Vec<PluginMethodInfo>,
     pub source_path: String,
@@ -567,6 +593,7 @@ impl From<PluginSnapshot> for PluginInfo {
             has_web_ui: s.has_web_ui,
             has_settings: s.has_settings,
             commands,
+            guards: s.guards.map(Into::into),
             has_dependencies: s.has_dependencies,
             methods: s.methods.into_iter().map(Into::into).collect(),
             source_path: s.source_path,

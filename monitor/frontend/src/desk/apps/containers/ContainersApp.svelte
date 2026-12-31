@@ -562,7 +562,7 @@
   {/snippet}
 
   {#if error}
-    <div class="px-(--content-pad) pb-[9px]"><Card><p class="text-[13px] text-(--color-danger)">{error}</p></Card></div>
+    <div class="px-(--content-pad) pb-[9px]"><Card><p class="whitespace-pre-line text-[13px] text-(--color-danger)">{error}</p></Card></div>
   {/if}
 
   {#if actionExit !== 0}

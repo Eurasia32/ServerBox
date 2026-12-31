@@ -164,7 +164,10 @@ export type ErrorBody = { error?: string; message?: string } & Record<string, un
 /// own (a proxy's page, an empty body) is said by its status.
 export function errorFromBody(status: number, body: ErrorBody | null): ApiError {
   if (status === CLIENT_TOO_OLD) return clientTooOld()
-  if (body?.error === 'guarded') return new ApiError(guardedText(body), status, body.error, body)
+  if (body?.error === 'guarded') {
+    const text = guardedText(body)
+    if (text) return new ApiError(text, status, body.error, body)
+  }
   if (body?.error === CHANGED_ELSEWHERE) return new ApiError(get(LL).changedElsewhere(), status, CHANGED_ELSEWHERE, body)
   if (body?.message) return new ApiError(body.message, status, body.error, body)
   if (body?.error) return new ApiError(body.error, status, undefined, body)

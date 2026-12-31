@@ -263,7 +263,7 @@ Future<void> handleAppMcpRequestForTest(
   ProviderContainer container,
 ) => _handle(request, registryFile, container);
 
-DateTime? _lastPluginWarmRetry;
+final _lastPluginWarmRetry = Expando<DateTime>('appMcpPluginWarmRetry');
 const _pluginWarmRetryCooldown = Duration(seconds: 5);
 
 Future<void> _handle(
@@ -378,9 +378,9 @@ Future<void> _handle(
         }
       } else if (current.hasError) {
         final now = DateTime.now();
-        if (_lastPluginWarmRetry == null ||
-            now.difference(_lastPluginWarmRetry!) >= _pluginWarmRetryCooldown) {
-          _lastPluginWarmRetry = now;
+        final last = _lastPluginWarmRetry[container];
+        if (last == null || now.difference(last) >= _pluginWarmRetryCooldown) {
+          _lastPluginWarmRetry[container] = now;
           try {
             container.invalidate(pluginsProvider);
             await container.read(pluginsProvider.future);
@@ -426,6 +426,7 @@ Future<void> _handle(
           target: asked.target,
           action: asked.action,
         ),
+        warm: true,
       ),
     );
     if (response.call case final call?) {
