@@ -17,7 +17,6 @@
     const serverId = servers.currentId
     let gone = false
     shown = null
-    if (!servers.authenticated || !serverId) return
     api.appUsage(id).then(
       (usage) => {
         if (!gone && serverId === servers.currentId) shown = usage

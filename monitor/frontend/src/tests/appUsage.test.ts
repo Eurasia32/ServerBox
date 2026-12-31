@@ -5,11 +5,13 @@ import AppUsage from '../desk/apps/settings/AppUsage.svelte'
 import { LL, setLocale } from '../i18n/i18n-svelte'
 import { loadLocale } from '../i18n/i18n-util.sync'
 import { api, ApiError } from '../lib/api'
+import { servers } from '../lib/servers.svelte'
 
 describe('AppUsage', () => {
   beforeEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    servers.currentId = ''
     loadLocale('en')
     setLocale('en')
   })
@@ -47,5 +49,32 @@ describe('AppUsage', () => {
     const old = render(AppUsage, { id: 'acme.notes' })
     await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2))
     expect(old.container.textContent?.trim()).toBe('')
+  })
+
+  it('re-fetches and drops stale usage when switching servers with the same app id', async () => {
+    let resolveFirst!: (v: Awaited<ReturnType<typeof api.appUsage>>) => void
+    const first = new Promise<Awaited<ReturnType<typeof api.appUsage>>>((r) => {
+      resolveFirst = r
+    })
+    const totalB = { calls: 7, unanswered: 0, cpu_us: 500_000, max_cpu_us: 1_000, wall_us: 600_000, max_wall_us: 1_200 }
+    const asked = vi
+      .spyOn(api, 'appUsage')
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce({ usage: { since_secs: 10, peak_memory: 1024, total: totalB }, probes: [] })
+
+    servers.currentId = 'srv-a'
+    render(AppUsage, { id: 'acme.notes' })
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1))
+
+    servers.currentId = 'srv-b'
+    await screen.findByText('7')
+    expect(asked).toHaveBeenCalledTimes(2)
+
+    // Resolving srv-a late must not overwrite srv-b's usage.
+    const totalA = { calls: 99, unanswered: 0, cpu_us: 1_000_000, max_cpu_us: 2_000, wall_us: 1_000_000, max_wall_us: 2_000 }
+    resolveFirst({ usage: { since_secs: 20, peak_memory: 4096, total: totalA }, probes: [] })
+    await first
+    expect(screen.getByText('7')).toBeTruthy()
+    expect(screen.queryByText('99')).toBeNull()
   })
 })
