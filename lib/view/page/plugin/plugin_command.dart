@@ -4,15 +4,21 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/plugin/plugin_metrics.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/res/status.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
 import 'package:server_box/view/page/plugin/plugin_settings_sheet.dart';
 import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/plugin_picker_sheet.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/server_picker.dart';
@@ -39,7 +45,33 @@ List<ContextMenuAction> pluginCommandActions(
     ),
 ];
 
-/// The commands of [kind] whose plugins are allowed on server [serverId].
+bool _pluginSupportsServer(
+  ProviderContainer container,
+  ffi.PluginInfo plugin,
+  String serverId,
+) {
+  if (!container.read(serversProvider.exists)) return true;
+  final spi = container.read(serversProvider).servers[serverId];
+  if (spi == null) return true;
+  final isLocal = SpiRouteQuery.isLocalServer(spi);
+  final srv = container.read(serverProvider(serverId).exists)
+      ? container.read(serverProvider(serverId))
+      : null;
+  final targetOs = srv != null
+      ? knownServerOs(srv.status, isLocal: isLocal)
+      : (isLocal ? resolveCanonicalServerOs(InitStatus.status, isLocal: true) : null);
+  final hasShellAccess = SpiCapabilities.ofSpi(
+    spi,
+    granted: srv?.agentAccess,
+  ).shell;
+  return plugin.supportsServer(
+    targetOs: targetOs,
+    hasShellAccess: hasShellAccess,
+  );
+}
+
+/// The commands of [kind] whose plugins are allowed on and support server
+/// [serverId].
 List<OfferedCommand> pluginCommandsOn(
   BuildContext context,
   String serverId,
@@ -51,7 +83,9 @@ List<OfferedCommand> pluginCommandsOn(
     for (final offered
         in container.read(pluginsProvider).asData?.value.commandsIn({kind}) ??
             const <OfferedCommand>[])
-      if (service.isServerAllowed(offered.plugin.id, serverId)) offered,
+      if (service.isServerAllowed(offered.plugin.id, serverId) &&
+          _pluginSupportsServer(container, offered.plugin, serverId))
+        offered,
   ];
 }
 
@@ -68,9 +102,10 @@ extension PluginCommandTargetX on ffi.PluginCommandTarget {
 /// Every command that needs nothing to be run on but a server, and every plugin
 /// with a page, to pick one of.
 Future<void> showPluginPalette(BuildContext context) async {
+  if (LocalVault.isLocked) return;
   final container = ProviderScope.containerOf(context, listen: false);
   final state = await container.read(pluginsProvider.future);
-  if (!context.mounted) return;
+  if (!context.mounted || LocalVault.isLocked) return;
   final picked = await showPluginPickerSheet(
     context,
     plugins: state.runnableUi.items,
@@ -79,7 +114,7 @@ Future<void> showPluginPalette(BuildContext context) async {
       ffi.PluginCommandContext.server,
     }),
   );
-  if (picked == null || !context.mounted) return;
+  if (picked == null || !context.mounted || LocalVault.isLocked) return;
   switch (picked) {
     case PickedPlugin(:final plugin):
       await AppRoutes.openPluginRun(context, PluginRunArgs(plugin.id));
@@ -94,6 +129,7 @@ Future<void> runPluginCommandAnywhere(
   BuildContext context,
   OfferedCommand offered,
 ) async {
+  if (LocalVault.isLocked) return;
   if (offered.command.contexts.contains(ffi.PluginCommandContext.global)) {
     return runPluginCommand(
       context,
@@ -103,7 +139,9 @@ Future<void> runPluginCommandAnywhere(
   }
   final container = ProviderScope.containerOf(context, listen: false);
   final service = container.read(pluginServiceProvider);
-  bool allowed(Spi spi) => service.isServerAllowed(offered.plugin.id, spi.id);
+  bool allowed(Spi spi) =>
+      service.isServerAllowed(offered.plugin.id, spi.id) &&
+      _pluginSupportsServer(container, offered.plugin, spi.id);
   final servers = container.read(serversProvider).servers.values.where(allowed);
   final spi = servers.length == 1
       ? servers.single
@@ -129,18 +167,19 @@ Future<void> runPluginCommand(
   String? serverId,
   required ffi.PluginCommandTarget target,
 }) async {
+  if (LocalVault.isLocked) return;
   final (:plugin, :command) = offered;
   final container = ProviderScope.containerOf(context, listen: false);
   recordPluginUsage(plugin.id);
   ffi.PluginCommandAnswer_Done? done;
 
   Future<List<ffi.PluginSettingProblem>> run(Map<String, Object?> args) async {
-    if (!context.mounted) return const [];
+    if (!context.mounted || LocalVault.isLocked) return const [];
     final answer = await _underWay(
       context,
       container,
       command.title,
-      (cancel) => container
+      (cancel, pauseForPrompt) => container
           .read(pluginServiceProvider)
           .runCommand(
             container: container,
@@ -150,9 +189,11 @@ Future<void> runPluginCommand(
             args: args,
             serverId: serverId,
             cancel: cancel,
-            sudoPrompt: (serverId, label) => context.mounted
-                ? SudoPassword.ask(context, serverId, label: label)
-                : Future.value(),
+            sudoPrompt: (serverId, label) => pauseForPrompt(
+              () => context.mounted
+                  ? SudoPassword.ask(context, serverId, label: label)
+                  : Future.value(),
+            ),
           ),
     );
     switch (answer) {
@@ -244,6 +285,11 @@ Future<void> showPluginAgentSheet(
   BuildContext context, {
   required ffi.PluginInfo plugin,
 }) async {
+  if (plugin.pendingPermissions.isNotEmpty ||
+      plugin.revoked != null ||
+      plugin.tripped != null) {
+    return;
+  }
   final container = ProviderScope.containerOf(context, listen: false);
   final service = container.read(pluginServiceProvider);
   final fit = plugin.commands.where((c) => c.tool != null).toList();
@@ -285,7 +331,19 @@ Future<void> showPluginAgentSheet(
     ),
     actions: Btnx.cancelOk,
   );
-  if (saved != true) return;
+  if (saved != true || !context.mounted) return;
+  if (!await ensureVaultPersisted(context) || !context.mounted) return;
+  if (container.read(pluginsProvider.exists)) {
+    final live = container.read(pluginsProvider).asData?.value.byId(plugin.id);
+    if (live == null ||
+        live.generation != plugin.generation ||
+        live.wasmDigest != plugin.wasmDigest ||
+        live.pendingPermissions.isNotEmpty ||
+        live.revoked != null ||
+        live.tripped != null) {
+      return;
+    }
+  }
   service.setAgentCommands(plugin.id, {
     for (final command in fit)
       if (allowed.value.contains(command.id)) command.id,
@@ -293,35 +351,78 @@ Future<void> showPluginAgentSheet(
 }
 
 /// [work] behind a sheet that can cancel it, gone once it is done.
+/// [pauseForPrompt] cancels the delayed spinner and hides any open spinner
+/// sheet while an interactive prompt (e.g. sudo password) is shown so the
+/// non-dismissible spinner can never cover the prompt and deadlock it.
 Future<T> _underWay<T>(
   BuildContext context,
   ProviderContainer container,
   String title,
-  Future<T> Function(PluginCancelHandle cancel) work,
+  Future<T> Function(
+    PluginCancelHandle cancel,
+    Future<R> Function<R>(Future<R> Function() prompt) pauseForPrompt,
+  )
+  work,
 ) async {
   final cancel = container.read(pluginServiceProvider).createCancelHandle();
   VoidCallback? close;
-  // Most are done before a sheet would have come up.
-  final slow = Timer(const Duration(milliseconds: 400), () {
-    if (!context.mounted) return;
-    unawaited(
-      context.showSheet<void>(
-        title: title,
-        dismissible: false,
-        child: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 13),
-          child: UIs.centerLoading,
-        ),
-        actions: [Btn.cancel(onTap: cancel.cancel)],
-        onShown: (it) => close = it,
-      ),
-    );
-  });
-  try {
-    return await work(cancel);
-  } finally {
-    slow.cancel();
+  Timer? slow;
+  var finished = false;
+  var promptDepth = 0;
+
+  void dismissSpinner() {
+    slow?.cancel();
+    slow = null;
     close?.call();
+    close = null;
+  }
+
+  void armSpinner() {
+    if (finished || promptDepth > 0 || slow != null || close != null) return;
+    // Most are done before a sheet would have come up.
+    slow = Timer(const Duration(milliseconds: 400), () {
+      slow = null;
+      if (finished || promptDepth > 0 || !context.mounted) return;
+      unawaited(
+        context.showSheet<void>(
+          title: title,
+          dismissible: false,
+          child: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 13),
+            child: UIs.centerLoading,
+          ),
+          actions: [Btn.cancel(onTap: cancel.cancel)],
+          onShown: (it) {
+            if (finished || promptDepth > 0) {
+              it();
+            } else {
+              close = it;
+            }
+          },
+        ),
+      );
+    });
+  }
+
+  Future<R> pauseForPrompt<R>(Future<R> Function() prompt) async {
+    promptDepth++;
+    dismissSpinner();
+    try {
+      return await prompt();
+    } finally {
+      promptDepth--;
+      if (!finished && promptDepth == 0 && !cancel.isCancelled) {
+        armSpinner();
+      }
+    }
+  }
+
+  armSpinner();
+  try {
+    return await work(cancel, pauseForPrompt);
+  } finally {
+    finished = true;
+    dismissSpinner();
     cancel.dispose();
   }
 }

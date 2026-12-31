@@ -296,19 +296,27 @@ class AppMcpPluginCommand {
   final String description;
   final String schema;
 
-  /// Whether it runs on a server, which a call then names.
+  /// Whether it can run on a server (accepts a `host` argument).
   final bool onHost;
+
+  /// Whether `host` is required (false for commands also allowing `global`).
+  final bool hostRequired;
 
   const AppMcpPluginCommand({
     required this.name,
     required this.description,
     required this.schema,
     required this.onHost,
+    required this.hostRequired,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ description.hashCode ^ schema.hashCode ^ onHost.hashCode;
+      name.hashCode ^
+      description.hashCode ^
+      schema.hashCode ^
+      onHost.hashCode ^
+      hostRequired.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -318,7 +326,8 @@ class AppMcpPluginCommand {
           name == other.name &&
           description == other.description &&
           schema == other.schema &&
-          onHost == other.onHost;
+          onHost == other.onHost &&
+          hostRequired == other.hostRequired;
 }
 
 class AppMcpRan {

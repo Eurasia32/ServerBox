@@ -2798,8 +2798,152 @@ impl PluginManager {
         Ok(entry.manifest.commands.clone())
     }
 
+    /// Parses an agent tool call against [id]'s currently enabled, approved,
+    /// non-withdrawn manifest, enforcing that the command is declared with
+    /// `"agent": true`.
+    pub fn agent_tool_call(
+        &self,
+        id: &str,
+        command: &str,
+        server_id: Option<String>,
+        arguments: &Value,
+    ) -> Result<CommandCall, AgentToolCallError> {
+        let (def, withdrawn_check) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if entry.withdrawn {
+                (None, Some((entry.manifest.clone(), entry.publisher_key.clone())))
+            } else {
+                if !entry.enabled || entry.tripped.is_some() {
+                    return Err(ManagerError::Disabled(id.to_string()).into());
+                }
+                if !entry.pending_permissions().is_empty() {
+                    return Err(ManagerError::PermissionsChanged.into());
+                }
+                let def = entry
+                    .manifest
+                    .commands
+                    .iter()
+                    .find(|c| c.id == command)
+                    .cloned()
+                    .ok_or_else(|| AgentToolCallError::UnknownCommand(command.to_string()))?;
+                (Some(def), None)
+            }
+        };
+        if let Some((manifest, pub_key)) = withdrawn_check {
+            let reason = self
+                .revoked_reason(&manifest, pub_key.as_deref(), "en")
+                .unwrap_or_else(|| "plugin withdrawn".to_string());
+            return Err(ManagerError::Revoked { reason }.into());
+        }
+        let def = def.expect("present when not withdrawn");
+        if !def.agent {
+            return Err(AgentToolCallError::NotForAgent);
+        }
+        def.tool_call(server_id, arguments)
+            .map_err(AgentToolCallError::InvalidArguments)
+    }
+
+    /// Atomically authorizes, parses, validates, and runs an agent command
+    /// under a single registration snapshot so hot-reloads or upgrades cannot
+    /// change `agent: true`, permissions, or contract between parse and run.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_agent_command<F>(
+        &self,
+        id: &str,
+        command: &str,
+        server_id: Option<String>,
+        arguments: &Value,
+        expected_generation: Option<u64>,
+        expected_wasm_digest: Option<&str>,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<Option<String>, AgentCommandFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>, &crate::commands::CommandTarget) -> Arc<dyn AppHost>,
+    {
+        let (snapshot, withdrawn_check) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| AgentToolCallError::Manager(ManagerError::NotFound(id.to_string())))?;
+            if entry.withdrawn {
+                (None, Some((entry.manifest.clone(), entry.publisher_key.clone())))
+            } else {
+                if !entry.enabled || entry.tripped.is_some() {
+                    return Err(AgentToolCallError::Manager(ManagerError::Disabled(id.to_string())).into());
+                }
+                if !entry.pending_permissions().is_empty() {
+                    return Err(AgentToolCallError::Manager(ManagerError::PermissionsChanged).into());
+                }
+                if expected_generation.is_some_and(|g| entry.generation != g)
+                    || expected_wasm_digest.is_some_and(|d| entry.wasm_digest != d)
+                {
+                    return Err(AgentToolCallError::Manager(ManagerError::PermissionsChanged).into());
+                }
+                let def = entry
+                    .manifest
+                    .commands
+                    .iter()
+                    .find(|c| c.id == command)
+                    .ok_or_else(|| AgentToolCallError::UnknownCommand(command.to_string()))?;
+                if !def.agent {
+                    return Err(AgentToolCallError::NotForAgent.into());
+                }
+                let call = def
+                    .tool_call(server_id, arguments)
+                    .map_err(AgentToolCallError::InvalidArguments)?;
+                let params = params_of(&entry.manifest.commands, &call)
+                    .map_err(CommandFailure::Refused)?;
+                let snap = (
+                    entry.backend.clone(),
+                    InvocationPolicy {
+                        permissions: entry.effective_permissions(),
+                        exec_allow: entry.manifest.exec_allow.clone(),
+                        http_allow: entry.manifest.http_allow.clone(),
+                        settings: entry.manifest.settings.clone(),
+                    },
+                    entry.scope_cancel.subscribe(),
+                    entry.call_identity(),
+                    params,
+                    call.target,
+                );
+                (Some(snap), None)
+            }
+        };
+        if let Some((manifest, pub_key)) = withdrawn_check {
+            let reason = self
+                .revoked_reason(&manifest, pub_key.as_deref(), "en")
+                .unwrap_or_else(|| "plugin withdrawn".to_string());
+            return Err(AgentToolCallError::Manager(ManagerError::Revoked { reason }).into());
+        }
+        let (lazy_backend, policy, scope_rx, identity, params, target) =
+            snapshot.expect("present when not withdrawn");
+        let (said, _) = self
+            .invoke_snapshot(
+                id,
+                lazy_backend,
+                policy,
+                scope_rx,
+                identity,
+                ExportKind::Command,
+                "run",
+                &params,
+                move |policy, effective_cancel| make_host(policy, effective_cancel, &target),
+                caller_cancel,
+            )
+            .await
+            .map_err(CommandFailure::Invoke)?;
+        Ok(said.as_str().map(str::to_string))
+    }
+
     /// Runs [call]'s command of [id] on the host [make_host] makes; what it has
-    /// to say.
+    /// to say. Validates plugin state and command arguments against the same
+    /// registration snapshot that supplies the backend and policy.
     pub async fn run_command<F>(
         &self,
         id: &str,
@@ -2810,9 +2954,41 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let params = params_of(&self.commands(id)?, call)?;
+        let (lazy_backend, policy, scope_rx, identity, params) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if !entry.enabled {
+                return Err(CommandFailure::Invoke(InvokeFailure::Manager(
+                    ManagerError::Disabled(id.to_string()),
+                )));
+            }
+            let params = params_of(&entry.manifest.commands, call)?;
+            (
+                entry.backend.clone(),
+                InvocationPolicy {
+                    permissions: entry.effective_permissions(),
+                    exec_allow: entry.manifest.exec_allow.clone(),
+                    http_allow: entry.manifest.http_allow.clone(),
+                    settings: entry.manifest.settings.clone(),
+                },
+                entry.scope_cancel.subscribe(),
+                entry.call_identity(),
+                params,
+            )
+        };
         let (said, _) = self
-            .invoke_cancellable_with_host(id, ExportKind::Command, "run", &params, make_host, caller_cancel)
+            .invoke_snapshot(
+                id,
+                lazy_backend,
+                policy,
+                scope_rx,
+                identity,
+                ExportKind::Command,
+                "run",
+                &params,
+                make_host,
+                caller_cancel,
+            )
             .await?;
         Ok(said.as_str().map(str::to_string))
     }
@@ -2942,6 +3118,38 @@ impl PluginManager {
             )
         };
 
+        self.invoke_snapshot(
+            id,
+            lazy_backend,
+            policy,
+            scope_rx,
+            identity,
+            kind,
+            method,
+            args,
+            make_host,
+            caller_cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn invoke_snapshot<F>(
+        &self,
+        id: &str,
+        lazy_backend: Arc<LazyBackend>,
+        policy: InvocationPolicy,
+        scope_rx: watch::Receiver<bool>,
+        identity: CallIdentity,
+        kind: ExportKind,
+        method: &str,
+        args: &Value,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<(Value, InvocationPolicy), InvokeFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
         let (cancel_rx, _merge_guard) = merge_cancel_receivers(scope_rx.clone(), caller_cancel);
         let host = make_host(&policy, cancel_rx.clone());
         let backend =
@@ -3590,26 +3798,14 @@ fn filter_retained_permissions(
     next_http_allow: &[String],
 ) -> Vec<String> {
     let declared_set: BTreeSet<&str> = declared.iter().map(String::as_str).collect();
-    let exec_allow_widened = prev_exec_allow.is_some_and(|prev| {
-        let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
-        next_exec_allow.iter().any(|entry| !prev_set.contains(entry.as_str()))
-    });
+    let exec_allow_widened =
+        prev_exec_allow.is_some_and(|prev| crate::package::exec_allow_widened(prev, next_exec_allow));
     // Widening `httpAllow` — including adding any explicit entry (e.g. `loopback` or
     // `private`) over a previously empty public-only policy, or dropping an explicit
     // restriction back to empty (unrestricted public egress) — revokes `network` so
     // the user reviews and re-approves the expanded outbound scope.
-    let http_allow_widened = prev_http_allow.is_some_and(|prev| {
-        if prev.is_empty() {
-            !next_http_allow.is_empty()
-        } else if next_http_allow.is_empty() {
-            true
-        } else {
-            let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
-            next_http_allow
-                .iter()
-                .any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
-        }
-    });
+    let http_allow_widened =
+        prev_http_allow.is_some_and(|prev| crate::package::http_allow_widened(prev, next_http_allow));
     let mut seen = BTreeSet::new();
     prev_approved
         .into_iter()
@@ -3641,6 +3837,40 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         signer: pkg.signer.clone(),
         publisher_key: pkg.publisher_key.clone(),
         has_web_ui: pkg.has_web_ui,
+    }
+}
+
+/// Structured error from parsing or authorizing an agent command call.
+#[derive(Debug)]
+pub enum AgentToolCallError {
+    Manager(ManagerError),
+    UnknownCommand(String),
+    NotForAgent,
+    InvalidArguments(String),
+}
+
+impl From<ManagerError> for AgentToolCallError {
+    fn from(e: ManagerError) -> Self {
+        Self::Manager(e)
+    }
+}
+
+/// Structured failure from running an agent command atomically.
+#[derive(Debug)]
+pub enum AgentCommandFailure {
+    Call(AgentToolCallError),
+    Command(CommandFailure),
+}
+
+impl From<AgentToolCallError> for AgentCommandFailure {
+    fn from(e: AgentToolCallError) -> Self {
+        Self::Call(e)
+    }
+}
+
+impl From<CommandFailure> for AgentCommandFailure {
+    fn from(e: CommandFailure) -> Self {
+        Self::Command(e)
     }
 }
 

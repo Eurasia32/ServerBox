@@ -376,10 +376,14 @@ impl Backend {
     pub async fn invoke(&self, kind: Kind, name: &str, args: &Value, ctx: Ctx) -> Result<Value, Failure> {
         let permissions = ctx.grant.permissions.clone();
         let mut _cancel_guard = AbortOnDrop(None);
-        let cancel_rx = if kind == Kind::Job
-            && let Some(app_job) = &ctx.app_job
-        {
-            let token = app_job.job.cancel_token();
+        let cancel_token = ctx.cancel.clone().or_else(|| {
+            if kind == Kind::Job {
+                ctx.app_job.as_ref().map(|j| j.job.cancel_token())
+            } else {
+                None
+            }
+        });
+        let cancel_rx = if let Some(token) = cancel_token {
             let (tx, rx) = watch::channel(token.is_cancelled());
             let handle = tokio::spawn(async move {
                 token.cancelled().await;
@@ -1105,6 +1109,8 @@ pub struct Ctx {
     hook: bool,
     /// Whether a person is there for what is theirs to change.
     attended: bool,
+    /// Caller-supplied cancellation signal (e.g. an Agent mode task stop).
+    cancel: Option<fl_pi_llm::host::Cancel>,
     /// The job's private files, removed automatically when `Ctx` drops.
     #[cfg(unix)]
     private: Mutex<Vec<crate::api::machine::PrivateScript>>,
@@ -1126,6 +1132,7 @@ impl Ctx {
             expected_epoch,
             hook: false,
             attended: true,
+            cancel: None,
             #[cfg(unix)]
             private: Mutex::new(Vec::new()),
         }
@@ -1137,9 +1144,10 @@ impl Ctx {
         Self { hook: true, attended: false, ..Self::new(grant, None, None, expected_epoch) }
     }
 
-    /// For an agent's run of a command: as a call with no sudo password.
-    pub fn for_agent(grant: Grant, expected_epoch: u64) -> Self {
-        Self { attended: false, ..Self::new(grant, None, None, expected_epoch) }
+    /// For an agent's run of a command: as a call with no sudo password and an
+    /// optional cancellation token from the owning agent task.
+    pub fn for_agent(grant: Grant, expected_epoch: u64, cancel: Option<fl_pi_llm::host::Cancel>) -> Self {
+        Self { attended: false, cancel, ..Self::new(grant, None, None, expected_epoch) }
     }
 
     /// The same, for [app_job]: its lines, output tracking, and cancel.
@@ -1189,7 +1197,7 @@ impl Ctx {
     }
 
     fn cancel(&self) -> fl_pi_llm::host::Cancel {
-        self.job().map(|j| j.cancel_token()).unwrap_or_default()
+        self.cancel.clone().or_else(|| self.job().map(|j| j.cancel_token())).unwrap_or_default()
     }
 }
 
@@ -1606,8 +1614,9 @@ impl AppHost for Ctx {
     }
 
     fn check_permission(&self, _perm: &str) -> Result<(), AppError> {
-        // Gate `store` and `series` by transport reach too so plugin-persisted
-        // state cannot be read or mutated over insecure transport.
+        // Gate `store`, `series`, and `settings` by transport reach too so
+        // plugin-persisted state and secrets cannot be read or mutated over
+        // insecure transport.
         self.grant.reach.clone().map_err(AppError::PermissionDenied)
     }
 
@@ -1861,6 +1870,7 @@ impl AppHost for Ctx {
     }
 
     async fn setting(&self, key: &str, secret: bool) -> Result<Option<Value>, AppError> {
+        self.grant.reach.clone().map_err(AppError::PermissionDenied)?;
         self.check_alive()?;
         super::settings::read(&self.grant.state, &self.grant.app, key, secret).await
     }

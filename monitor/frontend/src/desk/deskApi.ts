@@ -302,12 +302,20 @@ export const deskApi = {
 
   /// Runs a command an app offers on [target]; what it has to say. A `422`
   /// names what is wrong with its arguments.
-  runAppCommand: (entry: ServerEntry, id: string, command: string, target: AppCommandTarget, args: Record<string, unknown>, sudo?: AppSudo) =>
+  runAppCommand: (
+    entry: ServerEntry,
+    id: string,
+    command: string,
+    target: AppCommandTarget,
+    args: Record<string, unknown>,
+    sudo?: AppSudo,
+    signal?: AbortSignal,
+  ) =>
     requestFor<{ text: string | null }>(
       entry,
       `/apps/${encodeURIComponent(id)}/commands/${encodeURIComponent(command)}`,
       { method: 'POST', body: JSON.stringify({ target, args, sudo }) },
-      undefined,
+      signal,
       70_000,
     ),
 

@@ -252,9 +252,44 @@ pub struct Apps {
     /// removals cannot double-fire `PluginDisabling` or delete the app while an
     /// earlier request is still running its last-call hook.
     removing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Per-app cancellation tokens for in-flight agent commands so revoking
+    /// agent consent (`PUT /apps/{id}/agent`) or replacing/halting an app
+    /// stops running agent calls immediately without disrupting probes/jobs.
+    agent_cancels: Mutex<HashMap<String, Vec<(u64, fl_pi_llm::host::Cancel)>>>,
+    next_agent_cancel: AtomicU64,
     /// Dropped last so SQLite stores and wasm caches release all file handles
     /// before removing the temporary test directory (critical on Windows).
     _scratch: Option<Scratch>,
+}
+
+/// RAII registration of an in-flight agent command's cancellation token.
+pub struct AgentCancelGuard {
+    apps: Arc<Apps>,
+    app_id: String,
+    id: u64,
+    cancel: fl_pi_llm::host::Cancel,
+    forwarder: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl AgentCancelGuard {
+    pub fn cancel(&self) -> fl_pi_llm::host::Cancel {
+        self.cancel.clone()
+    }
+}
+
+impl Drop for AgentCancelGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.forwarder.take() {
+            handle.abort();
+        }
+        let mut map = self.apps.agent_cancels.locked();
+        if let Some(list) = map.get_mut(&self.app_id) {
+            list.retain(|(entry_id, _)| *entry_id != self.id);
+            if list.is_empty() {
+                map.remove(&self.app_id);
+            }
+        }
+    }
 }
 
 /// RAII guard holding a per-app removal lock and pruning the map entry once idle.
@@ -334,6 +369,55 @@ impl Apps {
             data_io_lock: Mutex::default(),
             first_party: tokio::sync::Mutex::const_new(()),
             removing: Mutex::default(),
+            agent_cancels: Mutex::default(),
+            next_agent_cancel: AtomicU64::new(1),
+        }
+    }
+
+    /// Registers an in-flight agent command cancellation token for [app_id],
+    /// forwarding any caller-provided [outer] cancel into it.
+    pub fn register_agent_cancel(
+        self: &Arc<Self>,
+        app_id: &str,
+        outer: Option<fl_pi_llm::host::Cancel>,
+    ) -> AgentCancelGuard {
+        let cancel = fl_pi_llm::host::Cancel::new();
+        let id = self.next_agent_cancel.fetch_add(1, Ordering::Relaxed);
+        self.agent_cancels.locked().entry(app_id.to_string()).or_default().push((id, cancel.clone()));
+        let forwarder = outer.and_then(|outer| {
+            if outer.is_cancelled() {
+                cancel.cancel();
+                None
+            } else {
+                let inner = cancel.clone();
+                Some(tokio::spawn(async move {
+                    outer.cancelled().await;
+                    inner.cancel();
+                }))
+            }
+        });
+        AgentCancelGuard { apps: self.clone(), app_id: app_id.to_string(), id, cancel, forwarder }
+    }
+
+    /// Cancels all in-flight agent commands for [app_id].
+    pub fn cancel_agent_commands(&self, app_id: &str) {
+        let tokens: Vec<fl_pi_llm::host::Cancel> = {
+            let map = self.agent_cancels.locked();
+            map.get(app_id).map(|v| v.iter().map(|(_, c)| c.clone()).collect()).unwrap_or_default()
+        };
+        for token in tokens {
+            token.cancel();
+        }
+    }
+
+    /// Cancels all in-flight agent commands across every app.
+    pub fn cancel_all_agent_commands(&self) {
+        let tokens: Vec<fl_pi_llm::host::Cancel> = {
+            let map = self.agent_cancels.locked();
+            map.values().flat_map(|v| v.iter().map(|(_, c)| c.clone())).collect()
+        };
+        for token in tokens {
+            token.cancel();
         }
     }
 
@@ -422,6 +506,7 @@ impl Apps {
         // After the epoch: a hook visit writes only while it still holds.
         self.hooks.locked().forget(app_id);
         self.breakers.locked().remove(app_id);
+        self.cancel_agent_commands(app_id);
         new_epoch
     }
 
@@ -520,6 +605,7 @@ impl Apps {
             }
             // After bumping epoch: drop cached subscriptions and rate state.
             self.hooks.locked().forget(id);
+            self.cancel_agent_commands(id);
         }
         now
     }
@@ -724,6 +810,7 @@ impl Apps {
         // After the epoch, as in [`Self::remove_plugin_probes`].
         self.hooks.locked().forget_all();
         self.breakers.locked().clear();
+        self.cancel_all_agent_commands();
     }
 
     /// [app] went: its folder too.

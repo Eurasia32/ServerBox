@@ -194,13 +194,35 @@ impl CommandDef {
 
 /// The name an agent calls [command] of plugin [plugin_id] by: at most 64 of the
 /// letters every model API takes, `__` keeping `a.b_c` and `a_b.c` apart.
+/// Any identifier containing `__` or exceeding 64 bytes is tagged with a BLAKE3
+/// digest of the unambiguous `(plugin_id, command)` pair so distinct plugins or
+/// commands can never collide.
 pub fn tool_name(plugin_id: &str, command: &str) -> String {
     let name = format!("app_{}__{command}", plugin_id.replace('.', "__"));
-    if name.len() <= 64 {
+    if name.len() <= 64 && !plugin_id.contains("__") && !command.contains("__") {
         return name;
     }
-    let hash = blake3::hash(name.as_bytes()).to_hex();
-    format!("{}_{}", &name[..55], &hash[..8])
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(plugin_id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(command.as_bytes());
+    let hash = hasher.finalize().to_hex();
+    let prefix = if name.len() <= 55 { name.as_str() } else { &name[..55] };
+    format!("{prefix}_{}", &hash[..8])
+}
+
+/// Whether [new] preserves [old]'s agent-consent contract: both allow agents
+/// and none of the security-relevant fields (`id`, `title`, `description`,
+/// `contexts`, `destructive`, `args`) changed.
+pub fn same_agent_contract(old: &CommandDef, new: &CommandDef) -> bool {
+    old.agent
+        && new.agent
+        && old.id == new.id
+        && old.title == new.title
+        && old.description == new.description
+        && old.contexts == new.contexts
+        && old.destructive == new.destructive
+        && old.args == new.args
 }
 
 impl CommandDef {
@@ -262,35 +284,113 @@ impl CommandDef {
     /// The call an agent's [arguments] ask for, on server [server_id]; Err says
     /// what is wrong with them.
     pub fn tool_call(&self, server_id: Option<String>, arguments: &Value) -> Result<CommandCall, String> {
-        let text = |v: &Value, key: &str| {
-            v[key].as_str().filter(|s| !s.is_empty()).map(str::to_string).ok_or_else(|| format!("target.{key} is required"))
+        let Some(obj) = arguments.as_object() else {
+            return Err("arguments must be an object".into());
         };
-        let target = match &arguments["target"] {
-            Value::Null if server_id.is_some() && self.contexts.contains(&CommandContext::Server) => CommandTarget::Server,
-            Value::Null if self.contexts.contains(&CommandContext::Global) => CommandTarget::Global,
-            Value::Null => return Err("target is required".into()),
-            target => match target["kind"].as_str() {
-                Some("file") => {
-                    CommandTarget::File { path: text(target, "path")?, directory: target["directory"].as_bool().unwrap_or(false) }
+        for key in obj.keys() {
+            if key != "args" && key != "target" {
+                return Err(format!("unknown argument `{key}` (pass command inputs under `args`)"));
+            }
+        }
+        let target = match obj.get("target") {
+            None | Some(Value::Null) if server_id.is_some() && self.contexts.contains(&CommandContext::Server) => {
+                CommandTarget::Server
+            }
+            None | Some(Value::Null) if self.contexts.contains(&CommandContext::Global) => CommandTarget::Global,
+            None | Some(Value::Null) if self.contexts.contains(&CommandContext::Server) => {
+                return Err("server_id is required".into());
+            }
+            None | Some(Value::Null) => return Err("target is required".into()),
+            Some(target) => {
+                let Some(tobj) = target.as_object() else {
+                    return Err("target must be an object".into());
+                };
+                if server_id.is_none() {
+                    return Err("server_id is required for this target".into());
                 }
-                Some("container") => {
-                    let id = text(target, "id")?;
-                    CommandTarget::Container { name: id.clone(), id }
+                match tobj.get("kind").and_then(Value::as_str) {
+                    Some("file") => {
+                        for key in tobj.keys() {
+                            if !matches!(key.as_str(), "kind" | "path" | "directory") {
+                                return Err(format!("unknown target field `{key}`"));
+                            }
+                        }
+                        let path = tobj
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .filter(|s| valid_target_path(s))
+                            .map(str::to_string)
+                            .ok_or_else(|| "target.path must be a valid absolute path".to_string())?;
+                        let directory = match tobj.get("directory") {
+                            None | Some(Value::Null) => false,
+                            Some(Value::Bool(b)) => *b,
+                            Some(_) => return Err("target.directory must be a boolean".into()),
+                        };
+                        CommandTarget::File { path, directory }
+                    }
+                    Some("container") => {
+                        for key in tobj.keys() {
+                            if !matches!(key.as_str(), "kind" | "id") {
+                                return Err(format!("unknown target field `{key}`"));
+                            }
+                        }
+                        let id = tobj
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|s| valid_target_id(s))
+                            .map(str::to_string)
+                            .ok_or_else(|| "target.id must be a valid container id or name".to_string())?;
+                        CommandTarget::Container { name: id.clone(), id }
+                    }
+                    Some("process") => {
+                        for key in tobj.keys() {
+                            if !matches!(key.as_str(), "kind" | "pid") {
+                                return Err(format!("unknown target field `{key}`"));
+                            }
+                        }
+                        let pid = tobj
+                            .get("pid")
+                            .and_then(Value::as_u64)
+                            .filter(|&p| p >= 1)
+                            .and_then(|p| u32::try_from(p).ok())
+                            .ok_or("target.pid must be a positive integer")?;
+                        CommandTarget::Process { pid, name: String::new() }
+                    }
+                    _ => return Err("target.kind is not one this command takes".into()),
                 }
-                Some("process") => {
-                    let pid = target["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).ok_or("target.pid is required")?;
-                    CommandTarget::Process { pid, name: String::new() }
-                }
-                _ => return Err("target.kind is not one this command takes".into()),
-            },
+            }
         };
-        let args = match &arguments["args"] {
-            Value::Null => Map::new(),
-            Value::Object(args) => args.clone(),
-            _ => return Err("args is not an object".into()),
+        if !self.contexts.contains(&target.context()) {
+            return Err("the command does not apply here".into());
+        }
+        let server_id = match target {
+            CommandTarget::Global => None,
+            _ => server_id,
+        };
+        let args = match obj.get("args") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(args)) => args.clone(),
+            Some(_) => return Err("args is not an object".into()),
         };
         Ok(CommandCall { command: self.id.clone(), server_id, target, args })
     }
+}
+
+fn valid_target_path(path: &str) -> bool {
+    if path.is_empty() || path.len() > 4096 || path.chars().any(char::is_control) {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    bytes[0] == b'/'
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+        || path.starts_with(r"\\")
+}
+
+fn valid_target_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.starts_with('-') && !id.chars().any(char::is_control)
 }
 
 impl CommandError {
@@ -386,6 +486,10 @@ mod tests {
     fn an_agent_has_a_command_as_a_tool() {
         assert_eq!(tool_name("acme.notes", "clean"), "app_acme__notes__clean");
         assert_ne!(tool_name("a_b.c", "d"), tool_name("a.b_c", "d"));
+        // Double underscores in publisher/name/command never collide across plugins.
+        assert_ne!(tool_name("a.b__c", "d"), tool_name("a__b.c", "d"));
+        assert_ne!(tool_name("a.b__c", "d"), tool_name("a.b", "c__d"));
+        assert_ne!(tool_name("a__b.c", "d"), tool_name("a.b", "c__d"));
         let long = |c: char| tool_name(&format!("{0}.{0}", c.to_string().repeat(24)), &"x".repeat(32));
         assert_eq!(long('a').len(), 64);
         assert_ne!(tool_name(&format!("{0}.{0}", "a".repeat(24)), &"x".repeat(31)), long('a'));
@@ -424,15 +528,45 @@ mod tests {
             on(json!({ "target": { "kind": "file", "path": "/a" } })),
             Ok(CommandTarget::File { path: "/a".into(), directory: false })
         );
-        for bad in [json!({ "target": { "kind": "file" } }), json!({ "target": { "kind": "vm" } }), json!({ "args": 1 })] {
+        for bad in [
+            json!("not an object"),
+            json!({ "days": 1 }),
+            json!({ "target": { "kind": "file" } }),
+            json!({ "target": { "kind": "file", "path": "relative/path" } }),
+            json!({ "target": { "kind": "file", "path": "/a\nb" } }),
+            json!({ "target": { "kind": "file", "path": "/a", "directory": "yes" } }),
+            json!({ "target": { "kind": "file", "path": "/a", "extra": 1 } }),
+            json!({ "target": { "kind": "container", "id": "--rm" } }),
+            json!({ "target": { "kind": "process", "pid": 0 } }),
+            json!({ "target": { "kind": "vm" } }),
+            json!({ "args": 1 }),
+        ] {
             assert!(on(bad.clone()).is_err(), "{bad}");
         }
         let only_file = def(json!({}));
         assert!(only_file.tool_call(Some("s".into()), &json!({})).is_err());
+        assert!(only_file.tool_call(None, &json!({ "target": { "kind": "file", "path": "/a" } })).is_err());
         assert_eq!(only_file.tool_schema()["required"], json!(["target"]));
-        assert!(def(json!({ "contexts": ["server"] })).tool_call(None, &json!({})).is_err());
+        assert_eq!(
+            def(json!({ "contexts": ["server"] })).tool_call(None, &json!({})).unwrap_err(),
+            "server_id is required"
+        );
+        assert_eq!(
+            def(json!({ "contexts": ["server"] }))
+                .tool_call(Some("s".into()), &json!({ "target": { "kind": "container", "id": "c" } }))
+                .unwrap_err(),
+            "the command does not apply here"
+        );
+        let global_or_file = def(json!({ "contexts": ["global", "file"] }));
+        let global_call = global_or_file.tool_call(Some("s".into()), &json!({})).unwrap();
+        assert_eq!(global_call.target, CommandTarget::Global);
+        assert_eq!(global_call.server_id, None);
 
-        let refused = clean.params(&clean.tool_call(None, &json!({ "target": { "kind": "file", "path": "/a" }, "args": { "x": 1 } })).unwrap());
+        let refused = clean.params(
+            &clean
+                .tool_call(Some("s".into()), &json!({ "target": { "kind": "file", "path": "/a" }, "args": { "x": 1 } }))
+                .unwrap(),
+        );
         assert_eq!(refused.unwrap_err().explain(), "args.mode: a value is required; args.x: no such argument");
     }
 

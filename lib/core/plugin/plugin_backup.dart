@@ -537,7 +537,7 @@ abstract final class PluginBackup {
       'customCatalogUrls': customCatalogUrls,
       'autoUpdate': autoUpdate,
       'cardPlacements': cardPlacements,
-      if (settings.isNotEmpty) 'settings': settings,
+      'settings': settings,
       'dismissed': dismissed,
       if (installed.isNotEmpty) 'installed': installed,
       if (storeData.isNotEmpty) 'store': storeData,
@@ -621,10 +621,14 @@ abstract final class PluginBackup {
     }
 
     if (hasSettingStore && applyMeta) {
-      final settings = raw['settings'];
-      if (settings is Map || (settings == null && force)) {
-        Stores.setting.pluginSettings.put({
-          if (settings is Map)
+      if (!raw.containsKey('settings')) {
+        if (force) {
+          Stores.setting.pluginSettings.put(const {});
+        }
+      } else {
+        final settings = raw['settings'];
+        if (settings is Map) {
+          Stores.setting.pluginSettings.put({
             for (final MapEntry(:key, :value) in settings.entries)
               if (key is String && value is Map)
                 key: {
@@ -635,7 +639,8 @@ abstract final class PluginBackup {
                         (value is String || value is num || value is bool))
                       key: value,
                 },
-        });
+          });
+        }
       }
     }
 

@@ -1308,10 +1308,17 @@ export const api = {
       },
     ),
   /// Lets agents run [commands] of the app, and no other.
-  allowAppAgent: (id: string, commands: string[], currentPassword: string) =>
+  allowAppAgent: (id: string, commands: string[], currentPassword: string, sha256?: string) =>
     request<InstalledApp>(
       `/apps/${encodeURIComponent(id)}/agent`,
-      { method: 'PUT', body: JSON.stringify({ commands, current_password: currentPassword }) },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          commands,
+          current_password: currentPassword,
+          ...(sha256 ? { sha256 } : {}),
+        }),
+      },
     ),
   appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),
   /// All of [values] or none: `422` names what is wrong with each. Null is a

@@ -22,7 +22,7 @@ use crate::api::json::{Json, Max};
 use std::sync::Arc;
 
 use ntex::web::{self, HttpRequest, HttpResponse};
-use sbm_app_runtime::commands::{CommandCall, CommandError, CommandTarget, params_of};
+use sbm_app_runtime::commands::{CommandCall, CommandDef, CommandError, CommandTarget, params_of};
 use sbm_app_runtime::settings::SettingDef;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -124,30 +124,45 @@ fn failure(f: Failure) -> (u16, Refusal) {
 
 /// An approved `wasm` app: its backend's digest and what it may reach.
 pub(crate) struct Approved {
+    pub package_sha256: String,
     pub sha256: String,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub http_allow: Vec<String>,
     pub settings: Vec<SettingDef>,
+    pub commands: Vec<CommandDef>,
     /// Whether it carries a verified first-party signature.
     pub first_party: bool,
 }
 
+fn commands_from_manifest_json(manifest_json: &str) -> Vec<CommandDef> {
+    #[derive(serde::Deserialize)]
+    struct Commands {
+        #[serde(default)]
+        commands: Vec<CommandDef>,
+    }
+    serde_json::from_str::<Commands>(manifest_json).map(|m| m.commands).unwrap_or_default()
+}
+
+type ApprovedRow = (Option<String>, String, String, String, Option<String>);
+
 pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approved>, sqlx::Error> {
-    let row: Option<(Option<String>, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT p.approved_permissions, p.manifest, f.sha256, p.signed_by FROM desk_app_package p \
+    let row: Option<ApprovedRow> = sqlx::query_as(
+        "SELECT p.approved_permissions, p.manifest, p.sha256, f.sha256, p.signed_by FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' WHERE p.app_id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)
     .await?;
-    Ok(row.and_then(|(approved, manifest_json, sha256, signed_by)| {
+    Ok(row.and_then(|(approved, manifest_json, package_sha256, sha256, signed_by)| {
         Some(Approved {
+            package_sha256,
             sha256,
             permissions: serde_json::from_str(&approved?).unwrap_or_default(),
             exec_allow: crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json),
             http_allow: crate::apps::runtime::http_allow_from_manifest_json(&manifest_json),
             settings: crate::apps::settings::declared(&manifest_json),
+            commands: commands_from_manifest_json(&manifest_json),
             first_party: signed_by
                 .as_deref()
                 .is_some_and(sbm_app_runtime::sign::is_installed_first_party_key),
@@ -177,7 +192,26 @@ async fn prepare(
     kind: Kind,
 ) -> Result<(Arc<crate::apps::runtime::Backend>, Ctx), HttpResponse> {
     let caller = authz::jwt_caller(req, state).await?;
-    if !(1..=64).contains(&body.function.len()) {
+    let (backend, ctx, _) =
+        prepare_with_args(req, state, id, caller, &body.function, body.sudo.take(), kind, |_| Ok(Value::Null)).await?;
+    Ok((backend, ctx))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_with_args<F>(
+    req: &HttpRequest,
+    state: &Arc<AppState>,
+    id: &str,
+    caller: authz::Caller,
+    function: &str,
+    sudo: Option<Sudo>,
+    kind: Kind,
+    build_args: F,
+) -> Result<(Arc<crate::apps::runtime::Backend>, Ctx, Value), HttpResponse>
+where
+    F: FnOnce(&Approved) -> Result<Value, HttpResponse>,
+{
+    if !(1..=64).contains(&function.len()) {
         return Err(refusal(400, "invalidArgument", "function"));
     }
     // Capture lifecycle epoch BEFORE checking revoked/stopped and loading DB
@@ -189,11 +223,13 @@ async fn prepare(
     if state.apps.stopped(id).is_some() {
         return Err(refusal(503, "appStopped", ""));
     }
-    let Approved { sha256: sha, permissions, exec_allow, http_allow, settings, first_party } = match approved(state, id).await {
+    let app = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),
     };
+    let built_args = build_args(&app)?;
+    let Approved { sha256: sha, permissions, exec_allow, http_allow, settings, first_party, .. } = app;
     let blobs = state.blobs.clone();
     let blob = sha.clone();
     let backend = state.apps.backend(&sha, move || blobs.read_blocking(&blob).ok().flatten()).await.map_err(|e| {
@@ -208,12 +244,12 @@ async fn prepare(
     if state.apps.probe_app_epoch(id) != epoch {
         return Err(refusal(404, "notFound", ""));
     }
-    let ui_ok = kind != Kind::Ui || matches!(body.function.as_str(), "spec" | "action" | "card");
-    if !ui_ok || !backend.names(kind).contains(&body.function.as_str()) {
+    let ui_ok = kind != Kind::Ui || matches!(function, "spec" | "action" | "card");
+    if !ui_ok || !backend.names(kind).contains(&function) {
         return Err(refusal(404, "unknownFunction", ""));
     }
     let reach = caller.check(state, authz::is_secure(req, state)).map_err(|why| why.as_str().to_string());
-    if body.sudo.is_some() {
+    if sudo.is_some() {
         if let Err(ref why) = reach {
             return Err(refusal(403, "permissionDenied", why.clone()));
         }
@@ -221,7 +257,7 @@ async fn prepare(
             return Err(refusal(403, "permissionDenied", "root"));
         }
     }
-    let password = password(state, caller.id, body.sudo.take()).await?;
+    let password = password(state, caller.id, sudo).await?;
     if state.apps.probe_app_epoch(id) != epoch {
         return Err(refusal(404, "notFound", ""));
     }
@@ -236,7 +272,7 @@ async fn prepare(
         first_party,
         reach,
     };
-    Ok((backend, Ctx::new(grant, password, None, epoch)))
+    Ok((backend, Ctx::new(grant, password, None, epoch), built_args))
 }
 
 pub async fn call(
@@ -285,36 +321,34 @@ pub async fn command(
     body: Json<CommandBody, Max<MAX_REQUEST>>,
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
+    // Who asks comes first, over an acting link (commands may mutate state and
+    // accept secret arguments).
+    let caller = require!(authz::acting_caller(&req, &state).await);
     let (id, command) = path.into_inner();
     let CommandBody { target, args, sudo } = body.into_inner();
     let Ok(_slot) = state.apps.calls.clone().try_acquire_owned() else {
         return Ok(refusal(429, "unavailable", "busy"));
     };
-    // Who asks comes first: what an app offers is not for everyone to try.
-    require!(authz::jwt_caller(&req, &state).await);
-    let commands = match super::apps::load(&state.db, &id).await {
-        Ok(Some(app)) => app.manifest.commands,
-        Ok(None) => return Ok(refusal(404, "notFound", "")),
-        Err(e) => return Ok(super::respond::internal(&e)),
-    };
     let call = CommandCall { command, server_id: Some("local".into()), target, args };
-    let args = match params_of(&commands, &call) {
-        Ok(args) => args,
-        Err(CommandError::Unknown) => return Ok(refusal(404, "unknownCommand", "")),
-        Err(CommandError::WrongContext) => return Ok(refusal(409, "wrongContext", "")),
-        Err(CommandError::Arguments(problems)) => {
-            let body = json!({ "error": "invalidArguments", "problems": super::app_settings::problems(problems) });
-            return Ok(HttpResponse::UnprocessableEntity().json(&body));
-        }
-    };
     let as_root = sudo.is_some();
-    let mut body = CallBody { function: "run".into(), args, sudo };
-    let (backend, ctx) = match prepare(&req, &state, &id, &mut body, Kind::Command).await {
-        Ok(v) => v,
-        Err(r) => return Ok(r),
-    };
+    let (backend, ctx, validated_args) =
+        match prepare_with_args(&req, &state, &id, caller, "run", sudo, Kind::Command, |app| {
+            params_of(&app.commands, &call).map_err(|e| match e {
+                CommandError::Unknown => refusal(404, "unknownCommand", ""),
+                CommandError::WrongContext => refusal(409, "wrongContext", ""),
+                CommandError::Arguments(problems) => {
+                    let body = json!({ "error": "invalidArguments", "problems": super::app_settings::problems(problems) });
+                    HttpResponse::UnprocessableEntity().json(&body)
+                }
+            })
+        })
+        .await
+        {
+            Ok(v) => v,
+            Err(r) => return Ok(r),
+        };
     record(&req, &state, format!("app {id} command {}{}", call.command, if as_root { " as root" } else { "" })).await;
-    match backend.invoke(Kind::Command, "run", &body.args, ctx).await {
+    match backend.invoke(Kind::Command, "run", &validated_args, ctx).await {
         Ok(text) => Ok(HttpResponse::Ok().json(&json!({ "text": text }))),
         Err(f) => {
             let (status, r) = failure(f);

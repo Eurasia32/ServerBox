@@ -5,6 +5,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 
 /// [plugin]'s settings form, as its manifest declares it.
 Future<void> showPluginSettingsSheet(
@@ -28,9 +29,18 @@ Future<void> showPluginSettingsSheet(
     current.fields,
     secrets: current.secrets,
     save: (values) => notifier.saveSettings(plugin.id, values),
+    onlyChanged: true,
   );
+  var saving = false;
   Future<void> save() async {
-    if (await form.submit() && context.mounted) context.popSheet();
+    if (saving) return;
+    saving = true;
+    try {
+      if (!await ensureVaultPersisted(context) || !context.mounted) return;
+      if (await form.submit() && context.mounted) context.popSheet();
+    } finally {
+      saving = false;
+    }
   }
 
   await context.showSheet<void>(
@@ -52,7 +62,10 @@ final class PluginSettingsForm extends ChangeNotifier {
     this.fields, {
     required Set<String> secrets,
     required this.save,
+    this.onlyChanged = false,
   }) : _set = {...secrets},
+       _initiallySet = {...secrets},
+       _initial = {for (final f in fields) f.key: _raw(f.value)},
        values = {for (final f in fields) f.key: _raw(f.value)} {
     for (final field in fields) {
       if (field.kind case ffi.PluginSettingKind_Text() ||
@@ -71,8 +84,15 @@ final class PluginSettingsForm extends ChangeNotifier {
   final Future<List<ffi.PluginSettingProblem>> Function(Map<String, Object?>)
   save;
 
+  /// When true (persisted settings), omit fields that stayed at their initial
+  /// value unless required and still unset so untouched defaults are not
+  /// written as explicit overrides.
+  final bool onlyChanged;
+
   /// The secrets that are set, and not typed again here.
   final Set<String> _set;
+  final Set<String> _initiallySet;
+  final Map<String, Object?> _initial;
 
   final controllers = <String, TextEditingController>{};
 
@@ -110,6 +130,8 @@ final class PluginSettingsForm extends ChangeNotifier {
         ..clear()
         ..addEntries(problems.map((p) => MapEntry(p.key, p.error)));
       return problems.isEmpty;
+    } on ffi.PluginBridgeError_Cancelled {
+      return false;
     } on ffi.PluginBridgeError catch (e) {
       Toast.error(formatPluginBridgeError(e));
     } catch (e, s) {
@@ -128,16 +150,41 @@ final class PluginSettingsForm extends ChangeNotifier {
       final text = controllers[field.key]?.text;
       switch (field.kind) {
         case ffi.PluginSettingKind_Text():
-          out[field.key] = text;
+          final value = text!.isEmpty ? null : text;
+          if (!onlyChanged ||
+              value != _initial[field.key] ||
+              (field.required_ && value == null)) {
+            out[field.key] = value;
+          }
         case ffi.PluginSettingKind_Number():
           final typed = text!.trim();
-          // Not a number: left as typed, for the check to refuse.
-          out[field.key] = typed.isEmpty ? null : num.tryParse(typed) ?? typed;
+          // Not a finite number: left as typed, for the check to refuse.
+          final parsed = typed.isEmpty ? null : num.tryParse(typed);
+          final Object? value = typed.isEmpty
+              ? null
+              : (parsed != null && parsed.isFinite ? parsed : typed);
+          if (!onlyChanged ||
+              value != _initial[field.key] ||
+              (field.required_ && value == null)) {
+            out[field.key] = value;
+          }
         case ffi.PluginSettingKind_Secret():
           // One that is set and not typed again stays.
-          if (text!.isNotEmpty || !isSet(field.key)) out[field.key] = text;
+          if (text!.isNotEmpty) {
+            out[field.key] = text;
+          } else if (!isSet(field.key) &&
+              (!onlyChanged ||
+                  _initiallySet.contains(field.key) ||
+                  field.required_)) {
+            out[field.key] = '';
+          }
         case ffi.PluginSettingKind_Flag() || ffi.PluginSettingKind_Select():
-          out[field.key] = values[field.key];
+          final value = values[field.key];
+          if (!onlyChanged ||
+              value != _initial[field.key] ||
+              (field.required_ && value == null)) {
+            out[field.key] = value;
+          }
       }
     }
     return out;

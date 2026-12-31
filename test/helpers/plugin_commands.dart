@@ -70,4 +70,29 @@ class RecordingCommands extends RecordingHooks {
         : const PluginCommandTarget.server(),
     args: jsonEncode((jsonDecode(arguments) as Map)['args'] ?? const {}),
   );
+
+  @override
+  Future<PluginCommandAnswer> runAgentCommand(
+    String id,
+    String command,
+    String arguments,
+    PluginCancelHandle cancel,
+    FutureOr<PluginHostReply> Function(PluginHostCall) hostCall, {
+    String? serverId,
+    String? locale,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+  }) async {
+    final parsed = await toolCall(id, command, arguments, serverId: serverId);
+    return runCommand(
+      id,
+      command,
+      parsed.target,
+      parsed.args,
+      cancel,
+      hostCall,
+      targetId: serverId,
+      locale: locale,
+    );
+  }
 }

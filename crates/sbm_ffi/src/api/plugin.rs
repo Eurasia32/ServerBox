@@ -1784,12 +1784,109 @@ pub async fn plugin_tool_call(
     server_id: Option<String>,
     arguments: String,
 ) -> Result<PluginToolCall, PluginBridgeError> {
-    let commands = get_manager().await?.commands(&id)?;
-    let def = commands.iter().find(|c| c.id == command).ok_or(PluginBridgeError::UnknownMethod { method: command })?;
     let invalid = |detail: String| PluginBridgeError::InvalidArguments { detail };
     let arguments = serde_json::from_str(&arguments).map_err(|e| invalid(e.to_string()))?;
-    let call = def.tool_call(server_id, &arguments).map_err(invalid)?;
+    let call = get_manager()
+        .await?
+        .agent_tool_call(&id, &command, server_id, &arguments)
+        .map_err(|err| match err {
+            sbm_app_runtime::manager::AgentToolCallError::Manager(e) => e.into(),
+            sbm_app_runtime::manager::AgentToolCallError::NotForAgent => {
+                PluginBridgeError::PermissionDenied { permission: "agent".into() }
+            }
+            sbm_app_runtime::manager::AgentToolCallError::UnknownCommand(method) => {
+                PluginBridgeError::UnknownMethod { method }
+            }
+            sbm_app_runtime::manager::AgentToolCallError::InvalidArguments(detail) => invalid(detail),
+        })?;
     Ok(PluginToolCall { target: call.target.into(), args: serde_json::Value::Object(call.args).to_string() })
+}
+
+/// Atomically authorizes, parses, validates, and runs [command] of plugin [id]
+/// for an agent under a single registration snapshot.
+#[allow(clippy::too_many_arguments)]
+pub async fn plugin_run_agent_command(
+    id: String,
+    command: String,
+    arguments: String,
+    server_id: Option<String>,
+    locale: Option<String>,
+    expected_generation: Option<u64>,
+    expected_wasm_digest: Option<String>,
+    cancel: &PluginCancelToken,
+    host_call: impl Fn(PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<PluginCommandAnswer, PluginBridgeError> {
+    let invalid = |detail: String| PluginBridgeError::InvalidArguments { detail };
+    let arguments: serde_json::Value =
+        serde_json::from_str(&arguments).map_err(|e| invalid(e.to_string()))?;
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let plugin_id = id.clone();
+    let host_server_id = server_id.clone();
+    let ran = mgr
+        .run_agent_command(
+            &id,
+            &command,
+            server_id,
+            &arguments,
+            expected_generation,
+            expected_wasm_digest.as_deref(),
+            move |policy, effective_cancel, target| {
+                // Global commands must never inherit a server scope or target.
+                let effective_target = match target {
+                    sbm_app_runtime::commands::CommandTarget::Global => None,
+                    _ => host_server_id,
+                };
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(host_call),
+                    plugin_id,
+                    scope: effective_target.clone(),
+                    target_id: effective_target,
+                    locale,
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    settings: policy.settings.clone(),
+                    cancel: Some(effective_cancel),
+                    metrics,
+                })
+            },
+            Some(cancel.tx.subscribe()),
+        )
+        .await;
+    match ran {
+        Ok(text) => Ok(PluginCommandAnswer::Done { text }),
+        Err(sbm_app_runtime::manager::AgentCommandFailure::Call(err)) => Err(match err {
+            sbm_app_runtime::manager::AgentToolCallError::Manager(e) => e.into(),
+            sbm_app_runtime::manager::AgentToolCallError::NotForAgent => {
+                PluginBridgeError::PermissionDenied { permission: "agent".into() }
+            }
+            sbm_app_runtime::manager::AgentToolCallError::UnknownCommand(method) => {
+                PluginBridgeError::UnknownMethod { method }
+            }
+            sbm_app_runtime::manager::AgentToolCallError::InvalidArguments(detail) => invalid(detail),
+        }),
+        Err(sbm_app_runtime::manager::AgentCommandFailure::Command(
+            CommandFailure::Refused(e @ CommandError::Arguments(_)),
+        )) => Ok(PluginCommandAnswer::Refused {
+            detail: e.explain(),
+            problems: match e {
+                CommandError::Arguments(refused) => refused,
+                CommandError::Unknown | CommandError::WrongContext => Default::default(),
+            }
+            .into_iter()
+            .map(|(key, e)| PluginSettingProblem {
+                key,
+                error: e.map_or(PluginSettingError::Unknown, Into::into),
+            })
+            .collect(),
+        }),
+        Err(sbm_app_runtime::manager::AgentCommandFailure::Command(
+            CommandFailure::Refused(CommandError::Unknown | CommandError::WrongContext),
+        )) => Err(PluginBridgeError::UnknownMethod { method: command }),
+        Err(sbm_app_runtime::manager::AgentCommandFailure::Command(CommandFailure::Invoke(e))) => {
+            Err(e.into())
+        }
+    }
 }
 
 /// Runs [command] of plugin [id] on [target], of server [target_id] when it has

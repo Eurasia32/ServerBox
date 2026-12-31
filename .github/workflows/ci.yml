@@ -75,7 +75,7 @@ jobs:
 
           # Which filters are answered from the diff: all of them on a pull
           # request, none otherwise.
-          strict=' rust go rust_packages dart dart_analyze frontend docs website android docker winget linux_packaging '
+          strict=' rust go rust_packages dart dart_analyze frontend docs website android docker winget linux_packaging workflows '
 
           # A rename lists both paths. A path the PR deletes or renames away
           # is listed once more as `gone:<path>`, for the filters that care
@@ -207,24 +207,33 @@ jobs:
           emit winget '^\.github/(workflows/(ci|build)\.yml$|winget/)|^scripts/release/winget\.sh$'
           emit linux_packaging '^\.github/workflows/(ci|build)\.yml$|^linux/packaging/|^scripts/release/(install-nfpm|package-linux-native|flathub)\.sh$'
           emit docker '^\.github/workflows/ci\.yml$|^monitor/(src/stacks/|src/container_backups\.rs$|src/api/(stacks|container_backups)\.rs$|tests/stacks_docker\.rs$|tests/apps/)|^crates/sbm_parser/src/(stack|container_backup)\.rs$'
+          emit workflows '^\.github/(workflows|actions)/|^scripts/(ci/test_workflow_secrets\.py|release/android-signing\.sh)$'
 
       # Which Dart tests run, and on how many runners
       # (`scripts/ci/plan_tests.py`): on a pull request, the ones whose own
       # imports reach what changed; split by how long each file took on main.
-      - if: steps.filter.outputs.dart == 'true'
+      # Also checks workflow secret boundaries whenever any workflow, action, or
+      # signing wrapper changes.
+      - if: steps.filter.outputs.dart == 'true' || steps.filter.outputs.workflows == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.github/
             /lib/
             /test/
             /scripts/ci/
+            /scripts/release/android-signing.sh
             /pubspec.yaml
             /Cargo.toml
             /crates/*/Cargo.toml
             /crates/sbm_ffi/src/api/
+
+      - name: Test workflow secret boundaries
+        if: steps.filter.outputs.workflows == 'true'
+        run: python3 -m unittest -v scripts/ci/test_workflow_secrets.py
 
       - if: steps.filter.outputs.dart == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -32,7 +32,7 @@
     busy = true
     error = ''
     try {
-      await api.allowAppAgent(app.id, fit.map((c) => c.id).filter((id) => allowed[id]), password)
+      await api.allowAppAgent(app.id, fit.map((c) => c.id).filter((id) => allowed[id]), password, app.sha256)
       await onsaved()
       onclose()
     } catch (e) {
