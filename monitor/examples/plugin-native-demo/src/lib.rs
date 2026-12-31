@@ -257,8 +257,11 @@ fn handle_reactive_action(action_id: &str, payload: &str) -> Result<String, Erro
     match action_id {
         "save" => {
             let text = parsed.get("note").and_then(Value::as_str).unwrap_or("");
+            let prev = read_string(KEY_NOTE, "");
+            if text != prev || text.is_empty() {
+                kv::delete(KEY_NOTE_CONTAINER_ID)?;
+            }
             kv::set_json(KEY_NOTE, &text)?;
-            kv::delete(KEY_NOTE_CONTAINER_ID)?;
             res = res.set("note", text).toast(UiTone::Success, "Note saved");
         }
         "bump" => {

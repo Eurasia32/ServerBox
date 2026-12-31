@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_permissions.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/widget/plugin_glyph.dart';
 
 /// Shows a risk-grouped permission review sheet before granting plugin capabilities.
@@ -18,6 +19,7 @@ Future<bool> showPluginPermissionSheet(
   required List<String> permissions,
   List<String> execAllow = const [],
   List<String> httpAllow = const [],
+  ffi.PluginGuardInfo? guards,
   String glyph = 'extension',
   String tone = 'teal',
   BigInt? pluginGeneration,
@@ -138,6 +140,19 @@ Future<bool> showPluginPermissionSheet(
                 if (perm == PluginPermissions.network && httpAllow.isNotEmpty)
                   Text(
                     httpAllow.join(', '),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      color: subFg,
+                    ),
+                  ),
+                if (perm == PluginPermissions.guard && guards != null)
+                  Text(
+                    [
+                      if (guards.actions.isNotEmpty) guards.actions.join(', '),
+                      'onFailure: ${guards.failClosed ? 'deny' : 'allow'}',
+                      '${guards.timeoutMs}ms',
+                    ].join(' · '),
                     style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 11.5,
