@@ -465,6 +465,29 @@ async fn what_an_apps_calls_used_is_told() {
     for more in [&total["calls"], &total["cpu_us"], &shown["usage"]["peak_memory"]] {
         assert!(more.as_u64().unwrap() > 0, "{shown}");
     }
+    // Another app sharing the exact same `backend.wasm` keeps isolated usage
+    // counters and reports `null` before its first call.
+    let mut other_manifest = manifest(PROBE_REQUIRED_PERMS);
+    (other_manifest["name"], other_manifest["kind"], other_manifest["api"]) =
+        (json!("other"), json!("wasm"), json!(2));
+    let other_pkg = package(&[
+        ("manifest.json", other_manifest.to_string().into_bytes()),
+        ("ui/index.html", b"x".to_vec()),
+        ("backend.wasm", probe()),
+    ]);
+    assert_eq!(install(&srv, other_pkg).await.status, 200);
+    let other_usage = call(&srv, true, Method::GET, "/api/v1/apps/acme.other/usage", None).await;
+    assert_eq!(other_usage.status, 200);
+    assert_eq!(other_usage.json["usage"], json!(null));
+    // Removing `acme.other` must not evict `acme.notes`'s isolated backend or usage.
+    let del_body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    assert_eq!(
+        call(&srv, true, Method::DELETE, "/api/v1/apps/acme.other", Some((del_body, "application/json"))).await.status,
+        204
+    );
+    let after_del = usage().await.json;
+    assert!(after_del["usage"]["total"]["calls"].as_u64().unwrap() > 0, "{after_del}");
+    assert_eq!(call_fn(&srv, "refuse", json!(null)).await.status, 409);
     assert_eq!(call(&srv, false, Method::GET, "/api/v1/apps/acme.notes/usage", None).await.status, 401);
 }
 

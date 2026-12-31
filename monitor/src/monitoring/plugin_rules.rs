@@ -1,9 +1,13 @@
 //! Alert rules over the metrics installed apps publish (`sbm:app/metrics`): type
 //! `plugin`, the matcher naming the metric.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
-use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue};
+use sbm_app_runtime::metrics::{
+    MAX_KEY_LEN, MAX_LABEL_LEN, MAX_LABELS_PER_SAMPLE, MetricSample, MetricStore, MetricValue,
+    valid_label_key, valid_metric_key,
+};
 use tracing::warn;
 
 use crate::core::config::MonitoringRule;
@@ -21,19 +25,56 @@ struct Series<'a> {
     labels: Vec<(&'a str, &'a str)>,
 }
 
+/// Maximum matcher length accepted before splitting labels.
+const MAX_MATCHER_LEN: usize = MAX_KEY_LEN + 2 + MAX_LABELS_PER_SAMPLE * (MAX_LABEL_LEN * 2 + 4);
+
 impl<'a> Series<'a> {
     fn parse(matcher: &'a str) -> Option<Self> {
         let matcher = matcher.trim();
-        let (key, labels) = match matcher.split_once('{') {
-            None => (matcher, ""),
-            Some((key, rest)) => (key.trim_end(), rest.strip_suffix('}')?),
+        if matcher.is_empty() || matcher.len() > MAX_MATCHER_LEN {
+            return None;
+        }
+        let (key, raw_labels) = match matcher.split_once('{') {
+            None => {
+                if matcher.contains('}') {
+                    return None;
+                }
+                (matcher, None)
+            }
+            Some((key, rest)) => {
+                let inner = rest.strip_suffix('}')?;
+                if inner.contains('{') || inner.contains('}') {
+                    return None;
+                }
+                (key.trim_end(), Some(inner))
+            }
         };
-        let labels = labels
-            .split(',')
-            .filter(|label| !label.trim().is_empty())
-            .map(|label| label.split_once('=').map(|(name, value)| (name.trim(), value.trim())))
-            .collect::<Option<_>>()?;
-        (key.starts_with("plugin.") && !key.ends_with('.')).then_some(Self { key, labels })
+        if !valid_metric_key(key) || !key.starts_with("plugin.") || key.split('.').count() < 4 {
+            return None;
+        }
+        let mut labels = Vec::new();
+        if let Some(inner) = raw_labels {
+            let trimmed = inner.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut seen = HashSet::new();
+            for part in trimmed.split(',') {
+                if labels.len() >= MAX_LABELS_PER_SAMPLE {
+                    return None;
+                }
+                let (name, value) = part.split_once('=')?;
+                let (name, value) = (name.trim(), value.trim());
+                if !valid_label_key(name) || value.is_empty() || value.len() > MAX_LABEL_LEN {
+                    return None;
+                }
+                if !seen.insert(name) {
+                    return None;
+                }
+                labels.push((name, value));
+            }
+        }
+        Some(Self { key, labels })
     }
 
     fn is(&self, sample: &MetricSample) -> bool {
@@ -93,10 +134,16 @@ pub fn check(rule: &MonitoringRule, published: &MetricStore, now_ms: u64) -> (bo
 fn judge(threshold: &str, value: &MetricValue) -> Option<bool> {
     let threshold = threshold.trim();
     match value {
-        MetricValue::State(state) | MetricValue::Text(state) => match threshold.strip_prefix("!=") {
-            Some(other) => Some(state != other.trim()),
-            None => Some(state == threshold.strip_prefix('=')?.trim()),
-        },
+        MetricValue::State(state) | MetricValue::Text(state) => {
+            let (negated, expected) = match threshold.strip_prefix("!=") {
+                Some(other) => (true, other.trim()),
+                None => (false, threshold.strip_prefix('=')?.trim()),
+            };
+            if expected.is_empty() {
+                return None;
+            }
+            Some(if negated { state != expected } else { state == expected })
+        }
         MetricValue::Gauge(_) | MetricValue::Counter(_) | MetricValue::Ratio(_) => {
             let threshold = Threshold::parse_any(threshold).ok()?;
             let percent = threshold.threshold_type == ThresholdType::Percent && matches!(value, MetricValue::Ratio(_));
@@ -109,7 +156,11 @@ fn judge(threshold: &str, value: &MetricValue) -> Option<bool> {
 fn reading(sample: &MetricSample) -> String {
     let value = match &sample.value {
         MetricValue::Ratio(v) => format!("{:.2}%", v * 100.0),
-        MetricValue::Gauge(v) => format!("{}", (v * 100.0).round() / 100.0),
+        MetricValue::Gauge(v) => {
+            let rounded = if v.abs() < 1e15 { (v * 100.0).round() / 100.0 } else { *v };
+            let normalized = if rounded == 0.0 { 0.0 } else { rounded };
+            format!("{normalized}")
+        }
         MetricValue::Counter(v) => v.to_string(),
         MetricValue::Text(text) | MetricValue::State(text) => text.clone(),
     };
@@ -156,9 +207,57 @@ mod tests {
         let series = |matcher| Series::parse(matcher).map(|s| (s.key, s.labels));
         assert_eq!(series("plugin.a.b.c"), Some(("plugin.a.b.c", vec![])));
         assert_eq!(series(" plugin.a.b.c{disk=sda, kind = x} "), Some(("plugin.a.b.c", vec![("disk", "sda"), ("kind", "x")])));
-        for wrong in ["", "cpu", "core.cpu.usage", "plugin.a.b.c{disk}", "plugin.a.b.c{disk=sda", "plugin."] {
+        for wrong in [
+            "",
+            "cpu",
+            "core.cpu.usage",
+            "plugin.",
+            "plugin.a",
+            "plugin.a.b",
+            "plugin.A.b.c",
+            "plugin.a..b.c",
+            "plugin.a.b.c}",
+            "plugin.a.b.c{}",
+            "plugin.a.b.c{disk}",
+            "plugin.a.b.c{disk=}",
+            "plugin.a.b.c{=sda}",
+            "plugin.a.b.c{BAD=sda}",
+            "plugin.a.b.c{disk=sda,disk=sdb}",
+            "plugin.a.b.c{disk=sda,}",
+            "plugin.a.b.c{disk=sda}{kind=x}",
+            "plugin.a.b.c{disk=sda",
+        ] {
             assert_eq!(series(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn empty_state_targets_and_extreme_gauges_are_handled_safely() {
+        assert_eq!(judge("=", &MetricValue::State(String::new())), None);
+        assert_eq!(judge("!=", &MetricValue::State("ok".into())), None);
+        assert_eq!(judge("= ", &MetricValue::Text("ok".into())), None);
+        assert_eq!(judge("!= ", &MetricValue::Text("ok".into())), None);
+
+        let neg_zero = MetricSample {
+            key: "plugin.acme.ups.temp".into(),
+            labels: vec![],
+            value: MetricValue::Gauge(-0.001),
+            ts_ms: NOW,
+            unit: None,
+        };
+        assert_eq!(reading(&neg_zero), "0");
+
+        let huge = MetricSample {
+            key: "plugin.acme.ups.huge".into(),
+            labels: vec![],
+            value: MetricValue::Gauge(1e308),
+            ts_ms: NOW,
+            unit: None,
+        };
+        assert!(!reading(&huge).contains("inf"));
+
+        // Padded percent/unit thresholds parse identically to trimmed ones.
+        assert_eq!(validate(&rule("plugin.acme.ups.load", " >80% ")), Ok(()));
     }
 
     #[test]

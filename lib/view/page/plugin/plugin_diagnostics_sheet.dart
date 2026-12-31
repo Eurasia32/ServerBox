@@ -99,7 +99,12 @@ Future<void> showPluginDiagnosticsSheet(
   required ffi.PluginInfo plugin,
   required PluginService service,
 }) async {
-  final usage = await service.usageOf(plugin.id);
+  ffi.PluginUsage? usage;
+  try {
+    usage = await service.usageOf(plugin.id);
+  } catch (e, s) {
+    Loggers.app.warning('Usage of ${plugin.id}', e, s);
+  }
   if (!context.mounted) return;
   await showRowsSheet<void>(
     context,

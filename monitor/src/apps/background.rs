@@ -648,7 +648,7 @@ async fn load_backend_and_spec(
     let blob_sha = sha.to_string();
     let backend = state
         .apps
-        .backend(sha, move || blobs.read_blocking(&blob_sha).ok().flatten())
+        .backend_if_epoch(app_id, sha, epoch, move || blobs.read_blocking(&blob_sha).ok().flatten())
         .await
         .ok()?;
     if !backend.has_background() {

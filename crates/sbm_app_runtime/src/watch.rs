@@ -27,9 +27,28 @@ pub fn validate_watch(patterns: &[String], permissions: &[String]) -> Result<(),
         return Err(format!("watchMetrics: more than {MAX_PATTERNS}"));
     }
     for pattern in patterns {
-        let key = pattern.strip_suffix(".*").unwrap_or(pattern);
-        let named = key == "core" || key.starts_with("core.") || key.starts_with("plugin.");
-        if !named || !valid_metric_key(key) {
+        let (key, wildcard) = match pattern.strip_suffix(".*") {
+            Some(prefix) => (prefix, true),
+            None => (pattern.as_str(), false),
+        };
+        if !valid_metric_key(key) {
+            return Err(format!("watchMetrics: invalid `{pattern}`"));
+        }
+        let segments = key.split('.').count();
+        let valid_scope = if key == "core" {
+            // Bare `"core"` cannot match any published metric (`core.<name>`).
+            wildcard
+        } else if key.starts_with("core.") {
+            true
+        } else if key.starts_with("plugin.") {
+            // Plugin metrics are `plugin.<pub>.<name>.<metric>`: a wildcard
+            // needs at least `plugin.<pub>.<name>.*` (3 segments), an exact
+            // key needs at least 4 segments.
+            if wildcard { segments >= 3 } else { segments >= 4 }
+        } else {
+            false
+        };
+        if !valid_scope {
             return Err(format!("watchMetrics: invalid `{pattern}`"));
         }
     }
@@ -56,25 +75,77 @@ struct Told {
     values: BTreeMap<(String, Labels), MetricValue>,
 }
 
-/// Every plugin's, by plugin and server.
+/// Every plugin's, by plugin and server, with monotonic epochs bumped on
+/// `forget_*` so stale callers cannot re-insert cleared watch entries.
 #[derive(Default)]
-pub(crate) struct Watches(HashMap<(String, String), Told>);
+pub(crate) struct Watches {
+    told: HashMap<(String, String), Told>,
+    global_epoch: u64,
+    plugin_epochs: HashMap<String, u64>,
+}
 
 impl Watches {
+    /// Current watch-invalidation epoch for [plugin].
+    pub fn epoch(&self, plugin: &str) -> u64 {
+        self.global_epoch
+            .wrapping_add(self.plugin_epochs.get(plugin).copied().unwrap_or(0))
+    }
+
     /// The keys of [samples] with another value than [plugin] was last told of
     /// [target], or gone since; none sooner than [`WATCH_MIN_INTERVAL`].
+    #[cfg(test)]
     pub fn changed(&mut self, plugin: &str, target: &str, samples: Vec<MetricSample>, now: Instant) -> Vec<String> {
-        let told = self.0.entry((plugin.to_string(), target.to_string())).or_default();
-        if told.at.is_some_and(|at| now.saturating_duration_since(at) < WATCH_MIN_INTERVAL) {
+        self.changed_if_epoch(plugin, None, target, samples, now)
+    }
+
+    /// Like [`Self::changed`], returning empty without modifying state when
+    /// [expected_epoch] no longer matches [`Self::epoch`].
+    pub fn changed_if_epoch(
+        &mut self,
+        plugin: &str,
+        expected_epoch: Option<u64>,
+        target: &str,
+        samples: Vec<MetricSample>,
+        now: Instant,
+    ) -> Vec<String> {
+        if expected_epoch.is_some_and(|exp| self.epoch(plugin) != exp) {
+            return Vec::new();
+        }
+        let map_key = (plugin.to_string(), target.to_string());
+        if let Some(existing) = self.told.get(&map_key)
+            && existing.at.is_some_and(|at| now.saturating_duration_since(at) < WATCH_MIN_INTERVAL)
+        {
             return Vec::new();
         }
         let now_values: BTreeMap<_, _> = samples.into_iter().map(|s| ((s.key, s.labels), s.value)).collect();
-        let differs = now_values.iter().filter(|(id, value)| told.values.get(id) != Some(value)).map(|(id, _)| &id.0);
-        let gone = told.values.keys().filter(|id| !now_values.contains_key(id)).map(|id| &id.0);
-        let keys: BTreeSet<String> = differs.chain(gone).take(MAX_KEYS).cloned().collect();
+        let mut keys = BTreeSet::new();
+        let existing_values = self.told.get(&map_key).map(|t| &t.values);
+        // Deduplicate metric keys BEFORE applying `MAX_KEYS` so a single key
+        // with >=64 label series can never starve later keys or `gone` keys.
+        for (id, value) in &now_values {
+            if existing_values.and_then(|v| v.get(id)) != Some(value) {
+                keys.insert(id.0.clone());
+                if keys.len() >= MAX_KEYS {
+                    break;
+                }
+            }
+        }
+        if keys.len() < MAX_KEYS
+            && let Some(values) = existing_values
+        {
+            for id in values.keys() {
+                if !now_values.contains_key(id) {
+                    keys.insert(id.0.clone());
+                    if keys.len() >= MAX_KEYS {
+                        break;
+                    }
+                }
+            }
+        }
         if keys.is_empty() {
             return Vec::new();
         }
+        let told = self.told.entry(map_key).or_default();
         told.at = Some(now);
         // Only what is told of now counts as told.
         told.values.retain(|id, _| !keys.contains(&id.0) || now_values.contains_key(id));
@@ -83,11 +154,18 @@ impl Watches {
     }
 
     pub fn forget_plugin(&mut self, plugin: &str) {
-        self.0.retain(|(id, _), _| id != plugin);
+        self.told.retain(|(id, _), _| id != plugin);
+        let ep = self.plugin_epochs.entry(plugin.to_string()).or_insert(0);
+        *ep = ep.wrapping_add(1);
     }
 
     pub fn forget_target(&mut self, target: &str) {
-        self.0.retain(|(_, id), _| id != target);
+        self.told.retain(|(_, id), _| id != target);
+    }
+
+    pub fn forget_all(&mut self) {
+        self.told.clear();
+        self.global_epoch = self.global_epoch.wrapping_add(1);
     }
 }
 
@@ -107,7 +185,7 @@ mod tests {
         for ok in ["core.*", "core.cpu.usage", "plugin.acme.ups.*", "plugin.acme.ups.charge"] {
             assert_eq!(check(ok), Ok(()), "{ok}");
         }
-        for wrong in ["*", "", "cpu", "core*", "core.*.usage", "other.key", "core..x"] {
+        for wrong in ["*", "", "cpu", "core", "core*", "core.*.usage", "other.key", "core..x", "plugin", "plugin.*", "plugin.acme", "plugin.acme.*", "plugin.acme.ups"] {
             assert!(check(wrong).is_err(), "{wrong}");
         }
         assert_eq!(validate_watch(&[], &[]), Ok(()));
@@ -149,5 +227,26 @@ mod tests {
         assert_eq!(watches.changed("a", "s", samples(100), start).len(), MAX_KEYS);
         assert_eq!(watches.changed("a", "s", samples(100), start + WATCH_MIN_INTERVAL).len(), 100 - MAX_KEYS);
         assert!(watches.changed("a", "s", samples(100), start + WATCH_MIN_INTERVAL * 2).is_empty());
+
+        // Many labeled series on one key count as a single key and never starve later keys.
+        let mut many_labels: Vec<MetricSample> =
+            (0..80).map(|i| sample("core.a", Some(&format!("d{i}")), 1.0)).collect();
+        many_labels.push(sample("core.z", None, 2.0));
+        let mut w2 = Watches::default();
+        assert_eq!(w2.changed("a", "s", many_labels, start), ["core.a", "core.z"]);
+        // Empty initial sample set does not insert a stale entry into `Watches`.
+        let mut w3 = Watches::default();
+        assert!(w3.changed("a", "s", vec![], start).is_empty());
+        assert!(w3.told.is_empty());
+
+        // Epoch check rejects stale writers after forget_plugin / forget_all.
+        let ep = w3.epoch("a");
+        w3.forget_plugin("a");
+        assert!(w3.changed_if_epoch("a", Some(ep), "s", vec![sample("core.x", None, 1.0)], start).is_empty());
+        assert!(w3.told.is_empty());
+        let ep2 = w3.epoch("a");
+        w3.forget_all();
+        assert!(w3.changed_if_epoch("a", Some(ep2), "s", vec![sample("core.x", None, 1.0)], start).is_empty());
+        assert!(w3.told.is_empty());
     }
 }

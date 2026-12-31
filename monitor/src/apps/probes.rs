@@ -107,7 +107,7 @@ pub async fn run_scheduled_probes_at(
         let blob_sha = sha.clone();
         let Ok(backend) = state
             .apps
-            .backend(&sha, move || blobs.read_blocking(&blob_sha).ok().flatten())
+            .backend_if_epoch(&app_id, &sha, app_epoch, move || blobs.read_blocking(&blob_sha).ok().flatten())
             .await
         else {
             continue;

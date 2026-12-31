@@ -145,6 +145,20 @@ impl StoreBudgetLimiter {
     pub fn total_table_elements(&self) -> usize {
         self.total_table_elements
     }
+
+    /// Commits the store's currently confirmed linear memory to the shared
+    /// high-water mark. Called before the next grow, after an invocation
+    /// completes, and on drop so failed grows rolled back by
+    /// [`ResourceLimiter::memory_grow_failed`] never inflate `peak`.
+    pub fn commit_peak(&mut self) {
+        self.peak.fetch_max(self.total_memory, Ordering::Relaxed);
+    }
+}
+
+impl Drop for StoreBudgetLimiter {
+    fn drop(&mut self) {
+        self.commit_peak();
+    }
 }
 
 impl Default for StoreBudgetLimiter {
@@ -160,6 +174,9 @@ impl ResourceLimiter for StoreBudgetLimiter {
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
+        // Any prior grow that returned `Ok(true)` without calling
+        // `memory_grow_failed` has now succeeded and can safely advance `peak`.
+        self.commit_peak();
         self.last_memory_delta = 0;
         if maximum.is_some_and(|max| desired > max) {
             return Ok(false);
@@ -173,7 +190,6 @@ impl ResourceLimiter for StoreBudgetLimiter {
         }
         self.total_memory = next;
         self.last_memory_delta = delta;
-        self.peak.fetch_max(next, Ordering::Relaxed);
         Ok(true)
     }
 
@@ -2048,7 +2064,9 @@ impl ComponentBackend {
             };
 
             let Some(key) = resident_key else {
-                return Ok::<_, InvokeError>((call.call(&mut store, instance, &trap).await, None));
+                let outcome = call.call(&mut store, instance, &trap).await;
+                store.data_mut().limits.commit_peak();
+                return Ok::<_, InvokeError>((outcome, None));
             };
             let slot = guard.slot.insert(ResidentSlot {
                 key,
@@ -2059,6 +2077,7 @@ impl ComponentBackend {
                 charge: None,
             });
             let outcome = call.call(&mut slot.store, slot.instance, &trap).await;
+            slot.store.data_mut().limits.commit_peak();
             let slot = guard.slot.take().expect("resident slot is set above");
             Ok((outcome, Some((slot, start_epoch))))
         };
@@ -2248,6 +2267,21 @@ mod tests {
         assert_eq!(lim2.total_table_elements(), 50);
         lim2.table_grow_failed(wasmtime::Error::msg("table oom")).unwrap();
         assert_eq!(lim2.total_table_elements(), 0);
+
+        // Failed grows rolled back by `memory_grow_failed` must not inflate `peak`.
+        let peak = Arc::new(AtomicUsize::new(0));
+        {
+            let mut counted = StoreBudgetLimiter::counted(peak.clone());
+            assert!(counted.memory_growing(0, 64 * 1024, None).unwrap());
+            // First grow succeeded; second grow fails OOM before committing.
+            assert!(counted.memory_growing(64 * 1024, 1024 * 1024, None).unwrap());
+            assert_eq!(peak.load(Ordering::Relaxed), 64 * 1024);
+            counted.memory_grow_failed(wasmtime::Error::msg("oom")).unwrap();
+            assert_eq!(counted.total_memory(), 64 * 1024);
+            counted.commit_peak();
+            assert_eq!(peak.load(Ordering::Relaxed), 64 * 1024);
+        }
+        assert_eq!(peak.load(Ordering::Relaxed), 64 * 1024);
     }
 
     struct ReachHost {

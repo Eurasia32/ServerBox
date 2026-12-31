@@ -10,11 +10,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/provider/app/keybindings.dart';
+import 'package:server_box/data/provider/plugin/plugin_batch.dart';
 import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
+import 'package:server_box/view/page/plugin/plugin_batch_sheet.dart';
 import 'package:server_box/view/page/plugin/plugin_command.dart';
 
 import '../helpers/plugin_commands.dart';
@@ -374,5 +376,34 @@ void main() {
       ).pluginChord('Mod+Shift+N'),
       isNull,
     );
+  });
+
+  testWidgets('batchReport reports running entries as running, not success', (
+    tester,
+  ) async {
+    await pump(tester);
+    final gate = Completer<PluginCommandAnswer>();
+    final batch = PluginBatch(
+      servers: [
+        sshServerFixture(id: 's1', name: 'Alpha').spi,
+        sshServerFixture(id: 's2', name: 'Beta').spi,
+      ],
+      createCancelHandle: plugin.createCancelHandle,
+      runOn: (spi, _) => spi.id == 's1'
+          ? gate.future
+          : Future.value(const PluginCommandAnswer.done()),
+    );
+    addTearDown(batch.dispose);
+    final runFuture = batch.run();
+    await tester.pump();
+    expect(batch.entries[0].status, PluginBatchStatus.running);
+    expect(batch.entries[1].status, PluginBatchStatus.done);
+    final report = batchReport(batch);
+    expect(report, contains('Alpha: ${libL10n.running}'));
+    expect(report, contains('Beta: ${libL10n.success}'));
+    expect(report, isNot(contains('Alpha: ${libL10n.success}')));
+    gate.complete(const PluginCommandAnswer.done(text: 'OK'));
+    await runFuture;
+    expect(batch.isRunning, isFalse);
   });
 }

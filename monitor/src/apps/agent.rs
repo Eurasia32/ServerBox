@@ -137,7 +137,10 @@ pub async fn prepare(state: &Arc<AppState>, command: &AgentCommand, arguments: &
         return Err(gone());
     }
     let (blobs, sha) = (state.blobs.clone(), sha256.clone());
-    let backend = state.apps.backend(&sha256, move || blobs.read_blocking(&sha).ok().flatten()).await.map_err(|e| {
+    let backend = state.apps.backend_if_epoch(&command.app_id, &sha256, epoch, move || blobs.read_blocking(&sha).ok().flatten()).await.map_err(|e| {
+        if state.apps.probe_app_epoch(&command.app_id) != epoch {
+            return gone();
+        }
         tracing::warn!(app = %command.app_id, "loading app backend for agent command: {e}");
         "the app is unavailable".to_string()
     })?;

@@ -53,7 +53,7 @@ pub struct Threshold {
 
 impl Threshold {
     pub fn parse(s: &str) -> Result<Threshold> {
-        let s = s.to_lowercase();
+        let s = s.trim().to_lowercase();
         let chars: Vec<char> = s.chars().collect();
         let len = chars.len();
         if len == 0 {

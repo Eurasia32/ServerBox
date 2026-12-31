@@ -298,11 +298,13 @@ impl Visit {
         }
         let blobs = self.state.blobs.clone();
         let sha = app.sha256.clone();
-        match self.state.apps.backend(&app.sha256, move || blobs.read_blocking(&sha).ok().flatten()).await {
+        match self.state.apps.backend_if_epoch(&self.app_id, &app.sha256, self.epoch, move || blobs.read_blocking(&sha).ok().flatten()).await {
             Ok(backend) => Some((app, backend)),
             Err(e) => {
-                tracing::warn!(app = %self.app_id, "hooks: app backend: {e}");
-                self.update(|h| h.learned(&self.app_id, None, now));
+                if self.alive() {
+                    tracing::warn!(app = %self.app_id, "hooks: app backend: {e}");
+                    self.update(|h| h.learned(&self.app_id, None, now));
+                }
                 None
             }
         }
@@ -413,6 +415,48 @@ impl Visit {
         }
     }
 
+    /// Computes watched metric deltas and delivers `MetricsChanged` only after
+    /// verifying approval, `status` permission, queue/slot admission, and hook
+    /// subscription so unsubscribed/uninstalled apps never leave orphan watch
+    /// state or drop deltas on queue contention.
+    async fn tell_metrics(&self, patterns: &[String], watch_epoch: u64, now: Instant) {
+        let kind = HookKind::MetricsChanged;
+        let Some(cancel) = self.state.apps.background_cancel_rx_if_epoch(&self.app_id, self.epoch) else {
+            return;
+        };
+        let Some((app, backend)) = self.load(now).await else { return };
+        if !kind.allowed(&app.permissions) {
+            return;
+        }
+        let Some(_turn) = self.turn(false).await else { return };
+        if !self.alive() {
+            return;
+        }
+        let Ok(_slot) = self.state.apps.hook_slots.acquire().await else { return };
+        if !self.alive() {
+            return;
+        }
+        if !self.kinds(&backend, &cancel, now).await.contains(&kind) || !self.alive() {
+            return;
+        }
+        let keys = self.state.apps.metrics.watched_changes_checked(
+            &self.app_id,
+            watch_epoch,
+            LOCAL,
+            patterns,
+            now,
+        );
+        if keys.is_empty() || !self.alive() {
+            return;
+        }
+        if self.update(|h| h.rate.allow(&self.app_id, kind, Instant::now())) == Some(true)
+            && self.alive()
+        {
+            let event = HookEvent::MetricsChanged { server_id: LOCAL.into(), keys };
+            self.deliver(&app, &backend, &event, &cancel).await;
+        }
+    }
+
     fn grant(&self, app: &Approved) -> Grant {
         Grant {
             state: self.state.clone(),
@@ -516,9 +560,10 @@ pub async fn tell(state: &Arc<AppState>, event: &HookEvent, only: Option<&str>) 
 /// Tells the apps that watch metrics (`watchMetrics`) of those that changed on
 /// this machine; done once each has heard it.
 pub async fn tell_metric_changes(state: &Arc<AppState>, now: Instant) {
-    let rows: Result<Vec<(String, String)>, _> = sqlx::query_as(
-        "SELECT app_id, manifest FROM desk_app_package \
-         WHERE approved_permissions IS NOT NULL AND json_extract(manifest, '$.watchMetrics') IS NOT NULL",
+    let rows: Result<Vec<(String, String, String)>, _> = sqlx::query_as(
+        "SELECT p.app_id, p.manifest, p.approved_permissions FROM desk_app_package p \
+         JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' \
+         WHERE p.approved_permissions IS NOT NULL AND json_extract(p.manifest, '$.watchMetrics') IS NOT NULL",
     )
     .fetch_all(&state.db)
     .await;
@@ -527,19 +572,23 @@ pub async fn tell_metric_changes(state: &Arc<AppState>, now: Instant) {
         Vec::new()
     });
     let mut told = JoinSet::new();
-    for (app_id, manifest) in rows {
-        let wants = !state.apps.halted(&app_id) && state.apps.hooks.locked().may_want(&app_id, HookKind::MetricsChanged, now);
+    for (app_id, manifest, approved_json) in rows {
+        let visit = Visit::of(state, app_id.clone());
+        let watch_epoch = state.apps.metrics.watch_epoch(&app_id);
+        if !visit.alive() {
+            continue;
+        }
+        let Ok(approved_perms) = serde_json::from_str::<Vec<String>>(&approved_json) else { continue };
+        if !HookKind::MetricsChanged.allowed(&approved_perms) {
+            continue;
+        }
+        let wants = state.apps.hooks.locked().may_want(&app_id, HookKind::MetricsChanged, now);
         let Ok(manifest) = serde_json::from_str::<Manifest>(&manifest) else { continue };
-        if !wants {
+        if !wants || manifest.watch_metrics.is_empty() {
             continue;
         }
-        let keys = state.apps.metrics.watched_changes(&app_id, LOCAL, &manifest.watch_metrics, now);
-        if keys.is_empty() {
-            continue;
-        }
-        let event = HookEvent::MetricsChanged { server_id: LOCAL.into(), keys };
-        let visit = Visit::of(state, app_id);
-        told.spawn(async move { visit.tell(&event, now).await });
+        let patterns = manifest.watch_metrics;
+        told.spawn(async move { visit.tell_metrics(&patterns, watch_epoch, now).await });
     }
     while told.join_next().await.is_some() {}
 }

@@ -15,19 +15,45 @@ Future<void> showPluginBatchSheet(
   required String title,
   required PluginBatch batch,
 }) {
-  unawaited(batch.run());
   return showResizableSheet<void>(
     context,
     // Closing it would lose what the servers still have to answer.
     isDismissible: false,
-    builder: (_) => DisposeWith(
-      notifiers: [batch],
-      child: ListenableBuilder(
-        listenable: batch,
-        builder: (context, _) => _build(context, title, batch),
-      ),
-    ),
+    builder: (_) => _PluginBatchBody(title: title, batch: batch),
   );
+}
+
+class _PluginBatchBody extends StatefulWidget {
+  const _PluginBatchBody({required this.title, required this.batch});
+
+  final String title;
+  final PluginBatch batch;
+
+  @override
+  State<_PluginBatchBody> createState() => _PluginBatchBodyState();
+}
+
+class _PluginBatchBodyState extends State<_PluginBatchBody> {
+  @override
+  void initState() {
+    super.initState();
+    // Start after the sheet route is mounted so an immediate interactive prompt
+    // (e.g. sudo password) stacks cleanly above the batch sheet.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(widget.batch.run());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DisposeWith(
+      notifiers: [widget.batch],
+      child: ListenableBuilder(
+        listenable: widget.batch,
+        builder: (context, _) => _build(context, widget.title, widget.batch),
+      ),
+    );
+  }
 }
 
 Widget _build(BuildContext context, String title, PluginBatch batch) {
@@ -128,9 +154,10 @@ String _text(PluginBatchEntry entry) => switch (entry.status) {
 /// Every server's result as text, one after the other.
 String batchReport(PluginBatch batch) => [
   for (final entry in batch.entries)
-    switch (_text(entry)) {
-      '' => '${entry.spi.name}: ${libL10n.success}',
-      final text when text.contains('\n') => '${entry.spi.name}:\n$text',
-      final text => '${entry.spi.name}: $text',
+    switch ((entry.status, _text(entry))) {
+      (PluginBatchStatus.done, '') => '${entry.spi.name}: ${libL10n.success}',
+      (PluginBatchStatus.running, _) => '${entry.spi.name}: ${libL10n.running}',
+      (_, final text) when text.contains('\n') => '${entry.spi.name}:\n$text',
+      (_, final text) => '${entry.spi.name}: $text',
     },
 ].join('\n');

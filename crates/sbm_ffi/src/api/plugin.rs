@@ -10,7 +10,7 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
-use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, params_of, tool_name};
+use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, tool_name};
 use sbm_app_runtime::guards::{GuardDef, GuardedAction, Objection, OnFailure, PowerAction, TargetAction};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
@@ -1986,11 +1986,11 @@ pub async fn plugin_check_command(
     command: String,
     args: String,
 ) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
-    let commands = get_manager().await?.commands(&id)?;
     let call = CommandCall { command, server_id: None, target: CommandTarget::Server, args: setting_values(&args)? };
-    match params_of(&commands, &call) {
-        Ok(_) => Ok(Vec::new()),
-        Err(e) => argument_problems(e, call.command),
+    match get_manager().await?.check_command(&id, &call) {
+        Ok(()) => Ok(Vec::new()),
+        Err(CommandFailure::Refused(e)) => argument_problems(e, call.command),
+        Err(CommandFailure::Invoke(e)) => Err(e.into()),
     }
 }
 

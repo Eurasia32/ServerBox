@@ -7,17 +7,20 @@
   import { LL } from '../../../i18n/i18n-svelte'
   import { api } from '../../../lib/api'
   import { fmtBytes, fmtMicros } from '../../../lib/format'
+  import { servers } from '../../../lib/servers.svelte'
   import type { AppUsage } from '../../../types'
 
   const { id }: { id: string } = $props()
   let shown = $state<AppUsage | null>(null)
 
   $effect(() => {
+    const serverId = servers.currentId
     let gone = false
     shown = null
+    if (!servers.authenticated || !serverId) return
     api.appUsage(id).then(
       (usage) => {
-        if (!gone) shown = usage
+        if (!gone && serverId === servers.currentId) shown = usage
       },
       () => {},
     )

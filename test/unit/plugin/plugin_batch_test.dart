@@ -102,4 +102,82 @@ void main() {
     await again;
     expect(batch.count(PluginBatchStatus.done), 5);
   });
+
+  test('re-entrant run and retry share the active run without overlapping', () async {
+    final batch = batchOf(6);
+    final first = batch.run();
+    await pumpEventQueue();
+    expect(gates.keys, ['s0', 's1', 's2', 's3']);
+
+    final second = batch.run();
+    final retryWhileRunning = batch.retry();
+    expect(identical(first, second), isTrue);
+    expect(identical(first, retryWhileRunning), isTrue);
+    await pumpEventQueue();
+    expect(gates.keys, ['s0', 's1', 's2', 's3']);
+
+    for (final id in ['s0', 's1', 's2', 's3']) {
+      gates[id]!.complete(const PluginCommandAnswer.done());
+    }
+    await pumpEventQueue();
+    for (final id in ['s4', 's5']) {
+      gates[id]!.complete(const PluginCommandAnswer.done());
+    }
+    await first;
+    expect(batch.count(PluginBatchStatus.done), 6);
+  });
+
+  test('listeners observe isRunning == false on completion and empty runs', () async {
+    final empty = batchOf(0);
+    await empty.run();
+    expect(empty.isRunning, isFalse);
+
+    final batch = batchOf(1);
+    final observedRunning = <bool>[];
+    batch.addListener(() => observedRunning.add(batch.isRunning));
+    final ended = batch.run();
+    await pumpEventQueue();
+    gates['s0']!.complete(const PluginCommandAnswer.done());
+    await ended;
+    expect(observedRunning, isNotEmpty);
+    expect(observedRunning.last, isFalse);
+    // Retrying with no failed/cancelled entries stays idle.
+    await batch.retry();
+    expect(batch.isRunning, isFalse);
+  });
+
+  test('cancel handle errors and synchronous listener cancel do not stall batch', () async {
+    final failing = PluginBatch(
+      servers: [sshServerFixture(id: 's0', name: 's0').spi],
+      createCancelHandle: () => throw StateError('handle boom'),
+      runOn: (_, _) async => const PluginCommandAnswer.done(),
+    );
+    addTearDown(failing.dispose);
+    await failing.run();
+    expect(failing.isRunning, isFalse);
+    expect(failing.entries.single.status, PluginBatchStatus.failed);
+    expect(failing.entries.single.error, isStateError);
+
+    var invoked = false;
+    final commands = RecordingCommands(const []);
+    late final PluginBatch cancelledSync;
+    cancelledSync = PluginBatch(
+      servers: [sshServerFixture(id: 's0', name: 's0').spi],
+      createCancelHandle: commands.createCancelHandle,
+      runOn: (_, _) async {
+        invoked = true;
+        return const PluginCommandAnswer.done();
+      },
+    );
+    addTearDown(cancelledSync.dispose);
+    cancelledSync.addListener(() {
+      if (cancelledSync.entries.single.status == PluginBatchStatus.running) {
+        cancelledSync.cancel();
+      }
+    });
+    await cancelledSync.run();
+    expect(invoked, isFalse);
+    expect(cancelledSync.entries.single.status, PluginBatchStatus.cancelled);
+    expect(cancelledSync.isRunning, isFalse);
+  });
 }

@@ -38,11 +38,11 @@ impl Usage {
     /// All entry points together.
     pub fn total(&self) -> EntryUsage {
         self.entries.values().fold(EntryUsage::default(), |a, b| EntryUsage {
-            calls: a.calls + b.calls,
-            unanswered: a.unanswered + b.unanswered,
-            cpu_us: a.cpu_us + b.cpu_us,
+            calls: a.calls.saturating_add(b.calls),
+            unanswered: a.unanswered.saturating_add(b.unanswered),
+            cpu_us: a.cpu_us.saturating_add(b.cpu_us),
             max_cpu_us: a.max_cpu_us.max(b.max_cpu_us),
-            wall_us: a.wall_us + b.wall_us,
+            wall_us: a.wall_us.saturating_add(b.wall_us),
             max_wall_us: a.max_wall_us.max(b.max_wall_us),
         })
     }
@@ -97,8 +97,8 @@ impl Drop for Call<'_> {
         let wall = us(self.began.elapsed());
         let mut entries = self.profile.entries.lock().unwrap_or_else(|e| e.into_inner());
         let entry = entries.entry(self.kind).or_default();
-        entry.calls += 1;
-        entry.unanswered += u64::from(!self.answered);
+        entry.calls = entry.calls.saturating_add(1);
+        entry.unanswered = entry.unanswered.saturating_add(u64::from(!self.answered));
         entry.cpu_us = entry.cpu_us.saturating_add(cpu);
         entry.max_cpu_us = entry.max_cpu_us.max(cpu);
         entry.wall_us = entry.wall_us.saturating_add(wall);

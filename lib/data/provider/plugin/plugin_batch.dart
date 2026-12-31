@@ -53,22 +53,44 @@ final class PluginBatch extends ChangeNotifier {
   final PluginCancelHandle Function() createCancelHandle;
 
   final _running = <PluginCancelHandle>{};
+  Future<void>? _activeRun;
   bool _disposed = false;
 
-  bool get isRunning => entries.any(
-    (e) => switch (e.status) {
-      PluginBatchStatus.waiting || PluginBatchStatus.running => true,
-      _ => false,
-    },
-  );
+  bool get isRunning =>
+      _activeRun != null ||
+      entries.any(
+        (e) => switch (e.status) {
+          PluginBatchStatus.waiting || PluginBatchStatus.running => true,
+          _ => false,
+        },
+      );
 
   int count(PluginBatchStatus status) =>
       entries.where((e) => e.status == status).length;
 
-  /// Runs those that wait, until none does.
-  Future<void> run() async {
+  /// Runs those that wait, until none does. Re-entrant calls share the active
+  /// run instead of starting overlapping worker pools.
+  Future<void> run() {
+    if (_disposed) return Future.value();
+    final active = _activeRun;
+    if (active != null) return active;
+    if (!entries.any((e) => e.status == PluginBatchStatus.waiting)) {
+      return Future.value();
+    }
+    late final Future<void> future;
+    future = _runWorkers().whenComplete(() {
+      if (identical(_activeRun, future)) {
+        _activeRun = null;
+        _changed();
+      }
+    });
+    _activeRun = future;
+    return future;
+  }
+
+  Future<void> _runWorkers() async {
     Future<void> worker() async {
-      while (true) {
+      while (!_disposed) {
         final next = entries
             .where((e) => e.status == PluginBatchStatus.waiting)
             .firstOrNull;
@@ -82,6 +104,9 @@ final class PluginBatch extends ChangeNotifier {
 
   /// Runs those again that failed or were stopped.
   Future<void> retry() {
+    if (_disposed) return Future.value();
+    final active = _activeRun;
+    if (active != null) return active;
     for (final entry in entries) {
       switch (entry.status) {
         case PluginBatchStatus.failed || PluginBatchStatus.cancelled:
@@ -99,23 +124,33 @@ final class PluginBatch extends ChangeNotifier {
 
   /// Stops those that run, and leaves out those that wait.
   void cancel() {
+    var changed = false;
     for (final entry in entries) {
       if (entry._status == PluginBatchStatus.waiting) {
         entry._status = PluginBatchStatus.cancelled;
+        changed = true;
       }
     }
     for (final handle in _running.toList()) {
-      handle.cancel();
+      if (!handle.isCancelled) {
+        handle.cancel();
+        changed = true;
+      }
     }
-    _changed();
+    if (changed) _changed();
   }
 
   Future<void> _run(PluginBatchEntry entry) async {
+    PluginCancelHandle? cancel;
     entry._status = PluginBatchStatus.running;
-    _changed();
-    final cancel = createCancelHandle();
-    _running.add(cancel);
     try {
+      cancel = createCancelHandle();
+      _running.add(cancel);
+      _changed();
+      if (_disposed || cancel.isCancelled) {
+        entry._status = PluginBatchStatus.cancelled;
+        return;
+      }
       switch (await runOn(entry.spi, cancel)) {
         case ffi.PluginCommandAnswer_Done(:final text):
           entry._said = text?.trim();
@@ -130,8 +165,10 @@ final class PluginBatch extends ChangeNotifier {
       entry._error = e;
       entry._status = PluginBatchStatus.failed;
     } finally {
-      _running.remove(cancel);
-      cancel.dispose();
+      if (cancel != null) {
+        _running.remove(cancel);
+        cancel.dispose();
+      }
       _changed();
     }
   }

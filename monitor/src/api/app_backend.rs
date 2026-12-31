@@ -242,7 +242,10 @@ where
     let Approved { sha256: sha, permissions, exec_allow, http_allow, settings, first_party, .. } = app;
     let blobs = state.blobs.clone();
     let blob = sha.clone();
-    let backend = state.apps.backend(&sha, move || blobs.read_blocking(&blob).ok().flatten()).await.map_err(|e| {
+    let backend = state.apps.backend_if_epoch(id, &sha, epoch, move || blobs.read_blocking(&blob).ok().flatten()).await.map_err(|e| {
+        if state.apps.probe_app_epoch(id) != epoch {
+            return refusal(404, "notFound", "");
+        }
         tracing::warn!(app = %id, "app backend: {e}");
         match e {
             // A `wasm` package of API 1 (a core module) is not run any more.

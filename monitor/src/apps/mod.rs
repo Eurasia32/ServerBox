@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sbm_app_runtime::breaker::{Breaker, Tripped};
 use sbm_app_runtime::profile::Usage;
@@ -216,8 +216,9 @@ pub struct Apps {
     cache: PathBuf,
     /// `<database dir>/apps/data/<app id>`: each app's own folder.
     data: PathBuf,
-    /// One cell per component, so concurrent first calls compile it once.
-    backends: Mutex<HashMap<String, Arc<BackendCell>>>,
+    /// One cell per `(app_id, wasm_sha256)`, isolating per-app usage profiles
+    /// and resident Wasmtime stores while sharing the on-disk `.cwasm` cache.
+    backends: Mutex<HashMap<(String, String), Arc<BackendCell>>>,
     jobs: Mutex<HashMap<String, Slot>>,
     pub calls: Arc<Semaphore>,
     pub job_slots: Arc<Semaphore>,
@@ -463,12 +464,47 @@ impl Apps {
         }
     }
 
-    /// The backend whose component's digest is [sha256], compiled from
-    /// [bytes] (read only when it is not loaded yet) off the executor.
+    /// The backend for [app_id] whose component's digest is [sha256], compiled
+    /// from [bytes] (read only when it is not loaded yet) off the executor.
     /// Compilation runs in a detached task so one caller's timeout never
     /// discards a shared in-flight compile or triggers duplicate compile storms.
-    pub async fn backend(&self, sha256: &str, bytes: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Result<Arc<Backend>, LoadError> {
-        let cell = self.backends.locked().entry(sha256.to_string()).or_default().clone();
+    pub async fn backend(
+        &self,
+        app_id: &str,
+        sha256: &str,
+        bytes: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+    ) -> Result<Arc<Backend>, LoadError> {
+        self.backend_inner(app_id, sha256, None, bytes).await
+    }
+
+    /// Like [`Self::backend`], refusing to insert or retain a backend cell if
+    /// [app_id]'s lifecycle epoch no longer equals [expected_epoch], so a
+    /// concurrent uninstall/replacement cannot resurrect an orphan cell.
+    pub async fn backend_if_epoch(
+        &self,
+        app_id: &str,
+        sha256: &str,
+        expected_epoch: u64,
+        bytes: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+    ) -> Result<Arc<Backend>, LoadError> {
+        self.backend_inner(app_id, sha256, Some(expected_epoch), bytes).await
+    }
+
+    async fn backend_inner(
+        &self,
+        app_id: &str,
+        sha256: &str,
+        expected_epoch: Option<u64>,
+        bytes: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+    ) -> Result<Arc<Backend>, LoadError> {
+        let key = (app_id.to_string(), sha256.to_string());
+        let cell = {
+            let mut backends = self.backends.locked();
+            if expected_epoch.is_some_and(|exp| self.probe_app_epoch(app_id) != exp) {
+                return Err(LoadError::Invalid("stale".into()));
+            }
+            backends.entry(key.clone()).or_default().clone()
+        };
         if let Some(loaded) = cell.get() {
             return Ok(loaded.clone());
         }
@@ -508,42 +544,91 @@ impl Apps {
                 .cloned()
                 .ok_or_else(|| LoadError::Invalid("backend loader dropped".into())),
         };
+        if expected_epoch.is_some_and(|exp| self.probe_app_epoch(app_id) != exp) {
+            let removed = {
+                let mut backends = self.backends.locked();
+                if backends.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &cell)) {
+                    backends.remove(&key)
+                } else {
+                    None
+                }
+            };
+            if let Some(stale_cell) = removed
+                && let Some(backend) = stale_cell.get()
+            {
+                backend.trim_idle(Duration::ZERO);
+            }
+            return Err(LoadError::Invalid("stale".into()));
+        }
         if result.is_err() {
             let mut backends = self.backends.locked();
-            if backends.get(sha256).is_some_and(|cur| {
+            if backends.get(&key).is_some_and(|cur| {
                 Arc::ptr_eq(cur, &cell)
                     && cur.get().is_none()
                     && cur.inflight.locked().is_none()
                     && Arc::strong_count(cur) == 2
             }) {
-                backends.remove(sha256);
+                backends.remove(&key);
             }
         }
         result
     }
 
+    /// Drops resident backend cell(s) owned by [app_id] (optionally matching
+    /// [sha256]), trimming idle stores without removing the shared on-disk
+    /// `.cwasm` cache.
+    pub fn forget_app_backend(&self, app_id: &str, sha256: Option<&str>) {
+        let removed: Vec<Arc<BackendCell>> = {
+            let mut map = self.backends.locked();
+            let keys: Vec<(String, String)> = map
+                .keys()
+                .filter(|(id, sha)| id == app_id && sha256.is_none_or(|want| sha == want))
+                .cloned()
+                .collect();
+            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+        };
+        for cell in removed {
+            if let Some(backend) = cell.get() {
+                backend.trim_idle(Duration::ZERO);
+            }
+        }
+    }
+
     /// A package went (removed or replaced): its compiled component too.
     pub fn forget(&self, sha256: &str) {
-        let removed = self.backends.locked().remove(sha256);
+        let removed: Vec<Arc<BackendCell>> = {
+            let mut map = self.backends.locked();
+            let keys: Vec<(String, String)> = map
+                .keys()
+                .filter(|(_, sha)| sha == sha256)
+                .cloned()
+                .collect();
+            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+        };
         self.probe_specs.locked().remove(sha256);
         self.background_specs.locked().remove(sha256);
-        if let Some(cell) = removed
-            && let Some(backend) = cell.get()
-        {
-            backend.trim_idle(std::time::Duration::ZERO);
+        for cell in removed {
+            if let Some(backend) = cell.get() {
+                backend.trim_idle(Duration::ZERO);
+            }
         }
         sbm_app_runtime::engine::remove_cached_component(sha256, &self.cache);
     }
 
-    /// What the calls of the component [sha256] used since it was loaded; none
-    /// before its first.
-    pub fn usage(&self, sha256: &str) -> Option<Usage> {
-        self.backends.locked().get(sha256)?.get().map(|b| b.usage())
+    /// What the calls of [app_id]'s component [sha256] used since it was
+    /// loaded; none before its first call.
+    pub fn usage(&self, app_id: &str, sha256: &str) -> Option<Usage> {
+        self.backends
+            .locked()
+            .get(&(app_id.to_string(), sha256.to_string()))?
+            .get()
+            .map(|b| b.usage())
+            .filter(|u| u.total().calls > 0)
     }
 
     /// Evicts idle resident Wasmtime Stores older than [max_age] across all
     /// loaded app backends.
-    pub fn trim_idle_instances(&self, max_age: std::time::Duration) -> usize {
+    pub fn trim_idle_instances(&self, max_age: Duration) -> usize {
         let backends: Vec<Arc<Backend>> = self
             .backends
             .locked()
@@ -584,6 +669,8 @@ impl Apps {
         }
         // After the epoch: a hook visit writes only while it still holds.
         self.hooks.locked().forget(app_id);
+        self.metrics.forget_watches(app_id);
+        self.forget_app_backend(app_id, None);
         self.breakers.locked().remove(app_id);
         self.cancel_agent_commands(app_id);
         new_epoch
@@ -682,8 +769,11 @@ impl Apps {
             {
                 last.job.cancel();
             }
-            // After bumping epoch: drop cached subscriptions and rate state.
+            // After bumping epoch: drop cached subscriptions, metrics/watches,
+            // resident backend cells, and rate state.
             self.hooks.locked().forget(id);
+            self.remove_plugin_metrics(id);
+            self.forget_app_backend(id, None);
             self.cancel_agent_commands(id);
         }
         now
@@ -716,6 +806,7 @@ impl Apps {
         // Clear cached hook discovery backoff and rate state so `PluginEnabled`
         // emitted right after resume is not suppressed by pre-trip failures.
         self.hooks.locked().forget(app_id);
+        self.metrics.forget_watches(app_id);
         Some(new_epoch)
     }
 
@@ -892,6 +983,7 @@ impl Apps {
         }
         // After the epoch, as in [`Self::remove_plugin_probes`].
         self.hooks.locked().forget_all();
+        self.metrics.forget_all_watches();
         self.breakers.locked().clear();
         self.cancel_all_agent_commands();
     }

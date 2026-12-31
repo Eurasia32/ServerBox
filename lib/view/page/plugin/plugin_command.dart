@@ -170,6 +170,7 @@ Future<void> runPluginCommandOnServers(
   OfferedCommand offered,
   List<Spi> servers,
 ) async {
+  if (LocalVault.isLocked) return;
   final (:plugin, :command) = offered;
   final container = ProviderScope.containerOf(context, listen: false);
   final service = container.read(pluginServiceProvider);
@@ -191,41 +192,130 @@ Future<void> runPluginCommandOnServers(
       return problems;
     },
   );
-  if (!asked || args == null || !context.mounted) return;
+  if (!asked || args == null || !context.mounted || LocalVault.isLocked) return;
 
   // One password at a time, whichever servers want theirs.
+  late final PluginBatch batch;
   Future<void> prompts = Future.value();
   Future<String?> askSudo(Spi spi, PluginCancelHandle cancel, String? label) {
     final answer = prompts.then((_) async {
       if (cancel.isCancelled || !context.mounted) return null;
-      return SudoPassword.ask(
+      final trimmedLabel = label?.trim();
+      final sudoLabel =
+          trimmedLabel == null ||
+              trimmedLabel.isEmpty ||
+              trimmedLabel == spi.name
+          ? spi.name
+          : '${spi.name} · $trimmedLabel';
+      return _askBatchSudo(
         context,
-        spi.id,
-        label: [spi.name, ?label].join(' · '),
+        serverId: spi.id,
+        label: sudoLabel,
+        cancel: cancel,
+        onCancelBatch: batch.cancel,
       );
     });
     prompts = answer.then((_) {}, onError: (_) {});
     return answer;
   }
 
-  await showPluginBatchSheet(
-    context,
-    title: command.title,
-    batch: PluginBatch(
-      servers: servers,
-      createCancelHandle: service.createCancelHandle,
-      runOn: (spi, cancel) => service.runCommand(
-        container: container,
-        pluginId: plugin.id,
-        command: command.id,
-        target: const ffi.PluginCommandTarget.server(),
-        args: args!,
-        serverId: spi.id,
-        cancel: cancel,
-        sudoPrompt: (_, label) => askSudo(spi, cancel, label),
-      ),
+  batch = PluginBatch(
+    servers: servers,
+    createCancelHandle: service.createCancelHandle,
+    runOn: (spi, cancel) => service.runCommand(
+      container: container,
+      pluginId: plugin.id,
+      command: command.id,
+      target: const ffi.PluginCommandTarget.server(),
+      args: args!,
+      serverId: spi.id,
+      cancel: cancel,
+      sudoPrompt: (_, label) => askSudo(spi, cancel, label),
     ),
   );
+
+  await showPluginBatchSheet(context, title: command.title, batch: batch);
+}
+
+/// Asks for [serverId]'s sudo password during a batch run, auto-dismissing if
+/// [cancel] triggers (e.g. wall timeout or batch cancellation) and letting the
+/// user abort the entire batch in one tap via [onCancelBatch].
+Future<String?> _askBatchSudo(
+  BuildContext context, {
+  required String serverId,
+  required String label,
+  required PluginCancelHandle cancel,
+  required VoidCallback onCancelBatch,
+}) async {
+  if (cancel.isCancelled || !context.mounted || LocalVault.isLocked) return null;
+  final sessionEpoch = SudoPassword.sessionEpoch;
+  TextEditingController? made;
+  TextEditingController ctrl() => made ??= TextEditingController();
+  VoidCallback? closeSheet;
+  var closed = false;
+  void finishSheet(BuildContext ctx, [String? result]) {
+    if (closed) return;
+    closed = true;
+    closeSheet = null;
+    ctx.popSheet(result);
+  }
+
+  unawaited(
+    cancel.onCancel.then((_) {
+      if (closed) return;
+      closed = true;
+      closeSheet?.call();
+      closeSheet = null;
+    }),
+  );
+  try {
+    final pwd = await context.showSheet<String>(
+      title: libL10n.sudoPassword,
+      onShown: (close) {
+        if (closed || cancel.isCancelled) {
+          close();
+        } else {
+          closeSheet = close;
+        }
+      },
+      childBuilder: (ctx) => DisposeWith(
+        notifiers: [ctrl()],
+        child: Input(
+          controller: ctrl(),
+          autoFocus: true,
+          type: TextInputType.visiblePassword,
+          obscureText: true,
+          label: label,
+          onSubmitted: (val) => finishSheet(ctx, val),
+        ),
+      ),
+      actionsBuilder: (ctx) => [
+        Btn.text(
+          text: libL10n.stop,
+          textStyle: UIs.textRed,
+          onTap: () {
+            if (closed) return;
+            closed = true;
+            closeSheet = null;
+            onCancelBatch();
+            ctx.popSheet();
+          },
+        ),
+        Btn.cancel(onTap: () => finishSheet(ctx)),
+        Btn.ok(onTap: () => finishSheet(ctx, ctrl().text)),
+      ],
+    );
+    if (cancel.isCancelled || LocalVault.isLocked || pwd == null || pwd.isEmpty) {
+      return null;
+    }
+    if (SudoPassword.sessionEpoch == sessionEpoch) {
+      SudoPassword.remember(serverId, pwd);
+    }
+    return pwd;
+  } finally {
+    closed = true;
+    closeSheet = null;
+  }
 }
 
 /// Asks what [offered] needs to know, runs it on [target] and shows what it has

@@ -145,7 +145,7 @@ async fn lk_storage_background_spec_schedule_crud_and_removal_cleanup() {
     let sha_c = sha.clone();
     let backend = state
         .apps
-        .backend(&sha, move || blobs.read_blocking(&sha_c).ok().flatten())
+        .backend("serverbox.storage", &sha, move || blobs.read_blocking(&sha_c).ok().flatten())
         .await
         .unwrap();
     assert!(backend.has_background());
