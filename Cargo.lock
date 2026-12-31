@@ -6073,6 +6073,7 @@ dependencies = [
  "hmac 0.13.0",
  "ironrdp",
  "ironrdp-tls",
+ "jni-sys",
  "jpeg-decoder",
  "libc",
  "log",
