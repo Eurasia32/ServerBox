@@ -199,6 +199,30 @@ Future<PluginToolCall> pluginToolCall({
   arguments: arguments,
 );
 
+/// Atomically authorizes, parses, validates, and runs [command] of plugin [id]
+/// for an agent under a single registration snapshot.
+Future<PluginCommandAnswer> pluginRunAgentCommand({
+  required String id,
+  required String command,
+  required String arguments,
+  String? serverId,
+  String? locale,
+  BigInt? expectedGeneration,
+  String? expectedWasmDigest,
+  required PluginCancelToken cancel,
+  required FutureOr<PluginHostReply> Function(PluginHostCall) hostCall,
+}) => RustLib.instance.api.crateApiPluginPluginRunAgentCommand(
+  id: id,
+  command: command,
+  arguments: arguments,
+  serverId: serverId,
+  locale: locale,
+  expectedGeneration: expectedGeneration,
+  expectedWasmDigest: expectedWasmDigest,
+  cancel: cancel,
+  hostCall: hostCall,
+);
+
 /// Runs [command] of plugin [id] on [target], of server [target_id] when it has
 /// one, with [args], a JSON object. The rest is as for
 /// [`plugin_invoke_cancellable`].

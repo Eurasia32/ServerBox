@@ -480,7 +480,7 @@ pub(super) async fn allowed(
             super::tools::record(state, &format!("bypass: {}", first_line(&shown, 200)), Outcome::Ok).await;
             false
         }
-        Decision::Judge => match super::tools::judge(state, flow, &shown, label, "change", false, &perms.auto_mode).await {
+        Decision::Judge => match super::tools::judge(state, flow, &shown, label, effect.as_str(), false, &perms.auto_mode).await {
             Some(Judgment::Allow) => {
                 super::tools::record(state, &format!("auto: allowed {}", first_line(&shown, 200)), Outcome::Ok).await;
                 false
@@ -496,8 +496,12 @@ pub(super) async fn allowed(
     if !ask {
         return Ok(true);
     }
-    let mut view = super::tools::pending_view("confirm", call, label.to_string());
+    let kind = if effect == Effect::Danger { "danger" } else { "confirm" };
+    let mut view = super::tools::pending_view(kind, call, label.to_string());
     view.command = Some(shown);
+    if effect == Effect::Danger {
+        view.confirm_text = Some(state.agent.hostname().to_string());
+    }
     let Some(answer) = state.agent.ask(flow, view).await else { return Err("The task was stopped.".into()) };
     match answer.action.as_str() {
         "run" | "always" => Ok(true),
@@ -506,9 +510,26 @@ pub(super) async fn allowed(
     }
 }
 
+/// Strips Unicode BiDi overrides and control characters (preserving `\n` and
+/// `\t`) so approval prompts cannot be visually spoofed.
+pub(super) fn sanitize_display(s: &str) -> String {
+    s.chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{061C}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+            ) && (!c.is_control() || c == '\n' || c == '\t')
+        })
+        .collect()
+}
+
 /// [call]'s arguments, as a person is shown them.
 pub(super) fn shown_args(call: &ToolCall) -> String {
-    let args = serde_json::to_string_pretty(&call.args).unwrap_or_default();
+    let args = sanitize_display(&serde_json::to_string_pretty(&call.args).unwrap_or_default());
     match args.char_indices().nth(MAX_SHOWN_ARGS) {
         Some((at, _)) => format!("{}…", &args[..at]),
         None => args,

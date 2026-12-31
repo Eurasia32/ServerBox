@@ -124,6 +124,7 @@ fn failure(f: Failure) -> (u16, Refusal) {
 
 /// An approved `wasm` app: its backend's digest and what it may reach.
 pub(crate) struct Approved {
+    pub package_sha256: String,
     pub sha256: String,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
@@ -143,16 +144,19 @@ fn commands_from_manifest_json(manifest_json: &str) -> Vec<CommandDef> {
     serde_json::from_str::<Commands>(manifest_json).map(|m| m.commands).unwrap_or_default()
 }
 
+type ApprovedRow = (Option<String>, String, String, String, Option<String>);
+
 pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approved>, sqlx::Error> {
-    let row: Option<(Option<String>, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT p.approved_permissions, p.manifest, f.sha256, p.signed_by FROM desk_app_package p \
+    let row: Option<ApprovedRow> = sqlx::query_as(
+        "SELECT p.approved_permissions, p.manifest, p.sha256, f.sha256, p.signed_by FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' WHERE p.app_id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)
     .await?;
-    Ok(row.and_then(|(approved, manifest_json, sha256, signed_by)| {
+    Ok(row.and_then(|(approved, manifest_json, package_sha256, sha256, signed_by)| {
         Some(Approved {
+            package_sha256,
             sha256,
             permissions: serde_json::from_str(&approved?).unwrap_or_default(),
             exec_allow: crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json),

@@ -18,6 +18,7 @@ import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
 import 'package:server_box/view/page/plugin/plugin_settings_sheet.dart';
 import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/plugin_picker_sheet.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/server_picker.dart';
@@ -284,6 +285,11 @@ Future<void> showPluginAgentSheet(
   BuildContext context, {
   required ffi.PluginInfo plugin,
 }) async {
+  if (plugin.pendingPermissions.isNotEmpty ||
+      plugin.revoked != null ||
+      plugin.tripped != null) {
+    return;
+  }
   final container = ProviderScope.containerOf(context, listen: false);
   final service = container.read(pluginServiceProvider);
   final fit = plugin.commands.where((c) => c.tool != null).toList();
@@ -325,7 +331,19 @@ Future<void> showPluginAgentSheet(
     ),
     actions: Btnx.cancelOk,
   );
-  if (saved != true) return;
+  if (saved != true || !context.mounted) return;
+  if (!await ensureVaultPersisted(context) || !context.mounted) return;
+  if (container.read(pluginsProvider.exists)) {
+    final live = container.read(pluginsProvider).asData?.value.byId(plugin.id);
+    if (live == null ||
+        live.generation != plugin.generation ||
+        live.wasmDigest != plugin.wasmDigest ||
+        live.pendingPermissions.isNotEmpty ||
+        live.revoked != null ||
+        live.tripped != null) {
+      return;
+    }
+  }
   service.setAgentCommands(plugin.id, {
     for (final command in fit)
       if (allowed.value.contains(command.id)) command.id,

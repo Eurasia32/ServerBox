@@ -260,6 +260,19 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }) => throw UnimplementedError();
 
   @override
+  Future<ffi.PluginCommandAnswer> runAgentCommand(
+    String id,
+    String command,
+    String arguments,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? serverId,
+    String? locale,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+  }) async => const ffi.PluginCommandAnswer.done();
+
+  @override
   Future<List<ffi.PluginSetting>> settings(
     String id,
     String stored,
@@ -3514,6 +3527,38 @@ void main() {
         ),
       );
       expect(httpReply, isA<ffi.PluginHostReply_Unimplemented>());
+    });
+
+    test('handleHostCall rejects root and schedule mutations when unattended', () async {
+      final tmp = await Directory.systemTemp.createTemp('sbm_bridge_unattended_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final svc = PluginService(ffiAdapter: _FakeFfiAdapter(), rootDir: tmp);
+      addTearDown(svc.dispose);
+      await svc.init(rootDir: tmp);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      for (final call in [
+        const ffi.PluginHostCall.execRoot(script: 'id'),
+        ffi.PluginHostCall.execRootStdin(
+          script: 'cat',
+          stdin: Uint8List.fromList(utf8.encode('x')),
+        ),
+        const ffi.PluginHostCall.jobRunRoot(script: 'id'),
+        const ffi.PluginHostCall.scheduleSet(taskId: 'nightly'),
+        const ffi.PluginHostCall.scheduleRunNow(taskId: 'nightly'),
+      ]) {
+        final reply = await svc.handleHostCall(
+          container: container,
+          pluginId: 'acme.demo',
+          serverId: 's1',
+          call: call,
+          unattended: true,
+        );
+        expect(reply, isA<ffi.PluginHostReply_PermissionDenied>(), reason: '$call');
+      }
     });
 
     test('PluginWebPreviewServer throws typed PluginWebPreviewSupersededException when superseded', () async {

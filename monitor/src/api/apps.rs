@@ -651,11 +651,48 @@ enum Install {
 struct Replaced {
     version: String,
     sha256: String,
+    manifest: String,
     approved_permissions: Option<String>,
+    agent_commands: Option<String>,
     signed_by: Option<String>,
     publisher_key: Option<String>,
     rolled_back_from: Option<String>,
     previous_approved_version: Option<String>,
+}
+
+/// Retains previously allowed `agent_commands` across a same-publisher package
+/// transition only when permissions/allowlists did not widen and each command's
+/// agent-consent contract (`title`, `description`, `contexts`, `destructive`,
+/// `args`, `agent: true`) is unchanged.
+fn retain_agent_commands(
+    old_manifest_json: &str,
+    old_agent_commands: Option<&str>,
+    new_manifest: &Manifest,
+) -> Option<String> {
+    let allowed: Vec<String> = serde_json::from_str(old_agent_commands?).ok()?;
+    if allowed.is_empty() {
+        return None;
+    }
+    let old: Manifest = serde_json::from_str(old_manifest_json).ok()?;
+    let widened = new_manifest.permissions.iter().any(|p| !old.permissions.contains(p))
+        || sbm_app_runtime::package::exec_allow_widened(&old.exec_allow, &new_manifest.exec_allow)
+        || sbm_app_runtime::package::http_allow_widened(&old.http_allow, &new_manifest.http_allow);
+    if widened {
+        return None;
+    }
+    let kept: BTreeSet<String> = allowed
+        .into_iter()
+        .filter(|id| {
+            let Some(old_cmd) = old.commands.iter().find(|c| c.id == *id) else {
+                return false;
+            };
+            let Some(new_cmd) = new_manifest.commands.iter().find(|c| c.id == *id) else {
+                return false;
+            };
+            sbm_app_runtime::commands::same_agent_contract(old_cmd, new_cmd)
+        })
+        .collect();
+    (!kept.is_empty()).then(|| serde_json::json!(kept).to_string())
 }
 
 /// Which version of an app a package is, and who signed it: what decides where
@@ -773,7 +810,7 @@ async fn store(
         return Err(refusal);
     }
     let previous: Option<Replaced> = sqlx::query_as(
-        "SELECT version, sha256, approved_permissions, signed_by, publisher_key, rolled_back_from, previous_approved_version FROM desk_app_package WHERE app_id = ?",
+        "SELECT version, sha256, manifest, approved_permissions, agent_commands, signed_by, publisher_key, rolled_back_from, previous_approved_version FROM desk_app_package WHERE app_id = ?",
     )
     .bind(&id)
     .fetch_optional(&mut *tx)
@@ -842,6 +879,14 @@ async fn store(
             // If a setting changed between secret and non-secret in the new
             // version, remove stale rows from the opposite table immediately.
             settings::scrub_mismatched(&mut tx, &id, &m.settings).await?;
+            if old.sha256 != package.sha256 {
+                let retained = retain_agent_commands(&old.manifest, old.agent_commands.as_deref(), m);
+                sqlx::query("UPDATE desk_app_package SET agent_commands = ? WHERE app_id = ?")
+                    .bind(retained)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
         }
         if old.sha256 == package.sha256 {
             // The same package again: what it replaced stays what it was.
@@ -1051,8 +1096,15 @@ async fn roll_back(
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| Some(PutError::from(e)))?;
-            let (current, was_approved, current_signer, current_key): (String, bool, Option<String>, Option<String>) = sqlx::query_as(
-                "SELECT version, approved_permissions IS NOT NULL, signed_by, publisher_key FROM desk_app_package WHERE app_id = ?",
+            let (current, was_approved, current_signer, current_key, current_manifest, current_agent_commands): (
+                String,
+                bool,
+                Option<String>,
+                Option<String>,
+                String,
+                Option<String>,
+            ) = sqlx::query_as(
+                "SELECT version, approved_permissions IS NOT NULL, signed_by, publisher_key, manifest, agent_commands FROM desk_app_package WHERE app_id = ?",
             )
             .bind(id)
             .fetch_one(&mut *tx)
@@ -1107,6 +1159,18 @@ async fn roll_back(
             settings::scrub_mismatched(&mut tx, id, &restored.manifest.settings)
                 .await
                 .map_err(|e| Some(PutError::from(e)))?;
+            let retained_agent =
+                retain_agent_commands(&current_manifest, current_agent_commands.as_deref(), &restored.manifest);
+            sqlx::query("UPDATE desk_app_package SET agent_commands = ? WHERE app_id = ?")
+                .bind(&retained_agent)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| Some(PutError::from(e)))?;
+            let restored = load_on(&mut *tx, id)
+                .await
+                .map_err(|e| Some(PutError::from(e)))?
+                .ok_or_else(|| Some(PutError::Internal(format!("rolled back app {id} could not be reloaded"))))?;
             tx.commit().await.map_err(|e| Some(PutError::from(e)))?;
             Ok(Some((restored, before_backend, after_backend)))
         }
@@ -2148,6 +2212,9 @@ pub struct AgentCommands {
     /// All it may run from now on.
     commands: Vec<String>,
     current_password: Option<String>,
+    /// Package digest the operator reviewed; rejects concurrent package swaps.
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
 /// `PUT /apps/{id}/agent`: which of the app's commands agents may run, of those
@@ -2159,13 +2226,26 @@ pub async fn allow_agent(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    let AgentCommands { commands, current_password } = body.into_inner();
+    let AgentCommands { commands, current_password, sha256 } = body.into_inner();
     require!(reauth(&state, current_password.as_deref()).await);
+    let _revoking = state.apps.revoking.lock().await;
+    if state.apps.revoked(&id).is_some() {
+        return Ok(put_refused(PutError::Revoked));
+    }
     let app = match load(&state.db, &id).await {
         Ok(Some(app)) => app,
         Ok(None) => return Ok(not_found()),
         Err(e) => return Ok(super::respond::internal(&e)),
     };
+    if state.apps.withdrawn(&app.id, &app.version, app.publisher_key.as_deref()).is_some() {
+        return Ok(put_refused(PutError::Revoked));
+    }
+    if app.approved_permissions.is_none() {
+        return Ok(HttpResponse::Conflict().json(&refused("notApproved")));
+    }
+    if sha256.as_deref().is_some_and(|expected| expected != app.sha256) {
+        return Ok(HttpResponse::Conflict().json(&refused("permissionsChanged")));
+    }
     let fit = |id: &String| app.manifest.commands.iter().any(|c| c.agent && c.id == *id);
     let allowed: BTreeSet<&String> = commands.iter().collect();
     if !commands.iter().all(fit) || allowed.len() != commands.len() {
@@ -2173,17 +2253,21 @@ pub async fn allow_agent(
     }
     let stored = (!allowed.is_empty()).then(|| serde_json::json!(allowed).to_string());
     // Of the package looked at: one put in its place meanwhile asks for its own.
-    let done = sqlx::query("UPDATE desk_app_package SET agent_commands = ? WHERE app_id = ? AND sha256 = ?")
-        .bind(stored)
-        .bind(&app.id)
-        .bind(&app.sha256)
-        .execute(&state.db)
-        .await;
+    let done = sqlx::query(
+        "UPDATE desk_app_package SET agent_commands = ? WHERE app_id = ? AND sha256 = ? AND approved_permissions IS NOT NULL",
+    )
+    .bind(stored)
+    .bind(&app.id)
+    .bind(&app.sha256)
+    .execute(&state.db)
+    .await;
     match done {
         Ok(r) if r.rows_affected() == 0 => return Ok(HttpResponse::Conflict().json(&refused("permissionsChanged"))),
         Ok(_) => {}
         Err(e) => return Ok(super::respond::internal(&e)),
     }
+    state.apps.cancel_agent_commands(&app.id);
+    drop(_revoking);
     audit(&req, &state, Action::Write, format!("app agent commands {} [{}]", app.id, commands.join(" "))).await;
     state.desk.send(DeskEvent::Apps);
     match load(&state.db, &app.id).await {

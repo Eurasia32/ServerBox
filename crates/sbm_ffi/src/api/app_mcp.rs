@@ -295,8 +295,10 @@ pub struct AppMcpPluginCommand {
     pub name: String,
     pub description: String,
     pub schema: String,
-    /// Whether it runs on a server, which a call then names.
+    /// Whether it can run on a server (accepts a `host` argument).
     pub on_host: bool,
+    /// Whether `host` is required (false for commands also allowing `global`).
+    pub host_required: bool,
 }
 
 /// One call of a plugin's command.
@@ -521,7 +523,11 @@ impl AppHost<'_> {
             Scope::Exec => tools.extend(self.commands.iter().map(|c| {
                 let schema = serde_json::from_str(&c.schema).unwrap_or_else(|_| json!({ "type": "object" }));
                 let tool = sbm_mcp::tool(c.name.clone(), c.description.clone(), schema);
-                if c.on_host { catalog::with_host(tool) } else { tool }
+                if c.on_host {
+                    if c.host_required { catalog::with_host(tool) } else { catalog::with_optional_host(tool) }
+                } else {
+                    tool
+                }
             })),
             _ => {}
         }
@@ -531,10 +537,12 @@ impl AppHost<'_> {
 
     async fn plugin_command(&self, command: &AppMcpPluginCommand, mut arguments: Value) -> CallToolResult {
         let host = if command.on_host {
-            let key = arguments.as_object_mut().and_then(|a| a.remove("host"));
-            match key.as_ref().and_then(Value::as_str).and_then(|k| self.hosts.get(k)) {
-                Some(host) => Some(host.id.clone()),
-                None => return tool_error("unknown host: name one by its id from `list`"),
+            match arguments.as_object_mut().and_then(|a| a.remove("host")) {
+                None | Some(Value::Null) if !command.host_required => None,
+                key => match key.as_ref().and_then(Value::as_str).and_then(|k| self.hosts.get(k)) {
+                    Some(host) => Some(host.id.clone()),
+                    None => return tool_error("unknown host: name one by its id from `list`"),
+                },
             }
         } else {
             None
@@ -1017,18 +1025,24 @@ mod tests {
         let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
         let ask = async |body: Value| {
             let mut req = request(&minted.registry, &minted.token, body);
-            req.commands = [("app_acme__notes__clean", true), ("app_acme__notes__clear", false)]
+            req.commands = [
+                ("app_acme__notes__clean", true, true),
+                ("app_acme__notes__hybrid", true, false),
+                ("app_acme__notes__clear", false, false),
+            ]
                 .into_iter()
-                .map(|(name, on_host)| AppMcpPluginCommand {
+                .map(|(name, on_host, host_required)| AppMcpPluginCommand {
                     name: name.into(),
                     description: "Notes".into(),
                     schema: json!({ "type": "object", "properties": {}, "required": [] }).to_string(),
                     on_host,
+                    host_required,
                 })
                 .collect();
             let run = |r: AppMcpCommandRun| -> DartFnFuture<AppMcpCommandRan> {
                 Box::pin(async move {
-                    AppMcpCommandRan { ok: r.host.is_some(), text: format!("{} {:?} {}", r.name, r.host, r.arguments) }
+                    let ok = r.host.is_some() || r.name == "app_acme__notes__hybrid";
+                    AppMcpCommandRan { ok, text: format!("{} {:?} {}", r.name, r.host, r.arguments) }
                 })
             };
             let response = app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, run).await;
@@ -1037,12 +1051,18 @@ mod tests {
         let listed = ask(rpc("tools/list", json!({}))).await;
         let tool = |name: &str| listed["tools"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap().clone();
         assert_eq!(tool("app_acme__notes__clean")["inputSchema"]["required"], json!(["host"]));
+        assert_eq!(tool("app_acme__notes__hybrid")["inputSchema"]["required"], json!([]));
+        assert!(tool("app_acme__notes__hybrid")["inputSchema"]["properties"].get("host").is_some());
         assert_eq!(tool("app_acme__notes__clear")["inputSchema"]["required"], json!([]));
 
         let call = |name: &str, arguments: Value| rpc("tools/call", json!({ "name": name, "arguments": arguments }));
         let on = ask(call("app_acme__notes__clean", json!({ "host": host_key("spi-1"), "args": { "a": 1 } }))).await;
         assert_eq!((&on["isError"], &on["content"][0]["text"]), (&json!(false), &json!(r#"app_acme__notes__clean Some("spi-1") {"args":{"a":1}}"#)));
         assert_eq!(ask(call("app_acme__notes__clean", json!({ "host": "spi-1" }))).await["isError"], true);
+        // Optional host lets mixed global/server commands run globally without a host.
+        let hybrid_global = ask(call("app_acme__notes__hybrid", json!({}))).await;
+        assert_eq!((&hybrid_global["isError"], &hybrid_global["content"][0]["text"]), (&json!(false), &json!(r#"app_acme__notes__hybrid None {}"#)));
+        assert_eq!(ask(call("app_acme__notes__hybrid", json!({ "host": "bad-host" }))).await["isError"], true);
         // The person's answer is the plugin's: one that failed is an error.
         assert_eq!(ask(call("app_acme__notes__clear", json!({}))).await["isError"], true);
     }

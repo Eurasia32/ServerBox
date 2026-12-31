@@ -139,6 +139,26 @@ pub fn validate_exec_invocation(argv: &[String], allow: &[String]) -> Result<(),
     Ok(())
 }
 
+/// Returns true if [next] adds any executable not present in [prev].
+pub fn exec_allow_widened(prev: &[String], next: &[String]) -> bool {
+    let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
+    next.iter().any(|entry| !prev_set.contains(entry.as_str()))
+}
+
+/// Returns true if [next] widens outbound HTTP egress relative to [prev],
+/// including adding explicit entries over an empty public-only policy or
+/// dropping an explicit allowlist back to empty (unrestricted public egress).
+pub fn http_allow_widened(prev: &[String], next: &[String]) -> bool {
+    if prev.is_empty() {
+        !next.is_empty()
+    } else if next.is_empty() {
+        true
+    } else {
+        let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
+        next.iter().any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
+    }
+}
+
 /// Allowlisted host card slots a plugin's `ui.card` can blend into.
 ///
 /// `"card"` (or omitted) renders a standalone server-detail card; the named

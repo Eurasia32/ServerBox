@@ -416,6 +416,7 @@ bool _pluginCommandsEquals(
         x.icon != y.icon ||
         x.destructive != y.destructive ||
         x.shortcut != y.shortcut ||
+        x.tool != y.tool ||
         !listEquals(x.contexts, y.contexts) ||
         !_pluginSettingsEquals(x.args, y.args)) {
       return false;
@@ -522,6 +523,7 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
             c.icon,
             c.destructive,
             c.shortcut,
+            c.tool,
             Object.hashAll(c.contexts),
             Object.hashAll(
               c.args.map(
@@ -786,10 +788,14 @@ final class PluginsState {
             (plugin: p, command: command),
   ];
 
-  /// The commands an agent may run: fit for one, and allowed by the user.
+  /// The commands an agent may run: fit for one, approved, healthy, and
+  /// allowed by the user.
   List<OfferedCommand> agentCommands(PluginService service) => [
     for (final p in plugins)
-      if (p.enabled)
+      if (p.enabled &&
+          p.pendingPermissions.isEmpty &&
+          p.revoked == null &&
+          p.tripped == null)
         for (final command in p.commands)
           if (command.tool != null &&
               service.agentCommandsFor(p.id).contains(command.id))
@@ -891,6 +897,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       rethrow;
     }
     if (!_disposed) {
+      svc.reconcileAgentCommandsSnapshot(null, initial);
       _syncCanonicalInstallOrder(initial);
       ref.read(pluginHookDispatcherProvider).onPluginsLoaded(initial);
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
@@ -1001,6 +1008,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     final seq = ++_refreshSeq;
     final list = await svc.list(locale: _locale);
     if (_disposed || seq != _refreshSeq) return;
+    final prevPlugins = state.asData?.value.plugins;
+    svc.reconcileAgentCommandsSnapshot(prevPlugins, list);
     _syncCanonicalInstallOrder(list);
     final cur = state.asData?.value ?? const PluginsState();
     final reloadError = clearReloadError
