@@ -471,11 +471,15 @@ class _HomePageState extends ConsumerState<HomePage>
       }
     }
     return {
-      ?keys.activatorOf(KbCommand.appCommands): () =>
-          unawaited(showPluginPalette(context)),
+      ?keys.activatorOf(KbCommand.appCommands): () {
+        if (LocalVault.isLocked) return;
+        unawaited(showPluginPalette(context));
+      },
       for (final MapEntry(key: chord, value: offered) in byChord.entries)
-        ?KbChord.activator(chord): () =>
-            unawaited(runPluginCommandAnywhere(context, offered)),
+        ?KbChord.activator(chord): () {
+          if (LocalVault.isLocked) return;
+          unawaited(runPluginCommandAnywhere(context, offered));
+        },
     };
   }
 
@@ -698,7 +702,9 @@ class _HomePageState extends ConsumerState<HomePage>
               case KbCommand.appSettings:
                 _openSettings();
               case KbCommand.appCommands:
-                unawaited(showPluginPalette(context));
+                if (!LocalVault.isLocked) {
+                  unawaited(showPluginPalette(context));
+                }
               default:
             }
             return null;

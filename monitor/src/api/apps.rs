@@ -693,15 +693,34 @@ async fn admit(db: &mut sqlx::SqliteConnection, apps: &Apps, id: &str, package: 
     Ok(())
 }
 
-/// Whether whoever signed [older] signed [newer] too, as far as either is signed.
+/// Whether [newer] is from the same publisher as [older] for keeping state
+/// (settings and secrets) across an upgrade:
+/// - both unsigned,
+/// - identical community publisher key, or
+/// - first-party to first-party (including one-way rotation from a retired
+///   first-party key to an active first-party key).
+///
+/// Replacing an unsigned package with a signed one is treated as a different
+/// publisher so unverified state is forgotten.
 fn same_publisher(newer: Origin<'_>, older: Origin<'_>) -> bool {
-    replaces(newer.signed_by, older.signed_by) && same_publisher_key(newer.publisher_key, older.publisher_key)
+    let same_first_party = match (older.signed_by, newer.signed_by) {
+        (None, None) => true,
+        (Some(old), Some(new)) => {
+            old == new
+                || (sbm_app_runtime::sign::is_installed_first_party_key(old)
+                    && sbm_app_runtime::sign::is_first_party_key(new))
+        }
+        _ => false,
+    };
+    same_first_party && older.publisher_key == newer.publisher_key
 }
 
 /// Whether version [older] of [id] is worth keeping to go back to from [newer]:
 /// one that may take its place again, so neither withdrawn nor signed by less.
 fn goes_back(apps: &Apps, id: &str, newer: Origin<'_>, older: Origin<'_>) -> bool {
-    same_publisher(newer, older) && apps.withdrawn(id, older.version, older.publisher_key).is_none()
+    replaces(newer.signed_by, older.signed_by)
+        && same_publisher_key(newer.publisher_key, older.publisher_key)
+        && apps.withdrawn(id, older.version, older.publisher_key).is_none()
 }
 
 struct StoredApp {
@@ -813,6 +832,10 @@ async fn store(
         if !same_publisher(package.origin(), origin) {
             // What was set, a secret among it, was given to the other one.
             settings::forget(&mut tx, &id).await?;
+        } else {
+            // If a setting changed between secret and non-secret in the new
+            // version, remove stale rows from the opposite table immediately.
+            settings::scrub_mismatched(&mut tx, &id, &m.settings).await?;
         }
         if old.sha256 == package.sha256 {
             // The same package again: what it replaced stays what it was.
@@ -1075,6 +1098,9 @@ async fn roll_back(
                 .await
                 .map_err(|e| Some(PutError::from(e)))?
                 .ok_or_else(|| Some(PutError::Internal(format!("rolled back app {id} could not be reloaded"))))?;
+            settings::scrub_mismatched(&mut tx, id, &restored.manifest.settings)
+                .await
+                .map_err(|e| Some(PutError::from(e)))?;
             tx.commit().await.map_err(|e| Some(PutError::from(e)))?;
             Ok(Some((restored, before_backend, after_backend)))
         }
@@ -2730,5 +2756,23 @@ mod tests {
         let m1 = ticket_message("serverbox.cleanup", "abc", 1_700_000_000_000, 1_700_043_200);
         let m2 = ticket_message("serverbox.cleanup", "abc", 1_700_000_001_000, 1_700_043_200);
         assert_ne!(m1, m2);
+    }
+
+    #[test]
+    fn same_publisher_keeps_settings_across_first_party_key_rotation_only() {
+        let active = Origin { version: "2.0.0", signed_by: Some("serverbox-plugin-mldsa87-2026"), publisher_key: None };
+        let retired = Origin { version: "1.0.0", signed_by: Some("serverbox-2026"), publisher_key: None };
+        let unsigned = Origin { version: "1.0.0", signed_by: None, publisher_key: None };
+        let community = Origin { version: "1.0.0", signed_by: None, publisher_key: Some("mldsa87:abc") };
+
+        assert!(same_publisher(active, retired), "retired first-party key rotating to active keeps settings");
+        assert!(same_publisher(active, active));
+        assert!(same_publisher(unsigned, unsigned));
+        assert!(same_publisher(community, community));
+        assert!(!same_publisher(active, unsigned), "unsigned to signed must forget settings");
+        assert!(!same_publisher(community, unsigned), "unsigned to community signed must forget settings");
+        assert!(!same_publisher(active, community), "community to first-party must forget settings");
+        // Rollback eligibility stays stricter: never roll back to a retired key.
+        assert!(!replaces(active.signed_by, retired.signed_by));
     }
 }

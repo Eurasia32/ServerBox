@@ -3,7 +3,7 @@
   /// arguments, about one that loses something, and for sudo's password where
   /// the app needs it, then shows what it answers.
 
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import AppFields from '../../components/AppFields.svelte'
   import { pick } from '../../components/stack/text'
   import { LL, locale } from '../../i18n/i18n-svelte'
@@ -34,11 +34,21 @@
   let sudo = $state<{ remembered: boolean } | null>(null)
   let password = $state('')
   let remember = $state(false)
+  let controller: AbortController | null = null
 
-  const close = () => (desk.command = null)
+  const close = () => {
+    controller?.abort()
+    controller = null
+    desk.command = null
+  }
 
   onMount(() => {
     if (!asking) void go()
+  })
+
+  onDestroy(() => {
+    controller?.abort()
+    controller = null
   })
 
   async function go() {
@@ -46,14 +56,24 @@
     busy = true
     error = ''
     form.problems = {}
+    const ac = new AbortController()
+    controller = ac
     try {
       const given = sudo ? { password: password || null, remember } : undefined
-      const { text } = await deskApi.runAppCommand(desk.entry, run.app.id, run.command.id, run.target, form.values, given)
-      if (desk.command !== run) return
+      const { text } = await deskApi.runAppCommand(
+        desk.entry,
+        run.app.id,
+        run.command.id,
+        run.target,
+        form.values,
+        given,
+        ac.signal,
+      )
+      if (ac.signal.aborted || desk.command !== run) return
       if (text) said = text
       else close()
     } catch (e) {
-      if (desk.command !== run) return
+      if (ac.signal.aborted || desk.command !== run) return
       const body = e instanceof ApiError ? (e.body as { problems?: AppForm['problems']; message?: string } | undefined) : undefined
       const code = e instanceof ApiError ? e.code : undefined
       asking = true
@@ -61,6 +81,7 @@
       else if (code === 'permissionDenied' && body?.message === 'sudo') await askSudo()
       else error = code === 'sudo_rejected' ? $LL.storageSudoRejected() : errorText(e)
     } finally {
+      if (controller === ac) controller = null
       busy = false
     }
   }

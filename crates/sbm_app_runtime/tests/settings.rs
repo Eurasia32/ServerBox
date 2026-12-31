@@ -13,12 +13,19 @@ use sbm_app_runtime::manager::{InvokeFailure, PluginManager};
 use sbm_app_runtime::runtime::{AppError, AppHost, ExportKind, InvokeError};
 use sbm_app_runtime::settings::SettingDef;
 
-struct Host(Vec<SettingDef>);
+struct Host {
+    defs: Vec<SettingDef>,
+    reach: Result<(), &'static str>,
+}
 
 #[async_trait]
 impl AppHost for Host {
+    fn check_permission(&self, _perm: &str) -> Result<(), AppError> {
+        self.reach.map_err(|why| AppError::PermissionDenied(why.into()))
+    }
+
     fn settings(&self) -> &[SettingDef] {
-        &self.0
+        &self.defs
     }
 
     async fn setting(&self, key: &str, secret: bool) -> Result<Option<Value>, AppError> {
@@ -83,7 +90,7 @@ async fn a_guest_reads_its_own_settings() {
             ExportKind::Api,
             "setting",
             &json!({ "key": key }),
-            |policy, _| Arc::new(Host(policy.settings.clone())),
+            |policy, _| Arc::new(Host { defs: policy.settings.clone(), reach: Ok(()) }),
             None,
         )
         .await
@@ -104,4 +111,17 @@ async fn a_guest_reads_its_own_settings() {
     assert!(matches!(refused(read("other").await), AppError::NotFound(key) if key == "other"));
     // Not the default: that the store does not answer is not that nothing is set.
     assert!(matches!(refused(read("broken").await), AppError::Unavailable(_)));
+
+    // Plaintext / restricted links cannot read settings or probe declared keys.
+    let restricted = mgr
+        .invoke_cancellable_with_host(
+            "example.probe",
+            ExportKind::Api,
+            "setting",
+            &json!({ "key": "token" }),
+            |policy, _| Arc::new(Host { defs: policy.settings.clone(), reach: Err("insecure_transport") }),
+            None,
+        )
+        .await;
+    assert!(matches!(refused(restricted), AppError::PermissionDenied(why) if why == "insecure_transport"));
 }
