@@ -60,8 +60,22 @@ describe('CommandDialog', () => {
     const run = vi.spyOn(deskApi, 'runAppCommand').mockResolvedValue({ text: 'All of it' })
     show(SHOW)
     await screen.findByText('All of it')
-    expect(run).toHaveBeenCalledWith(desk.entry, 'acme.notes', 'show', { tag: 'server' }, {}, undefined)
+    expect(run).toHaveBeenCalledWith(desk.entry, 'acme.notes', 'show', { tag: 'server' }, {}, undefined, expect.any(AbortSignal))
     await fireEvent.click(screen.getByRole('button', { name: get(LL).close() }))
+    expect(desk.command).toBeNull()
+  })
+
+  it('aborts the in-flight request when cancelled', async () => {
+    let seenSignal: AbortSignal | undefined
+    vi.spyOn(deskApi, 'runAppCommand').mockImplementation((_e, _id, _cmd, _t, _a, _s, signal) => {
+      seenSignal = signal
+      return new Promise(() => {})
+    })
+    show(SHOW)
+    await waitFor(() => expect(seenSignal).toBeDefined())
+    expect(seenSignal?.aborted).toBe(false)
+    await fireEvent.click(screen.getByRole('button', { name: get(LL).cancel() }))
+    expect(seenSignal?.aborted).toBe(true)
     expect(desk.command).toBeNull()
   })
 

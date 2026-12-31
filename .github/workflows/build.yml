@@ -608,10 +608,11 @@ jobs:
       github.ref_type == 'tag'
       || contains(needs.reproducibilityCheck.outputs.selected, ',android,')
     needs: reproducibilityCheck
-    # The release key's 1Password token is a secret of environment `release`,
-    # which only `v*` tags (created by admins alone, a ruleset) may use: a
-    # workflow pushed to a branch cannot read it.
-    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+    # Never attach `environment: release` or any signing secret here: this job
+    # executes third-party build scripts (Gradle, Cargo, Go, Flutter hooks).
+    # Release APKs are uploaded unsigned and signed in the isolated `signAndroid`
+    # job on a separate runner VM.
+    #
     # From pubspec.yaml's `fl_build:`, by way of the job above — see its
     # `appName`
     # output. Job level rather than workflow level because that is the
@@ -668,22 +669,40 @@ jobs:
       - name: Build
         shell: bash
         run: scripts/release/build-fdroid.sh ${{ matrix.abi }}
-      - name: Install 1Password CLI
-        if: github.ref_type == 'tag'
-        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      # `useLegacyPackaging` off means nothing is extracted from the APK, so
+      # `nativeLibraryDir` does not exist and proot cannot be run from
+      # anywhere. The APK still builds, installs and runs — the rootfs entry
+      # simply never appears. Checked here on the unsigned APK before signing.
+      - name: Check proot shipped
+        if: matrix.abi == 'arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="build/app/outputs/apk/release/app-arm64-v8a-release-unsigned.apk"
+          [ -f "$apk" ] || { echo "no arm64 APK was built"; exit 1; }
+          listing="$(unzip -Z1 "$apk")"
+          grep -Fxq 'lib/arm64-v8a/libproot.so' <<< "$listing" ||
+            { echo "$apk carries no proot; the Linux userland would be missing"; exit 1; }
+          grep -Fxq 'lib/arm64-v8a/libproot-loader.so' <<< "$listing" ||
+            { echo "$apk carries proot but not its loader; entering the rootfs would be refused"; exit 1; }
+      # On a release run, hand the unsigned APK to the isolated `signAndroid`
+      # job. Artifact name deliberately avoids `${APP_NAME}-${BUILD_TAG}-*` so
+      # `publishRelease` never collects unsigned APKs.
+      - name: Upload unsigned APK for signing
+        if: needs.reproducibilityCheck.outputs.isRelease == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          version: 2.42.0
-      # Signing appends v1 META-INF signature entries and a v2 signing block
-      # without moving or modifying any app entry, so F-Droid's apksigcopier can
-      # copy both onto its unsigned rebuild. `--alignment-preserved` keeps app
-      # entries where Gradle put them; the check below compares all non-signature
-      # entries (name, header offset, CRC, compressed size). v1+v2 matches
-      # Gradle's signingConfigs.release (v1 for OEM installers such as realme UI, #2091).
-      - name: Sign
+          name: unsigned-android-${{ env.BUILD_TAG }}-${{ matrix.abi }}
+          path: build/app/outputs/apk/release/*-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
+      # Off a release run the release key is out of reach: sign with a throwaway
+      # key made for this run so the test APK still installs.
+      - name: Sign with throwaway test key
+        if: needs.reproducibilityCheck.outputs.isRelease != 'true'
         shell: bash
         env:
           ABI: ${{ matrix.abi }}
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           set -euo pipefail
           case "$ABI" in
@@ -696,7 +715,13 @@ jobs:
           out="build/app/outputs/flutter-apk/${APP_NAME}_v1.0.${BUILD_NUMBER}_${ABI}.apk"
 
           mkdir -p "$(dirname "$out")"
-          sign='"$APKSIGNER" sign \
+          export SBX_KEYSTORE="$RUNNER_TEMP/throwaway.p12" SBX_KEY_ALIAS=throwaway
+          export SBX_KEYSTORE_PASSWORD=throwaway SBX_KEY_PASSWORD=throwaway
+          keytool -genkeypair -keystore "$SBX_KEYSTORE" -storetype PKCS12 \
+            -storepass:env SBX_KEYSTORE_PASSWORD -keypass:env SBX_KEY_PASSWORD \
+            -alias "$SBX_KEY_ALIAS" -keyalg EC -groupname secp384r1 \
+            -dname CN=throwaway -validity 1 >/dev/null
+          "$APKSIGNER" sign \
             --ks "$SBX_KEYSTORE" \
             --ks-key-alias "$SBX_KEY_ALIAS" \
             --ks-pass env:SBX_KEYSTORE_PASSWORD \
@@ -706,22 +731,8 @@ jobs:
             --v2-signing-enabled true \
             --v3-signing-enabled false \
             --v4-signing-enabled false \
-            --out "$1" \
-            "$2"'
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            # `op run` masks the passwords in anything printed.
-            scripts/release/android-signing.sh sh -c "$sign" sh "$out" "$unsigned"
-          else
-            # Off a tag the release key is out of reach: a key made for this
-            # run, so the APK still installs for a test.
-            export SBX_KEYSTORE="$RUNNER_TEMP/throwaway.p12" SBX_KEY_ALIAS=throwaway
-            export SBX_KEYSTORE_PASSWORD=throwaway SBX_KEY_PASSWORD=throwaway
-            keytool -genkeypair -keystore "$SBX_KEYSTORE" -storetype PKCS12 \
-              -storepass:env SBX_KEYSTORE_PASSWORD -keypass:env SBX_KEY_PASSWORD \
-              -alias "$SBX_KEY_ALIAS" -keyalg EC -groupname secp384r1 \
-              -dname CN=throwaway -validity 1 >/dev/null
-            sh -c "$sign" sh "$out" "$unsigned"
-          fi
+            --out "$out" \
+            "$unsigned"
           "$APKSIGNER" verify "$out"
 
           python3 - "$unsigned" "$out" <<'PY'
@@ -745,27 +756,8 @@ jobs:
           PY
           # Flutter's copies of the unsigned APKs, which are not published.
           rm -f build/app/outputs/flutter-apk/app-*-release.apk
-      # `useLegacyPackaging` off means nothing is extracted from the APK, so
-      # `nativeLibraryDir` does not exist and proot cannot be run from
-      # anywhere. The APK still builds, installs and runs — the rootfs entry
-      # simply never appears. Checked here because nothing else would say so.
-      - name: Check proot shipped
-        if: matrix.abi == 'arm64'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          apks=(build/app/outputs/flutter-apk/*_arm64.apk)
-          [ ${#apks[@]} -gt 0 ] || { echo "no arm64 APK was built"; exit 1; }
-          for apk in "${apks[@]}"; do
-            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libproot.so' ||
-              { echo "$apk carries no proot; the Linux userland would be missing"; exit 1; }
-            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libproot-loader.so' ||
-              { echo "$apk carries proot but not its loader; entering the rootfs would be refused"; exit 1; }
-          done
-      # Each matrix leg names one exact APK. Besides making a missing ABI fail
-      # at its source, this keeps the release build invocation identical to the
-      # one F-Droid runs for that ABI.
-      - name: Upload artifacts
+      - name: Upload test APK
+        if: needs.reproducibilityCheck.outputs.isRelease != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ env.APP_NAME }}-${{ env.BUILD_TAG }}-android-${{ matrix.abi }}
@@ -792,6 +784,166 @@ jobs:
           path: build/app/outputs/native-debug-symbols/release/native-debug-symbols-${{ matrix.abi }}.zip
           if-no-files-found: error
           retention-days: 90
+
+  # The only job in the repository that enters environment `release` (restricted
+  # to admin-created `v*` tags) and reads `OP_SERVICE_ACCOUNT_TOKEN`. Runs on a
+  # clean runner VM with no build toolchains or third-party build scripts; checks
+  # out only the signing wrapper and build-tools pin, signs the unsigned APKs
+  # produced by `buildAndroid`, and verifies them in a separate secret-free step.
+  signAndroid:
+    name: Sign Android APKs
+    if: needs.reproducibilityCheck.outputs.isRelease == 'true'
+    needs:
+      - reproducibilityCheck
+      - buildAndroid
+    environment: release
+    env:
+      APP_NAME: ${{ needs.reproducibilityCheck.outputs.appName }}
+      BUILD_NUMBER: ${{ needs.reproducibilityCheck.outputs.buildNumber }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout signing helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /android/build-tools-version.txt
+            /scripts/release/android-signing.sh
+      - name: Install apksigner
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_tools="$(tr -d '[:space:]' < android/build-tools-version.txt)"
+          if [[ ! "$build_tools" =~ ^[0-9]+(\.[0-9]+)*(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::invalid build-tools version: $build_tools"
+            exit 1
+          fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$build_tools"
+          apksigner="$ANDROID_HOME/build-tools/$build_tools/apksigner"
+          [ -x "$apksigner" ] || { echo "::error::apksigner not found at $apksigner"; exit 1; }
+          echo "APKSIGNER=$apksigner" >> "$GITHUB_ENV"
+      - name: Download unsigned APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: unsigned-android-${{ env.BUILD_TAG }}-*
+          path: unsigned
+          merge-multiple: true
+      - name: Check unsigned APKs arrived
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Validate job inputs before `op run` executes in the next step so
+          # neither `op://` interpolation nor path traversal can occur.
+          if [[ ! "$APP_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::invalid APP_NAME: $APP_NAME"
+            exit 1
+          fi
+          if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::invalid BUILD_NUMBER: $BUILD_NUMBER"
+            exit 1
+          fi
+          expected="$(printf '%s\n' \
+            app-arm64-v8a-release-unsigned.apk \
+            app-armeabi-v7a-release-unsigned.apk \
+            app-x86_64-release-unsigned.apk)"
+          actual="$(find unsigned -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::unexpected unsigned APK set"
+            printf 'expected:\n%s\nactual:\n%s\n' "$expected" "$actual"
+            exit 1
+          fi
+          while IFS= read -r name; do
+            [ -f "unsigned/$name" ] && [ ! -L "unsigned/$name" ] || {
+              echo "::error::unsigned/$name is not a regular file"
+              exit 1
+            }
+          done <<< "$expected"
+      - name: Install 1Password CLI
+        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.42.0
+      # Signing appends v1 META-INF signature entries and a v2 signing block
+      # without moving or modifying any app entry, so F-Droid's apksigcopier can
+      # copy both onto its unsigned rebuild. `--alignment-preserved` keeps app
+      # entries where Gradle put them; the secret-free step below compares all
+      # non-signature entries. v1+v2 matches Gradle's signingConfigs.release
+      # (v1 for OEM installers such as realme UI, #2091).
+      - name: Sign
+        shell: bash
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p signed
+          # `op run` masks passwords in anything printed; `android-signing.sh`
+          # strips OP_* tokens before invoking the signing command.
+          # shellcheck disable=SC2016
+          scripts/release/android-signing.sh bash -euo pipefail -c '
+            for spec in \
+              "arm64:app-arm64-v8a-release-unsigned.apk" \
+              "arm:app-armeabi-v7a-release-unsigned.apk" \
+              "amd64:app-x86_64-release-unsigned.apk"; do
+              abi="${spec%%:*}"
+              unsigned="unsigned/${spec#*:}"
+              out="signed/${APP_NAME}_v1.0.${BUILD_NUMBER}_${abi}.apk"
+              "$APKSIGNER" sign \
+                --ks "$SBX_KEYSTORE" \
+                --ks-key-alias "$SBX_KEY_ALIAS" \
+                --ks-pass env:SBX_KEYSTORE_PASSWORD \
+                --key-pass env:SBX_KEY_PASSWORD \
+                --alignment-preserved \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
+                --v3-signing-enabled false \
+                --v4-signing-enabled false \
+                --out "$out" \
+                "$unsigned"
+            done
+          '
+      - name: Verify signed APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for spec in \
+            "arm64:app-arm64-v8a-release-unsigned.apk" \
+            "arm:app-armeabi-v7a-release-unsigned.apk" \
+            "amd64:app-x86_64-release-unsigned.apk"; do
+            abi="${spec%%:*}"
+            unsigned="unsigned/${spec#*:}"
+            out="signed/${APP_NAME}_v1.0.${BUILD_NUMBER}_${abi}.apk"
+            "$APKSIGNER" verify "$out"
+            python3 - "$unsigned" "$out" <<'PY'
+          import re, sys, zipfile
+          def entries(path):
+              with zipfile.ZipFile(path) as zf:
+                  return [
+                      (info.filename, info.header_offset, info.CRC, info.compress_size)
+                      for info in zf.infolist()
+                      if not re.fullmatch(
+                          r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))",
+                          info.filename,
+                          re.IGNORECASE,
+                      )
+                  ]
+          unsigned_entries = entries(sys.argv[1])
+          signed_entries = entries(sys.argv[2])
+          if unsigned_entries != signed_entries:
+              print("::error::signing changed non-signature APK entries", file=sys.stderr)
+              sys.exit(1)
+          PY
+          done
+      - name: Upload signed APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.APP_NAME }}-${{ env.BUILD_TAG }}-android
+          path: signed/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
   buildIOS:
     name: Build ios
@@ -1071,6 +1223,7 @@ jobs:
       - reproducibilityCheck
       - buildMacOS
       - buildAndroid
+      - signAndroid
       - buildIOS
       - buildLinux
       - buildWindows

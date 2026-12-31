@@ -2790,7 +2790,8 @@ impl PluginManager {
     }
 
     /// Runs [call]'s command of [id] on the host [make_host] makes; what it has
-    /// to say.
+    /// to say. Validates plugin state and command arguments against the same
+    /// registration snapshot that supplies the backend and policy.
     pub async fn run_command<F>(
         &self,
         id: &str,
@@ -2801,9 +2802,41 @@ impl PluginManager {
     where
         F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let params = params_of(&self.commands(id)?, call)?;
+        let (lazy_backend, policy, scope_rx, identity, params) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if !entry.enabled {
+                return Err(CommandFailure::Invoke(InvokeFailure::Manager(
+                    ManagerError::Disabled(id.to_string()),
+                )));
+            }
+            let params = params_of(&entry.manifest.commands, call)?;
+            (
+                entry.backend.clone(),
+                InvocationPolicy {
+                    permissions: entry.effective_permissions(),
+                    exec_allow: entry.manifest.exec_allow.clone(),
+                    http_allow: entry.manifest.http_allow.clone(),
+                    settings: entry.manifest.settings.clone(),
+                },
+                entry.scope_cancel.subscribe(),
+                entry.call_identity(),
+                params,
+            )
+        };
         let (said, _) = self
-            .invoke_cancellable_with_host(id, ExportKind::Command, "run", &params, make_host, caller_cancel)
+            .invoke_snapshot(
+                id,
+                lazy_backend,
+                policy,
+                scope_rx,
+                identity,
+                ExportKind::Command,
+                "run",
+                &params,
+                make_host,
+                caller_cancel,
+            )
             .await?;
         Ok(said.as_str().map(str::to_string))
     }
@@ -2938,6 +2971,38 @@ impl PluginManager {
             )
         };
 
+        self.invoke_snapshot(
+            id,
+            lazy_backend,
+            policy,
+            scope_rx,
+            identity,
+            kind,
+            method,
+            args,
+            make_host,
+            caller_cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn invoke_snapshot<F>(
+        &self,
+        id: &str,
+        lazy_backend: Arc<LazyBackend>,
+        policy: InvocationPolicy,
+        scope_rx: watch::Receiver<bool>,
+        identity: CallIdentity,
+        kind: ExportKind,
+        method: &str,
+        args: &Value,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<(Value, InvocationPolicy), InvokeFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
         let (cancel_rx, _merge_guard) = merge_cancel_receivers(scope_rx.clone(), caller_cancel);
         let host = make_host(&policy, cancel_rx.clone());
         let backend =

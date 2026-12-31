@@ -1587,8 +1587,9 @@ impl AppHost for Ctx {
     }
 
     fn check_permission(&self, _perm: &str) -> Result<(), AppError> {
-        // Gate `store` and `series` by transport reach too so plugin-persisted
-        // state cannot be read or mutated over insecure transport.
+        // Gate `store`, `series`, and `settings` by transport reach too so
+        // plugin-persisted state and secrets cannot be read or mutated over
+        // insecure transport.
         self.grant.reach.clone().map_err(AppError::PermissionDenied)
     }
 
@@ -1842,6 +1843,7 @@ impl AppHost for Ctx {
     }
 
     async fn setting(&self, key: &str, secret: bool) -> Result<Option<Value>, AppError> {
+        self.grant.reach.clone().map_err(AppError::PermissionDenied)?;
         self.check_alive()?;
         super::settings::read(&self.grant.state, &self.grant.app, key, secret).await
     }

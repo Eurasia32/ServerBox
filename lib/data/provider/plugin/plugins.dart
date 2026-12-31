@@ -393,12 +393,74 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         !listEquals(x.permissions, y.permissions) ||
         !listEquals(x.approvedPermissions, y.approvedPermissions) ||
         !listEquals(x.pendingPermissions, y.pendingPermissions) ||
-        !_pluginMethodsEquals(x.methods, y.methods)) {
+        !_pluginMethodsEquals(x.methods, y.methods) ||
+        !_pluginCommandsEquals(x.commands, y.commands)) {
       return false;
     }
   }
   return true;
 }
+
+bool _pluginCommandsEquals(
+  List<ffi.PluginCommand> a,
+  List<ffi.PluginCommand> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.id != y.id ||
+        x.title != y.title ||
+        x.description != y.description ||
+        x.icon != y.icon ||
+        x.destructive != y.destructive ||
+        x.shortcut != y.shortcut ||
+        !listEquals(x.contexts, y.contexts) ||
+        !_pluginSettingsEquals(x.args, y.args)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _pluginSettingsEquals(
+  List<ffi.PluginSetting> a,
+  List<ffi.PluginSetting> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.key != y.key ||
+        x.title != y.title ||
+        x.description != y.description ||
+        x.required_ != y.required_ ||
+        x.value != y.value ||
+        !_pluginSettingKindEquals(x.kind, y.kind)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _pluginSettingKindEquals(
+  ffi.PluginSettingKind a,
+  ffi.PluginSettingKind b,
+) => switch ((a, b)) {
+  (
+    ffi.PluginSettingKind_Select(options: final ao),
+    ffi.PluginSettingKind_Select(options: final bo),
+  ) =>
+    listEquals(ao, bo),
+  _ => a == b,
+};
+
+int _pluginSettingKindHash(ffi.PluginSettingKind kind) => switch (kind) {
+  ffi.PluginSettingKind_Select(:final options) => Object.hashAll(options),
+  _ => kind.hashCode,
+};
 
 bool _pluginMethodsEquals(
   List<ffi.PluginMethodInfo> a,
@@ -450,6 +512,31 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       Object.hashAll(p.pendingPermissions),
       Object.hashAll(
         p.methods.map((m) => Object.hash(m.kind, m.name, Object.hashAll(m.params))),
+      ),
+      Object.hashAll(
+        p.commands.map(
+          (c) => Object.hash(
+            c.id,
+            c.title,
+            c.description,
+            c.icon,
+            c.destructive,
+            c.shortcut,
+            Object.hashAll(c.contexts),
+            Object.hashAll(
+              c.args.map(
+                (a) => Object.hash(
+                  a.key,
+                  a.title,
+                  a.description,
+                  a.required_,
+                  a.value,
+                  _pluginSettingKindHash(a.kind),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     ]),
   ),

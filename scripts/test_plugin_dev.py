@@ -21,6 +21,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1123,6 +1124,71 @@ class PrebuiltTests(unittest.TestCase):
         )
         self.assertNotEqual(res3.returncode, 0)
         self.assertIn("--write-signatures", res3.stderr)
+
+
+class InitTests(unittest.TestCase):
+    def _run_init(self, target: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "init", str(target), "--publisher", "acme", "--name", "demo", *extra],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def _scaffold(self, *extra: str, relpath: str = "Cargo.toml") -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "plugin"
+            res = self._run_init(target, *extra)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return (target / relpath).read_text(encoding="utf-8")
+
+    def test_a_scaffolded_plugin_pins_the_sdk_to_a_release_tag(self) -> None:
+        self.assertRegex(pd.DEFAULT_SDK_TAG, r"^v\d+\.\d+\.\d+\Z")
+        cargo = tomllib.loads(self._scaffold())
+        self.assertEqual(
+            cargo["dependencies"]["sbm_plugin_sdk"],
+            {
+                "git": "https://github.com/lollipopkit/ServerBox",
+                "tag": pd.DEFAULT_SDK_TAG,
+                "package": "sbm_plugin_sdk",
+            },
+        )
+
+    def test_sdk_rev_still_overrides_the_release_tag(self) -> None:
+        cargo = tomllib.loads(self._scaffold("--sdk-rev", "abc123"))
+        self.assertEqual(
+            cargo["dependencies"]["sbm_plugin_sdk"],
+            {
+                "git": "https://github.com/lollipopkit/ServerBox",
+                "rev": "abc123",
+                "package": "sbm_plugin_sdk",
+            },
+        )
+
+        for bad in ("", "   ", "-bad", "a..b", "bad\nrev", "rev with space"):
+            with self.subTest(sdk_rev=bad), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / "plugin"
+                res = self._run_init(target, f"--sdk-rev={bad}")
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("invalid --sdk-rev", res.stderr)
+                self.assertFalse(target.exists())
+
+    def test_scaffolded_workflow_pins_actions_and_uses_rustup(self) -> None:
+        workflow = self._scaffold(relpath=".github/workflows/plugin.yml")
+        active_lines = [line.split("#", 1)[0].rstrip() for line in workflow.splitlines()]
+        active = "\n".join(line for line in active_lines if line.strip())
+        uses = [
+            match.strip("\"'")
+            for match in re.findall(r"^[ \t]*-?[ \t]*uses:[ \t]*(\S+)", active, re.MULTILINE)
+        ]
+        self.assertTrue(uses)
+        for ref in uses:
+            self.assertRegex(ref, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}\Z")
+        self.assertNotIn("dtolnay/rust-toolchain", active)
+        self.assertIn("contents: read", active)
+        self.assertIn("persist-credentials: false", active)
+        self.assertIn("- run: rustup target add wasm32-wasip2", active)
+        self.assertIn("- run: cargo build --release --target wasm32-wasip2", active)
 
 
 if __name__ == "__main__":

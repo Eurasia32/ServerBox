@@ -351,10 +351,24 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
     return Consumer(
       builder: (context, ref, _) {
         final keys = ref.watch(keybindingsProvider);
-        final chord = switch (offered.command.shortcut) {
-          final shortcut? => keys.pluginChord(shortcut),
-          null => null,
-        };
+        String? chord;
+        if (offered.command.shortcut case final shortcut?) {
+          final candidate = keys.pluginChord(shortcut);
+          if (candidate != null) {
+            // Mirror `HomePage._pluginShortcuts` (`byChord.putIfAbsent`): only
+            // the first command claiming this chord actually binds it.
+            final owner = widget.commands.firstWhere(
+              (c) =>
+                  c.command.shortcut != null &&
+                  keys.pluginChord(c.command.shortcut!) == candidate,
+              orElse: () => offered,
+            );
+            if (owner.plugin.id == offered.plugin.id &&
+                owner.command.id == offered.command.id) {
+              chord = candidate;
+            }
+          }
+        }
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 17),
           leading: SizedBox.square(
