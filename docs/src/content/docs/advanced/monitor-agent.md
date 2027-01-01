@@ -414,20 +414,21 @@ A Monitor older than a section says so instead of showing it.
 
 ## Integrated GPU monitoring
 
-On Linux, the Monitor reads AMD integrated GPU metrics through the kernel's
-DRM/sysfs interfaces; an APU does not need ROCm, `amd-smi`, or `rocm-smi` to
-report utilization. Intel GPU utilization requires `intel_gpu_top`, usually
-provided by the `intel-gpu-tools` package.
+GPU telemetry is provided by the `serverbox.gpu` [plugin](../plugins/) rather
+than Monitor's built-in status collector. On Linux, the plugin reads AMD
+integrated GPU metrics through the kernel's DRM/sysfs interfaces; an APU does
+not need ROCm, `amd-smi`, or `rocm-smi` to report utilization. Intel GPU
+utilization requires `intel_gpu_top`, provided by `intel-gpu-tools`
+(Debian/Ubuntu) or `igt-gpu-tools` (Fedora/RHEL/Arch/openSUSE).
 
-Neither the App nor the Monitor prompts for an interactive `sudo` password
-during collection. If the SSH or Monitor account cannot read Intel GPU
-performance counters, the GPU remains listed and unavailable values are left
-out. To collect utilization, grant that account the appropriate GPU PMU
-permission for the Linux distribution.
+Collection never prompts for an interactive `sudo` password. If the SSH or
+Monitor account cannot read Intel GPU performance counters, the GPU remains
+listed and unavailable values are left out. To collect utilization, grant that
+account the appropriate GPU PMU permission for the Linux distribution.
 
-Each Linux GPU is identified by its PCI address, for example
-`0000:00:02.0`. Systems with multiple integrated or discrete GPUs therefore
-show a distinct, stable entry for each device.
+Each Linux AMD and Intel GPU read through DRM/sysfs is identified by its PCI
+address, for example `0000:00:02.0`, so systems with multiple integrated or
+discrete GPUs show a distinct, stable entry for each device.
 
 <a id="permission-switches"></a>
 <a id="accounts-and-permissions"></a>

@@ -94,28 +94,30 @@ now. The App includes `minutes` in each request, so Monitor versions that predat
 ### Per-device detail
 
 Each point carries the aggregate and, since migration 044, the devices behind
-it: `mounts` (used and total bytes), `ifaces` (a rate, see below), `gpus`
-(usage and memory in MiB) and `temps` (every temperature sensor). A field is
-**absent** when that bucket holds no detail — every window older than
+it: `mounts` (used and total bytes), `ifaces` (a rate, see below), and `temps`
+(every temperature sensor). History buckets recorded before GPU telemetry moved
+to the `serverbox.gpu` plugin can still carry legacy `gpus` entries (usage and
+memory in MiB); new GPU telemetry is collected by that plugin in its own store
+rather than the core history tables. A field is **absent** when that bucket holds no detail — every window older than
 migration 044, and any Monitor that predates it — never an empty list, which
 a client would read as "a machine with no mounts". A client that draws these
 must treat a missing field as a gap, not as zeros.
 
 Detail is stored as **stretches, not samples**. `metrics_disk_usage`,
-`metrics_iface`, `metrics_gpu` and `metrics_temp` each hold one row per
-stretch of time over which a device's reading held: `start`, `end` and the
-value. A reading that does not move (a disk at 10 % all day) is one row per
-hour (`MAX_SEGMENT`), not one row per sample; a reading that moves past its
-table's threshold opens a new row. Stretches younger than 30 seconds are
-extended and blended over elapsed time rather than cut, and no stretch runs
-longer than an hour even unchanged — so sustained load cannot flood the tables
-and a slowly drifting value still leaves points to draw.
+`metrics_iface`, and `metrics_temp` (plus legacy `metrics_gpu` rows retained
+for historical reads) each hold one row per stretch of time over which a
+device's reading held: `start`, `end` and the value. A reading that does not
+move (a disk at 10 % all day) is one row per hour (`MAX_SEGMENT`), not one row
+per sample; a reading that moves past its table's threshold opens a new row.
+Stretches younger than 30 seconds are extended and blended over elapsed time
+rather than cut, and no stretch runs longer than an hour even unchanged — so
+sustained load cannot flood the tables and a slowly drifting value still leaves
+points to draw.
 
 Thresholds: disk usage 1 percentage point (1% of the mount's total, over
-bytes), interface rate 50% change in either direction, GPU usage 5 points and
-GPU memory 5% of its total, temperature 1 °C. An interface is recorded only
-while it moves at least 10 KB/s in either direction — an idle link is no
-detail, and most links are idle most of the time.
+bytes), interface rate 50% change in either direction, temperature 1 °C. An
+interface is recorded only while it moves at least 10 KB/s in either direction
+— an idle link is no detail, and most links are idle most of the time.
 
 A stretch is open only while it was extended at the previous sample: a
 device that disappears (a mount unmounted, an interface gone) closes its

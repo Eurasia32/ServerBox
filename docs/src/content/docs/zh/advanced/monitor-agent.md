@@ -246,11 +246,11 @@ Monitor 版本过旧、不提供某个部分时，该部分会显示提示。
 
 ## 集成显卡监控
 
-在 Linux 上，Monitor 通过内核 DRM/sysfs 接口读取 AMD 集成显卡数据；APU 无需安装 ROCm、`amd-smi` 或 `rocm-smi` 即可报告利用率。Intel GPU 利用率需要 `intel_gpu_top`，通常由 `intel-gpu-tools` 软件包提供。
+GPU 遥测由 `serverbox.gpu` [插件](../plugins/)提供，不再由 Monitor 内置状态采集负责。在 Linux 上，该插件通过内核 DRM/sysfs 接口读取 AMD 集成显卡数据；APU 无需安装 ROCm、`amd-smi` 或 `rocm-smi` 即可报告利用率。Intel GPU 利用率需要 `intel_gpu_top`，可由 `intel-gpu-tools`（Debian/Ubuntu）或 `igt-gpu-tools`（Fedora/RHEL/Arch/openSUSE）软件包提供。
 
-App 和 Monitor 采集数据时都不会等待交互式 `sudo` 输入。如果 SSH 账户或 Monitor 账户无权读取 Intel GPU 性能计数器，GPU 仍会列出，但不会显示无法读取的指标。若要采集利用率，请按 Linux 发行版的方式为该账户授予 GPU PMU 访问权限。
+采集数据时不会等待交互式 `sudo` 输入。如果 SSH 账户或 Monitor 账户无权读取 Intel GPU 性能计数器，GPU 仍会列出，但不会显示无法读取的指标。若要采集利用率，请按 Linux 发行版的方式为该账户授予 GPU PMU 访问权限。
 
-每块 Linux GPU 都以 PCI 地址标识，例如 `0000:00:02.0`。因此，多块集成或独立 GPU 会分别显示为稳定条目。
+通过 DRM/sysfs 读取的 Linux AMD 和 Intel GPU 均以 PCI 地址标识，例如 `0000:00:02.0`，因此多块集成或独立 GPU 会分别显示为稳定条目。
 
 <a id="账号和权限"></a>
 

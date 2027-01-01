@@ -102,13 +102,6 @@ export interface Capabilities {
   sys: FieldSupport
   host: FieldSupport
   diskio: FieldSupport
-  batteries: FieldSupport
-  sensors: FieldSupport
-  /** Vendor-neutral per-device GPU support. Absent on older agents. */
-  gpu?: FieldSupport
-  nvidia: FieldSupport
-  amd: FieldSupport
-  disk_smart: FieldSupport
   // Mechanically derived from the same system_type() capabilities() is
   // computed from — 'bsd' covers macOS, the only Bsd target this ships on
   platform: Platform
