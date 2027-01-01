@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
@@ -52,9 +52,6 @@ final class TailscaleDiscovery implements SshDiscovery {
 
   @override
   String get label => 'Tailscale';
-
-  @override
-  IconData get icon => Icons.hub_outlined;
 
   @override
   bool get auto => true;
@@ -154,9 +151,6 @@ final class UserspaceTailscaleDiscovery implements SshDiscovery {
 
   @override
   String get label => 'Tailscale · ${account.name}';
-
-  @override
-  IconData get icon => Icons.hub_outlined;
 
   @override
   bool get auto => TailscaleManager.shared.stateOf(account.id).isRunning;

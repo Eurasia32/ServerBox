@@ -1,4 +1,4 @@
-part of '../home.dart';
+part of 'home.dart';
 
 /// The settings: a page pushed where a tab is shown, over the tabs and beside
 /// the rail, so the rail stays the way back out.

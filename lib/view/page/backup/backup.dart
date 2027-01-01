@@ -30,7 +30,7 @@ import 'package:server_box/view/page/backup/webdav_sheet.dart';
 import 'package:server_box/view/page/server/widget/server_share.dart';
 import 'package:server_box/view/page/setting/group.dart';
 
-part 'backup/sync.dart';
+part 'sync.dart';
 
 /// Which half of the page to show.
 ///

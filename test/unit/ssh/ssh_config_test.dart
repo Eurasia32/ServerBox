@@ -7,6 +7,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/identities.dart';
+import 'package:server_box/core/ssh_discovery/ssh_config_parser.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -45,7 +46,7 @@ void main() {
 
     test('parseConfig handles empty file', () async {
       await configFile.writeAsString('');
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, isEmpty);
     });
 
@@ -54,7 +55,7 @@ void main() {
 # This is a comment
 # Another comment
 ''');
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, isEmpty);
     });
 
@@ -70,7 +71,7 @@ Match all
 Host db
   HostName 10.0.0.6
 ''');
-      final hosts = await SSHConfig.parseConfig(configFile.path);
+      final hosts = await SshConfigParser.parseConfig(configFile.path);
       expect(hosts.map((h) => (h.spi.name, h.node.host, h.node.port)), [
         ('web', '10.0.0.5', 2200),
         ('db', '10.0.0.6', 2200),
@@ -87,7 +88,7 @@ Host=web
   User =root
   SetEnv A=b
 ''');
-      final host = (await SSHConfig.parseConfig(configFile.path)).single;
+      final host = (await SshConfigParser.parseConfig(configFile.path)).single;
       expect((host.spi.name, host.node.host, host.node.port, host.credential.user), ('web', '10.0.0.5', 2222, 'root'));
     });
 
@@ -99,7 +100,7 @@ Host myserver
   Port 2222
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(1));
 
       final server = servers.first;
@@ -116,7 +117,7 @@ Host myserver
   Port 2222
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, isEmpty); // Should skip hosts without HostName
     });
 
@@ -126,7 +127,7 @@ Host simple
   HostName example.com
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(1));
 
       final server = servers.first;
@@ -153,7 +154,7 @@ Host server3
   User charlie
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(3));
 
       expect(servers[0].name, 'server1');
@@ -180,7 +181,7 @@ host myserver
   port 2222
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(1));
 
       final server = servers.first;
@@ -209,7 +210,7 @@ Host prodserver
   User production
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(2));
 
       expect(servers[0].name, 'devserver');
@@ -232,7 +233,7 @@ Host myserver
   User admin
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(1)); // Only named hosts, not wildcards
 
       final server = servers.first;
@@ -250,7 +251,7 @@ Host keyserver
   IdentityFile ~/.ssh/special_key
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(1));
 
       final server = servers.first;
@@ -276,7 +277,7 @@ Host env
   HostName 10.0.0.3
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final agents = {for (final s in servers) s.name: s.credential.identityAgent};
       // None of them asks for it.
       expect(servers.where((s) => s.credential.forwardAgent), isEmpty);
@@ -305,7 +306,7 @@ Host *
   ControlMaster auto
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final paths = {for (final s in servers) s.name: s.node.controlPath};
 
       expect(paths, {'jump': '~/.ssh/cm-%C', 'off': null, 'plain': null});
@@ -343,7 +344,7 @@ Host *
   ForwardAgent yes
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final forwards = {for (final s in servers) s.name: s.credential.forwardAgent};
 
       expect(forwards, {
@@ -375,7 +376,7 @@ Host escaped
   IdentityFile ~/keys/with\ space\\and\"quote
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final paths = {for (final s in servers) s.name: s.credential.identityFiles.firstOrNull};
 
       expect(paths['win'], r'C:\Users\me\.ssh\id_ed25519');
@@ -408,7 +409,7 @@ Host keyserver
   IdentityFile ~/.ssh/fallback
 ''');
 
-      final server = (await SSHConfig.parseConfig(configFile.path)).single;
+      final server = (await SshConfigParser.parseConfig(configFile.path)).single;
       expect(server.credential.identityFiles.firstOrNull, '~/.ssh/key with spaces');
       expect(server.credential.identityFiles, [
         '~/.ssh/key with spaces',
@@ -424,7 +425,7 @@ Host "server with spaces"
   IdentityFile "~/.ssh/key with spaces"
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(1));
 
       final server = servers.first;
@@ -454,7 +455,7 @@ Host high
   Port 65536
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(4));
 
       // First server should use default port due to invalid port
@@ -477,7 +478,7 @@ Host singleserver
   HostName 192.168.1.200
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers.map((e) => e.name), [
         'server1',
         'server2',
@@ -496,7 +497,7 @@ Host jumpserver
   ProxyJump bastion
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(2));
 
       final server = servers.firstWhere((e) => e.name == 'jumpserver');
@@ -522,7 +523,7 @@ Host target
   ProxyJump jumpuser@first:2200,second
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final target = servers.firstWhere((e) => e.name == 'target');
       final second = servers.firstWhere((e) => e.name == 'second');
       final override = servers.firstWhere(
@@ -547,7 +548,7 @@ Host target
   ProxyJump ops@bastion:2200
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final target = servers.firstWhere((e) => e.name == 'target');
       final edge = servers.firstWhere((e) => e.name == 'edge');
       final override = servers.firstWhere(
@@ -576,7 +577,7 @@ Host beyond
   ProxyJump leaf
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, isEmpty);
     });
 
@@ -587,7 +588,7 @@ Host target
   ProxyJump deploy@bastion.example.com:2200
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final target = servers.firstWhere((e) => e.name == 'target');
       final jump = servers.firstWhere(
         (e) => e.id == target.jumpServerIds.single,
@@ -608,7 +609,7 @@ Host target
   ProxyJump ssh://deploy@bastion.example.com:2200
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final target = servers.firstWhere((e) => e.name == 'target');
       final jump = servers.firstWhere(
         (e) => e.id == target.jumpServerIds.single,
@@ -650,7 +651,7 @@ Host target-dedup-b
   ProxyJump deploy@shared.example.com:2200
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final byId = {for (final s in servers) s.id: s};
       final bastion = servers.firstWhere((e) => e.name == 'bastion');
 
@@ -732,7 +733,7 @@ Host target-query-user-uri
   ProxyJump ssh://deploy?tag@bastion.example.com:2200
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       final byId = {for (final s in servers) s.id: s};
       SshHostDraft jumpOf(String name) =>
           byId[servers.firstWhere((e) => e.name == name).jumpServerIds.single]!;
@@ -877,7 +878,7 @@ Host bad-multi-chain
   ProxyJump good.example.com,ssh://second.example.com:99999
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, isEmpty);
     });
 
@@ -892,7 +893,7 @@ Host target
   ProxyJump broken,direct.example.com
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers.where((e) => e.name == 'broken'), isEmpty);
       final target = servers.firstWhere((e) => e.name == 'target');
       final jumps = target.jumpServerIds;
@@ -904,7 +905,7 @@ Host target
     });
 
     test('parseConfig returns empty list for non-existent file', () async {
-      final servers = await SSHConfig.parseConfig('/non/existent/path');
+      final servers = await SshConfigParser.parseConfig('/non/existent/path');
       expect(servers, isEmpty);
     });
 
@@ -947,7 +948,7 @@ Host internal-server
     ProxyJump bastion
 ''');
 
-      final servers = await SSHConfig.parseConfig(configFile.path);
+      final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers, hasLength(5));
 
       // Check specific servers
@@ -974,33 +975,33 @@ Host internal-server
     group('_stripInlineComment', () {
       test('preserves hash characters inside quotes', () {
         expect(
-          SSHConfig.stripInlineComment("ProxyCommand echo '#'"),
+          SshConfigParser.stripInlineComment("ProxyCommand echo '#'"),
           "ProxyCommand echo '#'",
         );
         expect(
-          SSHConfig.stripInlineComment('ProxyCommand echo "#"'),
+          SshConfigParser.stripInlineComment('ProxyCommand echo "#"'),
           'ProxyCommand echo "#"',
         );
       });
 
       test('preserves escaped hash characters', () {
         expect(
-          SSHConfig.stripInlineComment(r'ProxyCommand echo \#'),
+          SshConfigParser.stripInlineComment(r'ProxyCommand echo \#'),
           r'ProxyCommand echo \#',
         );
       });
 
       test('removes whitespace-prefixed inline comments', () {
-        expect(SSHConfig.stripInlineComment('value  # comment'), 'value');
+        expect(SshConfigParser.stripInlineComment('value  # comment'), 'value');
       });
 
       test('preserves hash without preceding whitespace', () {
-        expect(SSHConfig.stripInlineComment('foo#bar'), 'foo#bar');
+        expect(SshConfigParser.stripInlineComment('foo#bar'), 'foo#bar');
       });
 
       test('handles combined escapes and quotes', () {
         expect(
-          SSHConfig.stripInlineComment(
+          SshConfigParser.stripInlineComment(
             r'''ProxyCommand sh -c "echo \# '#'"  # comment''',
           ),
           r'''ProxyCommand sh -c "echo \# '#'"''',
@@ -1047,7 +1048,7 @@ Host via-raw
   ProxyJump ops@192.0.2.9:2222
 ''');
 
-          final drafts = await SSHConfig.parseConfig(aliasConfigFile.path);
+          final drafts = await SshConfigParser.parseConfig(aliasConfigFile.path);
           final jumpCopy = drafts.singleWhere(
             (d) => d.name == 'bastion (ops@2200)',
           );

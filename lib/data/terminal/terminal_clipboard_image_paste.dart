@@ -12,6 +12,7 @@ import 'package:server_box/core/ssh/shell_backend.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/scp.dart' show ScpShellException;
 import 'package:server_box/data/file/backend/ssh.dart';
+import 'package:server_box/data/file/file_error_classifier.dart';
 import 'package:server_box/data/model/app/error.dart'
     show MonitorHttpErr, MonitorHttpErrType;
 import 'package:server_box/data/model/file/file_backend.dart';

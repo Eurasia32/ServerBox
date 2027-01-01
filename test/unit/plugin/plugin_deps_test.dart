@@ -17,10 +17,11 @@ import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+import '../../helpers/fake_plugin_ffi_adapter.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
-final class _DepsFfiAdapter implements PluginFfiAdapter {
+final class _DepsFfiAdapter extends FakePluginFfiAdapter {
   int initCalls = 0;
   int probeScriptCalls = 0;
   int parseProbeCalls = 0;
@@ -87,19 +88,9 @@ final class _DepsFfiAdapter implements PluginFfiAdapter {
     String locale, {
     String? expectedVersion,
   }) async => _fakeInfo(id);
-
-  @override
-  Future<void> remove(String id) async {}
-
-  @override
-  Future<void> removeProbeTarget(String targetId) async {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
 }
 
-final class _GatedParseFfiAdapter implements PluginFfiAdapter {
+final class _GatedParseFfiAdapter extends FakePluginFfiAdapter {
   final _DepsFfiAdapter _inner;
   final Completer<void> _gate;
   final Completer<void> enteredParse = Completer<void>();
@@ -125,10 +116,6 @@ final class _GatedParseFfiAdapter implements PluginFfiAdapter {
     }
     return _inner.depsParseProbe(pluginId, stdout, locale);
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
 }
 
 ffi.PluginInfo _fakeInfo(String id) => ffi.PluginInfo(

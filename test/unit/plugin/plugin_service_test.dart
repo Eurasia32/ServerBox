@@ -44,33 +44,12 @@ import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/agent/plugin_tools.dart';
 import 'package:server_box/view/page/plugin/error.dart';
 
+import '../../helpers/fake_plugin_ffi_adapter.dart';
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
-final class _FakeCancelHandle implements PluginCancelHandle {
-  final Completer<void> _cancelled = Completer<void>();
-  @override
-  bool isCancelled = false;
-  bool disposed = false;
-
-  @override
-  Future<void> get onCancel => _cancelled.future;
-
-  @override
-  void cancel() {
-    isCancelled = true;
-    if (!_cancelled.isCompleted) _cancelled.complete();
-  }
-
-  @override
-  void dispose() {
-    cancel();
-    disposed = true;
-  }
-}
-
-final class _FakeFfiAdapter implements PluginFfiAdapter {
+final class _FakeFfiAdapter extends FakePluginFfiAdapter {
   int initCalls = 0;
   String? lastInvokeResult;
   final List<ffi.PluginHookEvent> dispatchedHooks = [];
@@ -105,89 +84,6 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   Future<void> init(String rootDir) async => initCalls++;
 
   @override
-  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
-    String locale,
-  ) async => const [];
-
-  @override
-  Future<ffi.PluginEventCursor> subscribeEvents() =>
-      throw UnimplementedError();
-
-  @override
-  Future<ffi.PluginPreview> inspectFsba(List<int> bytes, String locale) =>
-      throw UnimplementedError();
-
-  @override
-  Future<ffi.PluginPreview> inspectDevDir(String dir, String locale) =>
-      throw UnimplementedError();
-
-  @override
-  Future<ffi.PluginInfo> installFsba(
-    List<int> bytes,
-    String locale, {
-    required bool approvePermissions,
-    List<String>? reviewedPermissions,
-    List<String>? reviewedExecAllow,
-    List<String>? reviewedHttpAllow,
-    ffi.PluginGuardInfo? reviewedGuards,
-    List<String>? preApprovedPermissions,
-    bool? initialEnabled,
-    ffi.PluginExpectedInstall? expectedState,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<ffi.PluginInfo> mountDevDir(
-    String dir,
-    String locale, {
-    required bool approvePermissions,
-    List<String>? reviewedPermissions,
-    List<String>? reviewedExecAllow,
-    List<String>? reviewedHttpAllow,
-    ffi.PluginGuardInfo? reviewedGuards,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<ffi.PluginInfo> reload(String id, String locale) =>
-      throw UnimplementedError();
-
-  @override
-  Future<ffi.PluginInfo> rollback(
-    String id,
-    String locale, {
-    String? expectedVersion,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<List<String>> setRevocations(String raw) async => const [];
-
-  @override
-  Future<ffi.PluginInfo> approvePermissions(
-    String id,
-    String locale, {
-    List<String>? expectedPermissions,
-    List<String>? expectedExecAllow,
-    List<String>? expectedHttpAllow,
-    BigInt? expectedGeneration,
-    String? expectedWasmDigest,
-    ffi.PluginGuardInfo? expectedGuards,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<void> setEnabled(String id, bool enabled, String locale) async {}
-
-  @override
-  Future<void> remove(String id) async {}
-
-  @override
-  Future<List<ffi.PluginInfo>> list(String locale) async => const [];
-
-  @override
-  Future<bool> hasKnownId(String id) async => false;
-
-  @override
-  Future<bool> hasLiveOrUnresolvedDev(String id) async => false;
-
-  @override
   Future<String> invoke(
     ffi.PluginInvokeRequest req,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
@@ -216,9 +112,6 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }
 
   @override
-  PluginCancelHandle createCancelHandle() => _FakeCancelHandle();
-
-  @override
   Future<String> invokeCancellable(
     ffi.PluginInvokeRequest req,
     PluginCancelHandle cancel,
@@ -228,37 +121,6 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     if (cb != null) return cb(req, cancel, hostCall);
     return invoke(req, hostCall);
   }
-
-  @override
-  Future<List<ffi.PluginSettingProblem>> checkCommand(
-    String id,
-    String command,
-    String args,
-  ) async => const [];
-
-  @override
-  Future<ffi.PluginUsage?> usage(String id) async => null;
-
-  @override
-  Future<List<String>> tellMetricChanges(
-    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
-    hostCall, {
-    required String targetId,
-    String? scope,
-    required String locale,
-    List<String>? excludedPlugins,
-  }) async => const [];
-
-  @override
-  Future<List<ffi.PluginObjection>> guard(
-    ffi.PluginGuardedAction action,
-    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
-    hostCall, {
-    required String targetId,
-    String? scope,
-    required String locale,
-    List<String>? excludedPlugins,
-  }) async => const [];
 
   @override
   Future<List<String>> dispatchHook(
@@ -290,27 +152,6 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   }
 
   @override
-  Future<ffi.PluginCommandAnswer> runCommand(
-    String id,
-    String command,
-    ffi.PluginCommandTarget target,
-    String args,
-    PluginCancelHandle cancel,
-    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
-    String? scope,
-    String? targetId,
-    String? locale,
-  }) async => const ffi.PluginCommandAnswer.done();
-
-  @override
-  Future<ffi.PluginToolCall> toolCall(
-    String id,
-    String command,
-    String arguments, {
-    String? serverId,
-  }) => throw UnimplementedError();
-
-  @override
   Future<ffi.PluginCommandAnswer> runAgentCommand(
     String id,
     String command,
@@ -336,101 +177,6 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     }
     return const ffi.PluginCommandAnswer.done();
   }
-
-  @override
-  Future<List<ffi.PluginSetting>> settings(
-    String id,
-    String stored,
-    String locale,
-  ) async => const [];
-
-  @override
-  Future<ffi.PluginSettingsCheck> checkSettings(
-    String id,
-    String values, {
-    BigInt? expectedGeneration,
-    List<String>? expectedSecretKeys,
-  }) async => ffi.PluginSettingsCheck(
-    problems: const [],
-    secretKeys: const [],
-    generation: expectedGeneration ?? BigInt.one,
-  );
-
-  @override
-  Future<int> trimIdleInstances(Duration maxAge) async => 0;
-
-  @override
-  Future<bool> hasProbePlugins() async => false;
-
-  @override
-  Future<ffi.PluginProbeBatch?> planSshProbes({
-    required String targetId,
-    required String targetOs,
-    required bool focused,
-    List<String>? excludedPlugins,
-  }) async => null;
-
-  @override
-  Future<ffi.PluginProbeRunSummary> completeSshProbes({
-    required ffi.PluginProbeBatch batch,
-    required Uint8List stdout,
-    required String targetId,
-    List<String>? excludedPlugins,
-    required FutureOr<ffi.PluginHostReply> Function(
-      String pluginId,
-      ffi.PluginHostCall,
-    )
-    hostCall,
-  }) async => ffi.PluginProbeRunSummary(
-    parsedPlugins: const [],
-    failedPlugins: const [],
-    timings: const [],
-    metricsRevision: BigInt.zero,
-  );
-
-  @override
-  Future<ffi.PluginProbeRunSummary> runLocalProbes({
-    required String targetId,
-    required String targetOs,
-    required bool focused,
-    List<String>? excludedPlugins,
-    required FutureOr<ffi.PluginHostReply> Function(
-      String pluginId,
-      ffi.PluginHostCall,
-    )
-    hostCall,
-  }) async => ffi.PluginProbeRunSummary(
-    parsedPlugins: const [],
-    failedPlugins: const [],
-    timings: const [],
-    metricsRevision: BigInt.zero,
-  );
-
-  @override
-  Future<void> removeProbeTarget(String targetId) async {}
-
-  @override
-  Future<ffi.PluginAsset> readAsset(String pluginId, String path) async =>
-      throw UnimplementedError();
-
-  @override
-  Future<String?> depsProbeScript(String pluginId) async => null;
-
-  @override
-  Future<String> depsParseProbe(
-    String pluginId,
-    String stdout,
-    String locale,
-  ) => throw UnimplementedError();
-
-  @override
-  Future<String> depsPlanInstall(
-    String pluginId,
-    String reportJson,
-    List<String> selectedTools, {
-    bool requireAuto = false,
-    BigInt? expectedGeneration,
-  }) => throw UnimplementedError();
 }
 
 void main() {
@@ -1647,6 +1393,200 @@ void main() {
 
       await server.stop();
       expect(server.recentLogs, isEmpty);
+    });
+
+    test('returns 405 with Allow header for unsupported HTTP methods on /reload and /logs', () async {
+      final server = PluginDevServer();
+      await server.start(
+        address: InternetAddress.loopbackIPv4,
+        onReload: (_) => throw UnimplementedError(),
+      );
+      addTearDown(server.stop);
+
+      final client = HttpClient();
+      addTearDown(client.close);
+
+      final getReload = await (await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/reload'),
+      )).close();
+      expect(getReload.statusCode, 405);
+      expect(getReload.headers.value(HttpHeaders.allowHeader), 'POST');
+      final getBody =
+          jsonDecode(await utf8.decodeStream(getReload)) as Map<String, Object?>;
+      expect(getBody['error'], 'methodNotAllowed');
+
+      final postLogs = await (await client.postUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/logs'),
+      )).close();
+      expect(postLogs.statusCode, 405);
+      expect(postLogs.headers.value(HttpHeaders.allowHeader), 'GET');
+      final postBody =
+          jsonDecode(await utf8.decodeStream(postLogs)) as Map<String, Object?>;
+      expect(postBody['error'], 'methodNotAllowed');
+    });
+
+    test('returns 426 when authenticated /logs request is not a WebSocket upgrade', () async {
+      final server = PluginDevServer();
+      await server.start(
+        address: InternetAddress.loopbackIPv4,
+        onReload: (_) => throw UnimplementedError(),
+      );
+      addTearDown(server.stop);
+
+      final client = HttpClient();
+      addTearDown(client.close);
+
+      final req = await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/logs'),
+      );
+      req.headers.set('Authorization', 'Bearer ${server.token}');
+      final resp = await req.close();
+      expect(resp.statusCode, 426);
+      final body =
+          jsonDecode(await utf8.decodeStream(resp)) as Map<String, Object?>;
+      expect(body['error'], 'upgradeRequired');
+    });
+
+    test('returns 413 when authenticated POST /reload exceeds maxBodyBytes', () async {
+      var reloadCalled = false;
+      final server = PluginDevServer();
+      await server.start(
+        address: InternetAddress.loopbackIPv4,
+        onReload: (_) async {
+          reloadCalled = true;
+          throw UnimplementedError();
+        },
+      );
+      addTearDown(server.stop);
+
+      final client = HttpClient();
+      addTearDown(client.close);
+
+      final req = await client.postUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/reload'),
+      );
+      req.headers.set('Authorization', 'Bearer ${server.token}');
+      req.bufferOutput = false;
+      final chunk = Uint8List(1024 * 1024);
+      final totalChunks = (PluginDevServer.maxBodyBytes ~/ chunk.length) + 1;
+      for (var i = 0; i < totalChunks; i++) {
+        try {
+          req.add(chunk);
+          await req.flush();
+        } on SocketException {
+          break;
+        } on HttpException {
+          break;
+        }
+      }
+      final resp = await req.close();
+      expect(resp.statusCode, 413);
+      final body =
+          jsonDecode(await utf8.decodeStream(resp)) as Map<String, Object?>;
+      expect(body['error'], 'tooLarge');
+      expect(reloadCalled, isFalse);
+    });
+
+    test('returns 429 busy on concurrent /reload and 429 tooManyLogClients on 5th /logs socket', () async {
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final server = PluginDevServer();
+      await server.start(
+        address: InternetAddress.loopbackIPv4,
+        onReload: (_) async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+          return ffi.PluginInfo(
+            id: 'example.demo',
+            version: '1.0.2',
+            title: 'Demo',
+            description: null,
+            glyph: 'code',
+            tone: 'teal',
+            permissions: const [],
+            execAllow: const [],
+            httpAllow: const [],
+            os: const [],
+            approvedPermissions: const [],
+            pendingPermissions: const [],
+            signer: null,
+            wasmDigest: 'abc',
+            generation: BigInt.from(3),
+            enabled: true,
+            isDev: false,
+            hasNativeUi: true,
+            hasServerCard: false,
+            hasProbes: false,
+            hasHooks: false,
+            subscribedHooks: const [],
+            hasWebUi: false,
+            hasSettings: false,
+            commands: const [],
+            hasDependencies: false,
+            methods: const [],
+            sourcePath: '/tmp/demo.fsba',
+          );
+        },
+      );
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await server.stop();
+      });
+
+      final client = HttpClient();
+      addTearDown(client.close);
+      final reloadUri = Uri.parse('http://127.0.0.1:${server.port}/reload');
+
+      final req1 = await client.postUrl(reloadUri);
+      req1.headers.set('Authorization', 'Bearer ${server.token}');
+      req1.add(const [1, 2, 3]);
+      final firstRespFuture = req1.close();
+      await entered.future;
+
+      final req2 = await client.postUrl(reloadUri);
+      req2.headers.set('Authorization', 'Bearer ${server.token}');
+      req2.add(const [4, 5, 6]);
+      final busyResp = await req2.close();
+      expect(busyResp.statusCode, 429);
+      final busyBody =
+          jsonDecode(await utf8.decodeStream(busyResp)) as Map<String, Object?>;
+      expect(busyBody['error'], 'busy');
+
+      release.complete();
+      final firstResp = await firstRespFuture;
+      expect(firstResp.statusCode, 200);
+      await firstResp.drain<void>();
+
+      // Open 4 concurrent /logs WebSockets; the 5th must be rejected with 429.
+      final sockets = <WebSocket>[];
+      addTearDown(() async {
+        for (final ws in sockets) {
+          await ws.close();
+        }
+      });
+      for (var i = 0; i < 4; i++) {
+        sockets.add(
+          await WebSocket.connect(
+            'ws://127.0.0.1:${server.port}/logs',
+            headers: {'Authorization': 'Bearer ${server.token}'},
+          ),
+        );
+      }
+
+      final fifthReq = await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/logs'),
+      );
+      fifthReq.headers
+        ..set('Authorization', 'Bearer ${server.token}')
+        ..set(HttpHeaders.connectionHeader, 'Upgrade')
+        ..set(HttpHeaders.upgradeHeader, 'websocket')
+        ..set('Sec-WebSocket-Version', '13')
+        ..set('Sec-WebSocket-Key', base64Encode(List<int>.filled(16, 7)));
+      final fifthResp = await fifthReq.close();
+      expect(fifthResp.statusCode, 429);
+      final fifthBody =
+          jsonDecode(await utf8.decodeStream(fifthResp)) as Map<String, Object?>;
+      expect(fifthBody['error'], 'tooManyLogClients');
     });
   });
 

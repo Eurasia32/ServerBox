@@ -1661,9 +1661,6 @@ final class _Source implements SshDiscovery {
   String get label => id;
 
   @override
-  IconData get icon => Icons.wifi;
-
-  @override
   Future<String?> scope() async => '10.0.0.0/24';
 
   @override

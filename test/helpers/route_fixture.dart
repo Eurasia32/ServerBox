@@ -1,8 +1,10 @@
 import 'package:fl_lib/fl_lib.dart' show ShortId;
+import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
@@ -590,3 +592,86 @@ MonitorNode monitorNodeAt(
   certSha256: certSha256,
   allowInsecure: allowInsecure,
 );
+
+/// A Monitor-only [RouteServerFixture] using canonical `RouteIds.monitorNode`
+/// / `RouteIds.monitorNodeAlt` ids (suitable for companion sync tests).
+RouteServerFixture monitorBundle({
+  required String id,
+  required String name,
+  String addr = 'https://10.0.0.1:3770',
+  String? fallbackAddr,
+  String? pwd = 'secret',
+  String? certSha256,
+  bool allowInsecure = false,
+  String? via,
+  bool enabled = true,
+}) {
+  final credId = '$id:mon-cred';
+  final nodeId = RouteIds.monitorNode(id);
+  final creds = <route.Credential>[
+    route.MonitorCredential(id: credId, ownerServerId: id, pwd: pwd),
+  ];
+  final nodes = <Node>[
+    MonitorNode(
+      id: nodeId,
+      ownerServerId: id,
+      url: Uri.parse(addr.trim()),
+      credentialId: credId,
+      certSha256: certSha256,
+      allowInsecure: allowInsecure,
+      via: via,
+    ),
+  ];
+  final routes = <ServerRoute>[ServerRoute(nodeId: nodeId, enabled: enabled)];
+  if (fallbackAddr != null && fallbackAddr.trim().isNotEmpty) {
+    final altId = RouteIds.monitorNodeAlt(id);
+    nodes.add(
+      MonitorNode(
+        id: altId,
+        ownerServerId: id,
+        url: Uri.parse(fallbackAddr.trim()),
+        credentialId: credId,
+        certSha256: certSha256,
+        allowInsecure: allowInsecure,
+        via: via,
+      ),
+    );
+    routes.add(ServerRoute(nodeId: altId, enabled: enabled));
+  }
+  return (
+    spi: Spi(id: id, name: name, routes: routes),
+    nodes: nodes,
+    credentials: creds,
+  );
+}
+
+/// Persists a [monitorBundle] into the test stores and returns its [Spi].
+Spi monitorSpi({
+  required String id,
+  required String name,
+  String addr = 'https://10.0.0.1:3770',
+  String? fallbackAddr,
+  String? pwd = 'secret',
+  String? certSha256,
+  bool allowInsecure = false,
+  String? via,
+  bool enabled = true,
+}) => monitorBundle(
+  id: id,
+  name: name,
+  addr: addr,
+  fallbackAddr: fallbackAddr,
+  pwd: pwd,
+  certSha256: certSha256,
+  allowInsecure: allowInsecure,
+  via: via,
+  enabled: enabled,
+).save();
+
+/// Resolves the single [DirectMonitorEndpoint] of a Monitor [bundle].
+DirectMonitorEndpoint endpointOf(RouteServerFixture bundle) =>
+    SpiRouteQuery.directMonitorEndpointsOf(
+      bundle.spi,
+      nodesById: bundle.nodesById,
+      credentialsById: bundle.credentialsById,
+    ).single;

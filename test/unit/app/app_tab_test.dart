@@ -5,7 +5,7 @@ import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/home_tab.dart';
+import 'package:server_box/view/page/home/home_tab.dart';
 import 'package:server_box/view/page/setting/entries/home_tabs.dart';
 import 'package:server_box/view/widget/nav_bar.dart';
 

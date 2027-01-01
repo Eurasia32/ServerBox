@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:server_box/core/cloudflare/errors.dart';
-import 'package:server_box/core/cloudflare/login_sheet.dart';
 import 'package:server_box/core/cloudflare/socket.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/transport/prompt_queue.dart';
@@ -101,6 +100,25 @@ typedef CloudflareLoginPromptCallback =
       required DialCancel cancel,
     });
 
+/// How a Cloudflare Access browser sign-in prompt reaches the user: installed
+/// at launch by `installCloudflareLoginSheet`. Fails closed until installed.
+abstract final class CloudflareLoginSheet {
+  static CloudflareLoginPromptCallback show = ({
+    required host,
+    required loginUrl,
+    required app,
+    required waitForTokens,
+    required cancelLogin,
+    required cancel,
+  }) async {
+    cancelLogin();
+    throw CloudflareAccessErr(
+      type: CloudflareAccessErrType.loginRequired,
+      host: host,
+    );
+  };
+}
+
 /// Coordinates native Cloudflare Access tunnel dialing, browser sign-in, and
 /// device-local token caching (#2130).
 ///
@@ -139,7 +157,7 @@ class CloudflareAccessManager {
     required Future<CloudflareTokens> Function() waitForTokens,
     required void Function() cancelLogin,
     required DialCancel cancel,
-  }) => showCloudflareLoginSheet(
+  }) => CloudflareLoginSheet.show(
     host: host,
     loginUrl: loginUrl,
     app: app,

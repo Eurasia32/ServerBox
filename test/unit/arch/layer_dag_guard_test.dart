@@ -108,23 +108,15 @@ void main() {
     });
 
     test(
-      '2d. lib/core/ never imports lib/data/file/ or lib/data/terminal/ (beyond tracked allowlist)',
+      '2d. lib/core/ never imports lib/data/file/ or lib/data/terminal/',
       () {
-        const allowedEdges = <String>{
-          'lib/core/service/port_forward_keep_alive.dart -> lib/data/terminal/session_manager.dart',
-          'lib/core/sync/backup_restore.dart -> lib/data/file/backend/local.dart',
-        };
-        final matched = _collectEdges(
+        final violations = _collectEdges(
           graph.edges,
           (src, dst) =>
               src.startsWith('lib/core/') &&
               (dst.startsWith('lib/data/file/') ||
                   dst.startsWith('lib/data/terminal/')),
         );
-        final violations = [
-          for (final edge in matched)
-            if (!allowedEdges.contains(edge)) edge,
-        ];
 
         expect(
           violations,
@@ -133,30 +125,17 @@ void main() {
               'lib/core/ must not import upward into lib/data/file/ or '
               'lib/data/terminal/.',
         );
-        expect(
-          allowedEdges.difference(matched.toSet()),
-          isEmpty,
-          reason:
-              'Remove stale entries from lib/core/ -> lib/data/{file,terminal}/ allowlist.',
-        );
       },
     );
 
     test(
       '2e. lib/data/store/ never imports runtime subsystems under lib/core/',
       () {
-        const allowedEdges = <String>{
-          'lib/data/store/server.dart -> lib/core/route/route_planner.dart',
-        };
-        final matched = _collectEdges(
+        final violations = _collectEdges(
           graph.edges,
           (src, dst) =>
               src.startsWith('lib/data/store/') && dst.startsWith('lib/core/'),
         );
-        final violations = [
-          for (final edge in matched)
-            if (!allowedEdges.contains(edge)) edge,
-        ];
 
         expect(
           violations,
@@ -165,12 +144,6 @@ void main() {
               'lib/data/store/ must not import runtime lib/core/ subsystems. '
               'Inject post-commit cleanup and cache-invalidation callbacks via '
               'StoreHooks instead.',
-        );
-        expect(
-          allowedEdges.difference(matched.toSet()),
-          isEmpty,
-          reason:
-              'Remove stale entries from lib/data/store/ -> lib/core/ allowlist.',
         );
       },
     );
@@ -215,10 +188,6 @@ void main() {
 
         const allowedCoreEdges = <String>{
           'lib/data/model/ai/agent_command.dart -> lib/core/local/device.dart',
-          'lib/data/model/file/file_issue.dart -> lib/core/cloudflare/errors.dart',
-          'lib/data/model/file/file_issue.dart -> lib/core/route/failures.dart',
-          'lib/data/model/file/file_issue.dart -> lib/core/tailscale/errors.dart',
-          'lib/data/model/server/capabilities.dart -> lib/core/local/server.dart',
         };
         final matchedCore = _collectEdges(
           graph.edges,
@@ -268,7 +237,6 @@ void main() {
 
         const allowedCrossCoreUtils = <String>{
           'lib/core/utils/privileged_exec.dart',
-          'lib/core/utils/server_share_codec.dart',
           'lib/core/utils/sudo_password.dart',
           'lib/core/utils/transport_failover.dart',
         };

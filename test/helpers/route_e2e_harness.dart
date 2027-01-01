@@ -813,15 +813,28 @@ final class FaultTcpProxy {
     }());
   }
 
+  void dropActive() {
+    for (final c in List.of(_conns)) {
+      c.client.destroy();
+      c.upstream?.destroy();
+    }
+    _conns.clear();
+  }
+
+  void reset({FaultProxyMode to = FaultProxyMode.pass}) {
+    mode = to;
+    connectDelay = Duration.zero;
+    accepted = 0;
+    observedHttpRequests.clear();
+    _generation++;
+    dropActive();
+  }
+
   void setMode(FaultProxyMode next) {
     mode = next;
     _generation++;
     if (next == FaultProxyMode.refuse) {
-      for (final c in List.of(_conns)) {
-        c.client.destroy();
-        c.upstream?.destroy();
-      }
-      _conns.clear();
+      dropActive();
     } else if (next == FaultProxyMode.halfOpen) {
       for (final c in List.of(_conns)) {
         c.upstream?.destroy();

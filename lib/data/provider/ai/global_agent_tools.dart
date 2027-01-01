@@ -22,6 +22,7 @@ import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
+import 'package:server_box/data/file/file_error_classifier.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/file/file_backend.dart';

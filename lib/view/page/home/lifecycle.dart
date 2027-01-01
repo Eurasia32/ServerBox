@@ -1,4 +1,4 @@
-part of '../home.dart';
+part of 'home.dart';
 
 /// The app coming and going: the lock screen and the privacy cover, a
 /// share opened from outside, what a launch has to say, the server

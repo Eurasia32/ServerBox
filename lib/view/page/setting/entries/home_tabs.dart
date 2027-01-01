@@ -5,7 +5,7 @@ import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/home_tab.dart';
+import 'package:server_box/view/page/home/home_tab.dart';
 import 'package:server_box/view/page/setting/seq/reorder_proxy_decorator.dart';
 
 List<AppTab> availableHomeTabs(Iterable<AppTab> selectedTabs) {

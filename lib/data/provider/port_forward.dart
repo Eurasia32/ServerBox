@@ -12,7 +12,6 @@ import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/transport/tcp_connect.dart';
@@ -27,6 +26,7 @@ import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/tcp_dialer.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/port_forward_keep_alive.dart';
 
 part 'port_forward.g.dart';
 

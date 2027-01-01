@@ -575,6 +575,15 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
     ];
   }
 
+  IconData _discoveryIcon(String sourceId) => switch (sourceId) {
+    'ssh_config' => Icons.terminal,
+    'lan' => Icons.wifi,
+    'cloudflare' => Icons.cloud_outlined,
+    'tailscale' => Icons.hub_outlined,
+    final id when id.startsWith('tailscale:') => Icons.hub_outlined,
+    _ => Icons.wifi,
+  };
+
   Widget _buildCollapsedSource(
     BuildContext context,
     SshDiscovery source,
@@ -590,7 +599,7 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
     return ExpandableTile(
       key: ValueKey('discovery-collapsed-${source.id}'),
       initiallyExpanded: st.phase != _Phase.idle,
-      leading: Icon(source.icon),
+      leading: Icon(_discoveryIcon(source.id)),
       title: Text(source.label),
       summary: summary,
       children: [
@@ -613,7 +622,7 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
         for (final s in sources)
           SegmentedTab(
             value: s.id,
-            icon: s.icon,
+            icon: _discoveryIcon(s.id),
             label: switch (ui.stateOf(s.id)) {
               final st when st.phase == _Phase.done =>
                 '${s.label} ${st.hosts.length}',
@@ -664,7 +673,7 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
           context,
           [
             ListTile(
-              leading: Icon(source.icon),
+              leading: Icon(_discoveryIcon(source.id)),
               title: Text(source.label),
               subtitle: st.scope == null
                   ? null
@@ -735,7 +744,7 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
     final err = st.error;
     return _card(context, [
       ListTile(
-        leading: Icon(source.icon),
+        leading: Icon(_discoveryIcon(source.id)),
         title: Text(err?.message ?? libL10n.fail),
         subtitle: err?.tip == null
             ? null

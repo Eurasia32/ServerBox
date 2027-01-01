@@ -7,9 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/service/in_flight_work.dart';
-import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
 import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/terminal/port_forward_keep_alive.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
 
 typedef _IosSyncCall = ({

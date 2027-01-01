@@ -39,6 +39,7 @@ import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/page/server/widget/server_func_btns.dart';
 import 'package:server_box/view/widget/chart/metric_chart.dart';
 
+import '../helpers/fake_plugin_ffi_adapter.dart';
 import '../helpers/l10n.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
@@ -571,10 +572,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
   Future<PluginsState> build() async => PluginsState(plugins: _plugins);
 }
 
-final class _StaticCardFfiAdapter implements PluginFfiAdapter {
-  @override
-  Future<void> init(String rootDir) async {}
-
+final class _StaticCardFfiAdapter extends FakePluginFfiAdapter {
   @override
   Future<String> invoke(
     ffi.PluginInvokeRequest req,
@@ -584,32 +582,4 @@ final class _StaticCardFfiAdapter implements PluginFfiAdapter {
     'text': '12 active',
     'tone': 'success',
   });
-
-  @override
-  Future<String> invokeCancellable(
-    ffi.PluginInvokeRequest req,
-    PluginCancelHandle cancel,
-    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
-  ) => invoke(req, hostCall);
-
-  @override
-  PluginCancelHandle createCancelHandle() => _NoopCancel();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-final class _NoopCancel implements PluginCancelHandle {
-  final _c = Completer<void>();
-  @override
-  bool isCancelled = false;
-  @override
-  Future<void> get onCancel => _c.future;
-  @override
-  void cancel() {
-    isCancelled = true;
-    if (!_c.isCompleted) _c.complete();
-  }
-  @override
-  void dispose() => cancel();
 }

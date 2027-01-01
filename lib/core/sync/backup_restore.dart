@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart'
     show ThemeBackup, ThemeBlobStore, ThemeRestoreReport;
 import 'package:flutter/foundation.dart' show compute;
+import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/sync/backup_common.dart';
 import 'package:server_box/core/sync/backup_identity_planner.dart';
@@ -13,7 +16,6 @@ import 'package:server_box/core/sync/backup_remappers.dart';
 import 'package:server_box/core/sync/backup_v1_restore.dart';
 import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/core/sync/lkc.dart';
-import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -118,11 +120,10 @@ abstract final class BackupArchive {
             SealWithPassword() => Miscs.exportBakFileName,
           },
     );
-    await const LocalFileBackend().write(
-      path,
-      () => Stream.value(bytes),
-      size: bytes.length,
-    );
+    await writeBytesAtomically(path, bytes);
+    if (isIOS || isAndroid) {
+      unawaited(MethodChans.fileProviderChanged(path: File(path).parent.path));
+    }
     return path;
   }
 }

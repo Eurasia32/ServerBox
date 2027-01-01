@@ -13,7 +13,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/floating_panels.dart';
+import 'package:server_box/view/page/home/floating_panels.dart';
 import 'package:server_box/view/page/ssh/float.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';

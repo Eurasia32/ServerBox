@@ -1,4 +1,5 @@
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -67,7 +68,11 @@ abstract final class SpiCapabilities {
             ? nodesById[route.nodeId]
             : (hasNodeStore ? Stores.node.fetchOne(route.nodeId) : null);
         if (node == null || !seenKinds.add(node.kind)) continue;
-        final caps = ServerCapabilities.ofNodeKind(node.kind, granted: granted);
+        final caps = ServerCapabilities.ofNodeKind(
+          node.kind,
+          localSupported: LocalServer.isSupported,
+          granted: granted,
+        );
         if (caps == null) continue;
         acc = acc == null ? caps : UnionCapabilities(acc, caps);
       }
@@ -81,17 +86,23 @@ abstract final class SpiCapabilities {
     if (transports.isEmpty) {
       return ServerCapabilities.ofTransport(
         ServerTransport.ssh,
+        localSupported: LocalServer.isSupported,
         granted: granted,
       );
     }
     var acc = ServerCapabilities.ofTransport(
       transports.first,
+      localSupported: LocalServer.isSupported,
       granted: granted,
     );
     for (var i = 1; i < transports.length; i++) {
       acc = UnionCapabilities(
         acc,
-        ServerCapabilities.ofTransport(transports[i], granted: granted),
+        ServerCapabilities.ofTransport(
+          transports[i],
+          localSupported: LocalServer.isSupported,
+          granted: granted,
+        ),
       );
     }
     return acc;

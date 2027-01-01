@@ -1,8 +1,8 @@
 import 'package:server_box/core/route/route_draft.dart';
-import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/route/route_planner.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 
 /// How template routes from the canvas are merged onto each target server.

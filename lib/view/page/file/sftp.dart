@@ -15,6 +15,7 @@ import 'package:server_box/data/file/backend/sftp_escalation.dart';
 import 'package:server_box/data/file/backend/sftp_sudo.dart';
 import 'package:server_box/data/file/backend/sftp_timeout.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
+import 'package:server_box/data/file/file_error_classifier.dart';
 import 'package:server_box/data/file/file_preview.dart';
 import 'package:server_box/data/file/file_transport_coordinator.dart';
 import 'package:server_box/data/file/ssh_file_edit.dart';

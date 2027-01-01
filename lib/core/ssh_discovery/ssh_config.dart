@@ -1,9 +1,10 @@
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh/config.dart';
+import 'package:server_box/core/ssh_discovery/ssh_config_parser.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 
@@ -29,9 +30,6 @@ final class SshConfigDiscovery implements SshDiscovery {
   String get label => l10n.sshConfig;
 
   @override
-  IconData get icon => Icons.terminal;
-
-  @override
   bool get auto => true;
 
   @override
@@ -44,7 +42,7 @@ final class SshConfigDiscovery implements SshDiscovery {
   Future<SshDiscoveryRun> discover({String? input}) async {
     final List<SshHostDraft> servers;
     try {
-      servers = await SSHConfig.parseConfig(input);
+      servers = await SshConfigParser.parseConfig(input);
     } on FileSystemException catch (e) {
       if (!isPermissionDeniedError(e)) {
         rethrow;

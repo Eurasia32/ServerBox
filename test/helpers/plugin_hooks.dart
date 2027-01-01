@@ -5,6 +5,8 @@ import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+import 'fake_plugin_ffi_adapter.dart';
+
 /// An enabled plugin subscribed to [kinds], approved to guard actions if it
 /// [guards].
 ffi.PluginInfo hookedPlugin(
@@ -60,26 +62,8 @@ ffi.PluginInfo hookedPlugin(
   sourcePath: '/tmp/h',
 );
 
-class _TestCancel implements PluginCancelHandle {
-  final _cancelled = Completer<void>();
-
-  @override
-  bool get isCancelled => _cancelled.isCompleted;
-
-  @override
-  Future<void> get onCancel => _cancelled.future;
-
-  @override
-  void cancel() {
-    if (!isCancelled) _cancelled.complete();
-  }
-
-  @override
-  void dispose() {}
-}
-
 /// The one [hookedPlugin] loaded, and what the app told it.
-class RecordingHooks implements PluginFfiAdapter {
+base class RecordingHooks extends FakePluginFfiAdapter {
   RecordingHooks(
     this.kinds, {
     this.onGuard,
@@ -148,15 +132,9 @@ class RecordingHooks implements PluginFfiAdapter {
   }
 
   @override
-  Future<void> init(String rootDir) async {}
-
-  @override
   Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
     String locale,
   ) async => unresolvedGuards;
-
-  @override
-  PluginCancelHandle createCancelHandle() => _TestCancel();
 
   @override
   Future<List<String>> dispatchHook(
@@ -222,9 +200,6 @@ class RecordingHooks implements PluginFfiAdapter {
         ),
     ];
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Loaded extends PluginsNotifier {

@@ -1,4 +1,4 @@
-part of '../backup.dart';
+part of 'backup.dart';
 
 extension _SyncDestUi on SyncDestination {
   String get name => switch (this) {

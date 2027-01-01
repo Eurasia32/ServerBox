@@ -1,4 +1,4 @@
-part of '../home.dart';
+part of 'home.dart';
 
 /// Which tab is open: the pages the tabs are, moving between them, and
 /// where the app was left.

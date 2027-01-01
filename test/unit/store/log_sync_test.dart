@@ -13,7 +13,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
-import 'package:server_box/core/service/theme_host.dart';
 import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/model/container/type.dart';
@@ -27,6 +26,7 @@ import 'package:server_box/data/store/sync_recorder.dart';
 import 'package:server_box/data/store/sync_records.dart';
 import 'package:server_box/data/store/sync_skills.dart';
 import 'package:server_box/data/store/sync_themes.dart';
+import 'package:server_box/view/widget/theme_host.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/fsbt.dart';

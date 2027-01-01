@@ -14,14 +14,12 @@ import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+import '../../helpers/fake_plugin_ffi_adapter.dart';
 import '../../helpers/test_db.dart';
 
 /// Two plugins that are off, the first of them withdrawn since the backup.
-final class _OneWithdrawn implements PluginFfiAdapter {
+final class _OneWithdrawn extends FakePluginFfiAdapter {
   final turnedOn = <String>[];
-
-  @override
-  Future<void> init(String rootDir) async {}
 
   @override
   Future<List<ffi.PluginInfo>> list(String locale) async => [
@@ -63,9 +61,6 @@ final class _OneWithdrawn implements PluginFfiAdapter {
     }
     turnedOn.add(id);
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {

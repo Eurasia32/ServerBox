@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/lkc.dart';
 import 'package:server_box/data/model/app/feature.dart';
-import 'package:server_box/view/page/backup.dart';
+import 'package:server_box/view/page/backup/backup.dart';
 import 'package:server_box/view/page/bmc/credential/list.dart';
 import 'package:server_box/view/page/plugin/list.dart';
 import 'package:server_box/view/page/private_key/list.dart';

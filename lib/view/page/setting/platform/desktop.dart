@@ -5,10 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/service/desktop_startup.dart';
 import 'package:server_box/data/model/app/tray.dart';
+import 'package:server_box/data/provider/app/tray.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/setting/group.dart';
 import 'package:server_box/view/page/setting/helpers.dart';
-import 'package:server_box/view/tray.dart';
 
 final _trayReadingsPickProvider = NotifierProvider.autoDispose
     .family<_TrayReadingsPickNotifier, Set<String>, Object>(

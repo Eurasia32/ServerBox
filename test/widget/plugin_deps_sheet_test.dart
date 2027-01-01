@@ -27,17 +27,15 @@ import 'package:server_box/view/page/plugin/plugin_log_view.dart';
 import 'package:server_box/view/page/plugin/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
+import '../helpers/fake_plugin_ffi_adapter.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
 
-final class _SheetFfiAdapter implements PluginFfiAdapter {
+final class _SheetFfiAdapter extends FakePluginFfiAdapter {
   final List<List<String>> plannedTools = [];
   int autoPlanCalls = 0;
   Completer<void>? autoPlanGate;
   bool autoPlanCanAuto = true;
-
-  @override
-  Future<void> init(String rootDir) async {}
 
   @override
   Future<String> depsPlanInstall(
@@ -67,10 +65,6 @@ final class _SheetFfiAdapter implements PluginFfiAdapter {
       'canAutoInstall': allowAuto,
     });
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
 }
 
 PluginDepCheckReport _report({

@@ -22,22 +22,17 @@ import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 
+import '../../helpers/fake_plugin_ffi_adapter.dart';
+
 final class _PassthroughHttpOverrides extends HttpOverrides {}
 
-final class _FakeAssetFfiAdapter implements PluginFfiAdapter {
+final class _FakeAssetFfiAdapter extends FakePluginFfiAdapter {
   final Future<ffi.PluginAsset> Function(String pluginId, String path) onReadAsset;
   _FakeAssetFfiAdapter(this.onReadAsset);
 
   @override
-  Future<void> init(String rootDir) async {}
-
-  @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
       onReadAsset(pluginId, path);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
 }
 
 const _safeSvg =

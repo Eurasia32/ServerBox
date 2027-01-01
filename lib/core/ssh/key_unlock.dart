@@ -1,10 +1,7 @@
 import 'dart:async';
 
 import 'package:dartssh2/dartssh2.dart';
-import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh/key_passphrase.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
@@ -24,6 +21,15 @@ typedef PassphrasePrompt =
       required bool retry,
       required DialCancel withdrawn,
     });
+
+/// How an encrypted private key passphrase prompt reaches the user: installed
+/// at launch by `installPassphraseSheet`. Fails closed by throwing
+/// [PrivateKeyUnlock.lockedError] until installed.
+abstract final class PassphraseSheet {
+  static PassphrasePrompt show =
+      ({required keyName, required retry, required withdrawn}) async =>
+          throw PrivateKeyUnlock.lockedError(keyName);
+}
 
 /// Opening a private key that is stored encrypted.
 ///
@@ -170,7 +176,7 @@ abstract final class PrivateKeyUnlock {
         pem,
         cacheKey: cacheKey,
         keyName: keyName,
-        prompt: prompt ?? _showSheet,
+        prompt: prompt ?? PassphraseSheet.show,
         withdrawn: started.withdrawn,
         expectedGeneration: startGen,
       );
@@ -251,6 +257,9 @@ abstract final class PrivateKeyUnlock {
 
   /// [cancelled]: the person dismissed the prompt just now, which no other
   /// transport answers for them. A refusal remembered from before is not.
+  static SSHErr lockedError(String keyName, {bool cancelled = false}) =>
+      _locked(keyName, cancelled: cancelled);
+
   static SSHErr _locked(String keyName, {bool cancelled = false}) => SSHErr(
     type: SSHErrType.noPrivateKey,
     message: l10n.sshKeyLockedFmt(keyName),
@@ -338,61 +347,6 @@ abstract final class PrivateKeyUnlock {
     withdrawn.throwIfCancelled();
     if (current()) _declined[cacheKey] = pem;
     throw _locked(keyName);
-  }
-
-  static Future<String?> _showSheet({
-    required String keyName,
-    required bool retry,
-    required DialCancel withdrawn,
-  }) async {
-    final context = AppNavigator.context;
-    if (context == null || !context.mounted) throw _locked(keyName);
-
-    final controller = TextEditingController();
-    void Function()? disposeWithdrawn;
-    // Disposed with the field, not when the dialog answers. See [DisposeWith].
-    final answer = await context.showSheet<String>(
-      title: libL10n.authRequired,
-      onShown: (close) => disposeWithdrawn = withdrawn.listen(close),
-      childBuilder: (dialogContext) => DisposeWith(
-        notifiers: [controller],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(dialogContext.l10n.sshKeyUnlockTip(keyName)),
-            if (retry) ...[
-              const SizedBox(height: 8),
-              Text(
-                dialogContext.l10n.sshKeyPassphraseWrong,
-                style: TextStyle(
-                  color: Theme.of(dialogContext).colorScheme.error,
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Input(
-              controller: controller,
-              autoFocus: true,
-              obscureText: true,
-              label: libL10n.pwd,
-              icon: Icons.password,
-              suggestion: false,
-              onSubmitted: (_) =>
-                  Navigator.of(dialogContext).pop(controller.text),
-            ),
-          ],
-        ),
-      ),
-      actionsBuilder: (dialogContext) => [
-        Btn.cancel(onTap: () => Navigator.of(dialogContext).pop()),
-        Btn.ok(
-          onTap: () => Navigator.of(dialogContext).pop(controller.text),
-        ),
-      ],
-    );
-    disposeWithdrawn?.call();
-    return answer;
   }
 }
 

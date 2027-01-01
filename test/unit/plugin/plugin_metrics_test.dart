@@ -19,6 +19,8 @@ import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+import '../../helpers/fake_plugin_ffi_adapter.dart';
+
 final class _InMemoryMetricsBackend implements PluginMetricsBackend {
   final Map<String, int> revisions = {};
   final Map<String, Map<String, int>> ownerRevisions = {};
@@ -64,16 +66,13 @@ final class _InMemoryMetricsBackend implements PluginMetricsBackend {
   }
 }
 
-final class _StubInvokeFfiAdapter implements PluginFfiAdapter {
+final class _StubInvokeFfiAdapter extends FakePluginFfiAdapter {
   final List<ffi.PluginInvokeRequest> requests = [];
   final List<String?> hookTargets = [];
   final void Function(ffi.PluginInvokeRequest)? onInvoke;
   final void Function(String? targetId)? onHook;
 
   _StubInvokeFfiAdapter({this.onInvoke, this.onHook});
-
-  @override
-  Future<void> init(String rootDir) async {}
 
   @override
   Future<String> invoke(
@@ -100,9 +99,6 @@ final class _StubInvokeFfiAdapter implements PluginFfiAdapter {
     onHook?.call(targetId);
     return const ['acme.probe'];
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 ServerStatus _sampleStatus() {

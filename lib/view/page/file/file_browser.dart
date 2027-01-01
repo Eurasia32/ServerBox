@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/incoming.dart';
 import 'package:server_box/core/utils/drop_zones.dart';
+import 'package:server_box/data/file/file_error_classifier.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/app/theme_style.dart';
 import 'package:server_box/data/model/file/browse_path.dart';

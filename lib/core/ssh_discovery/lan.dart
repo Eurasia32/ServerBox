@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh_discovery/parse.dart';
@@ -35,9 +35,6 @@ final class LanSshDiscovery implements SshDiscovery {
 
   @override
   String get label => l10n.lan;
-
-  @override
-  IconData get icon => Icons.wifi;
 
   @override
   bool get auto => false;

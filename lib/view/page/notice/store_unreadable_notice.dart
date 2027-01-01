@@ -2,7 +2,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/utils/store_recovery.dart';
-import 'package:server_box/view/page/backup.dart';
+import 'package:server_box/view/page/backup/backup.dart';
 
 /// Why this launch started with no data, when it did (#1780).
 ///

@@ -8,6 +8,7 @@ import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/data/file/backend/scp_protocol.dart';
 import 'package:server_box/data/file/backend/sftp_escalation.dart';
+import 'package:server_box/data/file/file_error_classifier.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 

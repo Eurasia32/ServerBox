@@ -21,6 +21,7 @@ import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
+import 'package:server_box/view/widget/keyboard_interactive_sheet.dart';
 
 import '../helpers/idle_ssh_socket.dart';
 import '../helpers/route_fixture.dart';
@@ -32,10 +33,13 @@ late Spi _spiWithPassword;
 void main() {
   final en = AppLocalizationsEn();
   final libEn = LibLocalizationsEn();
+  late KeyboardInteractiveSheetCallback previousShow;
 
   setUp(() async {
     app_locale.l10n = en;
     await openTestDb();
+    previousShow = KeyboardInteractiveSheet.show;
+    installKeyboardInteractiveSheet();
     _spi = seedSshServer(
       name: 'Jump host',
       host: '192.0.2.1',
@@ -53,7 +57,10 @@ void main() {
     );
   });
 
-  tearDown(closeTestDb);
+  tearDown(() async {
+    KeyboardInteractiveSheet.show = previousShow;
+    await closeTestDb();
+  });
 
   test('unattended auth uses a saved password but declines a second factor', () {
     var requested = false;

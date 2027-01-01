@@ -19,6 +19,7 @@ import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+import '../../helpers/fake_plugin_ffi_adapter.dart';
 import '../../helpers/test_db.dart';
 
 ffi.PluginInfo _info({
@@ -105,14 +106,11 @@ final class _MapHttpAdapter implements HttpClientAdapter {
   }
 }
 
-final class _StubFfiAdapter implements PluginFfiAdapter {
+final class _StubFfiAdapter extends FakePluginFfiAdapter {
   final Map<String, ffi.PluginPreview> previews;
   final List<String> installedIds = [];
   final List<bool> approvePermissionsArgs = [];
   final List<String> revocations = [];
-
-  @override
-  Future<void> init(String rootDir) async {}
 
   @override
   Future<List<String>> setRevocations(String raw) async {
@@ -184,10 +182,6 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
     ];
     return next;
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
 }
 
 final class _FakePluginsNotifier extends PluginsNotifier {

@@ -50,7 +50,7 @@ const _fields = [
 ];
 
 /// Takes what the runtime would, as far as these tests go.
-class _Settings extends RecordingHooks {
+final class _Settings extends RecordingHooks {
   _Settings() : super(const [PluginHookKind.settingsChanged]);
 
   final checked = <Map<String, Object?>>[];

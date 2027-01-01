@@ -8,12 +8,26 @@ import 'package:server_box/core/ssh/adhoc_prompt.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/widget/adhoc_ssh_sheet.dart';
 
 import '../helpers/test_db.dart';
 
 void main() {
-  setUp(openTestDb);
-  tearDown(closeTestDb);
+  late AdHocSshCredentialPromptCallback previousShowCredential;
+  late AdHocSshSaveServerPromptCallback previousShowSaveServer;
+
+  setUp(() async {
+    await openTestDb();
+    previousShowCredential = AdHocSshSheet.showCredential;
+    previousShowSaveServer = AdHocSshSheet.showSaveServer;
+    installAdHocSshSheet();
+  });
+
+  tearDown(() async {
+    AdHocSshSheet.showCredential = previousShowCredential;
+    AdHocSshSheet.showSaveServer = previousShowSaveServer;
+    await closeTestDb();
+  });
 
   testWidgets('a stored key is offered by its name', (tester) async {
     Stores.key.put(

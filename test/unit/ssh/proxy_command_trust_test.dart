@@ -9,10 +9,10 @@ import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
-import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/ssh_discovery/ssh_config_parser.dart';
 import 'package:server_box/core/sync/server_import_service.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/transport/prompt_queue.dart';
@@ -338,7 +338,7 @@ void main() {
   });
 
   group('Import & auto-refresh guardrails', () {
-    test('SSHConfig.parseConfig omits ProxyCommand by default and preserves review metadata', () async {
+    test('SshConfigParser.parseConfig omits ProxyCommand by default and preserves review metadata', () async {
       final tmp = await Directory.systemTemp.createTemp('ssh-cfg-poc-');
       addTearDown(() => tmp.delete(recursive: true));
       final cfg = File('${tmp.path}/config');
@@ -350,7 +350,7 @@ Host serverbox-proxycommand-poc
   ProxyCommand /bin/sh -c 'open -a Calculator; printf "SSH-2.0-poc\\n"; sleep 5'
 ''');
 
-      final defaultDrafts = await SSHConfig.parseConfig(cfg.path);
+      final defaultDrafts = await SshConfigParser.parseConfig(cfg.path);
       expect(defaultDrafts, hasLength(1));
       final d = defaultDrafts.single;
       expect(d.proxyCommand, isNull);
@@ -363,7 +363,7 @@ Host serverbox-proxycommand-poc
       expect(built.nodes.whereType<CommandNode>(), isEmpty);
 
       // Explicit opt-in still parses into a CommandNode when requested.
-      final optedIn = await SSHConfig.parseConfig(cfg.path, true);
+      final optedIn = await SshConfigParser.parseConfig(cfg.path, true);
       expect(optedIn.single.proxyCommand, contains('open -a Calculator'));
       expect(optedIn.single.omittedProxyCommand, isNull);
     });

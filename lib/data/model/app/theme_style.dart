@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// The key is a field rather than the value's own name: the spelling is
 /// namespaced and dotted, so it is not an identifier. The keys this app
-/// declares to the shared theme code (`ThemeIcons` in `theme_host.dart`) are
+/// declares to the shared theme code (`ThemeIcons` in `lib/view/widget/theme_host.dart`) are
 /// the tabs' and these, so a symbol here is one a widget can look up without
 /// repeating the spelling.
 enum ThemeNavIcon {

@@ -7,8 +7,8 @@ import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/home_tab.dart';
-import 'package:server_box/view/page/macos_menu_bar.dart';
+import 'package:server_box/view/page/home/home_tab.dart';
+import 'package:server_box/view/page/home/macos_menu_bar.dart';
 
 import '../../helpers/test_db.dart';
 

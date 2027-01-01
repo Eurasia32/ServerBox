@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/route/route_planner.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 
 import '../../helpers/route_fixture.dart';

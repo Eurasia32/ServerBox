@@ -1,8 +1,4 @@
-import 'package:fl_lib/fl_lib.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:server_box/core/app_navigator.dart';
-import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/data/store/stores.dart';
+import 'package:flutter/widgets.dart';
 
 /// How to authenticate to a host the Agent wants to reach.
 ///
@@ -16,103 +12,6 @@ class AdHocSshCredential {
 
   final String? password;
   final String? keyId;
-}
-
-/// Asks the user how to authenticate to a host the Agent wants to connect to.
-///
-/// A dialog rather than a tool argument, and this is the whole point of it:
-/// `AgentCommand.arguments` is written into the conversation verbatim and
-/// persisted with it, so a password passed that way would sit in the
-/// transcript for as long as the conversation does — and go back to the model
-/// on every following turn. What the model gets instead is an opaque session
-/// id.
-///
-/// Lives beside `showHostKeyPrompt`, which reaches the screen the same way and
-/// for the same reason: the code that needs to ask is not a widget.
-///
-/// Returns null when the user declines, which the caller must treat as "do not
-/// connect" rather than "connect without a credential".
-Future<AdHocSshCredential?> promptAdHocSshCredential({
-  required String user,
-  required String host,
-  required int port,
-  BuildContext? context,
-}) async {
-  final ctx = context?.mounted == true ? context : AppNavigator.context;
-  if (ctx == null) {
-    Loggers.app.warning(
-      'Ad-hoc SSH credential prompt skipped: navigator context unavailable.',
-    );
-    return null;
-  }
-
-  final keys = Stores.key.fetch();
-  final controller = TextEditingController();
-  // The stored key in use, or null for the password. Not offered at all when
-  // there are no keys, so the common case stays one field.
-  final selectedKeyId = ValueNotifier<String?>(null);
-
-  // Disposed with the field, not when the dialog answers. See [DisposeWith].
-  return await ctx.showSheet<AdHocSshCredential>(
-    title: ctx.l10n.agentSshConnectTitle,
-    dismissible: false,
-    child: DisposeWith(
-      notifiers: [controller, selectedKeyId],
-      child: selectedKeyId.listenVal(
-        (keyId) => Builder(
-          builder: (context) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(ctx.l10n.agentSshConnectTip),
-              const SizedBox(height: 12),
-              SelectableText(
-                '$user@$host:$port',
-                style: const TextStyle(fontFamily: 'monospace'),
-              ),
-              const SizedBox(height: 12),
-              if (keys.isNotEmpty)
-                InputDropdown<String?>(
-                  value: keyId,
-                  label: ctx.l10n.agentAuthMethod,
-                  items: [null, for (final key in keys) key.id],
-                  itemText: (id) => id == null
-                      ? libL10n.pwd
-                      : keys.firstWhere((key) => key.id == id).name,
-                  onChanged: (value) {
-                    if (!context.mounted) return;
-                    selectedKeyId.value = value;
-                  },
-                ),
-              if (keyId == null)
-                Input(
-                  controller: controller,
-                  autoFocus: true,
-                  obscureText: true,
-                  label: libL10n.pwd,
-                  onSubmitted: (value) =>
-                      context.popSheet(AdHocSshCredential.password(value)),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
-    actionsBuilder: (dialogContext) => [
-      Btn.cancel(),
-      Btn.text(
-        text: libL10n.ok,
-        onTap: () {
-          final keyId = selectedKeyId.value;
-          dialogContext.pop(
-            keyId == null
-                ? AdHocSshCredential.password(controller.text)
-                : AdHocSshCredential.privateKey(keyId),
-          );
-        },
-      ),
-    ],
-  );
 }
 
 /// What the user decided to save an ad-hoc host as.
@@ -131,6 +30,57 @@ class AdHocServerSaveResult {
   final String? monitorPwd;
 }
 
+typedef AdHocSshCredentialPromptCallback =
+    Future<AdHocSshCredential?> Function({
+      required String user,
+      required String host,
+      required int port,
+      BuildContext? context,
+    });
+
+typedef AdHocSshSaveServerPromptCallback =
+    Future<AdHocServerSaveResult?> Function({
+      required String suggestedName,
+      String? suggestedMonitorAddr,
+      BuildContext? context,
+    });
+
+/// How ad-hoc SSH credential and save-server prompts reach the user: installed
+/// at launch by `installAdHocSshSheet`. Both fail closed (returning null) until
+/// installed.
+abstract final class AdHocSshSheet {
+  static AdHocSshCredentialPromptCallback showCredential =
+      ({required user, required host, required port, context}) =>
+          Future.value(null);
+
+  static AdHocSshSaveServerPromptCallback showSaveServer =
+      ({required suggestedName, suggestedMonitorAddr, context}) =>
+          Future.value(null);
+}
+
+/// Asks the user how to authenticate to a host the Agent wants to connect to.
+///
+/// A dialog rather than a tool argument, and this is the whole point of it:
+/// `AgentCommand.arguments` is written into the conversation verbatim and
+/// persisted with it, so a password passed that way would sit in the
+/// transcript for as long as the conversation does — and go back to the model
+/// on every following turn. What the model gets instead is an opaque session
+/// id.
+///
+/// Returns null when the user declines, which the caller must treat as "do not
+/// connect" rather than "connect without a credential".
+Future<AdHocSshCredential?> promptAdHocSshCredential({
+  required String user,
+  required String host,
+  required int port,
+  BuildContext? context,
+}) => AdHocSshSheet.showCredential(
+  user: user,
+  host: host,
+  port: port,
+  context: context,
+);
+
 /// Asks whether to keep an ad-hoc host as a server, and under what name.
 ///
 /// This dialog is the review step for saving, which is why `add_server` does
@@ -144,80 +94,8 @@ Future<AdHocServerSaveResult?> promptSaveAdHocServer({
   required String suggestedName,
   String? suggestedMonitorAddr,
   BuildContext? context,
-}) async {
-  final ctx = context?.mounted == true ? context : AppNavigator.context;
-  if (ctx == null) {
-    Loggers.app.warning(
-      'Save-server prompt skipped: navigator context unavailable.',
-    );
-    return null;
-  }
-
-  final name = TextEditingController(text: suggestedName);
-  final addr = TextEditingController(text: suggestedMonitorAddr ?? '');
-  final pwd = TextEditingController();
-  String? trimmed(TextEditingController c) {
-    final value = c.text.trim();
-    return value.isEmpty ? null : value;
-  }
-
-  return await ctx.showSheet<AdHocServerSaveResult>(
-    title: ctx.l10n.agentSaveServerTitle,
-    dismissible: false,
-    // All three disposed by the tree rather than after the `await`. The
-    // name field is autofocused, which is the case that reliably still
-    // has an animation running when the route is popped.
-    child: DisposeWith(
-      notifiers: [name, addr, pwd],
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(ctx.l10n.agentSaveServerTip),
-            const SizedBox(height: 12),
-            Input(
-              controller: name,
-              autoFocus: true,
-              label: libL10n.name,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              ctx.l10n.agentMonitorOptional,
-              style: TextStyle(color: ctx.theme.colorScheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 4),
-            Input(
-              controller: addr,
-              type: TextInputType.url,
-              label: libL10n.addr,
-              hint: 'http://127.0.0.1:3770',
-            ),
-            Input(
-              controller: pwd,
-              obscureText: true,
-              label: libL10n.pwd,
-            ),
-          ],
-        ),
-      ),
-    ),
-    actionsBuilder: (dialogContext) => [
-      Btn.cancel(),
-      Btn.text(
-        text: libL10n.save,
-        onTap: () {
-          final value = name.text.trim();
-          if (value.isEmpty) return;
-          dialogContext.pop(
-            AdHocServerSaveResult(
-              name: value,
-              monitorAddr: trimmed(addr),
-              monitorPwd: trimmed(pwd),
-            ),
-          );
-        },
-      ),
-    ],
-  );
-}
+}) => AdHocSshSheet.showSaveServer(
+  suggestedName: suggestedName,
+  suggestedMonitorAddr: suggestedMonitorAddr,
+  context: context,
+);

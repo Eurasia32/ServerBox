@@ -14,7 +14,7 @@ import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
-import 'package:server_box/view/page/backup.dart';
+import 'package:server_box/view/page/backup/backup.dart';
 import 'package:server_box/view/page/setting/group.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:shared_preferences/shared_preferences.dart';

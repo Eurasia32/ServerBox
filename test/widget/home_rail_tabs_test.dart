@@ -15,7 +15,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/view/page/home.dart';
+import 'package:server_box/view/page/home/home.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
 
 void main() {

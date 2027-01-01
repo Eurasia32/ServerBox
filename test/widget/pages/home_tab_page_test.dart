@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/view/page/agent/agent.dart';
 import 'package:server_box/view/page/file/tab.dart';
-import 'package:server_box/view/page/home_tab_page.dart';
+import 'package:server_box/view/page/home/home_tab_page.dart';
 import 'package:server_box/view/page/monitor/tab.dart';
 import 'package:server_box/view/page/remote_desktop/tab.dart';
 import 'package:server_box/view/page/server/tab/tab.dart';

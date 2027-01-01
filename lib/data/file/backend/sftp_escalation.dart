@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:server_box/data/file/file_error_classifier.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 
 /// What to do when the server says no.

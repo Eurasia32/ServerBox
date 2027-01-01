@@ -1,4 +1,4 @@
-part of '../home.dart';
+part of 'home.dart';
 
 /// What the navigation rail takes from the width a tab gets.
 ///

@@ -60,6 +60,9 @@ jobs:
       winget: ${{ steps.filter.outputs.winget }}
       linux_packaging: ${{ steps.filter.outputs.linux_packaging }}
       rust_packages: ${{ steps.filter.outputs.rust_packages }}
+      ssh_pqc_e2e: ${{ steps.filter.outputs.ssh_pqc_e2e }}
+      remote_desktop_e2e: ${{ steps.filter.outputs.remote_desktop_e2e }}
+      app_backup_e2e: ${{ steps.filter.outputs.app_backup_e2e }}
       # The paths the Rust jobs plan from (`scripts/ci/plan_tests.py rust`),
       # a JSON array; empty for everything.
       rust_files: ${{ steps.filter.outputs.rust_files }}
@@ -75,7 +78,7 @@ jobs:
 
           # Which filters are answered from the diff: all of them on a pull
           # request, none otherwise.
-          strict=' rust go rust_packages dart dart_analyze frontend docs website android docker winget linux_packaging workflows '
+          strict=' rust go rust_packages dart dart_analyze frontend docs website android docker winget linux_packaging workflows ssh_pqc_e2e remote_desktop_e2e app_backup_e2e '
 
           # A rename lists both paths. A path the PR deletes or renames away
           # is listed once more as `gone:<path>`, for the filters that care
@@ -208,6 +211,9 @@ jobs:
           emit linux_packaging '^\.github/workflows/(ci|build)\.yml$|^linux/packaging/|^scripts/release/(install-nfpm|package-linux-native|flathub)\.sh$'
           emit docker '^\.github/workflows/ci\.yml$|^monitor/(src/stacks/|src/container_backups\.rs$|src/api/(stacks|container_backups)\.rs$|tests/stacks_docker\.rs$|tests/apps/)|^crates/sbm_parser/src/(stack|container_backup)\.rs$'
           emit workflows '^\.github/(workflows|actions)/|^scripts/(ci/test_workflow_secrets\.py|release/android-signing\.sh)$'
+          emit ssh_pqc_e2e "$shared|^lib/core/ssh/|^lib/data/model/server/host_cert_authority\.dart$|^lib/src/rust/api/ssh_(asym|crypto)\.dart$|^crates/sbm_ffi/src/api/ssh_(asym|crypto)\.rs$|^crates/sbm_ffi/Cargo\.toml$|^Cargo\.(toml|lock)$|^scripts/ssh-pqc-e2e\.sh$|^test/e2e/ssh_pqc_openssh_e2e_test\.dart$"
+          emit remote_desktop_e2e "$shared|^lib/view/page/remote_desktop/|^lib/data/(provider|model/server|store)/remote_desktop\.dart$|^lib/src/rust/api/remote_desktop\.dart$|^crates/sbm_ffi/src/api/remote_desktop\.rs$|^crates/sbm_ffi/Cargo\.toml$|^third_party/ironrdp/|^Cargo\.(toml|lock)$|^scripts/remote-desktop-e2e\.sh$|^test/e2e/remote_desktop_e2e_test\.dart$"
+          emit app_backup_e2e "$shared|^lib/core/sync/|^lib/data/model/app/bak/|^lib/view/page/backup/|^lib/data/store/(local_sync_state|sync_record(er|s)|sync_skills|sync_themes)\.dart$|^lib/src/rust/api/backup\.dart$|^crates/sbm_ffi/src/api/backup\.rs$|^crates/sbm_ffi/Cargo\.toml$|^Cargo\.(toml|lock)$|^test/fixtures/backup/|^scripts/app-backup-e2e\.sh$|^test/e2e/(backup|segment)_sync_test\.dart$"
 
       # Which Dart tests run, and on how many runners
       # (`scripts/ci/plan_tests.py`): on a pull request, the ones whose own
@@ -1338,3 +1344,132 @@ jobs:
         with:
           path: test-timings.json
           key: dart-test-timings-${{ github.run_id }}
+
+  sshPqcE2e:
+    name: SSH PQC E2E
+    needs: changes
+    if: needs.changes.outputs.ssh_pqc_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          lfs: true
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-flutter
+        with:
+          cache: true
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: native/tailscale/go.mod
+          cache-dependency-path: native/tailscale/go.sum
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Install Linux build hook dependencies
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-unsafe-io \
+            pkg-config libgtk-3-dev libx11-dev libxi-dev
+
+      - uses: ./.github/actions/build-hook-cache
+        with:
+          step: restore
+
+      - name: Run SSH PQC E2E
+        run: scripts/ssh-pqc-e2e.sh
+
+  remoteDesktopE2e:
+    name: Remote Desktop E2E
+    needs: changes
+    if: needs.changes.outputs.remote_desktop_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          lfs: true
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-flutter
+        with:
+          cache: true
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: native/tailscale/go.mod
+          cache-dependency-path: native/tailscale/go.sum
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Install Linux build hook dependencies
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-unsafe-io \
+            pkg-config libgtk-3-dev libx11-dev libxi-dev
+
+      - uses: ./.github/actions/build-hook-cache
+        with:
+          step: restore
+
+      - name: Run Remote Desktop E2E
+        run: scripts/remote-desktop-e2e.sh
+
+  appBackupE2e:
+    name: App Backup E2E
+    needs: changes
+    if: needs.changes.outputs.app_backup_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          lfs: true
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-flutter
+        with:
+          cache: true
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: native/tailscale/go.mod
+          cache-dependency-path: native/tailscale/go.sum
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Install Linux build hook and backup E2E dependencies
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-unsafe-io \
+            pkg-config libgtk-3-dev libx11-dev libxi-dev \
+            rclone apache2-utils expect
+
+      - uses: ./.github/actions/build-hook-cache
+        with:
+          step: restore
+
+      # Ubuntu 24.04 ships age 1.1.1, which predates hybrid PQ
+      # mlkem768x25519 identities sealed by sync_engine; install age v1.3.2
+      # matching scripts/monitor-backup-e2e/go.mod.
+      - name: Install age v1.3.2 and run app backup E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install filippo.io/age/cmd/age@v1.3.2
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          scripts/app-backup-e2e.sh

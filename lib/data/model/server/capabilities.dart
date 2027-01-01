@@ -1,4 +1,3 @@
-import 'package:server_box/core/local/server.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/transport.dart';
@@ -84,25 +83,25 @@ abstract interface class ServerCapabilities {
   /// server; ignored for an SSH one, which answers for itself.
   static ServerCapabilities ofTransport(
     ServerTransport transport, {
+    required bool localSupported,
     MonitorAccess? granted,
   }) => switch (transport) {
     ServerTransport.ssh => const SshCapabilities(),
     ServerTransport.monitorHttp => MonitorHttpCapabilities(
       granted ?? MonitorAccess.none,
     ),
-    ServerTransport.local => LocalCapabilities(
-      supported: LocalServer.isSupported,
-    ),
+    ServerTransport.local => LocalCapabilities(supported: localSupported),
   };
 
   /// Capabilities for a single route destination [NodeKind] (#2107).
   static ServerCapabilities? ofNodeKind(
     NodeKind kind, {
+    required bool localSupported,
     MonitorAccess? granted,
   }) => switch (kind) {
     NodeKind.ssh => const SshCapabilities(),
     NodeKind.monitor => MonitorHttpCapabilities(granted ?? MonitorAccess.none),
-    NodeKind.local => LocalCapabilities(supported: LocalServer.isSupported),
+    NodeKind.local => LocalCapabilities(supported: localSupported),
     NodeKind.proxy ||
     NodeKind.tailscale ||
     NodeKind.tailcat ||

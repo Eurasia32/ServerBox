@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -342,13 +342,12 @@ final class SshDiscoveryException implements Exception {
 /// A way of finding SSH hosts to add as servers.
 ///
 /// The discovery view draws one tab per source in [available], from its
-/// [label], [icon] and [scope], and starts it the way it asks: by a button,
+/// [label] and [scope], and starts it the way it asks: by a button,
 /// at once ([auto]), or with a [credential].
 abstract interface class SshDiscovery {
   /// Stable across launches, for keys.
   String get id;
   String get label;
-  IconData get icon;
 
   /// Runs as soon as it is shown: reading it costs nothing.
   bool get auto;

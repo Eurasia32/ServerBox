@@ -2,13 +2,32 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:dartssh2/dartssh2.dart';
-import 'package:fl_lib/fl_lib.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:server_box/core/app_navigator.dart';
-import 'package:server_box/core/extension/context/locale.dart';
+import 'package:flutter/widgets.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
-import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+
+typedef KeyboardInteractiveSheetCallback =
+    Future<List<String>?> Function(
+      Spi spi,
+      SSHUserInfoRequest request, {
+      BuildContext? preferredContext,
+      required ValueChanged<VoidCallback> onDismissReady,
+      required VoidCallback onCancel,
+    });
+
+/// How a keyboard-interactive SSH prompt reaches the user: installed at launch
+/// by `installKeyboardInteractiveSheet`. Fails closed (returns null) until
+/// installed.
+abstract final class KeyboardInteractiveSheet {
+  static KeyboardInteractiveSheetCallback show =
+      (
+        _,
+        _, {
+        preferredContext,
+        required onDismissReady,
+        required onCancel,
+      }) async => null;
+}
 
 /// Returns [client]'s trimmed authenticated username, or null when blank or
 /// when [client] is a partial test double that does not implement `username`.
@@ -182,7 +201,7 @@ abstract final class KeyboardInteractiveAuth {
 
     _activeRequest = queued;
     try {
-      final pendingResponses = await _showSheet(
+      final pendingResponses = await KeyboardInteractiveSheet.show(
         queued.spi,
         queued.request,
         preferredContext: queued.preferredContext,
@@ -247,7 +266,7 @@ abstract final class KeyboardInteractiveAuth {
       if (!usedStoredPassword &&
           password != null &&
           password.isNotEmpty &&
-          _isAccountPasswordPrompt(prompt)) {
+          isAccountPasswordPrompt(prompt)) {
         responses[i] = password;
         usedStoredPassword = true;
       } else {
@@ -266,15 +285,15 @@ abstract final class KeyboardInteractiveAuth {
   /// Whether [request] asks for the account's password, which a stored one
   /// answers.
   static bool asksPassword(SSHUserInfoRequest request) =>
-      request.prompts.any(_isAccountPasswordPrompt);
+      request.prompts.any(isAccountPasswordPrompt);
 
-  static bool _isAccountPasswordPrompt(SSHUserInfoPrompt prompt) {
+  static bool isAccountPasswordPrompt(SSHUserInfoPrompt prompt) {
     if (prompt.echo) return false;
 
     final normalized = _normalizePrompt(prompt.promptText);
     if (normalized.isEmpty) return false;
 
-    if (_isOtpPrompt(prompt)) return false;
+    if (isOtpPrompt(prompt)) return false;
 
     const passwordChangeMarkers = [
       'new password',
@@ -309,7 +328,7 @@ abstract final class KeyboardInteractiveAuth {
     return passwordMarkers.any(normalized.contains);
   }
 
-  static bool _isOtpPrompt(SSHUserInfoPrompt prompt) {
+  static bool isOtpPrompt(SSHUserInfoPrompt prompt) {
     final normalized = _normalizePrompt(prompt.promptText);
     const otpMarkers = [
       'one-time',
@@ -331,83 +350,12 @@ abstract final class KeyboardInteractiveAuth {
   }
 
   static String _normalizePrompt(String value) {
-    return _sanitize(
+    return sanitizePromptText(
       value,
     ).toLowerCase().replaceAll(RegExp(r'[\s:：]+'), ' ').trim();
   }
 
-  static Future<List<String>?> _showSheet(
-    Spi spi,
-    SSHUserInfoRequest request, {
-    BuildContext? preferredContext,
-    required ValueChanged<VoidCallback> onDismissReady,
-    required VoidCallback onCancel,
-  }) async {
-    // Never open a dialog once the engine is detaching. On a desktop also with
-    // the window hidden: it is found there afterwards.
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.detached) {
-      return null;
-    }
-    if (!isDesktop && !isAppForeground()) return null;
-
-    final context = preferredContext?.mounted == true
-        ? preferredContext
-        : AppNavigator.context;
-    if (context == null || !context.mounted) return null;
-
-    final fieldsKey = GlobalKey<_KeyboardInteractiveFieldsState>();
-    final requestName = _sanitize(request.name);
-    final instruction = _sanitize(request.instruction);
-    final title = requestName.isNotEmpty ? requestName : libL10n.authRequired;
-
-    return await context.showSheet<List<String>>(
-      title: title,
-      titleMaxLines: 2,
-      dismissible: false,
-      // Its own handle: a prompt raised over this one shares its route, and a
-      // pop would take that one and leave this up.
-      onShown: onDismissReady,
-      childBuilder: (dialogContext) => _KeyboardInteractiveFields(
-        key: fieldsKey,
-        spi: spi,
-        instruction: instruction,
-        prompts: request.prompts,
-        onSubmit: () => Navigator.of(
-          dialogContext,
-        ).pop(fieldsKey.currentState?.responses),
-      ),
-      actionsBuilder: (dialogContext) => [
-        Btn.cancel(
-          onTap: () {
-            onCancel();
-            Navigator.of(dialogContext).pop();
-          },
-        ),
-        Btn.ok(
-          onTap: () => Navigator.of(
-            dialogContext,
-          ).pop(fieldsKey.currentState?.responses),
-        ),
-      ],
-    );
-  }
-
-  static String _promptLabel(SSHUserInfoPrompt prompt, int index) {
-    if (_isOtpPrompt(prompt)) return l10n.sshVerificationCode;
-    if (_isAccountPasswordPrompt(prompt)) return libL10n.pwd;
-
-    final label = _sanitize(prompt.promptText);
-    if (label.isNotEmpty) return label;
-    return '${libL10n.authRequired} ${index + 1}';
-  }
-
-  static String? _promptHint(SSHUserInfoPrompt prompt) {
-    if (!_isOtpPrompt(prompt) && !_isAccountPasswordPrompt(prompt)) return null;
-    final hint = _sanitize(prompt.promptText);
-    return hint.isEmpty ? null : hint;
-  }
-
-  static String _sanitize(String value) {
+  static String sanitizePromptText(String value) {
     final sanitized = value.replaceAll(
       RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]'),
       '',
@@ -468,88 +416,5 @@ class _PreparedKeyboardInteractiveRequest {
       merged[pendingIndexes[i]] = pendingResponses[i];
     }
     return [for (final response in merged) response!];
-  }
-}
-
-class _KeyboardInteractiveFields extends StatefulWidget {
-  final Spi spi;
-  final String instruction;
-  final List<SSHUserInfoPrompt> prompts;
-  final VoidCallback onSubmit;
-
-  const _KeyboardInteractiveFields({
-    super.key,
-    required this.spi,
-    required this.instruction,
-    required this.prompts,
-    required this.onSubmit,
-  });
-
-  @override
-  State<_KeyboardInteractiveFields> createState() =>
-      _KeyboardInteractiveFieldsState();
-}
-
-class _KeyboardInteractiveFieldsState
-    extends State<_KeyboardInteractiveFields> {
-  late final List<TextEditingController> _controllers = [
-    for (var i = 0; i < widget.prompts.length; i++) TextEditingController(),
-  ];
-
-  List<String> get responses => [
-    for (final controller in _controllers) controller.text,
-  ];
-
-  @override
-  void dispose() {
-    for (final controller in _controllers) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${libL10n.server}: ${widget.spi.name}'),
-            if (widget.instruction.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              SelectableText(widget.instruction),
-            ],
-            const SizedBox(height: 12),
-            for (var i = 0; i < widget.prompts.length; i++) ...[
-              Input(
-                key: ValueKey('ssh-keyboard-interactive-$i'),
-                controller: _controllers[i],
-                label: KeyboardInteractiveAuth._promptLabel(
-                  widget.prompts[i],
-                  i,
-                ),
-                hint: KeyboardInteractiveAuth._promptHint(widget.prompts[i]),
-                autoFocus: i == 0,
-                obscureText: !widget.prompts[i].echo,
-                type: widget.prompts[i].echo
-                    ? TextInputType.text
-                    : TextInputType.visiblePassword,
-                action: i == widget.prompts.length - 1
-                    ? TextInputAction.done
-                    : TextInputAction.next,
-                suggestion: false,
-                onSubmitted: i == widget.prompts.length - 1
-                    ? (_) => widget.onSubmit()
-                    : null,
-              ),
-              if (i != widget.prompts.length - 1) const SizedBox(height: 8),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 }

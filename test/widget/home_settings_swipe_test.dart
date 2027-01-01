@@ -9,7 +9,7 @@ import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/home.dart';
+import 'package:server_box/view/page/home/home.dart';
 import 'package:server_box/view/page/setting/entry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

@@ -495,6 +495,19 @@ final class BakSyncer extends SyncIface<MergeableBackup, Object?> {
   @visibleForTesting
   static Future<void> Function()? beforeForgetCheckpointForTest;
 
+  @visibleForTesting
+  static void resetForTest() {
+    keyForTest = null;
+    beforeForgetCheckpointForTest = null;
+    remoteTooNew.value = null;
+    bakSync.lastFailure.value = null;
+    bakSync._remote = null;
+    bakSync._themeBlobs = null;
+    bakSync._key = null;
+    bakSync._inheriting.clear();
+    bakSync._suppressedCheckpoint = null;
+  }
+
   /// When the user last changed anything that gets synced.
   ///
   /// [Stores.lastModTime] is already the number sync uses to decide which side

@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh_discovery/lan.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
@@ -17,7 +16,6 @@ void main() {
     test('exposes static metadata and platform support', () {
       expect(discovery.id, 'lan');
       expect(discovery.label, l10n.lan);
-      expect(discovery.icon, Icons.wifi);
       expect(discovery.auto, isFalse);
       expect(discovery.credential, isNull);
       expect(

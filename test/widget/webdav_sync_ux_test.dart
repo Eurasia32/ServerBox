@@ -19,7 +19,7 @@ import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
-import 'package:server_box/view/page/backup.dart';
+import 'package:server_box/view/page/backup/backup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webdav_client_plus/webdav_client_plus.dart';
 

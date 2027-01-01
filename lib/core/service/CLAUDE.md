@@ -1,4 +1,31 @@
-# Watch and home-screen widgets
+# Core Services (`lib/core/service/`)
+
+Low-level platform, diagnostics, geolocation, and companion-sync services that stay independent of `lib/view/`, `lib/data/provider/`, `lib/data/file/`, `lib/data/terminal/`, and Riverpod.
+
+## Inventory
+
+- **Companion sync**
+  - `lib/core/service/watch_sync.dart` (`WatchSync`), `lib/core/service/watch_sync_codec.dart`, `lib/core/service/watch_sync_legacy.dart`
+  - `lib/core/service/widget_sync.dart` (`WidgetSync`), `lib/core/service/widget_sync_legacy.dart`
+  - `lib/core/service/scoped_token.dart` (`ScopedToken`, `ServerDeletionGuard`, `MonitorStoreDebouncer`, `BoundedBackoffRetry`, `PendingLegacyJournal`)
+- **Diagnostics and crash reporting**
+  - `lib/core/service/crash_report.dart` (`CrashReport`)
+  - `lib/core/service/diagnostics_upload.dart` (`DiagnosticsUpload`, `SentrySink`)
+  - `lib/core/service/diagnostics_platform.dart`
+  - `lib/core/service/known_identifiers.dart` (`KnownIdentifiers`)
+  - `lib/core/service/native_exit.dart` (`NativeExitReport`)
+  - `lib/core/service/report_filter.dart`
+  - `lib/core/service/tombstone.dart` (`Tombstone`)
+- **IP geolocation and self-address**
+  - `lib/core/service/geo_bundle.dart` (`GeoBundle`)
+  - `lib/core/service/geo_data.dart` (`GeoData`)
+  - `lib/core/service/ip_geo.dart` (`IpGeo`)
+  - `lib/core/service/self_addr.dart` (`SelfAddr`)
+- **Desktop startup and iOS background hold**
+  - `lib/core/service/desktop_startup.dart` (`DesktopStartup`, `LaunchAtLoginClient`)
+  - `lib/core/service/in_flight_work.dart` (`InFlightWork`)
+
+## Companion sync
 
 All three surfaces — watch app, complication, iOS, macOS and Android home widgets — read a monitor agent's `/api/v1/metrics` and `/metrics/history` directly, with a scoped read-only credential this app minted. None speaks to the app at request time.
 

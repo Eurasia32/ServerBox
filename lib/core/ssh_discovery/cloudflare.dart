@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
@@ -26,9 +26,6 @@ final class CloudflareDiscovery implements SshDiscovery {
 
   @override
   String get label => 'Cloudflare';
-
-  @override
-  IconData get icon => Icons.cloud_outlined;
 
   @override
   bool get auto => false;
