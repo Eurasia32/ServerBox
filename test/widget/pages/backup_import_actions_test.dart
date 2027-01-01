@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/sync/server_import_service.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -20,10 +21,10 @@ import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/route/topology.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/store/pending_ref.dart';
-import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/backup/import_actions.dart';
@@ -63,13 +64,19 @@ void main() {
   });
 
   Future<(BuildContext, WidgetRef)> pumpHost(WidgetTester tester) async {
-    final container = ProviderContainer();
+    final container = ProviderContainer(
+      overrides: [
+        // Avoid live TCP dials to imported fixture hosts when StoreReload
+        // refreshes servers inside a fake-async widget test.
+        serverLifecycleProvider.overrideWithValue(ServerLifecycle()),
+      ],
+    );
     AppContainer.reset();
     final unbind = AppContainer.bind(container);
     installStoreReload();
     addTearDown(() {
       unbind();
-      StoreReload.reload = null;
+      installStoreReload();
       container.dispose();
     });
     late BuildContext ctx;
@@ -79,7 +86,7 @@ void main() {
         container: container,
         child: MaterialApp(
           locale: const Locale('en'),
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Consumer(
             builder: (context, widgetRef, _) {
