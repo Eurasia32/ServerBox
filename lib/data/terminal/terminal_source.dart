@@ -111,6 +111,22 @@ final class LocalSource extends TerminalSource {
     return tail.isEmpty ? null : tail;
   }
 
+  /// Whether [id] identifies a local host or Linux rootfs terminal source.
+  static bool isLocalId(String id) =>
+      id == LocalDevice.id || id.startsWith('$rootfsId/');
+
+  /// Human-readable label for a [LocalSource.id], or null if [id] is not a
+  /// local/rootfs source id.
+  static String? labelOfId(String id) {
+    if (id == LocalDevice.id) return libL10n.device;
+    if (!id.startsWith('$rootfsId/')) return null;
+    final pid = profileIdOf(id);
+    final profile = pid == null
+        ? Rootfs.selected
+        : Rootfs.profiles.firstWhereOrNull((e) => e.id == pid);
+    return profile?.label ?? 'Linux';
+  }
+
   /// Whatever the shell inherits, unless it is a guest — inside the rootfs
   /// Android's `PATH` names directories that do not exist, and a shell that
   /// took it would find none of its own tools.
@@ -132,9 +148,9 @@ final class LocalSource extends TerminalSource {
 /// container's terminal — rather than a shell on a machine in the list.
 ///
 /// Its own kind because nothing a server offers applies inside it. Snippets
-/// that name the server, its sudo password, its files, tmux and the Agent all
-/// act on the host, while what is typed here reaches the guest; so the
-/// terminal page, which offers those where it has a server, finds none here.
+/// that name the server, its sudo password, its files and tmux all act on the
+/// host, while what is typed here reaches the guest; so the terminal page,
+/// which offers those where it has a server, finds none here.
 ///
 /// [connect] makes a new source of the console's one shell each time: a
 /// console's ticket is good for one connection, so the terminal page's
@@ -145,6 +161,12 @@ final class ConsoleSource extends TerminalSource {
     required this.label,
     required this.connect,
   });
+
+  /// Prefix shared by virtual-machine and container console source ids.
+  static const idPrefix = 'virt-console:';
+
+  /// Whether [id] identifies a guest [ConsoleSource].
+  static bool isConsoleId(String id) => id.startsWith(idPrefix);
 
   @override
   final String id;

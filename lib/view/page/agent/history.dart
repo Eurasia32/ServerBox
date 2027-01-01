@@ -13,6 +13,7 @@ import 'package:server_box/data/provider/ai/agent_chat_archive.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/remote_agent.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/agent/activity.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 
@@ -251,7 +252,10 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     if (_scope != null) return null;
     final id = AgentScope.terminalServerOf(chat);
     if (id == null) return null;
-    return Stores.server.fetchOneRaw(id)?.name ?? context.l10n.agentSshTerminal;
+    return Stores.server.fetchOneRaw(id)?.name ??
+        LocalSource.labelOfId(id) ??
+        TerminalHosts.of(id)?.serverName ??
+        context.l10n.agentSshTerminal;
   }
 
   bool _running(ChatMeta chat) => Chats.openOf(chat.id)?.running.value ?? false;
@@ -896,7 +900,10 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     for (final chat in chats) {
       final id = AgentScope.terminalServerOf(chat);
       if (id == null || !seenIds.add(id)) continue;
-      final knownName = Stores.server.fetchOneRaw(id)?.name;
+      final knownName =
+          Stores.server.fetchOneRaw(id)?.name ??
+          LocalSource.labelOfId(id) ??
+          TerminalHosts.of(id)?.serverName;
       if (knownName != null) {
         servers.add((id: id, name: knownName));
       } else {
