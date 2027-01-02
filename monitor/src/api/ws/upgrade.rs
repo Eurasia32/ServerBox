@@ -8,23 +8,32 @@
 //! `start_with` with that one line changed, and [`WsSink`] its sink (whose
 //! constructor ntex keeps to itself).
 //!
-//! It differs in one more way: the connection runs on a task of its own and
-//! [`start`] returns once the handshake is sent, so a caller can commit what
-//! the upgrade consumed (a ticket) without waiting for the socket to close.
+//! It differs in two more ways:
 //!
-//! TODO: remove once ntex lets the caller set the limit, and go back to
-//! `ntex::web::ws::start`.
+//! - The connection runs on a task of its own and [`start`] returns once the
+//!   handshake is sent, so a caller can commit what the upgrade consumed (a
+//!   ticket) without waiting for the socket to close.
+//! - [`serve`] takes the place of ntex's `Dispatcher`, which reads no frame
+//!   while its output waits for the peer. A shell or a relay that sends
+//!   without end keeps it waiting, and the Ctrl-C or close meant to stop it
+//!   was not read.
+//!
+//! TODO: remove once ntex lets the caller set the limit and reads while output
+//! waits, and go back to `ntex::web::ws::start`.
 
 use crate::api::WebError;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
 use std::{fmt, rc::Rc};
 
 use ntex::codec::{Decoder, Encoder};
 use ntex::http::{StatusCode, body::BodySize, h1, header};
-use ntex::io::{DispatchItem, IoConfig, IoRef, Reason, Waiter};
+use ntex::io::{DispatchItem, IoBoxed, IoConfig, IoRef, IoStatusUpdate, Reason, Waiter};
 use ntex::service::{BindCtx, Ctx, Pipeline, ReadyNotifier, Service};
-use ntex::time::{Millis, Seconds, sleep};
+use ntex::time::{Millis, Seconds, Sleep, sleep};
 use ntex::util::{BytePages, BytesMut, select};
 use ntex::web::ws::{Frame, Message, subprotocols};
 use ntex::web::{HttpRequest, HttpResponse};
@@ -38,6 +47,11 @@ use tokio::sync::mpsc::error::{SendError, TrySendError};
 /// agent sends at once (the app's relay writes 64 KiB, a terminal paste a
 /// few), and a bound on what one frame can make the agent hold in memory.
 pub const MAX_FRAME: usize = 4 << 20;
+
+/// The unsent output past which no more frames are read. What the agent sends
+/// by itself waits for room long before ([`WsSink::send`]); this bounds the
+/// answers to a client that sends pings and reads nothing.
+const MAX_UNSENT: usize = 4 << 20;
 
 /// How long a close we sent waits for the peer's before the connection is
 /// closed: ntex's default.
@@ -86,9 +100,123 @@ where
 
     let srv = Pipeline::new(sink.clone(), DispatchService { srv: service(sink.clone()) });
     rt::spawn_detached(async move {
-        let _ = ntex::io::Dispatcher::new(io, sink, srv).await;
+        serve(io, sink, srv).await;
     });
     Ok(HttpResponse::new(StatusCode::OK))
+}
+
+/// Runs a connection: its frames to [srv] in the order they came, each without
+/// waiting for the last to finish, and the answers back, until either side
+/// ends it. Frames wait only while [srv] is not ready or [`MAX_UNSENT`] is
+/// reached.
+async fn serve<E: fmt::Debug + 'static>(io: IoBoxed, sink: WsSink, srv: Connection<E>) {
+    let calls = Rc::new(Calls::default());
+    let mut leaving = None;
+    let reason = poll_fn(|cx| poll_frames(&io, &sink, &srv, &calls, &mut leaving, cx)).await;
+
+    // Bounded: a call that never finishes must not keep the socket open. One
+    // that takes longer goes on by itself.
+    let stop = async {
+        let answer = srv.call(DispatchItem::Stop(reason)).await;
+        calls.answer(&io, &sink, answer);
+        poll_fn(|cx| {
+            io.register_dispatch(cx);
+            if calls.waiting.get() == 0 { Poll::Ready(()) } else { Poll::Pending }
+        })
+        .await;
+    };
+    select(sleep(io.cfg().shutdown_timeout()), stop).await;
+    srv.shutdown().await;
+    let _ = io.shutdown().await;
+}
+
+type Connection<E> = Pipeline<DispatchItem<WsSink>, Option<Message>, WsError<E>>;
+
+/// The calls [`serve`] made.
+#[derive(Default)]
+struct Calls {
+    /// How many have not finished.
+    waiting: Cell<usize>,
+    /// Why the connection has to end: a call failed.
+    failed: RefCell<Option<Reason<WsSink>>>,
+}
+
+impl Calls {
+    fn answer<E>(&self, io: &IoRef, sink: &WsSink, answer: Result<Option<Message>, WsError<E>>) {
+        let failed = match answer {
+            Ok(None) => return,
+            Ok(Some(message)) => match io.encode(message, sink) {
+                Ok(()) => return,
+                Err(e) => Reason::Encoder(e),
+            },
+            Err(_) => Reason::Service,
+        };
+        self.failed.borrow_mut().get_or_insert(failed);
+    }
+}
+
+/// Passes on every frame there is. Ready with the reason to stop.
+fn poll_frames<E: 'static>(
+    io: &IoBoxed,
+    sink: &WsSink,
+    srv: &Connection<E>,
+    calls: &Rc<Calls>,
+    leaving: &mut Option<Sleep>,
+    cx: &mut Context<'_>,
+) -> Poll<Reason<WsSink>> {
+    loop {
+        if let Some(reason) = calls.failed.borrow_mut().take() {
+            return Poll::Ready(reason);
+        }
+        // Polled whatever is unsent: ntex's backpressure, which holds back
+        // `WsSink::send`, ends only in a poll after the output drained.
+        if io.is_wr_backpressure()
+            && io.poll_flush(cx, false).is_pending()
+            && io.with_write_dst(|unsent| unsent.len()) >= MAX_UNSENT
+        {
+            return Poll::Pending;
+        }
+        match srv.poll_ready(cx) {
+            Poll::Ready(Ok(())) => *leaving = None,
+            Poll::Ready(Err(_)) => return Poll::Ready(Reason::Service),
+            Poll::Pending => {
+                let Poll::Ready(IoStatusUpdate::PeerGone(error)) = io.poll_read_pause(cx) else {
+                    return Poll::Pending;
+                };
+                // What the peer sent before it left is still passed on, if the
+                // service takes it in time.
+                if io.read_dst_size() != 0 {
+                    let limit = leaving.get_or_insert_with(|| sleep(io.cfg().shutdown_timeout()));
+                    ready!(limit.poll_elapsed(cx));
+                }
+                return Poll::Ready(Reason::Io(error));
+            }
+        }
+        match io.decode(sink) {
+            Ok(Some(frame)) => {
+                let mut call = srv.call_static(DispatchItem::Item(frame));
+                // Started here, so that calls start in the order of the frames.
+                if let Poll::Ready(answer) = Pin::new(&mut call).poll(cx) {
+                    calls.answer(io, sink, answer);
+                    continue;
+                }
+                calls.waiting.set(calls.waiting.get() + 1);
+                let (io, sink, calls) = (io.get_ref(), sink.clone(), calls.clone());
+                rt::spawn_detached(async move {
+                    let answer = call.await;
+                    calls.answer(&io, &sink, answer);
+                    calls.waiting.set(calls.waiting.get() - 1);
+                    io.notify_dispatcher();
+                });
+            }
+            Ok(None) => match ready!(io.poll_read_more(cx)) {
+                Ok(Some(())) => {}
+                Ok(None) => return Poll::Ready(Reason::Io(None)),
+                Err(e) => return Poll::Ready(Reason::Io(Some(e))),
+            },
+            Err(e) => return Poll::Ready(Reason::Decoder(e)),
+        }
+    }
 }
 
 /// An HTTP token (RFC 9110 5.6.2), what a subprotocol must be.
