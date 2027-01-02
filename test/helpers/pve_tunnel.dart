@@ -26,5 +26,8 @@ class _SocketChannel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => _socket;
 
   @override
+  Future<void> flush() => _socket.flush();
+
+  @override
   Future<void> close() async => _socket.destroy();
 }

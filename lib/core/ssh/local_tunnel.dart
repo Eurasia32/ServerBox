@@ -20,6 +20,10 @@ typedef SshTunnelTargetDialer =
 abstract interface class SshTunnelChannel {
   Stream<List<int>> get stream;
   StreamSink<List<int>> get sink;
+
+  /// Completes once what [sink] was given has gone out, as far as the other
+  /// end takes it: what a source is paced by, for [sink] keeps all it is given.
+  Future<void> flush();
   Future<void> close();
 }
 
@@ -391,6 +395,9 @@ class DartSshTunnelChannel implements SshTunnelChannel {
 
   @override
   StreamSink<List<int>> get sink => _channel.sink;
+
+  @override
+  Future<void> flush() => _channel.flush();
 
   /// Before the server is done, both ways at once: an end of file alone tells
   /// it that nothing more comes, and it sends the rest of a download that

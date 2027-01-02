@@ -167,6 +167,9 @@ class _Channel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => toServer.sink;
 
   @override
+  Future<void> flush() async {}
+
+  @override
   Future<void> close() async {
     closed = true;
     await fromServer.close();

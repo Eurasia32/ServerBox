@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -76,6 +77,36 @@ void main() {
       await ssh.channels.single.closed.future.timeout(
         const Duration(seconds: 5),
       );
+    });
+
+    test('a socket is read no faster than its channel takes it', () async {
+      // An upload through a forward (an image to PVE) was read into memory as
+      // fast as the local end wrote it.
+      final held = _HeldChannel();
+      final dialer = ServerTcpDialer(
+        spi: _sshOnly(),
+        ssh: () async => ServerTcpSsh(
+          forward: (_, _) async => held,
+          done: Completer<void>().future,
+        ),
+      );
+      addTearDown(dialer.close);
+      final socket = await dialer.connect('db.internal', 5432);
+      addTearDown(socket.destroy);
+
+      const size = 32 * 1024 * 1024;
+      socket.add(Uint8List(size));
+      await held.flushing.future.timeout(const Duration(seconds: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      // One read takes all the loopback's buffers hold, a few MiB.
+      expect(held.taken, lessThan(size ~/ 2));
+
+      held.release();
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (held.taken < size && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(held.taken, size);
     });
 
     test('a loopback tunnel carries each accepted socket', () async {
@@ -560,9 +591,45 @@ class _SocketChannel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => _socket;
 
   @override
+  Future<void> flush() => _socket.flush();
+
+  @override
   Future<void> close() async {
     _socket.destroy();
     if (!closed.isCompleted) closed.complete();
+  }
+}
+
+/// Takes what it is given, and has sent none of it until [release].
+class _HeldChannel implements SshTunnelChannel {
+  _HeldChannel() {
+    _input.stream.listen((chunk) => taken += chunk.length);
+  }
+
+  final _input = StreamController<List<int>>(sync: true);
+  final _output = StreamController<List<int>>();
+  final _released = Completer<void>();
+  final flushing = Completer<void>();
+  var taken = 0;
+
+  void release() => _released.complete();
+
+  @override
+  Stream<List<int>> get stream => _output.stream;
+
+  @override
+  StreamSink<List<int>> get sink => _input.sink;
+
+  @override
+  Future<void> flush() {
+    if (!flushing.isCompleted) flushing.complete();
+    return _released.future;
+  }
+
+  @override
+  Future<void> close() async {
+    unawaited(_input.close());
+    unawaited(_output.close());
   }
 }
 

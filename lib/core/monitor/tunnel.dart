@@ -74,6 +74,7 @@ class MonitorTunnelChannel implements SshTunnelChannel {
 
   /// Waits until the outbound WebSocket stream can accept more frames (or the
   /// channel finishes), applying backpressure for chunked writers.
+  @override
   Future<void> flush() {
     if (_finished) {
       final err = _failureError;

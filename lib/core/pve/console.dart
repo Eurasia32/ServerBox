@@ -147,10 +147,13 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
 
   final PveConsoleLink _link;
   late final PveConsoleWriter _writer;
-  final _outgoing = StreamController<List<int>>();
+  late final _outgoing = StreamController<List<int>>(onResume: _sentAll);
   late final StreamSubscription<List<int>> _sending;
   late final StreamController<List<int>> _incoming;
   Completer<void>? _resumed;
+
+  /// Completed once [_outgoing] is empty: what [flush] waits on.
+  Completer<void>? _drained;
   final _done = Completer<void>();
   var _closed = false;
 
@@ -162,6 +165,19 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
 
   @override
   StreamSink<List<int>> get sink => _outgoing.sink;
+
+  @override
+  Future<void> flush() async {
+    // What was just added reaches the writer first, which pauses for it.
+    await null;
+    if (_closed || !_outgoing.isPaused) return;
+    await (_drained ??= Completer<void>()).future;
+  }
+
+  void _sentAll() {
+    _drained?.complete();
+    _drained = null;
+  }
 
   /// Reads the console for as long as [stream] is listened to, waiting
   /// while it is paused.
@@ -188,6 +204,7 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
     if (_closed) return;
     _closed = true;
     _resumed?.complete();
+    _sentAll();
     // Cancelled rather than closed: `SshTunnelBridge` pipes the local socket
     // into [sink], and closing a controller with an `addStream` in progress
     // throws. Cancelling ends that `addStream` instead, and the pipe then

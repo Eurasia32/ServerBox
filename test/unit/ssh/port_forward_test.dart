@@ -1513,6 +1513,9 @@ class _FakeTunnelChannel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => _out.sink;
 
   @override
+  Future<void> flush() async {}
+
+  @override
   Future<void> close() {
     closeCalled = true;
     return _closeGate;

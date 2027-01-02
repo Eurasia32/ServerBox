@@ -121,6 +121,34 @@ void main() {
     await until(() => console.closed);
   });
 
+  test('flush waits for the console to take what was written', () async {
+    final channel = PveConsoleTunnelChannel(console);
+    addTearDown(channel.close);
+    await channel.flush();
+
+    console.stall = Completer<void>();
+    channel.sink
+      ..add(const [1])
+      ..add(const [2]);
+    var flushed = false;
+    final flushing = channel.flush().then((_) => flushed = true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(flushed, isFalse);
+
+    console.stall!.complete();
+    console.stall = null;
+    await flushing.timeout(const Duration(seconds: 5));
+    expect(console.calls.where((c) => c.startsWith('send:')), hasLength(2));
+
+    // A console that closes meanwhile is waited for no longer.
+    console.stall = Completer<void>();
+    channel.sink.add(const [3]);
+    final left = channel.flush();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await channel.close();
+    await left.timeout(const Duration(seconds: 1));
+  });
+
   test('a failed send closes the console', () async {
     final channel = PveConsoleTunnelChannel(console);
     console.failSends = true;

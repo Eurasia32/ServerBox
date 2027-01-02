@@ -440,6 +440,9 @@ final class _MemoryChannel implements SshTunnelChannel {
   @override
   final StreamSink<List<int>> sink;
 
+  @override
+  Future<void> flush() async {}
+
   final Future<void> Function() onClose;
 
   @override

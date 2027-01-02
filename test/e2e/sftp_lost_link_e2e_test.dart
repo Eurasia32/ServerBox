@@ -11,6 +11,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_refs.dart';
@@ -166,6 +168,29 @@ void main() {
         expect(File('${dir.path}/${upload ? 'there' : 'here'}').existsSync(), isFalse);
       });
     }
+
+    test('an upload through a forward is read no faster than it goes out', () async {
+      const size = 128 * 1024 * 1024;
+      final there = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(there.close);
+      var arrived = 0;
+      there.listen((socket) => socket.listen((data) => arrived += data.length, onError: (_) {}));
+      final connection = await RouteDialService.dialSsh(spi);
+      addTearDown(connection.client.close);
+      final dialer = ServerTcpDialer(spi: spi, ssh: () async => ServerTcpSsh.client(connection.client));
+      addTearDown(dialer.close);
+      link.bytesPerSecond = 32 * 1024 * 1024;
+
+      final socket = await dialer.connect('127.0.0.1', there.port);
+      addTearDown(socket.destroy);
+      socket.add(Uint8List(size));
+      await socket.flush().timeout(const Duration(seconds: 30));
+      // What the windows and the sockets on the way hold, and no more: a
+      // loopback's buffers grow to 32 MiB.
+      // What the windows and the sockets on the way hold, and no more.
+      expect(size - link.up, lessThan(size ~/ 2));
+      await waitUntilCondition(() => arrived == size);
+    });
 
     test('a forwarded download that is given up is not sent to its end', () async {
       const size = 64 * 1024 * 1024;
