@@ -265,15 +265,20 @@ async fn a_ping_is_answered() {
 /// `ready`, once the shell has run a command (so its start-up output is
 /// behind it).
 async fn open_shell(srv: &TestServer, ticket: &str) -> (Io<Sealed>, ws::Codec, String) {
+    open_shell_with_term(srv, ticket, None).await
+}
+
+async fn open_shell_with_term(
+    srv: &TestServer,
+    ticket: &str,
+    term: Option<&str>,
+) -> (Io<Sealed>, ws::Codec, String) {
     let (io, codec) = open_terminal(srv, ticket).await;
-    // A headless test client never answers terminal capability queries (DA1/CPR)
-    // that modern shells such as fish 4.x emit under `xterm-256color`.
-    let open = if cfg!(windows) {
-        r#"{"type":"open","auth":{"kind":"local"}}"#
-    } else {
-        r#"{"type":"open","auth":{"kind":"local"},"term":"dumb"}"#
+    let open = match term {
+        Some(term) => serde_json::json!({"type":"open","auth":{"kind":"local"},"term":term}).to_string(),
+        None => r#"{"type":"open","auth":{"kind":"local"}}"#.to_owned(),
     };
-    io.send(ws::Message::Text(ByteString::from_static(open)), &codec)
+    io.send(ws::Message::Text(ByteString::from(open)), &codec)
         .await
         .unwrap();
 
@@ -1287,7 +1292,9 @@ async fn close_remains_responsive_under_output_backpressure() {
     let sessions = state.sessions.clone();
     let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
     let srv = test_server(state).await;
-    let (io, codec, handle) = open_shell(&srv, &ticket).await;
+    // `dumb` avoids terminal capability queries (DA1/CPR) that shells such as
+    // fish 4.x wait on when no terminal emulator answers.
+    let (io, codec, handle) = open_shell_with_term(&srv, &ticket, Some("dumb")).await;
     let session = sessions.get(&handle).unwrap();
 
     flood_until_stuck(&io, &codec, &session).await;
@@ -1321,7 +1328,7 @@ async fn ctrl_c_gets_through_while_the_output_is_stuck() {
     let sessions = state.sessions.clone();
     let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
     let srv = test_server(state).await;
-    let (io, codec, handle) = open_shell(&srv, &ticket).await;
+    let (io, codec, handle) = open_shell_with_term(&srv, &ticket, Some("dumb")).await;
     let session = sessions.get(&handle).unwrap();
 
     flood_until_stuck(&io, &codec, &session).await;
@@ -1340,7 +1347,7 @@ async fn ctrl_c_gets_through_while_the_output_is_stuck() {
     let mut ticks = 0u32;
     while !stopped.exists() {
         assert!(!left(until).is_zero(), "Ctrl-C did not reach the shell");
-        if ticks % 10 == 0 {
+        if ticks.is_multiple_of(10) {
             io.send(ws::Message::Binary(ntex::util::Bytes::from(touch.clone())), &codec)
                 .await
                 .unwrap();
@@ -1383,7 +1390,7 @@ async fn input_sent_right_before_a_disconnect_reaches_the_shell() {
     let state = app_state().await;
     let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
     let srv = test_server(state).await;
-    let (io, codec, _handle) = open_shell(&srv, &ticket).await;
+    let (io, codec, _handle) = open_shell_with_term(&srv, &ticket, Some("dumb")).await;
     run_marker(&io, &codec, "disconnect").await;
 
     let dir = tempfile::tempdir().unwrap();
