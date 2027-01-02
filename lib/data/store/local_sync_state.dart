@@ -106,6 +106,12 @@ abstract final class LocalSyncState {
     }
   }
 
+  /// The raw values of the keys starting with [prefix], by the rest of the
+  /// key. Empty when they can not be read.
+  static Map<String, String> readStrings(String prefix, {Database? db}) => {
+    for (final (:suffix, :raw) in _selectPrefix(db, prefix).rows) suffix: raw,
+  };
+
   /// Reads raw string value for [key], distinguishing missing vs storage error.
   static SyncStateRead<String> readStringEntry(String key, {Database? db}) {
     final res = _selectOne(db, key);

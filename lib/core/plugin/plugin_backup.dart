@@ -58,8 +58,17 @@ abstract final class PluginBackup {
   /// Log-sync collection name mapped to `SyncCategory.plugins`.
   static const syncCollection = 'plugin';
 
-  /// Canonical log-sync record id carrying the synced plugin state snapshot.
+  /// Canonical log-sync record id carrying what the user set about plugins:
+  /// everything of the snapshot but the plugins' own data.
   static const syncRecordId = 'state';
+
+  /// What the id of a record with one plugin's own data starts with; the
+  /// plugin's id follows.
+  ///
+  /// Apart from [syncRecordId], whose newest op wins as a whole: a plugin
+  /// writes when it likes, every few seconds while its page is open, and each
+  /// write would put back what another device set meanwhile.
+  static const syncDataPrefix = 'data/';
 
   static const _validPlacements = {'inline', 'card', 'hidden'};
   static PluginBackupBinding? _attachedBinding;
@@ -96,6 +105,50 @@ abstract final class PluginBackup {
     _onPluginDisabling = handler;
   }
 
+  /// How many data writes of a plugin start a sync within [_dataWakeWindow].
+  /// The others, such as what a page writes at each poll, go out with the
+  /// next sync there is.
+  static const _dataWakes = 5;
+  static const _dataWakeWindow = Duration(minutes: 25);
+  static final _dataWoken = <String, List<DateTime>>{};
+
+  /// [pluginId] wrote data of its own.
+  static void touchData(String pluginId) {
+    if (!_recordsSync) return;
+    final now = DateTime.now();
+    final woken = (_dataWoken[pluginId] ??= [])
+      ..removeWhere((at) => now.difference(at).abs() >= _dataWakeWindow);
+    final wake = woken.length < _dataWakes;
+    if (wake) woken.add(now);
+    SyncRecorder.record(syncCollection, '$syncDataPrefix$pluginId', notify: wake);
+  }
+
+  static bool get _recordsSync =>
+      FlRust.ready &&
+      SqliteDb.isOpen &&
+      getIt.isRegistered<SettingStore>() &&
+      SyncRecords.kinds.containsKey(syncCollection);
+
+  /// Records the data of each plugin that has none yet: written before data
+  /// had records of its own. What it is merged with is compared key by key, so
+  /// the time of the record does not decide anything.
+  static Future<void> seedData() async {
+    if (!_recordsSync) return;
+    final target = _resolveTarget(
+      rootDir: syncRootDirForTest,
+      activeBinding: _attachedBinding,
+    );
+    final ids = (await target.store.exportSnapshot()).keys.toList();
+    if (!_recordsSync) return;
+    final known = SyncRecorder.stampsOf([
+      for (final id in ids) (syncCollection, '$syncDataPrefix$id'),
+    ]);
+    for (final id in ids) {
+      if (known.containsKey((syncCollection, '$syncDataPrefix$id'))) continue;
+      SyncRecorder.record(syncCollection, '$syncDataPrefix$id', notify: false);
+    }
+  }
+
   static void touchUpdatedAt() {
     if (!getIt.isRegistered<SettingStore>()) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -125,9 +178,20 @@ abstract final class PluginBackup {
 
   /// Reads the plugin state record for log sync.
   static Future<Object?> readSyncRecord(String id) async {
-    if (id != syncRecordId) return SyncRecords.silent;
+    final isData = id.startsWith(syncDataPrefix);
+    if (id != syncRecordId && !isData) return SyncRecords.silent;
     try {
-      return await exportSnapshot(rootDir: syncRootDirForTest);
+      if (!isData) {
+        final state = await exportSnapshot(rootDir: syncRootDirForTest);
+        return state..remove('store');
+      }
+      final target = _resolveTarget(
+        rootDir: syncRootDirForTest,
+        activeBinding: _attachedBinding,
+      );
+      final pluginId = id.substring(syncDataPrefix.length);
+      final data = (await target.store.exportSnapshot())[pluginId];
+      return data == null ? SyncRecords.silent : {pluginId: data};
     } catch (e, s) {
       _log.warning('Sync read plugin state failed', e, s);
       return SyncRecords.unread;
@@ -142,8 +206,10 @@ abstract final class PluginBackup {
   ///   to peer devices.
   /// - `force: false` (snapshot sync merge) records the merged timestamp under
   ///   `SyncRecorder.applying` so remote state does not echo back as a local
-  ///   edit.
-  static void syncAfterBackupRestore({required bool force}) {
+  ///   edit. At its own time, [restoredAt]: recorded as of now, a change made
+  ///   on another device before the merge would count as the older one. State
+  ///   here that is newer than the backup's stays as it was recorded.
+  static void syncAfterBackupRestore({required bool force, int? restoredAt}) {
     if (force) {
       touchUpdatedAt();
       return;
@@ -155,10 +221,11 @@ abstract final class PluginBackup {
       return;
     }
     final ts = Stores.setting.pluginStateUpdatedAtMs.fetch();
+    if (restoredAt != null && restoredAt < ts) return;
     SyncRecorder.see(syncCollection, syncRecordId, ts > 0 ? '$ts' : null);
     if (ts > 0) {
       SyncRecorder.applying(
-        () => SyncRecorder.record(syncCollection, syncRecordId),
+        () => SyncRecorder.record(syncCollection, syncRecordId, at: ts),
       );
     }
   }
@@ -183,9 +250,14 @@ abstract final class PluginBackup {
 
   static Future<void> _retry() async {
     if (!SqliteDb.isOpen) return;
-    final key = '$_retryPrefix$syncRecordId';
-    final raw = LocalSyncState.readString(key);
-    if (raw == null) return;
+    final kept = LocalSyncState.readStrings(_retryPrefix);
+    for (final MapEntry(key: id, value: raw) in kept.entries) {
+      await _retryOp(id, raw);
+    }
+  }
+
+  static Future<void> _retryOp(String id, String raw) async {
+    final key = '$_retryPrefix$id';
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
@@ -199,20 +271,20 @@ abstract final class PluginBackup {
       'n': final int n,
       'd': final Object? d,
     }) {
-      final current = SyncRecorder.stampsOf([(syncCollection, syncRecordId)]);
-      final had = current[(syncCollection, syncRecordId)];
+      final current = SyncRecorder.stampsOf([(syncCollection, id)]);
+      final had = current[(syncCollection, id)];
       if (had != null && had.compareTo(h) >= 0) {
         LocalSyncState.delete(key);
         return;
       }
       if (n >= _retryMax) {
-        _log.warning('Sync gave up on plugin state $syncRecordId');
+        _log.warning('Sync gave up on plugin state $id');
         LocalSyncState.delete(key);
         return;
       }
       final now = DateTime.now().millisecondsSinceEpoch;
       if (now - t < _retryAfter(n).inMilliseconds) return;
-      await installSyncOps([(c: syncCollection, id: syncRecordId, h: h, d: d)]);
+      await installSyncOps([(c: syncCollection, id: id, h: h, d: d)]);
     } else {
       LocalSyncState.delete(key);
     }
@@ -320,56 +392,46 @@ abstract final class PluginBackup {
   /// without echoing received state back to peers.
   ///
   /// Preserves concurrent local edits made during async restore I/O, keeps
-  /// failed installs pending for [retry], and publishes a single merged stamp
-  /// when local-only or newer KV entries survive the merge so peers converge.
+  /// failed installs pending for [retry], and sends a plugin's data again when
+  /// local-only or newer entries survive the merge so peers converge.
   static Future<void> installSyncOps(List<SyncOp> ops) async {
     for (final op in ops) {
-      if (op.id != syncRecordId) continue;
+      final isData = op.id.startsWith(syncDataPrefix);
+      if (op.id != syncRecordId && !isData) continue;
       final d = op.d;
       if (d is! Map) continue;
       try {
-        final raw = <String, Object?>{
-          for (final entry in d.entries)
-            if (entry.key is String) entry.key as String: entry.value,
-        };
+        final sent = _stringKeyed(d);
+        if (isData) {
+          final pluginId = op.id.substring(syncDataPrefix.length);
+          await _installData(op, {pluginId: sent[pluginId]});
+          continue;
+        }
+
+        // What an older build sends has the plugins' data with it.
+        // TODO: remove once every synced device gives data its own records.
+        final withData = sent.remove('store');
         final hasSettingStore = getIt.isRegistered<SettingStore>();
         final beforeTs = hasSettingStore
             ? Stores.setting.pluginStateUpdatedAtMs.fetch()
             : 0;
-        final remoteAt = raw['updatedAtMs'] is int
-            ? raw['updatedAtMs'] as int
+        final remoteAt = sent['updatedAtMs'] is int
+            ? sent['updatedAtMs'] as int
             : 0;
         final expectedTs = remoteAt > beforeTs ? remoteAt : beforeTs;
 
         await restoreSnapshot(
-          raw,
+          sent,
           force: false,
           applyMetadata: true,
           rootDir: syncRootDirForTest,
         );
-        _dropFailedOp(op.id);
-
         final afterTs = hasSettingStore
             ? Stores.setting.pluginStateUpdatedAtMs.fetch()
             : 0;
         final editedConcurrently = afterTs > expectedTs;
-
-        final remoteStoreRaw = raw['store'];
-        final remoteStore = remoteStoreRaw is Map
-            ? <String, Object?>{
-                for (final e in remoteStoreRaw.entries)
-                  if (e.key is String) e.key as String: e.value,
-              }
-            : const <String, Object?>{};
-        final target = _resolveTarget(
-          rootDir: syncRootDirForTest,
-          activeBinding: _attachedBinding,
-        );
-        final localStoreAfter = await target.store.exportSnapshot();
-        final hasLocalOnlyOrNewer = _storeHasLocalOnlyOrNewer(
-          localStoreAfter,
-          remoteStore,
-        );
+        if (withData is Map) await _mergeData(_stringKeyed(withData));
+        _dropFailedOp(op.id);
 
         final ackTs = editedConcurrently ? expectedTs : afterTs;
         SyncRecorder.see(
@@ -381,17 +443,49 @@ abstract final class PluginBackup {
           op.h,
           () => SyncRecorder.record(syncCollection, op.id),
         );
-
-        if (editedConcurrently) {
-          stamp(notify: true);
-        } else if (hasLocalOnlyOrNewer) {
-          touchUpdatedAt();
-        }
+        if (editedConcurrently) stamp(notify: true);
       } catch (e, s) {
         _log.warning('Sync skipped plugin state ${op.id}', e, s);
         _keepFailedOp(op);
       }
     }
+  }
+
+  static Map<String, Object?> _stringKeyed(Map<Object?, Object?> map) => {
+    for (final MapEntry(:key, :value) in map.entries)
+      if (key is String) key: value,
+  };
+
+  static Future<void> _installData(SyncOp op, Map<String, Object?> data) async {
+    final newerHere = await _mergeData(data, stamp: false);
+    _dropFailedOp(op.id);
+    SyncRecorder.receiving(
+      op.h,
+      () => SyncRecorder.record(syncCollection, op.id),
+    );
+    newerHere.forEach(touchData);
+  }
+
+  /// Merges plugins' [data] into what is here, the newer of each key. Answers
+  /// the plugins of which something here is newer or not in [data], and sends
+  /// theirs unless [stamp] is false.
+  static Future<Set<String>> _mergeData(
+    Map<String, Object?> data, {
+    bool stamp = true,
+  }) async {
+    final target = _resolveTarget(
+      rootDir: syncRootDirForTest,
+      activeBinding: _attachedBinding,
+    );
+    await target.store.importSnapshot(data, force: false);
+    final here = await target.store.exportSnapshot();
+    final newerHere = {
+      for (final pluginId in data.keys)
+        if (_storeHasLocalOnlyOrNewer({pluginId: here[pluginId]}, data))
+          pluginId,
+    };
+    if (stamp) newerHere.forEach(touchData);
+    return newerHere;
   }
 
   static bool lacksLocal(Map<String, Object?> remote) {

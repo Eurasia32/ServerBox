@@ -195,7 +195,7 @@ final class PluginStore {
   final Duration readTimeout;
   final Duration writeTimeout;
   final DateTime Function() _now;
-  final void Function()? onNonSensitiveChanged;
+  final void Function(String pluginId)? onNonSensitiveChanged;
   final Map<String, Map<String, Map<String, _StoredValue>>> _cache = {};
   final Map<String, Future<void>> _queues = {};
   final Map<String, Future<void>> _deleting = {};
@@ -739,7 +739,7 @@ final class PluginStore {
         if (valueChanged &&
             (ttlSecs == null || clearedNonTtl) &&
             !isSensitiveKey(bucket, key)) {
-          onNonSensitiveChanged?.call();
+          onNonSensitiveChanged?.call(pluginId);
         }
       },
       timeout: writeTimeout,
@@ -795,7 +795,7 @@ final class PluginStore {
         );
         _putCache(slot, nextBuckets);
         if (shouldTombstone) {
-          onNonSensitiveChanged?.call();
+          onNonSensitiveChanged?.call(pluginId);
         }
       },
       timeout: writeTimeout,
@@ -863,7 +863,7 @@ final class PluginStore {
         );
         _putCache(slot, nextBuckets);
         if (hadNonSensitive) {
-          onNonSensitiveChanged?.call();
+          onNonSensitiveChanged?.call(pluginId);
         }
         return liveCount;
       },

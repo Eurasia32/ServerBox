@@ -658,19 +658,19 @@ void main() {
     );
 
     // Because local kept a strictly newer KV key (`localNewer` @ 9000 > 2000),
-    // installSyncOps publishes one merged stamp so peers converge, and a
-    // subsequent stamp() does not emit another op.
-    final stampAfterMerge = SyncRecorder.stampsOf([
-      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
-    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+    // that plugin's data is sent, so peers converge. The state is the peer's
+    // and is not.
+    String? stampOf(String id) => SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, id),
+    ])[(PluginBackup.syncCollection, id)];
+    const dataId = '${PluginBackup.syncDataPrefix}serverbox.gpu';
+    final stampAfterMerge = stampOf(dataId);
     expect(stampAfterMerge, isNotNull);
-    expect(stampAfterMerge, isNot(winningHlc));
     expect(stampAfterMerge!.compareTo(winningHlc), greaterThan(0));
+    expect(stampOf(PluginBackup.syncRecordId), winningHlc);
     PluginBackup.stamp();
-    final stampAfterNoop = SyncRecorder.stampsOf([
-      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
-    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
-    expect(stampAfterNoop, stampAfterMerge);
+    expect(stampOf(PluginBackup.syncRecordId), winningHlc);
+    expect(stampOf(dataId), stampAfterMerge);
 
     // When a peer receives that converged snapshot (no local-only or newer KV
     // keys survive the merge), installSyncOps records the received HLC without
@@ -697,12 +697,69 @@ void main() {
     ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
     expect(peerStamp, peerHlc);
     PluginBackup.stamp();
-    expect(
-      SyncRecorder.stampsOf([
-        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
-      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
-      peerHlc,
+    expect(stampOf(PluginBackup.syncRecordId), peerHlc);
+    expect(stampOf(dataId), stampAfterMerge);
+  });
+
+  test('a plugin that writes data does not put back what another device set', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_busy_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+
+    var woken = 0;
+    void wake() => woken++;
+    SyncRecorder.onLocal.add(wake);
+    String? stampOf(String id) => SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, id),
+    ])[(PluginBackup.syncCollection, id)];
+
+    Stores.setting.pluginAutoUpdate.put(false);
+    PluginBackup.touchUpdatedAt();
+    final set = stampOf(PluginBackup.syncRecordId)!;
+    final setAt = Stores.setting.pluginStateUpdatedAtMs.fetch();
+
+    // A page left open, writing at each poll.
+    woken = 0;
+    final store = PluginStore(dir, onNonSensitiveChanged: PluginBackup.touchData);
+    for (var i = 0; i < 40; i++) {
+      await store.set('serverbox.process', 'kv', 'prev_io', Uint8List.fromList([i]));
+    }
+    expect(woken, lessThan(10));
+    expect(stampOf(PluginBackup.syncRecordId), set);
+    expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), setAt);
+
+    // So another device's later change is the newer one, and is taken.
+    final state = await PluginBackup.readSyncRecord(PluginBackup.syncRecordId);
+    expect(state, isA<Map<String, Object?>>().having((m) => m.containsKey('store'), 'data in it', isFalse));
+    final data = await PluginBackup.readSyncRecord(
+      '${PluginBackup.syncDataPrefix}serverbox.process',
     );
+    expect((data! as Map).keys, ['serverbox.process']);
+  });
+
+  test('data written before it had its own record is recorded once', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_seed_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    await PluginStore(dir).set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList([1]));
+
+    String? recorded() => SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, '${PluginBackup.syncDataPrefix}serverbox.gpu'),
+    ]).values.firstOrNull;
+    expect(recorded(), isNull);
+    await PluginBackup.seedData();
+    final first = recorded();
+    expect(first, isNotNull);
+    await PluginBackup.seedData();
+    expect(recorded(), first);
   });
 
   test('syncAfterBackupRestore stamps forced restore of older archive and suppresses non-forced echo', () async {
@@ -719,6 +776,20 @@ void main() {
     ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
     expect(mergedStamp, isNotNull);
     PluginBackup.stamp();
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
+      mergedStamp,
+    );
+
+    // Recorded at the time of what was merged, not of the merge: a change made
+    // elsewhere in between is the newer one.
+    expect(SyncRecorder.msOf(mergedStamp!), 4200);
+
+    // State newer than the backup's is not recorded as the backup's.
+    Stores.setting.pluginStateUpdatedAtMs.put(4300);
+    PluginBackup.syncAfterBackupRestore(force: false, restoredAt: 4200);
     expect(
       SyncRecorder.stampsOf([
         (PluginBackup.syncCollection, PluginBackup.syncRecordId),

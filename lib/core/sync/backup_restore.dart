@@ -369,7 +369,13 @@ extension BackupV2Restore on BackupV2 {
         force: force,
         serverIds: restored.serverIds,
       );
-      PluginBackup.syncAfterBackupRestore(force: force);
+      PluginBackup.syncAfterBackupRestore(
+        force: force,
+        restoredAt: switch (plugins['updatedAtMs']) {
+          final int at => at,
+          _ => 0,
+        },
+      );
     }
 
     backupV2Logger.info('Merge completed');

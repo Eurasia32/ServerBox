@@ -302,7 +302,7 @@ final class PluginService implements PluginDownloadClient {
     }
     final next = PluginStore(
       dir,
-      onNonSensitiveChanged: PluginBackup.touchUpdatedAt,
+      onNonSensitiveChanged: PluginBackup.touchData,
     );
     _store = next;
     return next;

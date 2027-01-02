@@ -34,7 +34,10 @@ void installAppSyncRecords() {
   final baseAfterRead = SyncRecords.afterRead;
   SyncRecords.afterRead = (carries) async {
     if (baseAfterRead != null) await baseAfterRead(carries);
-    if (carries(PluginBackup.syncCollection)) await PluginBackup.retry();
+    if (carries(PluginBackup.syncCollection)) {
+      await PluginBackup.retry();
+      await PluginBackup.seedData();
+    }
   };
   SyncCategory.define();
 }

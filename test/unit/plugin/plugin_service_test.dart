@@ -2706,10 +2706,11 @@ void main() {
           value: Uint8List.fromList(utf8.encode('C')),
         ),
       );
-      final afterFirstWrite = Stores.setting.pluginStateUpdatedAtMs.fetch();
-      expect(afterFirstWrite, greaterThan(10));
+      // What a plugin writes is not what the user set: its data has records of
+      // its own.
+      expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), 10);
 
-      // Re-writing identical bytes or deleting a missing key must not bump timestamp.
+      // Nor does re-writing identical bytes or deleting a missing key.
       await svc.handleHostCall(
         container: container,
         pluginId: 'serverbox.gpu',
@@ -2729,7 +2730,7 @@ void main() {
           key: 'missing',
         ),
       );
-      expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), afterFirstWrite);
+      expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), 10);
 
       // Live server-scope check allows permitted servers and rejects revoked ones immediately.
       final allowedScope = await svc.handleHostCall(

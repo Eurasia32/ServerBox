@@ -962,9 +962,10 @@ void main() {
     Stores.setting.pluginAutoUpdate.put(true);
     Stores.setting.pluginCardPlacements.put({'serverbox.gpu': 'inline'});
     await BundledPluginTracker(dirA.path).markDismissed('serverbox.iperf');
+    PluginBackup.touchUpdatedAt();
     final storeA = PluginStore(
       dirA,
-      onNonSensitiveChanged: PluginBackup.touchUpdatedAt,
+      onNonSensitiveChanged: PluginBackup.touchData,
     );
     await storeA.set(
       'serverbox.gpu',
