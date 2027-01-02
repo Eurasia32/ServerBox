@@ -15,6 +15,7 @@ import 'package:server_box/data/store/tables.dart';
 Future<void> openTestDb({bool initStores = false}) async {
   await closeTables();
   await getIt.reset();
+  SyncRecorder.resetForTest();
   SqliteDb.openInMemory();
   SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
   if (initStores) {
@@ -34,4 +35,5 @@ Future<void> closeTestDb() async {
   await getIt.reset();
   await closeTables();
   await SqliteDb.close();
+  SyncRecorder.resetForTest();
 }

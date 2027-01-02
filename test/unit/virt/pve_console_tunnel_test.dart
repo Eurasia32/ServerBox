@@ -135,8 +135,18 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(flushed, isFalse);
 
-    console.stall!.complete();
+    // Releasing only the first chunk must not complete flush while the second
+    // queued chunk is still blocked in the console writer.
+    final firstStall = console.stall!;
+    final secondStall = Completer<void>();
+    console.stall = secondStall;
+    firstStall.complete();
+    await until(() => console.calls.where((c) => c.startsWith('send:')).length == 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(flushed, isFalse);
+
     console.stall = null;
+    secondStall.complete();
     await flushing.timeout(const Duration(seconds: 5));
     expect(console.calls.where((c) => c.startsWith('send:')), hasLength(2));
 
@@ -153,8 +163,13 @@ void main() {
     final channel = PveConsoleTunnelChannel(console);
     console.failSends = true;
     channel.sink.add(const [1]);
+    await expectLater(
+      channel.flush().timeout(const Duration(seconds: 5)),
+      throwsA(isA<StateError>()),
+    );
     await channel.done.timeout(const Duration(seconds: 5));
     expect(console.closed, isTrue);
+    await expectLater(channel.flush(), throwsA(isA<StateError>()));
   });
 
   test('the client hanging up closes the console', () async {

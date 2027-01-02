@@ -628,6 +628,7 @@ class _HeldChannel implements SshTunnelChannel {
 
   @override
   Future<void> close() async {
+    if (!_released.isCompleted) _released.complete();
     unawaited(_input.close());
     unawaited(_output.close());
   }

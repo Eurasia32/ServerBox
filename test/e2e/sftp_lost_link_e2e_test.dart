@@ -187,7 +187,6 @@ void main() {
       await socket.flush().timeout(const Duration(seconds: 30));
       // What the windows and the sockets on the way hold, and no more: a
       // loopback's buffers grow to 32 MiB.
-      // What the windows and the sockets on the way hold, and no more.
       expect(size - link.up, lessThan(size ~/ 2));
       await waitUntilCondition(() => arrived == size);
     });
