@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
+import 'package:server_box/data/store/migrations/m003_hive_to_sqlite.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/tables.dart';
 
@@ -210,15 +211,41 @@ abstract final class LocalVaultService {
 
   static Future<void> lockNow() => LocalVault.lock();
 
+  /// [LocalVault.probe] for this app's data in [dir].
+  ///
+  /// An install that is still on Hive has data though it has no `store.db`.
+  /// Without the keystore it is not a fresh one: an in-memory session could
+  /// not read the boxes, or would take their key out of the preferences and
+  /// forget it, and then keeps a new key in the place of the right one.
+  ///
+  /// TODO: remove with [HiveImport].
+  static Future<LocalVaultProbe> probe(String dir) async {
+    final found = await LocalVault.probe(dir);
+    if (found != LocalVaultProbe.freshNoKeystore) return found;
+    final boxes = await HiveImport.boxFiles();
+    return boxes.isEmpty
+        ? found
+        : LocalVaultProbe.existingDbKeystoreUnavailable;
+  }
+
   /// Closes active stores and archives `store.db` plus local vault files aside
-  /// before resetting to a clean state.
+  /// before resetting to a clean state. Hive boxes go with them: left there,
+  /// they would be imported into the clean state, or keep it from starting.
   static Future<String> archiveAndReset() async {
     await closeTables();
     await SqliteDb.close();
     syncDbEphemeral();
     await Hive.close();
     await getIt.reset();
-    return LocalVault.archiveAndReset(await Paths.storeDir);
+    final boxes = await HiveImport.boxFiles();
+    final archived = await LocalVault.archiveAndReset(await Paths.storeDir);
+    final suffix = archived.substring(
+      archived.lastIndexOf(SqliteDb.fileName) + SqliteDb.fileName.length,
+    );
+    for (final box in boxes) {
+      await box.rename('${box.path}$suffix');
+    }
+    return archived;
   }
 
   static void _dropEntityCaches() {

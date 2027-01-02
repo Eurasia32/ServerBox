@@ -362,7 +362,7 @@ Future<void> _prepareLocalVault() async {
   String? lastArchiveErr;
   while (true) {
     final storeDir = await Paths.storeDir;
-    final probe = await LocalVault.probe(storeDir);
+    final probe = await LocalVaultService.probe(storeDir);
     switch (probe) {
       case LocalVaultProbe.useSystem ||
           LocalVaultProbe.readyKeyfile ||

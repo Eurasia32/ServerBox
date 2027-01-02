@@ -146,6 +146,38 @@ void main() {
     await LocalVault.resetForTest();
   });
 
+  test('an install still on Hive is no fresh one without the keystore', () async {
+    final dir = await Paths.storeDir;
+    expect(await LocalVaultService.probe(dir), LocalVaultProbe.freshNoKeystore);
+
+    for (final name in ['server_enc.hive', 'setting.hive']) {
+      final box = File(dir.joinPath(name));
+      box.writeAsStringSync('boxed');
+      expect(
+        await LocalVaultService.probe(dir),
+        LocalVaultProbe.existingDbKeystoreUnavailable,
+        reason: name,
+      );
+
+      // Put aside, not deleted, and then the start is a fresh one.
+      await LocalVaultService.archiveAndReset();
+      expect(box.existsSync(), isFalse);
+      expect(
+        [
+          for (final f in Directory(dir).listSync().whereType<File>())
+            if (f.path.startsWith('${box.path}.archived-')) f.readAsStringSync(),
+        ],
+        ['boxed'],
+      );
+      expect(await LocalVaultService.probe(dir), LocalVaultProbe.freshNoKeystore);
+    }
+
+    // With a keystore it is imported as ever.
+    File(dir.joinPath('server_enc.hive')).writeAsStringSync('boxed');
+    keystore.available = true;
+    expect(await LocalVaultService.probe(dir), LocalVaultProbe.useSystem);
+  });
+
   testWidgets('LocalVaultBanner shows calm non-error setup cue in ephemeral mode', (
     tester,
   ) async {

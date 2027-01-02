@@ -64,6 +64,30 @@ abstract final class HiveImport {
     'agent_conversation': _intoKvTable('agent_conversation'),
   };
 
+  /// The names [_boxes] has, for what is asked before there is a store.
+  static const _boxNames = [
+    'setting',
+    'history',
+    'key',
+    'server',
+    'docker',
+    'snippet',
+    'port_forward',
+    'connection_stats',
+    'agent_conversation',
+  ];
+
+  /// The box files on this device, encrypted ones and the plain ones before
+  /// them, with their locks. They stay after the import.
+  static Future<List<File>> boxFiles() async {
+    final dir = await HiveStore.boxDir;
+    return [
+      for (final name in _boxNames)
+        for (final file in ['${name}_enc.hive', '${name}_enc.lock', '$name.hive', '$name.lock'])
+          if (File(dir.joinPath(file)) case final box when box.existsSync()) box,
+    ];
+  }
+
   static const _dependencies = <String, List<String>>{
     'server': ['key'],
     'docker': ['server'],
@@ -127,6 +151,7 @@ abstract final class HiveImport {
     if (settingStore.get<bool>(_markerKey) == true) return;
     final schemaAtStart = SchemaVersion.stored;
     final boxes = _boxes(settingStore, historyStore);
+    assert(boxes.keys.toSet().containsAll(_boxNames) && boxes.length == _boxNames.length);
 
     // The same directory `HiveStore.init` opens from, asked of it rather than
     // recomputed: the macOS sandbox and the mobile platforms each answer this
