@@ -487,9 +487,21 @@ final class PluginDevServer {
     int seq,
     PluginDevReloadHandler onReload,
   ) async {
+    var requestSubscribed = false;
     Future<void> reply(int status, Map<String, Object?> body) async {
+      StreamSubscription<Uint8List>? dropSub;
       try {
-        if (status >= 400) req.response.persistentConnection = false;
+        if (status >= 400) {
+          req.response.persistentConnection = false;
+          // Subscribing without cancelling until after `req.response.close()`
+          // sets `_incoming.hasSubscriber` so dart:io does not block draining
+          // an oversized or untrusted body, while keeping the socket open until
+          // the error response is flushed.
+          if (!requestSubscribed) {
+            requestSubscribed = true;
+            dropSub = req.listen((_) {}, onError: (_) {});
+          }
+        }
         req.response
           ..statusCode = status
           ..headers.contentType = ContentType.json
@@ -497,6 +509,8 @@ final class PluginDevServer {
         await req.response.close();
       } catch (_) {
         // Client disconnected before the reply could be flushed.
+      } finally {
+        await dropSub?.cancel();
       }
     }
 
@@ -522,6 +536,11 @@ final class PluginDevServer {
       _reloading = true;
       _armIdleTimer(seq);
       try {
+        if (req.contentLength > maxBodyBytes) {
+          await reply(413, const {'error': 'tooLarge'});
+          return;
+        }
+        requestSubscribed = true;
         final builder = BytesBuilder(copy: false);
         final chunks = StreamIterator<Uint8List>(req);
         final deadline = DateTime.now().add(_readTimeout);

@@ -218,15 +218,11 @@ abstract final class LocalVaultService {
   /// not read the boxes, or would take their key out of the preferences and
   /// forget it, and then keeps a new key in the place of the right one.
   ///
-  /// TODO: remove with [HiveImport].
-  static Future<LocalVaultProbe> probe(String dir) async {
-    final found = await LocalVault.probe(dir);
-    if (found != LocalVaultProbe.freshNoKeystore) return found;
-    final boxes = await HiveImport.boxFiles();
-    return boxes.isEmpty
-        ? found
-        : LocalVaultProbe.existingDbKeystoreUnavailable;
-  }
+  /// TODO(#2495): remove with [HiveImport].
+  static Future<LocalVaultProbe> probe(String dir) async => LocalVault.probe(
+    dir,
+    hasExistingData: await HiveImport.hasDataBoxes(dir: dir),
+  );
 
   /// Closes active stores and archives `store.db` plus local vault files aside
   /// before resetting to a clean state. Hive boxes go with them: left there,
@@ -237,14 +233,14 @@ abstract final class LocalVaultService {
     syncDbEphemeral();
     await Hive.close();
     await getIt.reset();
-    final boxes = await HiveImport.boxFiles();
-    final archived = await LocalVault.archiveAndReset(await Paths.storeDir);
-    final suffix = archived.substring(
-      archived.lastIndexOf(SqliteDb.fileName) + SqliteDb.fileName.length,
+    final dir = await Paths.storeDir;
+    // TODO(#2495): remove Hive box archiving/cleanup with [HiveImport].
+    final boxes = await HiveImport.boxFiles(dir: dir);
+    final archived = await LocalVault.archiveAndReset(
+      dir,
+      extraPaths: [for (final box in boxes) box.path],
     );
-    for (final box in boxes) {
-      await box.rename('${box.path}$suffix');
-    }
+    await HiveImport.dropPlaintextIndex(dir: dir);
     return archived;
   }
 

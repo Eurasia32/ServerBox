@@ -1462,23 +1462,39 @@ void main() {
       final client = HttpClient();
       addTearDown(client.close);
 
+      // 1) Upfront Content-Length > maxBodyBytes is rejected immediately without
+      //    having to stream 20+ MiB over loopback.
+      final rawSock = await Socket.connect('127.0.0.1', server.port!);
+      addTearDown(rawSock.destroy);
+      rawSock.write(
+        'POST /reload HTTP/1.1\r\n'
+        'Host: 127.0.0.1:${server.port}\r\n'
+        'Authorization: Bearer ${server.token}\r\n'
+        'Content-Length: ${PluginDevServer.maxBodyBytes + 1}\r\n'
+        '\r\n',
+      );
+      await rawSock.flush();
+      final rawReply = await utf8.decodeStream(rawSock);
+      expect(rawReply, startsWith('HTTP/1.1 413 '));
+      expect(rawReply, contains('"error":"tooLarge"'));
+      expect(reloadCalled, isFalse);
+
+      // 2) Streaming (chunked) body exceeding maxBodyBytes is rejected mid-stream
+      //    with 413 even without a Content-Length header. Send the overflowing
+      //    byte and final chunk terminator in one buffered write so Dart's
+      //    HttpClientRequest.done (which uses eagerError on the write sink) does
+      //    not race with the server's early close.
       final req = await client.postUrl(
         Uri.parse('http://127.0.0.1:${server.port}/reload'),
       );
       req.headers.set('Authorization', 'Bearer ${server.token}');
-      req.bufferOutput = false;
       final chunk = Uint8List(1024 * 1024);
-      final totalChunks = (PluginDevServer.maxBodyBytes ~/ chunk.length) + 1;
-      for (var i = 0; i < totalChunks; i++) {
-        try {
-          req.add(chunk);
-          await req.flush();
-        } on SocketException {
-          break;
-        } on HttpException {
-          break;
-        }
+      final exactChunks = PluginDevServer.maxBodyBytes ~/ chunk.length;
+      for (var i = 0; i < exactChunks; i++) {
+        req.add(chunk);
+        await req.flush();
       }
+      req.add(Uint8List(1));
       final resp = await req.close();
       expect(resp.statusCode, 413);
       final body =
