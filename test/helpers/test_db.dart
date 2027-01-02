@@ -15,6 +15,9 @@ import 'package:server_box/data/store/tables.dart';
 Future<void> openTestDb({bool initStores = false}) async {
   await closeTables();
   await getIt.reset();
+  // The device id lives in a row of the database: one remembered from the last
+  // database would leave this one without it.
+  SyncRecorder.resetForTest();
   SqliteDb.openInMemory();
   SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
   if (initStores) {
