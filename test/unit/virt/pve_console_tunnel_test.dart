@@ -121,12 +121,55 @@ void main() {
     await until(() => console.closed);
   });
 
+  test('flush waits for the console to take what was written', () async {
+    final channel = PveConsoleTunnelChannel(console);
+    addTearDown(channel.close);
+    await channel.flush();
+
+    console.stall = Completer<void>();
+    channel.sink
+      ..add(const [1])
+      ..add(const [2]);
+    var flushed = false;
+    final flushing = channel.flush().then((_) => flushed = true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(flushed, isFalse);
+
+    // Releasing only the first chunk must not complete flush while the second
+    // queued chunk is still blocked in the console writer.
+    final firstStall = console.stall!;
+    final secondStall = Completer<void>();
+    console.stall = secondStall;
+    firstStall.complete();
+    await until(() => console.calls.where((c) => c.startsWith('send:')).length == 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(flushed, isFalse);
+
+    console.stall = null;
+    secondStall.complete();
+    await flushing.timeout(const Duration(seconds: 5));
+    expect(console.calls.where((c) => c.startsWith('send:')), hasLength(2));
+
+    // A console that closes meanwhile is waited for no longer.
+    console.stall = Completer<void>();
+    channel.sink.add(const [3]);
+    final left = channel.flush();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await channel.close();
+    await left.timeout(const Duration(seconds: 1));
+  });
+
   test('a failed send closes the console', () async {
     final channel = PveConsoleTunnelChannel(console);
     console.failSends = true;
     channel.sink.add(const [1]);
+    await expectLater(
+      channel.flush().timeout(const Duration(seconds: 5)),
+      throwsA(isA<StateError>()),
+    );
     await channel.done.timeout(const Duration(seconds: 5));
     expect(console.closed, isTrue);
+    await expectLater(channel.flush(), throwsA(isA<StateError>()));
   });
 
   test('the client hanging up closes the console', () async {

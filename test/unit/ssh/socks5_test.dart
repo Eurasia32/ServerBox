@@ -166,5 +166,8 @@ class _EchoChannel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => _controller.sink;
 
   @override
+  Future<void> flush() async {}
+
+  @override
   Future<void> close() => _controller.close();
 }

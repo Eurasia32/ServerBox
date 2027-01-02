@@ -50,6 +50,9 @@ class ServerTcpChannel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => _inner.sink;
 
   @override
+  Future<void> flush() => _inner.flush();
+
+  @override
   Future<void> close() => _inner.close();
 }
 
@@ -536,7 +539,7 @@ final class _TunnelChannelRouteTransport implements RouteTransport {
   Future<void> closeWrite() => _channel.sink.close();
 
   @override
-  Future<void> flush() => Future<void>.value();
+  Future<void> flush() => _channel.flush();
 
   @override
   void destroy() {
@@ -569,6 +572,9 @@ class _SocketChannel implements SshTunnelChannel {
 
   @override
   StreamSink<List<int>> get sink => _socket;
+
+  @override
+  Future<void> flush() => _socket.flush();
 
   @override
   Future<void> close() async => _socket.destroy();

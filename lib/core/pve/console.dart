@@ -128,14 +128,14 @@ final class PveConsoleWriter {
 /// its RFB stream to the VNC engine, which only takes a host and a port.
 class PveConsoleTunnelChannel implements SshTunnelChannel {
   PveConsoleTunnelChannel(this._link) {
-    _writer = PveConsoleWriter(_link, onError: (_) => unawaited(close()));
+    _writer = PveConsoleWriter(_link, onError: _fail);
     _sending = _outgoing.stream.listen(
       // Paused until each slice is sent: the local socket is read no faster
       // than the console takes it.
-      (bytes) => _sending.pause(_writer.send(bytes)),
+      (bytes) => _sending.pause(_writer.send(bytes).whenComplete(_onSent)),
       // What is piped in failed — the local socket's read, forwarded by
       // `SshTunnelBridge` — which ends the connection like its end does.
-      onError: (Object _) => unawaited(close()),
+      onError: _fail,
       onDone: () => unawaited(close()),
       cancelOnError: true,
     );
@@ -148,9 +148,14 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
   final PveConsoleLink _link;
   late final PveConsoleWriter _writer;
   final _outgoing = StreamController<List<int>>();
+  late final _sink = _PveConsoleSink(_outgoing, () => _enqueued++);
   late final StreamSubscription<List<int>> _sending;
   late final StreamController<List<int>> _incoming;
   Completer<void>? _resumed;
+  var _enqueued = 0;
+  var _sent = 0;
+  Object? _sendError;
+  final _flushWaiters = <({int target, Completer<void> completer})>[];
   final _done = Completer<void>();
   var _closed = false;
 
@@ -161,7 +166,42 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
   Stream<List<int>> get stream => _incoming.stream;
 
   @override
-  StreamSink<List<int>> get sink => _outgoing.sink;
+  StreamSink<List<int>> get sink => _sink;
+
+  @override
+  Future<void> flush() {
+    if (_sendError case final error?) return Future<void>.error(error);
+    if (_closed || _sent >= _enqueued) return Future<void>.value();
+    final waiter = (target: _enqueued, completer: Completer<void>());
+    _flushWaiters.add(waiter);
+    return waiter.completer.future;
+  }
+
+  void _fail(Object error) {
+    if (!_closed) _sendError ??= error;
+    unawaited(close());
+  }
+
+  void _onSent() {
+    _sent++;
+    _completeFlushWaiters();
+  }
+
+  void _completeFlushWaiters({bool all = false}) {
+    if (_flushWaiters.isEmpty) return;
+    final error = _sendError;
+    _flushWaiters.removeWhere((waiter) {
+      if (!all && error == null && waiter.target > _sent) return false;
+      if (!waiter.completer.isCompleted) {
+        if (error != null) {
+          waiter.completer.completeError(error);
+        } else {
+          waiter.completer.complete();
+        }
+      }
+      return true;
+    });
+  }
 
   /// Reads the console for as long as [stream] is listened to, waiting
   /// while it is paused.
@@ -188,6 +228,7 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
     if (_closed) return;
     _closed = true;
     _resumed?.complete();
+    _completeFlushWaiters(all: true);
     // Cancelled rather than closed: `SshTunnelBridge` pipes the local socket
     // into [sink], and closing a controller with an `addStream` in progress
     // throws. Cancelling ends that `addStream` instead, and the pipe then
@@ -236,4 +277,35 @@ class PveConsoleTunnelChannel implements SshTunnelChannel {
     unawaited(tunnel.done.whenComplete(channel.close));
     return tunnel;
   }
+}
+
+final class _PveConsoleSink implements StreamSink<List<int>> {
+  _PveConsoleSink(this._controller, this._onAdd);
+
+  final StreamController<List<int>> _controller;
+  final void Function() _onAdd;
+
+  @override
+  void add(List<int> event) {
+    _controller.add(event);
+    _onAdd();
+  }
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _controller.addError(error, stackTrace);
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) => _controller.addStream(
+    stream.map((chunk) {
+      _onAdd();
+      return chunk;
+    }),
+  );
+
+  @override
+  Future<void> close() => _controller.close();
+
+  @override
+  Future<void> get done => _controller.done;
 }

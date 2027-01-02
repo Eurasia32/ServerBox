@@ -275,6 +275,9 @@ class _EchoChannel implements SshTunnelChannel {
   StreamSink<List<int>> get sink => _controller.sink;
 
   @override
+  Future<void> flush() async {}
+
+  @override
   Future<void> close() async {
     if (closed) return;
     closed = true;
@@ -306,6 +309,9 @@ class _CountingChannel implements SshTunnelChannel {
 
   @override
   StreamSink<List<int>> get sink => _input.sink;
+
+  @override
+  Future<void> flush() async {}
 
   @override
   Future<void> close() async {}
