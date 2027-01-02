@@ -43,12 +43,6 @@ pub fn virt_is_unicast_mac(mac: String) -> bool {
     hardware::is_unicast_mac(&mac)
 }
 
-/// A container mount point PVE takes.
-#[frb(sync)]
-pub fn virt_mount_point_ok(path: String) -> bool {
-    hardware::mount_point_ok(&path)
-}
-
 /// Whether `disk` can be grown from here.
 #[frb(sync)]
 pub fn virt_hw_disk_growable(disk: HwDisk) -> bool {

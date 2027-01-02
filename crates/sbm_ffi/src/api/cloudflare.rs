@@ -165,13 +165,6 @@ impl From<CloudflareAuth> for Auth {
     }
 }
 
-/// Extracts the JWT `exp` claim (Unix epoch seconds) from an Access token
-/// without verifying its signature.
-#[frb(sync)]
-pub fn cloudflare_token_expires_at(token: String) -> Option<u64> {
-    sbm_cloudflare::expires_at(&token)
-}
-
 /// Asks Cloudflare which Access application protects `host`, verifying the
 /// signed metadata against the team's JWKS keys.
 ///
@@ -440,17 +433,6 @@ impl CloudflareTunnelSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn token_expires_at_reads_jwt_exp_claim() {
-        // Header: {"alg":"RS256"}, Payload: {"exp":1893456000}
-        let jwt = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE4OTM0NTYwMDB9.sig";
-        assert_eq!(
-            cloudflare_token_expires_at(jwt.to_string()),
-            Some(1_893_456_000)
-        );
-        assert_eq!(cloudflare_token_expires_at("not-a-jwt".to_string()), None);
-    }
 
     #[test]
     fn bridge_error_maps_client_error_variants() {

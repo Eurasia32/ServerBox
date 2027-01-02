@@ -41,11 +41,6 @@ CertInfo? certInfoFromDer({required List<int> der}) =>
 String certFingerprint({required List<int> der}) =>
     RustLib.instance.api.crateApiBmcCertFingerprint(der: der);
 
-/// A pasted fingerprint in the stored form: lowercase, separators removed. A
-/// pin already stored comes out unchanged.
-String certNormalizeFingerprint({required String input}) =>
-    RustLib.instance.api.crateApiBmcCertNormalizeFingerprint(input: input);
-
 /// Whether `der` is the pinned certificate. `false` when nothing is pinned:
 /// reviewing is a step someone takes, not a side effect of a request.
 bool certPinAccepts({String? pin, required List<int> der}) =>

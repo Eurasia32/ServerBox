@@ -12,13 +12,6 @@ part 'cloudflare.freezed.dart';
 // These functions are ignored because they are not marked as `pub`: `from_stream`, `shared_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
-/// Extracts the JWT `exp` claim (Unix epoch seconds) from an Access token
-/// without verifying its signature.
-BigInt? cloudflareTokenExpiresAt({required String token}) => RustLib
-    .instance
-    .api
-    .crateApiCloudflareCloudflareTokenExpiresAt(token: token);
-
 /// Asks Cloudflare which Access application protects `host`, verifying the
 /// signed metadata against the team's JWKS keys.
 ///

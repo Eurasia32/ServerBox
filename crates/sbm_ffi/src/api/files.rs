@@ -108,16 +108,6 @@ pub fn files_parse_size(output: String) -> Option<i64> {
     files::parse_size(&output)
 }
 
-#[flutter_rust_bridge::frb(sync)]
-pub fn files_read_command(path: String) -> String {
-    files::read_command(&path)
-}
-
-#[flutter_rust_bridge::frb(sync)]
-pub fn files_write_base64_command(data: String, path: String) -> String {
-    files::write_base64_command(&data, &path)
-}
-
 /// `inner` as root, the password on `sudo -S`'s stdin. Sent to a shell over
 /// stdin, never as a process argument.
 #[flutter_rust_bridge::frb(sync)]

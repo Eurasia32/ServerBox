@@ -455,16 +455,6 @@ pub fn parse_size(output: &str) -> Option<i64> {
     output.trim().parse().ok()
 }
 
-pub fn read_command(path: &str) -> String {
-    format!("cat {}", quote(&operand(path)))
-}
-
-/// Writes base64 `data` to `path` through `tee`, so it works under `sudo`
-/// where a redirection would be the unprivileged shell's.
-pub fn write_base64_command(data: &str, path: &str) -> String {
-    format!("printf '%s' {} | base64 -d | tee -- {} > /dev/null", quote(data), quote(&operand(path)))
-}
-
 /// `inner` run as root, the password on `sudo -S`'s stdin through `printf`, a
 /// shell builtin, so it never becomes a process argument.
 pub fn sudo_command(inner: &str, password: &str) -> String {

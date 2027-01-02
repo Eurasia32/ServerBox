@@ -224,9 +224,6 @@ VirtCloudInit virtLibvirtCloudInit({
   passwordExpire: passwordExpire,
 );
 
-/// A MAC in QEMU's range, for a new NIC.
-String virtNewMac() => RustLib.instance.api.crateApiCreateVirtNewMac();
-
 /// Whether deleting with the disks needs the disks' chains read: the
 /// domain's snapshots have external ones.
 bool virtLibvirtDeleteNeedsChain({required List<Snapshot> snapshots}) => RustLib

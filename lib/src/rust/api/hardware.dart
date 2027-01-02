@@ -38,10 +38,6 @@ HwIssue? virtHwIssue({
 bool virtIsUnicastMac({required String mac}) =>
     RustLib.instance.api.crateApiHardwareVirtIsUnicastMac(mac: mac);
 
-/// A container mount point PVE takes.
-bool virtMountPointOk({required String path}) =>
-    RustLib.instance.api.crateApiHardwareVirtMountPointOk(path: path);
-
 /// Whether `disk` can be grown from here.
 bool virtHwDiskGrowable({required HwDisk disk}) =>
     RustLib.instance.api.crateApiHardwareVirtHwDiskGrowable(disk: disk);

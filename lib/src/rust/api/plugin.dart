@@ -407,10 +407,6 @@ List<PluginSeriesPoint> pluginMetricsQuerySeries({
   windowSecs: windowSecs,
 );
 
-/// Returns the monotonic metric revision counter for [target_id].
-BigInt pluginMetricsRevision({required String targetId}) => RustLib.instance.api
-    .crateApiPluginPluginMetricsRevision(targetId: targetId);
-
 /// Returns authoritative target and per-plugin metric revisions for [target_id].
 PluginTargetRevisions pluginMetricsRevisions({required String targetId}) =>
     RustLib.instance.api.crateApiPluginPluginMetricsRevisions(
@@ -490,11 +486,6 @@ Future<PluginAsset> pluginReadAsset({
   path: path,
 );
 
-/// Validates a declarative native UI JSON tree against `sbm_app_runtime::ui`
-/// depth, node-count, and payload-size bounds, returning canonical JSON.
-String pluginValidateUiJson({required String jsonStr}) =>
-    RustLib.instance.api.crateApiPluginPluginValidateUiJson(jsonStr: jsonStr);
-
 /// Returns the non-root single-RTT dependency probe script for [plugin_id],
 /// or `None` when the plugin declares no `manifest.dependencies`.
 Future<String?> pluginDepsProbeScript({required String pluginId}) => RustLib
@@ -556,8 +547,6 @@ abstract class PluginEventCursor implements RustOpaqueInterface {
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<PluginProbeBatch>>
 abstract class PluginProbeBatch implements RustOpaqueInterface {
   List<String> pluginIds();
-
-  int probeCount();
 
   String script();
 }

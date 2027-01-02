@@ -72,15 +72,6 @@ String filesSizeCommand({required String path}) =>
 PlatformInt64? filesParseSize({required String output}) =>
     RustLib.instance.api.crateApiFilesFilesParseSize(output: output);
 
-String filesReadCommand({required String path}) =>
-    RustLib.instance.api.crateApiFilesFilesReadCommand(path: path);
-
-String filesWriteBase64Command({required String data, required String path}) =>
-    RustLib.instance.api.crateApiFilesFilesWriteBase64Command(
-      data: data,
-      path: path,
-    );
-
 /// `inner` as root, the password on `sudo -S`'s stdin. Sent to a shell over
 /// stdin, never as a process argument.
 String filesSudoCommand({required String inner, required String password}) =>

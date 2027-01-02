@@ -3084,15 +3084,6 @@ impl PluginManager {
             )
     }
 
-    /// Returns whether [id] currently holds [permission] as an approved,
-    /// manifest-declared permission.
-    pub fn has_approved_permission(&self, id: &str, permission: &str) -> bool {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.plugins
-            .get(id)
-            .is_some_and(|p| p.effective_permissions().iter().any(|x| x == permission))
-    }
-
     /// The settings [id]'s installed version declares.
     pub fn settings(&self, id: &str) -> Result<Vec<SettingDef>, ManagerError> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -4545,31 +4536,6 @@ impl PluginManager {
             .await;
         self.note_outcome(id, identity, ExportKind::Probe, outcome.as_ref().map(|_| ()));
         outcome.map_err(InvokeFailure::Invoke)
-    }
-
-    /// Scans all mounted dev directories and triggers atomic hot reload for
-    /// any plugin whose `manifest.json` or `backend.wasm` changed on disk.
-    pub fn poll_dev_reloads(&self, locale: &str) -> Vec<String> {
-        let candidates: Vec<(String, PathBuf, String)> = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.plugins
-                .values()
-                .filter_map(|p| match &p.source {
-                    PluginSource::DevDir { dir } => {
-                        Some((p.manifest.id(), dir.clone(), p.content_digest.clone()))
-                    }
-                    PluginSource::Installed { .. } => None,
-                })
-                .collect()
-        };
-        let mut reloaded = Vec::new();
-        for (id, dir, prev_digest) in candidates {
-            let Ok(pkg) = load_dev_dir(&dir) else { continue };
-            if pkg.content_digest != prev_digest && self.reload(&id, locale).is_ok() {
-                reloaded.push(id);
-            }
-        }
-        reloaded
     }
 
     /// Spawns a background dev-directory watcher that polls mounted plugin

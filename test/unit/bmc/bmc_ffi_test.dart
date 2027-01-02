@@ -37,20 +37,11 @@ void main() {
   setUpAll(initRustLibForTest);
 
   group('certificate pins', () {
-    test('a stored pin comes out of normalisation unchanged', () {
+    test('a certificate has the fingerprint stored pins are in', () {
       // What every install already holds: the Dart `certFingerprint`, SHA-256
       // of the DER as lowercase hex without separators.
       final stored = sha256.convert(_leafDer()).toString();
-      expect(certNormalizeFingerprint(input: stored), stored);
       expect(certFingerprint(der: _leafDer()), stored);
-    });
-
-    test('a pasted spelling reduces to the stored form', () {
-      final stored = sha256.convert(_leafDer()).toString();
-      final pretty = [
-        for (var i = 0; i < stored.length; i += 2) stored.substring(i, i + 2),
-      ].join(':').toUpperCase();
-      expect(certNormalizeFingerprint(input: pretty), stored);
     });
 
     test('accepts exactly the pinned certificate', () {

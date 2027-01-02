@@ -1002,13 +1002,6 @@ pub fn cert_fingerprint(der: Vec<u8>) -> String {
     cert::fingerprint(&der)
 }
 
-/// A pasted fingerprint in the stored form: lowercase, separators removed. A
-/// pin already stored comes out unchanged.
-#[flutter_rust_bridge::frb(sync)]
-pub fn cert_normalize_fingerprint(input: String) -> String {
-    cert::normalize_fingerprint(&input)
-}
-
 /// Whether `der` is the pinned certificate. `false` when nothing is pinned:
 /// reviewing is a step someone takes, not a side effect of a request.
 #[flutter_rust_bridge::frb(sync)]

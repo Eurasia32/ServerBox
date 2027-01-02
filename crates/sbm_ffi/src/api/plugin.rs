@@ -2694,12 +2694,6 @@ pub struct PluginTargetRevisions {
     pub by_plugin: Vec<(String, u64)>,
 }
 
-/// Returns the monotonic metric revision counter for [target_id].
-#[frb(sync)]
-pub fn plugin_metrics_revision(target_id: String) -> u64 {
-    shared_metrics().revision(&target_id)
-}
-
 /// Returns authoritative target and per-plugin metric revisions for [target_id].
 #[frb(sync)]
 pub fn plugin_metrics_revisions(target_id: String) -> PluginTargetRevisions {
@@ -2728,11 +2722,6 @@ impl PluginProbeBatch {
     #[frb(sync)]
     pub fn script(&self) -> String {
         self.compiled.script.clone()
-    }
-
-    #[frb(sync)]
-    pub fn probe_count(&self) -> u32 {
-        self.plan.items.len() as u32
     }
 
     #[frb(sync)]
@@ -3244,15 +3233,6 @@ pub async fn plugin_read_asset(
     Ok(PluginAsset { bytes, mime })
 }
 
-/// Validates a declarative native UI JSON tree against `sbm_app_runtime::ui`
-/// depth, node-count, and payload-size bounds, returning canonical JSON.
-#[frb(sync)]
-pub fn plugin_validate_ui_json(json_str: String) -> Result<String, PluginBridgeError> {
-    let tree = parse_ui_tree_str(&json_str)
-        .map_err(|detail| PluginBridgeError::InvalidUiTree { detail })?;
-    serde_json::to_string(&tree).map_err(|e| PluginBridgeError::InvalidUiTree { detail: e.to_string() })
-}
-
 /// Returns the non-root single-RTT dependency probe script for [plugin_id],
 /// or `None` when the plugin declares no `manifest.dependencies`.
 pub async fn plugin_deps_probe_script(
@@ -3336,20 +3316,4 @@ pub async fn plugin_deps_plan_install(
     };
     serde_json::to_string(&plan)
         .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_declarative_ui_json() {
-        let ok = plugin_validate_ui_json(
-            r#"{"type":"column","children":[{"type":"stat","label":"CPU","value":"10%"},{"type":"listTile","title":"Go","leadingIcon":"refresh","actionId":"go"}]}"#.into(),
-        );
-        assert!(ok.is_ok());
-        assert!(ok.unwrap().contains("leadingIcon"));
-        let bad = plugin_validate_ui_json(r#"{"type":"unknownWidget"}"#.into());
-        assert!(matches!(bad, Err(PluginBridgeError::InvalidUiTree { .. })));
-    }
 }

@@ -17,3 +17,15 @@ pub fn expires_at(token: &str) -> Option<u64> {
     }
     decode_part::<Claims>(token.split('.').nth(1)?).map(|c| c.exp)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_expiry_is_read_from_the_claims() {
+        // {"alg":"RS256"} . {"exp":1893456000}
+        assert_eq!(expires_at("eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE4OTM0NTYwMDB9.sig"), Some(1_893_456_000));
+        assert_eq!(expires_at("not-a-jwt"), None);
+    }
+}

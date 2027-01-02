@@ -158,8 +158,6 @@ fn small_commands() {
     assert_eq!(extract_command("bad\x03.tar.gz"), None);
     assert_eq!(extract_command("a.txt"), None);
     assert_eq!(in_dir_command("-", "ls"), "cd -- './-' && ls");
-    assert_eq!(write_base64_command("YQ==", "-a"), "printf '%s' 'YQ==' | base64 -d | tee -- './-a' > /dev/null");
-    assert_eq!(write_base64_command("YQ==", "-"), "printf '%s' 'YQ==' | base64 -d | tee -- './-' > /dev/null");
     assert_eq!(scp_sink_command("/a b"), "scp -t '/a b'");
 }
 
@@ -613,7 +611,6 @@ mod shell {
         let (code, out) = in_dir(&list_command("-d"));
         assert_eq!(code, Some(0));
         assert_eq!(parse_records(&out).unwrap()[0].name, "x");
-        assert_eq!(in_dir(&read_command("-n")), (Some(0), "hi".to_owned()));
         assert!(!list_command("").starts_with("find '/'"));
     }
 
@@ -877,7 +874,6 @@ fn a_dash_led_relative_path_is_never_an_option() {
     assert!(atomic_write_command("-n").contains("p='./-n'"));
     assert!(capped_read_command("-n", 1).contains("p='./-n'"));
     assert!(stat_command("-n").contains("path='\\''./-n'\\''"), "{}", stat_command("-n"));
-    assert_eq!(read_command("-n"), "cat './-n'");
     assert_eq!(scp_source_command("-n"), "scp -f './-n'");
     assert_eq!(scp_sink_command("-n"), "scp -t './-n'");
     assert_eq!(extract_command("-n.zip").as_deref(), Some("unzip './-n.zip'"));

@@ -211,12 +211,6 @@ pub fn virt_libvirt_cloud_init(
     Ok(lc::cloud_init_of(&ci, &name, mac.as_deref(), keep_hash, extra_networks, password_expire)?)
 }
 
-/// A MAC in QEMU's range, for a new NIC.
-#[frb(sync)]
-pub fn virt_new_mac() -> Result<String, PveError> {
-    Ok(lc::new_mac()?)
-}
-
 /// Whether deleting with the disks needs the disks' chains read: the
 /// domain's snapshots have external ones.
 #[frb(sync)]
