@@ -266,14 +266,16 @@ async fn a_ping_is_answered() {
 /// behind it).
 async fn open_shell(srv: &TestServer, ticket: &str) -> (Io<Sealed>, ws::Codec, String) {
     let (io, codec) = open_terminal(srv, ticket).await;
-    io.send(
-        ws::Message::Text(ByteString::from_static(
-            r#"{"type":"open","auth":{"kind":"local"}}"#,
-        )),
-        &codec,
-    )
-    .await
-    .unwrap();
+    // A headless test client never answers terminal capability queries (DA1/CPR)
+    // that modern shells such as fish 4.x emit under `xterm-256color`.
+    let open = if cfg!(windows) {
+        r#"{"type":"open","auth":{"kind":"local"}}"#
+    } else {
+        r#"{"type":"open","auth":{"kind":"local"},"term":"dumb"}"#
+    };
+    io.send(ws::Message::Text(ByteString::from_static(open)), &codec)
+        .await
+        .unwrap();
 
     let ready = next_control(&io, &codec).await;
     assert_eq!(ready["type"], "ready", "expected a shell, got {ready}");
@@ -1252,7 +1254,9 @@ async fn a_burst_larger_than_the_output_queue_is_held_back_without_lagging() {
 /// returns once not a byte more gets out: every buffer on the way is full.
 #[cfg(unix)]
 async fn flood_until_stuck(io: &Io<Sealed>, codec: &ws::Codec, session: &Session) {
-    let flood = "yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n";
+    run_marker(io, codec, "flood").await;
+    let base = session.scrollback.lock().unwrap().next_seq();
+    let flood = "yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r";
     io.send(
         ws::Message::Binary(ntex::util::Bytes::from(flood.as_bytes().to_vec())),
         codec,
@@ -1264,10 +1268,14 @@ async fn flood_until_stuck(io: &Io<Sealed>, codec: &ws::Codec, session: &Session
     let mut last = written();
     let mut still = 0;
     while still < 5 {
-        assert!(!left(until).is_zero(), "the output never stopped");
+        assert!(
+            !left(until).is_zero(),
+            "the output never stopped (delta={})",
+            last.saturating_sub(base)
+        );
         ntex::time::sleep(Duration::from_millis(50)).await;
         let now = written();
-        still = if now == last && now > 256 * 1024 { still + 1 } else { 0 };
+        still = if now == last && now.saturating_sub(base) > 256 * 1024 { still + 1 } else { 0 };
         last = now;
     }
 }
@@ -1320,16 +1328,24 @@ async fn ctrl_c_gets_through_while_the_output_is_stuck() {
 
     let dir = tempfile::tempdir().unwrap();
     let stopped = dir.path().join("stopped");
-    for input in ["\x03".to_owned(), format!("touch '{}'\n", stopped.display())] {
-        io.send(ws::Message::Binary(ntex::util::Bytes::from(input)), &codec)
-            .await
-            .unwrap();
-    }
+    io.send(ws::Message::Binary(ntex::util::Bytes::from_static(b"\x03")), &codec)
+        .await
+        .unwrap();
 
-    // Well before the output is given up on and the shell runs on by itself.
+    // Interactive shells (e.g. fish/zsh/readline) may flush the PTY input queue
+    // (`TCSAFLUSH`) when reclaiming the foreground after SIGINT, so retry the
+    // follow-up command until the shell runs it.
+    let touch = format!("touch '{}'\r", stopped.display());
     let until = Instant::now() + Duration::from_secs(5);
+    let mut ticks = 0u32;
     while !stopped.exists() {
         assert!(!left(until).is_zero(), "Ctrl-C did not reach the shell");
+        if ticks % 10 == 0 {
+            io.send(ws::Message::Binary(ntex::util::Bytes::from(touch.clone())), &codec)
+                .await
+                .unwrap();
+        }
+        ticks += 1;
         ntex::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -1368,10 +1384,11 @@ async fn input_sent_right_before_a_disconnect_reaches_the_shell() {
     let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
     let srv = test_server(state).await;
     let (io, codec, _handle) = open_shell(&srv, &ticket).await;
+    run_marker(&io, &codec, "disconnect").await;
 
     let dir = tempfile::tempdir().unwrap();
     let typed = dir.path().join("typed");
-    for input in ["touch '".to_owned(), typed.display().to_string(), "'\n".to_owned()] {
+    for input in ["touch '".to_owned(), typed.display().to_string(), "'\r".to_owned()] {
         io.encode(ws::Message::Binary(ntex::util::Bytes::from(input)), &codec)
             .unwrap();
     }
@@ -1381,6 +1398,49 @@ async fn input_sent_right_before_a_disconnect_reaches_the_shell() {
     let until = Instant::now() + Duration::from_secs(5);
     while !typed.exists() {
         assert!(!left(until).is_zero(), "the input was lost");
+        ntex::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A client held back at `MAX_UNSENT` that disconnects is cleaned up promptly
+/// instead of keeping the session attached.
+#[cfg(unix)]
+#[ntex::test]
+async fn a_held_back_client_that_disconnects_detaches_promptly() {
+    let state = app_state().await;
+    let sessions = state.sessions.clone();
+    let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
+    let srv = test_server(state).await;
+    let (io, codec, handle) = open_shell(&srv, &ticket).await;
+
+    const ENOUGH: usize = 64 << 20;
+    let payload = ntex::util::Bytes::from(vec![b'p'; 125]);
+    let mut sent = 0;
+    let mut held_back = false;
+    while sent < ENOUGH {
+        for _ in 0..1024 {
+            io.encode(ws::Message::Ping(payload.clone()), &codec).unwrap();
+            sent += payload.len();
+        }
+        match timeout(Duration::from_secs(1), io.flush(true)).await {
+            Ok(flushed) => flushed.unwrap(),
+            Err(()) => {
+                held_back = true;
+                break;
+            }
+        }
+    }
+    assert!(held_back, "the agent took {sent} bytes of pings without holding back");
+    let id = handle.split_once('.').unwrap().0;
+    assert!(
+        sessions.list().iter().any(|s| s.id == id && s.attached),
+        "session should be attached before disconnect"
+    );
+    drop(io);
+
+    let until = Instant::now() + Duration::from_secs(5);
+    while sessions.list().iter().any(|s| s.id == id && s.attached) {
+        assert!(!left(until).is_zero(), "disconnected client stayed attached while held back");
         ntex::time::sleep(Duration::from_millis(20)).await;
     }
 }

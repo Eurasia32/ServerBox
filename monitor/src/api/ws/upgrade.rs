@@ -155,6 +155,20 @@ impl Calls {
     }
 }
 
+/// Decrements [`Calls::waiting`] and wakes the dispatcher even if a spawned
+/// service future unwinds or is cancelled.
+struct CallGuard {
+    io: IoRef,
+    calls: Rc<Calls>,
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        self.calls.waiting.set(self.calls.waiting.get().saturating_sub(1));
+        self.io.notify_dispatcher();
+    }
+}
+
 /// Passes on every frame there is. Ready with the reason to stop.
 fn poll_frames<E: 'static>(
     io: &IoBoxed,
@@ -170,11 +184,18 @@ fn poll_frames<E: 'static>(
         }
         // Polled whatever is unsent: ntex's backpressure, which holds back
         // `WsSink::send`, ends only in a poll after the output drained.
-        if io.is_wr_backpressure()
-            && io.poll_flush(cx, false).is_pending()
-            && io.with_write_dst(|unsent| unsent.len()) >= MAX_UNSENT
-        {
-            return Poll::Pending;
+        if io.is_wr_backpressure() {
+            match io.poll_flush(cx, false) {
+                Poll::Ready(Ok(())) => {}
+                Poll::Ready(Err(e)) => return Poll::Ready(Reason::Io(Some(e))),
+                Poll::Pending if io.with_write_dst(|unsent| unsent.len()) >= MAX_UNSENT => {
+                    // `poll_flush` already reports peer-gone errors while unsent
+                    // data exists; pausing here stops transport reads until output drains.
+                    let _ = io.poll_read_pause(cx);
+                    return Poll::Pending;
+                }
+                Poll::Pending => {}
+            }
         }
         match srv.poll_ready(cx) {
             Poll::Ready(Ok(())) => *leaving = None,
@@ -201,12 +222,11 @@ fn poll_frames<E: 'static>(
                     continue;
                 }
                 calls.waiting.set(calls.waiting.get() + 1);
-                let (io, sink, calls) = (io.get_ref(), sink.clone(), calls.clone());
+                let guard = CallGuard { io: io.get_ref(), calls: calls.clone() };
+                let sink = sink.clone();
                 rt::spawn_detached(async move {
                     let answer = call.await;
-                    calls.answer(&io, &sink, answer);
-                    calls.waiting.set(calls.waiting.get() - 1);
-                    io.notify_dispatcher();
+                    guard.calls.answer(&guard.io, &sink, answer);
                 });
             }
             Ok(None) => match ready!(io.poll_read_more(cx)) {
