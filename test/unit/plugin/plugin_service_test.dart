@@ -2681,7 +2681,8 @@ void main() {
       expect(svc.isServerAllowed('serverbox.gpu', 'srv-new'), isTrue);
       expect(svc.isServerAllowed('serverbox.gpu', 'srv-other'), isFalse);
 
-      // Verify non-sensitive StoreSet bumps pluginStateUpdatedAtMs while sensitive keys do not.
+      // Verify StoreSet leaves pluginStateUpdatedAtMs unchanged for both
+      // sensitive and non-sensitive keys (plugin KV syncs on its own records).
       final container = ProviderContainer();
       addTearDown(container.dispose);
       Stores.setting.pluginStateUpdatedAtMs.put(10);

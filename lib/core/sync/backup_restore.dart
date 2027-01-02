@@ -364,7 +364,7 @@ extension BackupV2Restore on BackupV2 {
 
     // Restore plugin metadata and non-sensitive KV state (never permissions).
     if (plugins.isNotEmpty) {
-      await PluginBackup.restoreSnapshot(
+      final pluginReport = await PluginBackup.restoreSnapshot(
         plugins,
         force: force,
         serverIds: restored.serverIds,
@@ -375,6 +375,7 @@ extension BackupV2Restore on BackupV2 {
           final int at => at,
           _ => 0,
         },
+        restoredDataIds: pluginReport.changedDataPlugins,
       );
     }
 

@@ -7,10 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
+import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/provider/plugin/plugin_service.dart';
+import 'package:server_box/data/store/local_sync_state.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -250,10 +252,15 @@ void main() {
     ]);
     expect(setting.pluginAutoUpdate.fetch(), isTrue);
 
-    // lacksLocal compares pluginStateUpdatedAtMs against remote updatedAtMs.
+    // lacksLocal compares both pluginStateUpdatedAtMs and pluginDataUpdatedAtMs
+    // against remote metadata/data timestamps.
     setting.pluginStateUpdatedAtMs.put(1000);
     expect(PluginBackup.lacksLocal({'updatedAtMs': 500}), isTrue);
-    expect(PluginBackup.lacksLocal({'updatedAtMs': 1500}), isFalse);
+    expect(PluginBackup.lacksLocal({'updatedAtMs': 1500}), isTrue);
+    expect(
+      PluginBackup.lacksLocal({'updatedAtMs': 1500, 'dataUpdatedAtMs': 2}),
+      isFalse,
+    );
   });
 
   test('a plugin withdrawn since the backup keeps no other one off', () async {
@@ -578,6 +585,7 @@ void main() {
       await dir.delete(recursive: true);
     });
     PluginBackup.syncRootDirForTest = dir;
+    addTearDown(PluginBackup.resetForTest);
     SyncRecorder.resetForTest();
     installAppSyncRecords();
 
@@ -706,13 +714,16 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     await openTestDb();
     addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
     installAppSyncRecords();
     PluginBackup.syncRootDirForTest = dir;
     addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
 
     var woken = 0;
     void wake() => woken++;
     SyncRecorder.onLocal.add(wake);
+    addTearDown(() => SyncRecorder.onLocal.remove(wake));
     String? stampOf(String id) => SyncRecorder.stampsOf([
       (PluginBackup.syncCollection, id),
     ])[(PluginBackup.syncCollection, id)];
@@ -746,9 +757,11 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     await openTestDb();
     addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
     installAppSyncRecords();
     PluginBackup.syncRootDirForTest = dir;
     addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
     await PluginStore(dir).set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList([1]));
 
     String? recorded() => SyncRecorder.stampsOf([
@@ -797,15 +810,450 @@ void main() {
       mergedStamp,
     );
 
-    // Forced restore advances pluginStateUpdatedAtMs and stamps an outgoing op
-    // even when restoring an archive with an older timestamp.
+    // Non-forced restore leaves data stamp untouched when no plugin data
+    // changed, and records outgoing data ops only for changed plugins without
+    // disturbing the separate metadata freshness guard.
+    addTearDown(PluginBackup.resetForTest);
+    const dataRecordId = '${PluginBackup.syncDataPrefix}serverbox.gpu';
+    SyncRecorder.applying(
+      () => SyncRecorder.record(PluginBackup.syncCollection, dataRecordId, at: 4200),
+    );
+    final priorDataStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, dataRecordId),
+    ])[(PluginBackup.syncCollection, dataRecordId)];
+    expect(priorDataStamp, isNotNull);
+
+    PluginBackup.syncAfterBackupRestore(
+      force: false,
+      restoredAt: 4200,
+    );
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, dataRecordId),
+      ])[(PluginBackup.syncCollection, dataRecordId)],
+      priorDataStamp,
+    );
+
+    PluginBackup.syncAfterBackupRestore(
+      force: false,
+      restoredAt: 4200,
+      restoredDataIds: const ['serverbox.gpu'],
+    );
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
+      mergedStamp,
+    );
+    final mergedDataStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, dataRecordId),
+    ])[(PluginBackup.syncCollection, dataRecordId)];
+    expect(mergedDataStamp, isNotNull);
+    expect(mergedDataStamp, isNot(priorDataStamp));
+
+    // Forced restore advances both pluginStateUpdatedAtMs and
+    // pluginDataUpdatedAtMs and stamps outgoing ops for settings and restored
+    // plugin data even when restoring an older archive.
     final beforeTs = Stores.setting.pluginStateUpdatedAtMs.fetch();
-    PluginBackup.syncAfterBackupRestore(force: true);
+    final beforeDataTs = Stores.setting.pluginDataUpdatedAtMs.fetch();
+    PluginBackup.syncAfterBackupRestore(
+      force: true,
+      restoredDataIds: const ['serverbox.gpu', 'serverbox.gpu', ''],
+    );
     expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), greaterThan(beforeTs));
+    expect(
+      Stores.setting.pluginDataUpdatedAtMs.fetch(),
+      greaterThan(beforeDataTs),
+    );
     final forcedStamp = SyncRecorder.stampsOf([
       (PluginBackup.syncCollection, PluginBackup.syncRecordId),
     ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
     expect(forcedStamp, isNotNull);
+    expect(forcedStamp, isNot(mergedStamp));
+    final forcedDataStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, dataRecordId),
+    ])[(PluginBackup.syncCollection, dataRecordId)];
+    expect(forcedDataStamp, isNotNull);
+    expect(forcedDataStamp, isNot(mergedDataStamp));
+  });
+
+  test('seedData skips plugins with a pending retry op and retry replays both state and data', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_retry_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
+
+    // Local has pre-existing data for two plugins.
+    final store = PluginStore(dir, now: () => DateTime.fromMillisecondsSinceEpoch(1000));
+    await store.set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('old-gpu')));
+    await store.set('serverbox.cpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('old-cpu')));
+
+    // Break writes to serverbox.gpu so incoming data op fails and enters retry.
+    final gpuFile = File('${dir.path}/store/serverbox.gpu.json');
+    await gpuFile.delete();
+    await Directory(gpuFile.path).create();
+
+    final remoteDataHlc = syncTick(
+      device: BigInt.from(9),
+      last: '',
+      nowMs: BigInt.from(5000),
+    );
+    const gpuDataId = '${PluginBackup.syncDataPrefix}serverbox.gpu';
+    const cpuDataId = '${PluginBackup.syncDataPrefix}serverbox.cpu';
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: gpuDataId,
+        h: remoteDataHlc,
+        d: {
+          'serverbox.gpu': {
+            'global': {
+              'prefs': {
+                'unit': {'v': base64Encode(utf8.encode('new-gpu')), 'u': 5000},
+              },
+            },
+          },
+        },
+      ),
+    ]);
+    expect(LocalSyncState.readString('retry:plugin:$gpuDataId'), isNotNull);
+
+    // Restore serverbox.gpu file so seedData can see local data on disk.
+    await Directory(gpuFile.path).delete();
+    await store.set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('old-gpu')));
+
+    // seedData must skip serverbox.gpu (pending retry) while seeding serverbox.cpu.
+    await PluginBackup.seedData();
+    final stamps = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, gpuDataId),
+      (PluginBackup.syncCollection, cpuDataId),
+    ]);
+    expect(stamps[(PluginBackup.syncCollection, gpuDataId)], isNull);
+    expect(stamps[(PluginBackup.syncCollection, cpuDataId)], isNotNull);
+
+    // Expire the retry backoff and verify retry() replays the failed data op.
+    final rawRetry = LocalSyncState.readString('retry:plugin:$gpuDataId')!;
+    final decoded = Map<String, Object?>.from(jsonDecode(rawRetry) as Map);
+    decoded['t'] = 0;
+    LocalSyncState.writeString('retry:plugin:$gpuDataId', jsonEncode(decoded));
+
+    await PluginBackup.retry();
+    expect(LocalSyncState.readString('retry:plugin:$gpuDataId'), isNull);
+    expect(
+      utf8.decode((await PluginStore(dir).get('serverbox.gpu', 'prefs', 'unit'))!),
+      'new-gpu',
+    );
+    expect(
+      SyncRecorder.stampsOf([(PluginBackup.syncCollection, gpuDataId)])[(
+        PluginBackup.syncCollection,
+        gpuDataId,
+      )],
+      remoteDataHlc,
+    );
+  });
+
+  test('legacy state op with embedded store does not advance state timestamp when data merge fails', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_legacy_fail_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
+
+    Stores.setting.pluginStateUpdatedAtMs.put(1000);
+    PluginBackup.stamp();
+    final initialStateStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+
+    // Force _mergeData to fail with a directory at the plugin's JSON file path.
+    final blocked = Directory('${dir.path}/store/serverbox.gpu.json');
+    await blocked.create(recursive: true);
+
+    final legacyHlc = syncTick(
+      device: BigInt.from(11),
+      last: initialStateStamp ?? '',
+      nowMs: BigInt.from(8000),
+    );
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: PluginBackup.syncRecordId,
+        h: legacyHlc,
+        d: {
+          'schema': PluginBackup.schemaVersion,
+          'updatedAtMs': 8000,
+          'autoUpdate': true,
+          'store': {
+            'serverbox.gpu': {
+              'global': {
+                'prefs': {
+                  'unit': {'v': base64Encode(utf8.encode('F')), 'u': 8000},
+                },
+              },
+            },
+          },
+        },
+      ),
+    ]);
+
+    // pluginStateUpdatedAtMs stayed at 1000, stamp() does not echo, and retry
+    // holds the op.
+    expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), 1000);
+    PluginBackup.stamp();
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
+      initialStateStamp,
+    );
+    final retryKey = 'retry:plugin:${PluginBackup.syncRecordId}';
+    final rawRetry = LocalSyncState.readString(retryKey);
+    expect(rawRetry, isNotNull);
+
+    // Clear the I/O block, expire backoff, and retry: both state and embedded
+    // store apply cleanly.
+    await blocked.delete();
+    final decoded = Map<String, Object?>.from(jsonDecode(rawRetry!) as Map);
+    decoded['t'] = 0;
+    LocalSyncState.writeString(retryKey, jsonEncode(decoded));
+    await PluginBackup.retry();
+
+    expect(LocalSyncState.readString(retryKey), isNull);
+    expect(Stores.setting.pluginAutoUpdate.fetch(), isTrue);
+    expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), 8000);
+    expect(
+      utf8.decode((await PluginStore(dir).get('serverbox.gpu', 'prefs', 'unit'))!),
+      'F',
+    );
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
+      legacyHlc,
+    );
+  });
+
+  test('installSyncOps for data/<pluginId> converges newer local keys and does not echo when equal', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_data_op_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
+
+    const dataId = '${PluginBackup.syncDataPrefix}serverbox.gpu';
+    final store = PluginStore(dir, now: () => DateTime.fromMillisecondsSinceEpoch(9000));
+    await store.set('serverbox.gpu', 'prefs', 'local', Uint8List.fromList(utf8.encode('mine')));
+
+    final peerHlc = syncTick(
+      device: BigInt.from(12),
+      last: '',
+      nowMs: BigInt.from(10000),
+    );
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: dataId,
+        h: peerHlc,
+        d: {
+          'serverbox.gpu': {
+            'global': {
+              'prefs': {
+                'local': {'v': base64Encode(utf8.encode('stale')), 'u': 2000},
+                'remote': {'v': base64Encode(utf8.encode('theirs')), 'u': 5000},
+              },
+            },
+          },
+        },
+      ),
+    ]);
+    final reloaded = PluginStore(dir);
+    expect(utf8.decode((await reloaded.get('serverbox.gpu', 'prefs', 'local'))!), 'mine');
+    expect(utf8.decode((await reloaded.get('serverbox.gpu', 'prefs', 'remote'))!), 'theirs');
+    final convergedStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, dataId),
+    ])[(PluginBackup.syncCollection, dataId)];
+    expect(convergedStamp, isNotNull);
+    expect(convergedStamp!.compareTo(peerHlc), greaterThan(0));
+
+    // Receiving the converged payload emits no echo stamp.
+    final exported = await reloaded.exportSnapshot(pluginId: 'serverbox.gpu');
+    final peerHlc2 = syncTick(
+      device: BigInt.from(13),
+      last: convergedStamp,
+      nowMs: BigInt.from(20000),
+    );
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: dataId,
+        h: peerHlc2,
+        d: exported,
+      ),
+    ]);
+    expect(
+      SyncRecorder.stampsOf([(PluginBackup.syncCollection, dataId)])[(
+        PluginBackup.syncCollection,
+        dataId,
+      )],
+      peerHlc2,
+    );
+  });
+
+  test('PluginBackup.lacksLocal tracks data-only edits separately and readSyncRecord isolates per-plugin budget', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_lacks_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
+
+    Stores.setting.pluginStateUpdatedAtMs.put(1000);
+    expect(PluginBackup.lacksLocal({'updatedAtMs': 1000}), isFalse);
+
+    // Data-only write bumps pluginDataUpdatedAtMs without touching
+    // pluginStateUpdatedAtMs, and lacksLocal reports dirty against a snapshot
+    // with the same metadata timestamp.
+    final store = PluginStore(dir, onNonSensitiveChanged: PluginBackup.touchData);
+    await store.set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('C')));
+    expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), 1000);
+    expect(Stores.setting.pluginDataUpdatedAtMs.fetch(), greaterThan(0));
+    expect(PluginBackup.lacksLocal({'updatedAtMs': 1000}), isTrue);
+
+    // Once the remote snapshot includes the exported dataUpdatedAtMs (or legacy
+    // store timestamps >= local), lacksLocal returns false.
+    final exported = await PluginBackup.exportSnapshot(rootDir: dir);
+    expect(PluginBackup.lacksLocal(exported), isFalse);
+    final legacyRemote = {
+      'updatedAtMs': 1000,
+      'store': {
+        'serverbox.gpu': {
+          'global': {
+            'prefs': {
+              'unit': {
+                'v': base64Encode(utf8.encode('C')),
+                'u': Stores.setting.pluginDataUpdatedAtMs.fetch(),
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(PluginBackup.lacksLocal(legacyRemote), isFalse);
+
+    // Single-plugin readSyncRecord only reads the requested plugin and ignores
+    // data belonging to other plugins.
+    await store.set('serverbox.aaa', 'prefs', 'big', Uint8List.fromList(List.filled(4096, 65)));
+    final gpuRecord = await PluginBackup.readSyncRecord(
+      '${PluginBackup.syncDataPrefix}serverbox.gpu',
+    );
+    expect((gpuRecord! as Map).keys, ['serverbox.gpu']);
+    final stateRecord =
+        await PluginBackup.readSyncRecord(PluginBackup.syncRecordId) as Map<String, Object?>;
+    expect(stateRecord.containsKey('store'), isFalse);
+    expect(stateRecord.containsKey('dataUpdatedAtMs'), isFalse);
+  });
+
+  test('BackupV2.restoreStores propagates changed plugin KV data for force and non-force restores', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_backup_v2_restore_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    addTearDown(PluginBackup.resetForTest);
+
+    final store = PluginStore(dir, now: () => DateTime.fromMillisecondsSinceEpoch(10000));
+    final bindingOwner = Object();
+    PluginBackup.attachBinding((
+      owner: bindingOwner,
+      rootDir: () => dir,
+      store: () => store,
+      list: () async => const [],
+      setEnabled: (id, {required enabled, required touchBackup}) async {},
+      scrubRestoredSettings: () async {},
+    ));
+    addTearDown(() => PluginBackup.detachBinding(bindingOwner));
+
+    await store.set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('local-new')));
+    const gpuDataId = '${PluginBackup.syncDataPrefix}serverbox.gpu';
+    SyncRecorder.applying(
+      () => SyncRecorder.record(PluginBackup.syncCollection, gpuDataId, at: 5000),
+    );
+    final initialStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, gpuDataId),
+    ])[(PluginBackup.syncCollection, gpuDataId)];
+
+    BackupV2 makeBackup(String val, int entryTs, int metaTs) => BackupV2(
+      version: BackupV2.formatVer,
+      date: metaTs,
+      spis: const {},
+      snippets: const {},
+      keys: const {},
+      container: const {},
+      history: const {},
+      settings: const {},
+      plugins: {
+        'schema': PluginBackup.schemaVersion,
+        'updatedAtMs': metaTs,
+        'store': {
+          'serverbox.gpu': {
+            'global': {
+              'prefs': {
+                'unit': {'v': base64Encode(utf8.encode(val)), 'u': entryTs},
+              },
+            },
+          },
+        },
+      },
+    );
+
+    // Non-forced restore with older entry does not change data or stamp data op.
+    await makeBackup('older', 2000, 3000).restoreStores(force: false);
+    expect(utf8.decode((await store.get('serverbox.gpu', 'prefs', 'unit'))!), 'local-new');
+    expect(
+      SyncRecorder.stampsOf([(PluginBackup.syncCollection, gpuDataId)])[(
+        PluginBackup.syncCollection,
+        gpuDataId,
+      )],
+      initialStamp,
+    );
+
+    // Non-forced restore with newer entry updates KV and stamps outgoing data op.
+    await makeBackup('remote-newer', 12000, 3000).restoreStores(force: false);
+    expect(utf8.decode((await store.get('serverbox.gpu', 'prefs', 'unit'))!), 'remote-newer');
+    final mergedStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, gpuDataId),
+    ])[(PluginBackup.syncCollection, gpuDataId)];
+    expect(mergedStamp, isNot(initialStamp));
+
+    // Forced restore of an older backup overwrites local KV, advances its entry
+    // timestamp past the newer value so peers accept it, and stamps outgoing op.
+    await makeBackup('older-forced', 2000, 1000).restoreStores(force: true);
+    expect(utf8.decode((await store.get('serverbox.gpu', 'prefs', 'unit'))!), 'older-forced');
+    final forcedExport = await store.exportSnapshot(pluginId: 'serverbox.gpu');
+    final forcedEntry =
+        (((forcedExport['serverbox.gpu']! as Map)['global']! as Map)['prefs']! as Map)['unit']!
+            as Map;
+    expect(forcedEntry['u'] as int, greaterThan(12000));
+    final forcedStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, gpuDataId),
+    ])[(PluginBackup.syncCollection, gpuDataId)];
     expect(forcedStamp, isNot(mergedStamp));
   });
 

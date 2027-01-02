@@ -990,26 +990,36 @@ final class PluginStore {
   static bool isSensitiveKey(String bucket, String key) =>
       _isSensitiveIdent(bucket) || _isSensitiveIdent(key);
 
-  /// Exports non-sensitive, unexpired KV entries across all plugins for
-  /// encrypted backup/sync, bounded by [maxPluginBytes] and [maxTotalBytes].
+  /// Exports non-sensitive, unexpired KV entries across all plugins (or only
+  /// [pluginId] when provided) for encrypted backup/sync, bounded by
+  /// [maxPluginBytes] and [maxTotalBytes].
   Future<Map<String, Object?>> exportSnapshot({
     int maxTotalBytes = 4 * 1024 * 1024,
     int maxPluginBytes = 512 * 1024,
+    String? pluginId,
   }) async {
     final nowMs = _nowMs();
     final out = <String, Object?>{};
     var totalBytes = 0;
+    if (pluginId != null && !_validPluginId(pluginId)) return out;
     if (!await _dir.exists()) return out;
 
     final entities = <FileSystemEntity>[];
-    try {
-      await for (final entity in _dir.list()) {
-        entities.add(entity);
+    if (pluginId != null) {
+      final globalFile = File('${_dir.path}/$pluginId.json');
+      if (await globalFile.exists()) entities.add(globalFile);
+      final scopedDir = Directory('${_dir.path}/$pluginId');
+      if (await scopedDir.exists()) entities.add(scopedDir);
+    } else {
+      try {
+        await for (final entity in _dir.list()) {
+          entities.add(entity);
+        }
+      } on FileSystemException {
+        return out;
       }
-    } on FileSystemException {
-      return out;
+      entities.sort((a, b) => a.path.compareTo(b.path));
     }
-    entities.sort((a, b) => a.path.compareTo(b.path));
 
     Future<Map<String, Object?>?> exportSlot(
       String pluginId,
@@ -1125,19 +1135,41 @@ final class PluginStore {
   /// Imports a snapshot previously produced by [exportSnapshot]. Sensitive keys,
   /// invalid identifiers, malformed base64 values, and oversized entries are
   /// skipped without failing the rest of the restore.
-  Future<void> importSnapshot(
+  ///
+  /// Returns the set of plugin IDs whose stored data was updated. When [force]
+  /// is true, overwritten entries advance their timestamps to at least now (and
+  /// past any newer local entry) so an explicit restore of an older archive
+  /// propagates over peer LWW merges.
+  Future<Set<String>> importSnapshot(
     Map<String, Object?> snapshot, {
     bool force = false,
     Map<String, String> scopeHashMap = const {},
   }) async {
     final nowMs = _nowMs();
-    Future<void> mergeSlot(
+    final changedPlugins = <String>{};
+
+    int forcedTimestamp(_StoredValue? existing, _StoredValue parsed) {
+      final base = existing != null && existing.updatedAtMs >= nowMs
+          ? _nextTimestamp(existing.updatedAtMs, nowMs)
+          : _nextTimestamp(null, nowMs);
+      return parsed.updatedAtMs > base ? parsed.updatedAtMs : base;
+    }
+
+    _StoredValue withTimestamp(_StoredValue parsed, int ts) => parsed.isTombstone
+        ? _StoredValue.tombstone(ts)
+        : _StoredValue(
+            value: parsed.value,
+            updatedAtMs: ts,
+            expiresAtMs: parsed.expiresAtMs,
+          );
+
+    Future<bool> mergeSlot(
       String pluginId,
       String? scopeHash,
       List<Map<String, Object?>> incomingLayers,
     ) async {
       final slot = _slotKey(pluginId, scopeHash);
-      await _serialized(
+      return _serialized(
         pluginId,
         slot,
         (deadline) async {
@@ -1204,10 +1236,13 @@ final class PluginStore {
                 existing == null ||
                 existing.isExpired(nowMs) ||
                 parsed.updatedAtMs > existing.updatedAtMs) {
-              updates.add((bucket, key, parsed));
+              final nextVal = force
+                  ? withTimestamp(parsed, forcedTimestamp(existing, parsed))
+                  : parsed;
+              updates.add((bucket, key, nextVal));
             }
           }
-          if (updates.isEmpty) return;
+          if (updates.isEmpty) return false;
           final nextBuckets = _cloneBuckets(buckets);
           _purgeExpired(nextBuckets, nowMs);
           var applied = false;
@@ -1226,7 +1261,7 @@ final class PluginStore {
             }
             applied = true;
           }
-          if (!applied) return;
+          if (!applied) return false;
           _purgeExpired(nextBuckets, nowMs);
           await _saveCompactingTombstones(
             pluginId,
@@ -1236,6 +1271,7 @@ final class PluginStore {
             timeout: writeTimeout,
           );
           _putCache(slot, nextBuckets);
+          return true;
         },
         timeout: writeTimeout,
       );
@@ -1252,7 +1288,9 @@ final class PluginStore {
           for (final e in global.entries)
             if (e.key is String) e.key as String: e.value,
         };
-        await mergeSlot(pluginId, null, [safeGlobal]);
+        if (await mergeSlot(pluginId, null, [safeGlobal])) {
+          changedPlugins.add(pluginId);
+        }
       }
       final scoped = payload['scoped'];
       if (scoped is Map) {
@@ -1282,10 +1320,13 @@ final class PluginStore {
             ?canonicalByTarget[targetHash],
             ...?remappedByTarget[targetHash],
           ];
-          await mergeSlot(pluginId, targetHash, layers);
+          if (await mergeSlot(pluginId, targetHash, layers)) {
+            changedPlugins.add(pluginId);
+          }
         }
       }
     }
+    return changedPlugins;
   }
 
   static bool _bytesEqual(Uint8List a, Uint8List b) {

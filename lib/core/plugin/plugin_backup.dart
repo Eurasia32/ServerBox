@@ -21,10 +21,12 @@ final _log = Logger('PluginBackup');
 final class PluginRestoreReport {
   final List<String> missingPlugins;
   final List<String> appliedEnabled;
+  final Set<String> changedDataPlugins;
 
   const PluginRestoreReport({
     this.missingPlugins = const [],
     this.appliedEnabled = const [],
+    this.changedDataPlugins = const {},
   });
 }
 
@@ -114,6 +116,7 @@ abstract final class PluginBackup {
 
   /// [pluginId] wrote data of its own.
   static void touchData(String pluginId) {
+    _bumpDataUpdatedAt();
     if (!_recordsSync) return;
     final now = DateTime.now();
     final woken = (_dataWoken[pluginId] ??= [])
@@ -122,6 +125,58 @@ abstract final class PluginBackup {
     if (wake) woken.add(now);
     SyncRecorder.record(syncCollection, '$syncDataPrefix$pluginId', notify: wake);
   }
+
+  static void _bumpDataUpdatedAt() {
+    if (!getIt.isRegistered<SettingStore>()) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final prev = Stores.setting.pluginDataUpdatedAtMs.fetch();
+    Stores.setting.pluginDataUpdatedAtMs.put(now > prev ? now : prev + 1);
+  }
+
+  static void _advanceDataUpdatedAt(int remoteDataAt) {
+    if (remoteDataAt <= 0 || !getIt.isRegistered<SettingStore>()) return;
+    final prev = Stores.setting.pluginDataUpdatedAtMs.fetch();
+    if (remoteDataAt > prev) {
+      Stores.setting.pluginDataUpdatedAtMs.put(remoteDataAt);
+    }
+  }
+
+  static int _remoteDataUpdatedAt(Map<String, Object?> remote) {
+    final explicit = remote['dataUpdatedAtMs'];
+    var maxTs = explicit is int && explicit > 0 ? explicit : 0;
+    final store = remote['store'];
+    if (store is Map) {
+      void scanBuckets(Object? buckets) {
+        if (buckets is! Map) return;
+        for (final keys in buckets.values) {
+          if (keys is! Map) continue;
+          for (final entry in keys.values) {
+            if (entry is! Map) continue;
+            final ts = entry['u'] is int
+                ? entry['u'] as int
+                : (entry['t'] is int ? entry['t'] as int : null);
+            if (ts != null && ts > maxTs) maxTs = ts;
+          }
+        }
+      }
+
+      for (final plugin in store.values) {
+        if (plugin is! Map) continue;
+        scanBuckets(plugin['global']);
+        final scoped = plugin['scoped'];
+        if (scoped is Map) {
+          for (final scopeBuckets in scoped.values) {
+            scanBuckets(scopeBuckets);
+          }
+        }
+      }
+    }
+    return maxTs;
+  }
+
+  /// Clears process-wide plugin data sync rate-limit state between tests.
+  @visibleForTesting
+  static void resetForTest() => _dataWoken.clear();
 
   static bool get _recordsSync =>
       FlRust.ready &&
@@ -140,12 +195,15 @@ abstract final class PluginBackup {
     );
     final ids = (await target.store.exportSnapshot()).keys.toList();
     if (!_recordsSync) return;
+    final pendingRetries = LocalSyncState.readStrings(_retryPrefix).keys.toSet();
     final known = SyncRecorder.stampsOf([
       for (final id in ids) (syncCollection, '$syncDataPrefix$id'),
     ]);
     for (final id in ids) {
-      if (known.containsKey((syncCollection, '$syncDataPrefix$id'))) continue;
-      SyncRecorder.record(syncCollection, '$syncDataPrefix$id', notify: false);
+      final recordId = '$syncDataPrefix$id';
+      if (known.containsKey((syncCollection, recordId))) continue;
+      if (pendingRetries.contains(recordId)) continue;
+      SyncRecorder.record(syncCollection, recordId, notify: false);
     }
   }
 
@@ -182,15 +240,17 @@ abstract final class PluginBackup {
     if (id != syncRecordId && !isData) return SyncRecords.silent;
     try {
       if (!isData) {
-        final state = await exportSnapshot(rootDir: syncRootDirForTest);
-        return state..remove('store');
+        return await exportSnapshot(
+          rootDir: syncRootDirForTest,
+          includeStore: false,
+        );
       }
       final target = _resolveTarget(
         rootDir: syncRootDirForTest,
         activeBinding: _attachedBinding,
       );
       final pluginId = id.substring(syncDataPrefix.length);
-      final data = (await target.store.exportSnapshot())[pluginId];
+      final data = (await target.store.exportSnapshot(pluginId: pluginId))[pluginId];
       return data == null ? SyncRecords.silent : {pluginId: data};
     } catch (e, s) {
       _log.warning('Sync read plugin state failed', e, s);
@@ -202,30 +262,57 @@ abstract final class PluginBackup {
   /// snapshot.
   ///
   /// - `force: true` (explicit user restore) advances `pluginStateUpdatedAtMs`
-  ///   and stamps a fresh outgoing op so even restoring an older archive syncs
-  ///   to peer devices.
-  /// - `force: false` (snapshot sync merge) records the merged timestamp under
-  ///   `SyncRecorder.applying` so remote state does not echo back as a local
-  ///   edit. At its own time, [restoredAt]: recorded as of now, a change made
-  ///   on another device before the merge would count as the older one. State
-  ///   here that is newer than the backup's stays as it was recorded.
-  static void syncAfterBackupRestore({required bool force, int? restoredAt}) {
+  ///   (and `pluginDataUpdatedAtMs` when [restoredDataIds] is non-empty) and
+  ///   stamps fresh outgoing ops for both plugin settings and each restored
+  ///   plugin's data record so even restoring an older archive syncs to peer
+  ///   devices.
+  /// - `force: false` (snapshot sync merge) records the merged metadata
+  ///   timestamp under `SyncRecorder.applying` so remote settings do not echo
+  ///   back as a local edit. At its own time, [restoredAt]: recorded as of now,
+  ///   a change made on another device before the merge would count as the
+  ///   older one. State here that is newer than the backup's stays as it was
+  ///   recorded. Any plugin IDs in [restoredDataIds] whose KV data actually
+  ///   changed during the merge get a fresh outgoing `data/<pluginId>` record.
+  static void syncAfterBackupRestore({
+    required bool force,
+    int? restoredAt,
+    Iterable<String> restoredDataIds = const [],
+  }) {
+    final dataIds = {
+      for (final pluginId in restoredDataIds)
+        if (pluginId.isNotEmpty) pluginId,
+    };
     if (force) {
       touchUpdatedAt();
+      if (dataIds.isNotEmpty) _bumpDataUpdatedAt();
+      if (_recordsSync) {
+        for (final pluginId in dataIds) {
+          SyncRecorder.record(
+            syncCollection,
+            '$syncDataPrefix$pluginId',
+            notify: true,
+          );
+        }
+      }
       return;
     }
-    if (!FlRust.ready ||
-        !SqliteDb.isOpen ||
-        !getIt.isRegistered<SettingStore>() ||
-        !SyncRecords.kinds.containsKey(syncCollection)) {
+    if (!_recordsSync) {
       return;
     }
     final ts = Stores.setting.pluginStateUpdatedAtMs.fetch();
-    if (restoredAt != null && restoredAt < ts) return;
-    SyncRecorder.see(syncCollection, syncRecordId, ts > 0 ? '$ts' : null);
-    if (ts > 0) {
-      SyncRecorder.applying(
-        () => SyncRecorder.record(syncCollection, syncRecordId, at: ts),
+    if (restoredAt == null || restoredAt >= ts) {
+      SyncRecorder.see(syncCollection, syncRecordId, ts > 0 ? '$ts' : null);
+      if (ts > 0) {
+        SyncRecorder.applying(
+          () => SyncRecorder.record(syncCollection, syncRecordId, at: ts),
+        );
+      }
+    }
+    for (final pluginId in dataIds) {
+      SyncRecorder.record(
+        syncCollection,
+        '$syncDataPrefix$pluginId',
+        notify: false,
       );
     }
   }
@@ -409,8 +496,13 @@ abstract final class PluginBackup {
         }
 
         // What an older build sends has the plugins' data with it.
-        // TODO: remove once every synced device gives data its own records.
+        // TODO(#2494): remove once every synced device gives data its own records.
         final withData = sent.remove('store');
+        // Merge embedded data before restoreSnapshot writes pluginStateUpdatedAtMs
+        // so a store I/O failure leaves state timestamps untouched and retryable.
+        final newerHere = withData is Map
+            ? await _mergeData(_stringKeyed(withData), stamp: false)
+            : const <String>{};
         final hasSettingStore = getIt.isRegistered<SettingStore>();
         final beforeTs = hasSettingStore
             ? Stores.setting.pluginStateUpdatedAtMs.fetch()
@@ -430,7 +522,6 @@ abstract final class PluginBackup {
             ? Stores.setting.pluginStateUpdatedAtMs.fetch()
             : 0;
         final editedConcurrently = afterTs > expectedTs;
-        if (withData is Map) await _mergeData(_stringKeyed(withData));
         _dropFailedOp(op.id);
 
         final ackTs = editedConcurrently ? expectedTs : afterTs;
@@ -444,6 +535,7 @@ abstract final class PluginBackup {
           () => SyncRecorder.record(syncCollection, op.id),
         );
         if (editedConcurrently) stamp(notify: true);
+        newerHere.forEach(touchData);
       } catch (e, s) {
         _log.warning('Sync skipped plugin state ${op.id}', e, s);
         _keepFailedOp(op);
@@ -457,13 +549,23 @@ abstract final class PluginBackup {
   };
 
   static Future<void> _installData(SyncOp op, Map<String, Object?> data) async {
+    final pluginId = op.id.substring(syncDataPrefix.length);
+    final stampBefore = SyncRecorder.stampsOf([
+      (syncCollection, op.id),
+    ])[(syncCollection, op.id)];
     final newerHere = await _mergeData(data, stamp: false);
+    final stampAfter = SyncRecorder.stampsOf([
+      (syncCollection, op.id),
+    ])[(syncCollection, op.id)];
+    final editedConcurrently = stampAfter != stampBefore;
     _dropFailedOp(op.id);
     SyncRecorder.receiving(
       op.h,
       () => SyncRecorder.record(syncCollection, op.id),
     );
-    newerHere.forEach(touchData);
+    if (editedConcurrently || newerHere.contains(pluginId)) {
+      touchData(pluginId);
+    }
   }
 
   /// Merges plugins' [data] into what is here, the newer of each key. Answers
@@ -477,13 +579,17 @@ abstract final class PluginBackup {
       rootDir: syncRootDirForTest,
       activeBinding: _attachedBinding,
     );
-    await target.store.importSnapshot(data, force: false);
-    final here = await target.store.exportSnapshot();
-    final newerHere = {
-      for (final pluginId in data.keys)
-        if (_storeHasLocalOnlyOrNewer({pluginId: here[pluginId]}, data))
-          pluginId,
-    };
+    final changed = await target.store.importSnapshot(data, force: false);
+    if (changed.isNotEmpty) {
+      _advanceDataUpdatedAt(_remoteDataUpdatedAt({'store': data}));
+    }
+    final newerHere = <String>{};
+    for (final pluginId in data.keys) {
+      final here = await target.store.exportSnapshot(pluginId: pluginId);
+      if (_storeHasLocalOnlyOrNewer({pluginId: here[pluginId]}, data)) {
+        newerHere.add(pluginId);
+      }
+    }
     if (stamp) newerHere.forEach(touchData);
     return newerHere;
   }
@@ -491,10 +597,16 @@ abstract final class PluginBackup {
   static bool lacksLocal(Map<String, Object?> remote) {
     if (!getIt.isRegistered<SettingStore>()) return false;
     final localAt = Stores.setting.pluginStateUpdatedAtMs.fetch();
-    final remoteAt = remote['updatedAtMs'];
-    if (localAt <= 0) return false;
-    if (remoteAt is! int) return true;
-    return localAt > remoteAt;
+    if (localAt > 0) {
+      final remoteAt = remote['updatedAtMs'];
+      if (remoteAt is! int || localAt > remoteAt) return true;
+    }
+    final localDataAt = Stores.setting.pluginDataUpdatedAtMs.fetch();
+    if (localDataAt > 0) {
+      final remoteDataAt = _remoteDataUpdatedAt(remote);
+      if (localDataAt > remoteDataAt) return true;
+    }
+    return false;
   }
 
   static Directory get _defaultRoot => Directory('${Paths.doc}/plugins');
@@ -571,11 +683,12 @@ abstract final class PluginBackup {
     return out;
   }
 
-  /// Exports plugin metadata and non-sensitive store entries from disk and
-  /// `Stores.setting`.
+  /// Exports plugin metadata and (when [includeStore] is true) non-sensitive
+  /// store entries from disk and `Stores.setting`.
   static Future<Map<String, Object?>> exportSnapshot({
     Directory? rootDir,
     PluginBackupBinding? binding,
+    bool includeStore = true,
   }) async {
     final activeBinding = binding ?? _attachedBinding;
     final target = _resolveTarget(
@@ -589,6 +702,7 @@ abstract final class PluginBackup {
     List<String> customCatalogUrls = const [];
     var autoUpdate = false;
     var updatedAtMs = 0;
+    var dataUpdatedAtMs = 0;
     Map<String, String> cardPlacements = const {};
     Map<String, Map<String, Object?>> settings = const {};
     if (getIt.isRegistered<SettingStore>()) {
@@ -597,6 +711,9 @@ abstract final class PluginBackup {
       );
       autoUpdate = Stores.setting.pluginAutoUpdate.fetch();
       updatedAtMs = Stores.setting.pluginStateUpdatedAtMs.fetch();
+      if (includeStore) {
+        dataUpdatedAtMs = Stores.setting.pluginDataUpdatedAtMs.fetch();
+      }
       cardPlacements = Map<String, String>.from(
         Stores.setting.pluginCardPlacements.fetch(),
       );
@@ -625,10 +742,12 @@ abstract final class PluginBackup {
       }
     }
 
-    final storeData = await store.exportSnapshot();
+    final storeData = includeStore ? await store.exportSnapshot() : const <String, Object?>{};
     return {
       'schema': schemaVersion,
       'updatedAtMs': updatedAtMs,
+      if (includeStore && dataUpdatedAtMs > 0)
+        'dataUpdatedAtMs': dataUpdatedAtMs,
       'customCatalogUrls': customCatalogUrls,
       'autoUpdate': autoUpdate,
       'cardPlacements': cardPlacements,
@@ -761,6 +880,7 @@ abstract final class PluginBackup {
       }
     }
 
+    var changedDataPlugins = const <String>{};
     final rawStore = raw['store'];
     if (rawStore is Map) {
       final filtered = <String, Object?>{
@@ -776,7 +896,7 @@ abstract final class PluginBackup {
           scopeHashMap[fromHash] = toHash;
         }
       }
-      await store.importSnapshot(
+      changedDataPlugins = await store.importSnapshot(
         filtered,
         force: force,
         scopeHashMap: scopeHashMap,
@@ -830,6 +950,7 @@ abstract final class PluginBackup {
         Stores.setting.pluginStateUpdatedAtMs.put(remoteAt);
       }
     }
+    _advanceDataUpdatedAt(_remoteDataUpdatedAt(raw));
 
     if (missing.isNotEmpty) {
       _log.info('Plugins missing on this device after restore: $missing');
@@ -837,6 +958,7 @@ abstract final class PluginBackup {
     return PluginRestoreReport(
       missingPlugins: missing,
       appliedEnabled: appliedEnabled,
+      changedDataPlugins: changedDataPlugins,
     );
   }
 }

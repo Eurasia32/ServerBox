@@ -940,6 +940,7 @@ void main() {
   test('plugin metadata and non-sensitive KV state replicate over log sync and respect SyncCategory.plugins', () async {
     final log = _Log();
     addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
 
     Future<Directory> device(String name) async {
       final dir = await Directory.systemTemp.createTemp('sbm-plugins-$name-');

@@ -683,6 +683,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'pluginAgentCommands',
     'pluginSettings',
     'pluginStateUpdatedAtMs',
+    'pluginDataUpdatedAtMs',
   };
 
   /// [deviceLocalKeys]: neither stamped nor counted — a change to one is not
@@ -1064,6 +1065,13 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// Monotonic local edit timestamp for `SyncCategory.plugins` dirty checks.
   late final pluginStateUpdatedAtMs = propertyDefault<int>(
     'pluginStateUpdatedAtMs',
+    0,
+  );
+
+  /// Monotonic local edit timestamp for non-sensitive plugin KV data used by
+  /// snapshot-sync dirty checks (`PluginBackup.lacksLocal`).
+  late final pluginDataUpdatedAtMs = propertyDefault<int>(
+    'pluginDataUpdatedAtMs',
     0,
   );
 
