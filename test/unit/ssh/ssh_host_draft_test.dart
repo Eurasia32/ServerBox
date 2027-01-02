@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 
@@ -52,6 +53,59 @@ void main() {
       ],
     );
     expect(server.spi.routes.every((r) => r.enabled), isTrue);
+  });
+
+  test('several jumps are one way, each through the one before', () {
+    final draft = SshHostDraft(
+      name: 'db',
+      host: '10.0.0.2',
+      jumpServerIds: const ['a', 'b'],
+    ).withId('s');
+    const owned = SshCredential(id: 'cb', ownerServerId: 'b', user: 'bob');
+    final server = draft.toServer(
+      jumpNodeIds: (id) => ['$id-node'],
+      jumpNode: (id) => (
+        node: SshNode(
+          id: id,
+          ownerServerId: 'b',
+          host: '$id.example.com',
+          port: 2222,
+          credentialId: 'cb',
+        ),
+        credential: owned,
+      ),
+      tailscaleAccountName: noAccount,
+    );
+
+    expect(server.spi.routes, hasLength(1));
+    final byId = {for (final n in server.nodes.cast<SshNode>()) n.id: n};
+    final target = byId[server.spi.routes.single.nodeId]!;
+    final second = byId[target.via]!;
+    expect((target.host, second.host), ('10.0.0.2', 'b-node.example.com'));
+    expect(second.via, 'a-node');
+    // The copy is this server's, and so is the account it signs in with.
+    expect((second.ownerServerId, second.port), ('s', 2222));
+    final credential = server.credentials.singleWhere((c) => c.id == second.credentialId);
+    expect(credential, isA<SshCredential>().having((c) => c.user, 'user', 'bob'));
+    expect(credential.ownerServerId, 's');
+  });
+
+  test('a second jump already behind the first is used as it is', () {
+    final draft = SshHostDraft(
+      name: 'db',
+      host: '10.0.0.2',
+      jumpServerIds: const ['a', 'b'],
+    ).withId('s');
+    final server = draft.toServer(
+      jumpNodeIds: (id) => ['$id-node'],
+      jumpNode: (id) => (
+        node: SshNode(id: id, host: 'b.example.com', credentialId: 'cb', via: 'a-node'),
+        credential: null,
+      ),
+      tailscaleAccountName: noAccount,
+    );
+    expect((server.nodes.single as SshNode).via, 'b-node');
+    expect(server.credentials, hasLength(1));
   });
 
   test('a jump no node reaches is refused, not dialed around', () {

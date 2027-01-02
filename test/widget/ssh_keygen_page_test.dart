@@ -72,6 +72,35 @@ void main() {
     expect(find.byType(RadioListTile<SshKeyAlgorithm>), findsNothing);
   });
 
+  testWidgets('no key is made while it could only be kept in memory', (tester) async {
+    final before = LocalVault.status.value;
+    LocalVault.status.value = const LocalVaultStatus(
+      mode: LocalVaultMode.ephemeral,
+      keystoreState: SystemKeystoreState.unavailable,
+    );
+    addTearDown(() => LocalVault.status.value = before);
+    await pump(tester);
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(PrivateKeyGeneratePage)),
+    )!;
+
+    await tester.enterText(find.widgetWithText(Input, libL10n.name), 'mine');
+    await tester.pump();
+    await tester.tap(find.byType(FloatingActionButton));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    // Where to keep it is asked first, and leaving that makes no key.
+    expect(find.text(l10n.vaultChooseTitle), findsWidgets);
+    await tester.tapAt(const Offset(10, 10));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(Stores.key.fetch(), isEmpty);
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+  });
+
   testWidgets('opening it shows every supported algorithm', (tester) async {
     final savedBackend = sshCryptoBackend;
     sshCryptoBackend = const _FakeMlDsaBackend();

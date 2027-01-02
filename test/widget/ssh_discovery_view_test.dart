@@ -1184,7 +1184,7 @@ void main() {
         {'j-alice', 'j-bob', 't-alice', 't-bob'},
       );
 
-      // Multi-jump order-insensitivity, subset distinction, self-jump parity,
+      // Multi-jump order, subset distinction, self-jump parity,
       // and jumpServerIds precedence over hop (matching SshHostDraft.toServer).
       final j1 = _draft('j1', 'j1.example.com');
       final j2 = _draft('j2', 'j2.example.com');
@@ -1192,10 +1192,18 @@ void main() {
       expect(
         DiscoveredSshHost.sameDraftWay(
           _draft('m1', '10.0.0.9', jumps: const ['j1', 'j2']),
-          _draft('m2', '10.0.0.9', jumps: const ['j2', 'j1']),
+          _draft('m2', '10.0.0.9', jumps: const ['j1', 'j2']),
           draftOf: (id) => multiDrafts[id],
         ),
         isTrue,
+      );
+      expect(
+        DiscoveredSshHost.sameDraftWay(
+          _draft('m1', '10.0.0.9', jumps: const ['j1', 'j2']),
+          _draft('m2', '10.0.0.9', jumps: const ['j2', 'j1']),
+          draftOf: (id) => multiDrafts[id],
+        ),
+        isFalse,
       );
       expect(
         DiscoveredSshHost.sameDraftWay(

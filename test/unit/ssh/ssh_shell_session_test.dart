@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh/shell_backend.dart';
@@ -55,6 +57,14 @@ final class _ClosedSession implements SSHSession {
     throw _error is SSHStateError
         ? StateError('Cannot add event after closing')
         : _error;
+  }
+
+  @override
+  Future<void> get done => Completer<void>().future;
+
+  @override
+  void kill(SSHSignal signal) {
+    throw _error;
   }
 
   @override

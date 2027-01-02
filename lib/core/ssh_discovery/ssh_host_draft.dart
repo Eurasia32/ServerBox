@@ -43,7 +43,7 @@ final class SshDiscoveryMissingTailscaleAccountException
 /// the hop the node goes through from this device ([hop], a shared
 /// [TailscaleNode] or the server's own [CommandNode]), another address of the
 /// same account ([alternate]), and the servers it jumps through
-/// ([jumpServerIds], each tried in order).
+/// ([jumpServerIds], each reached through the one before it).
 ///
 /// Ids of the node and credential are placeholders until [toServer] gives
 /// them the server's own.
@@ -223,7 +223,10 @@ final class SshHostDraft {
   /// it owns, and the shared [TailscaleNode] its hop is, when it has one.
   ///
   /// [jumpNodeIds] answers the SSH nodes a server it jumps through is
-  /// reached at, in order: one route per node, [alternate] after each. A
+  /// reached at, in order: one route per node, [alternate] after each. Several
+  /// jumps are one way, each reached through the one before it, as `ProxyJump
+  /// a,b` is: [jumpNode] answers the node of an id and its credential, which
+  /// this server gets a copy of for every jump after the first. A
   /// [CommandNode] reaches [host] only; [alternate] is then a direct route,
   /// off. Throws when a jump has no node, or [hop]'s Tailscale account has
   /// no name ([tailscaleAccountName]): a route around a missing hop would go
@@ -237,6 +240,8 @@ final class SshHostDraft {
   toServer({
     required List<String> Function(String jumpServerId) jumpNodeIds,
     required String? Function(String accountId) tailscaleAccountName,
+    ({SshNode node, route.SshCredential? credential})? Function(String nodeId)?
+    jumpNode,
   }) {
     final sid = spi.id;
     final cred = credential.copyWith(
@@ -244,6 +249,7 @@ final class SshHostDraft {
       ownerServerId: () => sid,
     );
     final nodes = <Node>[];
+    final jumpCredentials = <String, route.SshCredential>{};
     final routes = <ServerRoute>[];
     final shared = <TailscaleNode>[];
 
@@ -272,7 +278,7 @@ final class SshHostDraft {
     }
 
     if (jumpServerIds.isNotEmpty) {
-      final vias = <String>{};
+      var vias = <String>{};
       for (final id in jumpServerIds) {
         if (id == sid) continue;
         final reached = jumpNodeIds(id);
@@ -282,7 +288,47 @@ final class SshHostDraft {
             jumpServerId: id,
           );
         }
-        vias.addAll(reached);
+        if (vias.isEmpty) {
+          vias.addAll(reached);
+          continue;
+        }
+        final through = <String>{};
+        for (final via in vias) {
+          for (final nodeId in reached) {
+            final jump = jumpNode?.call(nodeId);
+            if (jump == null) {
+              throw SshDiscoveryMissingJumpException(
+                hostName: name,
+                jumpServerId: id,
+              );
+            }
+            if (jump.node.via == via) {
+              through.add(nodeId);
+              continue;
+            }
+            var credentialId = jump.node.credentialId;
+            if (jump.credential case final owned? when owned.isOwned) {
+              credentialId = RouteIds.jumpCredential(sid, owned.id);
+              jumpCredentials[credentialId] = owned
+                  .withId(credentialId)
+                  .withOwnership(name: null, ownerServerId: sid);
+            }
+            final own = SshNode(
+              id: RouteIds.jumpNode(sid, node: nodeId, via: via),
+              ownerServerId: sid,
+              host: jump.node.host,
+              port: jump.node.port,
+              credentialId: credentialId,
+              via: via,
+              legacyAlgorithms: jump.node.legacyAlgorithms,
+              alias:
+                  jump.node.normalizedAlias ??
+                  SshNode.normalizeAlias(jump.node.name),
+            );
+            if (through.add(own.id)) nodes.add(own);
+          }
+        }
+        vias = through;
       }
       if (vias.isEmpty) {
         throw SshDiscoveryMissingJumpException(hostName: name);
@@ -323,7 +369,7 @@ final class SshHostDraft {
     return (
       spi: spi.copyWith(routes: routes),
       nodes: nodes,
-      credentials: [cred],
+      credentials: [cred, ...jumpCredentials.values],
       sharedTailscaleNodes: shared,
     );
   }

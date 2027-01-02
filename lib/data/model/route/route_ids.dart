@@ -29,6 +29,17 @@ abstract final class RouteIds {
   static String sshNodeAlt(String serverId, {String? via}) =>
       _hash([serverId, 'ssh-node-alt', via ?? '']);
 
+  /// [serverId]'s own copy of the jump node [node], reached through [via].
+  static String jumpNode(
+    String serverId, {
+    required String node,
+    required String via,
+  }) => _hash([serverId, 'ssh-jump-node', node, via]);
+
+  /// [serverId]'s own copy of a jump's [credential].
+  static String jumpCredential(String serverId, String credential) =>
+      _hash([serverId, 'ssh-jump-credential', credential]);
+
   static String commandNode(String serverId) =>
       _hash([serverId, 'command-node']);
 

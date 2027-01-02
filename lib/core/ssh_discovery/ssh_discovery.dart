@@ -162,28 +162,34 @@ final class DiscoveredSshHost {
       if (unknownHop) return false;
 
       if (draft.jumpServerIds.isNotEmpty) {
-        if (existingTsId != null || existingHop is! SshNode) return false;
-        if (visitedNodeIds.contains(existingHop.id)) return false;
-        final hopCred = lookupCred(existingHop.credentialId);
-        if (hopCred is! route.SshCredential) return false;
-        final nextNodes = {...visitedNodeIds, existingHop.id};
-        for (final id in draft.jumpServerIds) {
-          if (visitedDraftIds.contains(id)) continue;
-          final j = draftOf?.call(id);
-          if (j == null || visitedDraftIds.contains(j.id)) continue;
-          if (j.host != existingHop.host ||
-              j.port != existingHop.port ||
+        if (existingTsId != null) return false;
+        // From the last jump, which the node goes through, back to the first,
+        // whose own way is compared as any host's.
+        final jumps = [
+          for (final id in draft.jumpServerIds)
+            if (id != draft.id) id,
+        ];
+        final nodes = {...visitedNodeIds};
+        final drafts = {...visitedDraftIds};
+        Node? hop = existingHop;
+        for (var i = jumps.length - 1; i >= 0; i--) {
+          if (hop is! SshNode || !nodes.add(hop.id)) return false;
+          final hopCred = lookupCred(hop.credentialId);
+          final j = draftOf?.call(jumps[i]);
+          if (hopCred is! route.SshCredential ||
+              j == null ||
+              j.host != hop.host ||
+              j.port != hop.port ||
               j.user != hopCred.user) {
-            continue;
+            return false;
           }
-          if (matchesWay(
-            existingHop,
-            j,
-            nextNodes,
-            {...visitedDraftIds, id, j.id},
-          )) {
-            return true;
-          }
+          if (drafts.contains(jumps[i]) || !drafts.add(j.id)) return false;
+          drafts.add(jumps[i]);
+          if (i == 0) return matchesWay(hop, j, nodes, drafts);
+          hop = switch (hop.via) {
+            final via? => lookupNode(via),
+            null => null,
+          };
         }
         return false;
       }
@@ -269,7 +275,7 @@ final class DiscoveredSshHost {
     Set<String> visiting,
   ) {
     if (d.jumpServerIds.isNotEmpty) {
-      final jumps = <String>{
+      final jumps = [
         for (final id in d.jumpServerIds)
           if (id != d.id)
             switch (draftOf?.call(id)) {
@@ -284,7 +290,7 @@ final class DiscoveredSshHost {
               ]),
               null => jsonEncode(['id', id]),
             },
-      }.toList()..sort();
+      ];
       return jsonEncode(['jumps', jumps]);
     }
     if (d.tailscaleAccountId case final tsId?) {

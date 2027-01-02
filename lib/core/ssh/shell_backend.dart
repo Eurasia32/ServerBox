@@ -60,10 +60,16 @@ class SshShellBackend implements ShellBackend {
 
 /// [ShellSession] over an SSH channel, whose window closes while paused.
 class SshShellSession implements PausableShell {
-  SshShellSession(this.session);
+  SshShellSession(this.session) {
+    void ended([Object? _]) => _ended = true;
+    session.done.then(ended, onError: ended);
+  }
 
   final SSHSession session;
   bool _closed = false;
+
+  /// The channel is gone: a server may end the connection over a request on it.
+  bool _ended = false;
 
   @override
   Stream<Uint8List>? get stdout => session.stdout;
@@ -105,6 +111,14 @@ class SshShellSession implements PausableShell {
     if (_closed) return;
     _closed = true;
     try {
+      // The connection may outlive this session (the status poll shares it),
+      // and the end of file a close sends means nothing to a server's
+      // pseudo-terminal: without a hang-up the shell and what it runs go on,
+      // and keep one of the connection's `MaxSessions`.
+      //
+      // TODO: also close the channel at once, for servers that take no signal
+      // (OpenSSH before 7.9), once dartssh2 has `SSHSession.destroy`.
+      if (!_ended) session.kill(SSHSignal.HUP);
       session.close();
     } on SSHError {
       // Transport already closed; nothing left to signal.

@@ -147,6 +147,44 @@ final class PluginCommandAgentTool extends ToolFunc {
     ].join(' ');
   }
 
+  /// Everything the command is given: [summary] is cut to a line, and what it
+  /// leaves out may be what the command does.
+  @override
+  Widget? preview(BuildContext context, Map<String, Object?> args, String chatId) {
+    final rest = {...args}..remove('server_id');
+    if (rest.isEmpty) return null;
+    final server = _onServer(offered.command) ? args['server_id'] : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          [
+            sanitizeDisplayLabel(l10nName),
+            if (server is String && server.trim().isNotEmpty)
+              '@ ${serverDisplayName(server.trim())}',
+          ].join(' '),
+        ),
+        const SizedBox(height: 7),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: CommandPreview(text: _readable(rest), language: 'json'),
+        ),
+      ],
+    );
+  }
+
+  /// [args] as JSON, with the characters that would hide or reorder the text
+  /// around them written as their codes.
+  static String _readable(Map<String, Object?> args) =>
+      const JsonEncoder.withIndent('  ').convert(args).replaceAllMapped(
+        RegExp(r'[\u007F-\u009F\u061C\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]'),
+        (m) => '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
+      );
+
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
     requireUnlockedVault();

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/generated/l10n/lib_l10n.dart';
-import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmEffect;
+import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show CommandPreview, LlmEffect;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -359,6 +359,47 @@ void main() {
     expect(hybridSchema['required'], ['args']);
     expect(hybridTool.summary(const {}), isNot(contains('\u202E')));
     expect(hybridTool.summary(const {}), isNot(contains('\n')));
+  });
+
+  testWidgets('the approval card shows all a command is given', (tester) async {
+    const clean = PluginCommand(
+      id: 'clean',
+      title: 'Clean',
+      contexts: [PluginCommandContext.global],
+      destructive: true,
+      args: [],
+      tool: PluginCommandTool(
+        name: 'app_example__hooked__clean',
+        description: 'Hooked: Clean',
+        schema: '{"type":"object","properties":{}}',
+      ),
+    );
+    final plugin = hookedPlugin(const [], commands: const [clean]);
+    final tool = PluginCommandAgentTool((plugin: plugin, command: clean));
+    final args = <String, Object?>{
+      'target': {'kind': 'path', 'path': '/srv/backup/2026/a/long/way/down'},
+      'args': {'mode': 'purge\u202E'},
+    };
+    expect(tool.summary(args), isNot(contains('purge')));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [...AppLocalizations.localizationsDelegates, LibLocalizations.delegate],
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: ResponsivePoints.builder,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Builder(builder: (context) => tool.preview(context, args, 'chat')!),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final shown = tester.widget<CommandPreview>(find.byType(CommandPreview)).text;
+    expect(shown, contains('/srv/backup/2026/a/long/way/down'));
+    expect(shown, contains(r'purge\u202e'));
+    // Nothing of what is only the call's name.
+    expect(tool.preview(tester.element(find.byType(Scaffold)), const {}, 'chat'), isNull);
   });
 
   test("a plugin's keys are the keyboard's own, and never the app's", () {

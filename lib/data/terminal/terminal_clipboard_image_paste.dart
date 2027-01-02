@@ -348,6 +348,11 @@ final class _PasteUploadCancelled implements Exception {
   const _PasteUploadCancelled();
 }
 
+/// The server has no folder an image can be kept private in.
+final class _PasteUploadUnsupported implements Exception {
+  const _PasteUploadUnsupported();
+}
+
 Future<T> _awaitWithTimeout<T>(
   Future<T> future,
   Duration timeout, {
@@ -850,7 +855,10 @@ final class RemoteImagePasteCoordinator {
           }
         },
       );
-      if (uploaded == null) return;
+      if (uploaded == null) {
+        if (_cancel.cancelled) return;
+        throw const _PasteUploadUnsupported();
+      }
 
       if (!isTargetLive() || !_sessionMatchesTarget() || _cancel.cancelled) {
         _cancel.createdDirPath = null;

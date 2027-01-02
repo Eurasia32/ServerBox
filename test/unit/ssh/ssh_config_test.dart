@@ -882,7 +882,7 @@ Host bad-multi-chain
       expect(servers, isEmpty);
     });
 
-    test('removes references to an invalid ProxyJump owner', () async {
+    test('a host with one of its jumps dropped is dropped, not dialed around it', () async {
       await configFile.writeAsString('''
 Host broken
   HostName broken.example.com
@@ -895,13 +895,7 @@ Host target
 
       final servers = await SshConfigParser.parseConfig(configFile.path);
       expect(servers.where((e) => e.name == 'broken'), isEmpty);
-      final target = servers.firstWhere((e) => e.name == 'target');
-      final jumps = target.jumpServerIds;
-      expect(jumps, hasLength(1));
-      expect(
-        servers.firstWhere((e) => e.id == jumps.single).host,
-        'direct.example.com',
-      );
+      expect(servers.where((e) => e.name == 'target'), isEmpty);
     });
 
     test('parseConfig returns empty list for non-existent file', () async {

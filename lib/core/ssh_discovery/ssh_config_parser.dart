@@ -292,6 +292,9 @@ abstract final class SshConfigParser {
         invalidJumpOwners.add(servers[i].id);
         continue;
       }
+      // The jumps are one way, each through the one before: without one of
+      // them the host is not reached as the file says.
+      var broken = false;
       final jumpIds = <String>[];
       for (final (:raw, :spec) in parsedSpecs) {
         var base = byName[spec.host] ?? byHostname[spec.host];
@@ -301,7 +304,8 @@ abstract final class SshConfigParser {
             Loggers.app.warning(
               'SSH config ProxyJump "$raw" has no usable host',
             );
-            continue;
+            broken = true;
+            break;
           }
           final cacheKey = [
             'direct',
@@ -325,7 +329,8 @@ abstract final class SshConfigParser {
           Loggers.app.warning(
             'SSH config ProxyJump "$raw" points back to its own Host',
           );
-          continue;
+          broken = true;
+          break;
         }
         final resolvedBase = base;
         if (createdDirect || (spec.user == null && spec.port == null)) {
@@ -350,7 +355,7 @@ abstract final class SshConfigParser {
         overrideBases[override.id] = resolvedBase.id;
         jumpIds.add(override.id);
       }
-      if (jumpIds.isNotEmpty) {
+      if (jumpIds.isNotEmpty && !broken) {
         servers[i] = servers[i].withJumps(jumpIds);
       } else {
         invalidJumpOwners.add(servers[i].id);
@@ -367,27 +372,17 @@ abstract final class SshConfigParser {
           null => d,
         },
     ].nonNulls);
-    // A host left with none of the jumps it named is dropped, not dialed
-    // directly, and so is one going only through it, until none is.
+    // A host that lost a jump it named is dropped, not dialed around it, and
+    // so is one going through that host, until none is.
     while (true) {
       final validIds = servers.map((server) => server.id).toSet();
       var dropped = false;
       for (var i = servers.length - 1; i >= 0; i--) {
         final jumps = servers[i].jumpServerIds;
         if (jumps.isEmpty) continue;
-        final filtered = jumps.where(validIds.contains).toList();
-        if (filtered.length == jumps.length) continue;
-        if (filtered.isEmpty) {
-          servers.removeAt(i);
-          dropped = true;
-        } else {
-          final removedCount = jumps.length - filtered.length;
-          Loggers.app.warning(
-            'SSH config host "${servers[i].name}" dropped $removedCount '
-            'invalid ProxyJump hop(s)',
-          );
-          servers[i] = servers[i].withJumps(filtered);
-        }
+        if (jumps.every(validIds.contains)) continue;
+        servers.removeAt(i);
+        dropped = true;
       }
       if (!dropped) break;
     }

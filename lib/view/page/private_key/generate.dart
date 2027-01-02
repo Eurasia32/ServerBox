@@ -7,6 +7,7 @@ import 'package:server_box/core/ssh/keygen.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 
 /// Making a key pair here rather than somewhere else and importing it.
 ///
@@ -389,6 +390,9 @@ class _PrivateKeyGeneratePageState
       }
     }
     FocusScope.of(context).unfocus();
+    // Before the key is made: one that is only in memory is gone with the app,
+    // while its public half is on a server.
+    if (!await ensureVaultPersisted(context) || !mounted) return;
     final uiNotifier = ref.read(_privateKeyGenerateProvider(_stateKey).notifier);
     uiNotifier.setWorking(true);
     try {

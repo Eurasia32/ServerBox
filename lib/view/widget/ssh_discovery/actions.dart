@@ -396,6 +396,16 @@ discoveredServer(
       (Stores.isRegistered
           ? Stores.server.dialableSshNodeIdsOf(jumpId)
           : const []),
+  jumpNode: (nodeId) {
+    if (!Stores.isRegistered) return null;
+    final node = Stores.node.fetchOneRaw(nodeId);
+    if (node is! SshNode) return null;
+    final credential = Stores.credential.fetchOneRaw(node.credentialId);
+    return (
+      node: node,
+      credential: credential is route.SshCredential ? credential : null,
+    );
+  },
   tailscaleAccountName: (id) =>
       Stores.isRegistered ? Stores.tailscaleAccount.fetchOne(id)?.name : null,
 );
